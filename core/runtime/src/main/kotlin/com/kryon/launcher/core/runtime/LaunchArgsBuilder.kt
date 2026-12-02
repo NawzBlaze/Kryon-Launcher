@@ -7,6 +7,7 @@ import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.RendererBackend
 import java.io.File
+import java.util.TimeZone
 
 data class LaunchSpec(
     val instanceId: String,
@@ -30,7 +31,12 @@ object LaunchArgsBuilder {
         preparedGameFiles: PreparedGameFiles? = null,
         lwjglOverrideJars: List<String> = emptyList(),
         rendererLibPath: String? = null,
-        ldLibraryPath: String? = null
+        ldLibraryPath: String? = null,
+        javaHomeDir: String? = null,
+        nativeEngineDir: String? = null,
+        cacheDirPath: String? = null,
+        surfaceWidth: Int = 1280,
+        surfaceHeight: Int = 720
     ): LaunchSpec {
         val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
             plan.recommendedRenderer
@@ -46,8 +52,7 @@ object LaunchArgsBuilder {
             if (preparedGameFiles != null) {
                 val filtered = if (lwjglOverrideJars.isNotEmpty()) {
                     preparedGameFiles.classpathJars.filterNot { path ->
-                        val norm = path.replace('\\', '/')
-                        "/org/lwjgl/" in norm
+                        "/org/lwjgl/" in path.replace('\\', '/')
                     }
                 } else {
                     preparedGameFiles.classpathJars
@@ -56,17 +61,43 @@ object LaunchArgsBuilder {
             }
         }.distinct()
 
-        val lwjglNativeDir = rendererLibPath?.let { File(it).parentFile?.absolutePath }
+        val engineDir = nativeEngineDir ?: rendererLibPath?.let { File(it).parentFile?.absolutePath }
         val libPathValue = ldLibraryPath ?: "${instanceDir.absolutePath}/natives"
+        val openAlPath = engineDir?.let { File(it, "libopenal.so").takeIf(File::exists)?.absolutePath }
+        val freetypePath = engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
+        val hsErrPath = File(instanceDir, "hs_err.log").absolutePath
 
         val jvmArgs = buildList {
             add("java")
             addAll(plan.jvmArgs)
+            add("-XX:ErrorFile=$hsErrPath")
+            if (!javaHomeDir.isNullOrBlank()) {
+                add("-Djava.home=$javaHomeDir")
+            }
+            if (!cacheDirPath.isNullOrBlank()) {
+                add("-Djava.io.tmpdir=$cacheDirPath")
+            }
             add("-Duser.home=${instanceDir.absolutePath}")
+            add("-Duser.timezone=${TimeZone.getDefault().id}")
+            add("-Dos.name=Linux")
+            add("-Dos.version=Android-Kryon")
+            add("-Djava.awt.headless=true")
             add("-Djava.library.path=$libPathValue")
-            add("-Dorg.lwjgl.librarypath=${lwjglNativeDir ?: libPathValue}")
+            add("-Dorg.lwjgl.librarypath=${engineDir ?: libPathValue}")
             add("-Dorg.lwjgl.opengl.libname=${rendererLibPath ?: "libGL.so"}")
-            add("-Djava.awt.headless=false")
+            if (openAlPath != null) add("-Dorg.lwjgl.openal.libname=$openAlPath")
+            if (freetypePath != null) add("-Dorg.lwjgl.freetype.libname=$freetypePath")
+            add("-Dorg.lwjgl.system.allocator=system")
+            add("-Dglfwstub.windowWidth=$surfaceWidth")
+            add("-Dglfwstub.windowHeight=$surfaceHeight")
+            add("-Dglfwstub.initEgl=false")
+            add("-Dfml.earlyprogresswindow=false")
+            add("-Dloader.disable_forked_guis=true")
+            add("-Dsodium.checks.issue2561=false")
+            add("-Dlog4j2.formatMsgNoLookups=true")
+            add("-Dfile.encoding=UTF-8")
+            add("-XX:ActiveProcessorCount=${Runtime.getRuntime().availableProcessors().coerceAtLeast(1)}")
+
             if (account.useAuthlibInjector) {
                 val target = when (account.authType) {
                     AuthType.ELY_BY -> "ely.by"
@@ -101,12 +132,15 @@ object LaunchArgsBuilder {
 
         val env = buildMap {
             put("HOME", instanceDir.absolutePath)
+            if (!javaHomeDir.isNullOrBlank()) put("JAVA_HOME", javaHomeDir)
+            if (!cacheDirPath.isNullOrBlank()) put("TMPDIR", cacheDirPath)
             put("KRYON_RENDERER", effectiveRenderer.id)
             put("RENDERER", effectiveRenderer.id)
             put("KRYON_RESOLUTION_SCALE", instance.settings.resolutionScalePercent.toString())
             put("LIBGL_ES", if (effectiveRenderer == RendererBackend.GL4ES) "2" else "3")
-            if (!lwjglNativeDir.isNullOrBlank()) {
-                put("POJAV_NATIVEDIR", lwjglNativeDir)
+            put("ALSOFT_DRIVERS", "opensl")
+            if (!engineDir.isNullOrBlank()) {
+                put("POJAV_NATIVEDIR", engineDir)
             }
             if (!rendererLibPath.isNullOrBlank()) {
                 put("KRYON_EGL_LIBRARY", rendererLibPath)

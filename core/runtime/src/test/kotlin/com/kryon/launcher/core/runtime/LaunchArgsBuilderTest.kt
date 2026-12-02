@@ -32,11 +32,13 @@ class LaunchArgsBuilderTest {
         )
         val plan = OptimizationPlan(
             tier = PerformanceTier.POTATO,
+            suggestedMcVersion = "1.16.5",
             recommendedMaxMemoryMb = 1024,
             recommendedRenderer = RendererBackend.GL4ES,
             resolutionScalePercent = 60,
+            targetFpsCap = 30,
             enableReducedLauncherAnimations = true,
-            jvmArgs = listOf("-Xms512M", "-Xmx1024M"),
+            jvmArgs = listOf("-Xms256M", "-Xmx1024M"),
             tips = emptyList()
         )
         val prepared = PreparedGameFiles(

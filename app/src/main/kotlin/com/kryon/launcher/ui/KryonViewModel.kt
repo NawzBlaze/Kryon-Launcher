@@ -1,5 +1,6 @@
 package com.kryon.launcher.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -33,7 +34,6 @@ import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
-import com.kryon.launcher.core.runtime.NativeBridge
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,13 +51,12 @@ data class KryonUiState(
     val reducedAnimations: Boolean = false,
     val deviceProfile: DeviceProfile? = null,
     val optimizationPlan: OptimizationPlan? = null,
-    val nativeBridgeVersion: String = "checking...",
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
     val isEngineReady: Boolean = false,
     val isDownloadingRuntime: Boolean = false,
-    val installProgress: InstallProgress? = null,
+    val availableMcVersions: List<String> = DEFAULT_MC_VERSIONS,
     val instances: List<MinecraftInstance> = emptyList(),
     val selectedInstanceId: String? = null,
     val instanceMods: List<InstalledResource> = emptyList(),
@@ -83,6 +82,10 @@ data class KryonUiState(
 
     val activeSkin: SkinProfile?
         get() = skins.find { it.isActive } ?: skins.firstOrNull()
+
+    companion object {
+        val DEFAULT_MC_VERSIONS = listOf("1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
+    }
 }
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
@@ -93,13 +96,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(KryonUiState())
     val uiState: StateFlow<KryonUiState> = _uiState.asStateFlow()
 
+    // Separate StateFlow so 200ms download ticks don't recompose the whole Play screen
+    private val _installProgress = MutableStateFlow<InstallProgress?>(null)
+    val installProgress: StateFlow<InstallProgress?> = _installProgress.asStateFlow()
+
+    private val _crashReportText = MutableStateFlow<String?>(null)
+    val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             bootstrap()
         }
     }
 
-    private fun bootstrap() {
+    private suspend fun bootstrap() {
         val device = DeviceProfiler.inspect(app)
         val plan = PotatoOptimizer.buildPlan(device)
         val savedThemeName = prefs.getString("theme_preset", null)
@@ -116,18 +126,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         var instances = app.instanceManager.listInstances()
         if (instances.isEmpty()) {
             val starter = app.instanceManager.createInstance(
-                name = "Survival 1.21.1",
-                minecraftVersion = "1.21.1",
+                name = "Survival ${plan.suggestedMcVersion}",
+                minecraftVersion = plan.suggestedMcVersion,
                 modLoader = ModLoader.FABRIC,
                 settings = InstanceSettings(
                     maxMemoryMb = plan.recommendedMaxMemoryMb,
                     renderer = plan.recommendedRenderer,
-                    resolutionScalePercent = plan.resolutionScalePercent
+                    resolutionScalePercent = plan.resolutionScalePercent,
+                    targetFpsCap = plan.targetFpsCap
                 )
             )
             PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                 app.instanceManager.instanceDir(starter.id),
-                plan.tier
+                plan.tier,
+                starter.minecraftVersion
             )
             instances = listOf(starter)
         }
@@ -142,23 +154,38 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val selectedId = instances.firstOrNull()?.id
         val mods = selectedId?.let { app.instanceManager.listResources(it, ResourceKind.MOD) }.orEmpty()
 
+        val jres = app.runtimePackManager.listInstalledJres()
+        val renderers = app.rendererPackManager.listRendererStatuses()
+        val lwjglCount = app.rendererPackManager.findLwjglOverrideJars().size
+        val engineReady = app.rendererPackManager.isEngineReady()
+
         _uiState.update {
             it.copy(
                 themePreset = initialTheme,
                 reducedAnimations = reducedAnim,
                 deviceProfile = device,
                 optimizationPlan = plan,
-                nativeBridgeVersion = NativeBridge.bridgeVersion(),
-                installedJres = app.runtimePackManager.listInstalledJres(),
-                rendererStatuses = app.rendererPackManager.listRendererStatuses(),
-                lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
-                isEngineReady = app.rendererPackManager.isEngineReady(),
+                installedJres = jres,
+                rendererStatuses = renderers,
+                lwjglJarCount = lwjglCount,
+                isEngineReady = engineReady,
                 instances = instances,
                 selectedInstanceId = selectedId,
                 instanceMods = mods,
                 accounts = accounts,
                 skins = skins
             )
+        }
+
+        // Fetch release list in background for Version Picker
+        app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
+            val releases = manifest.versions
+                .filter { it.type == "release" }
+                .map { it.id }
+                .take(25)
+            if (releases.isNotEmpty()) {
+                _uiState.update { it.copy(availableMcVersions = releases) }
+            }
         }
     }
 
@@ -173,141 +200,163 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectInstance(instanceId: String) {
-        val mods = app.instanceManager.listResources(instanceId, ResourceKind.MOD)
-        _uiState.update { it.copy(selectedInstanceId = instanceId, instanceMods = mods) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val mods = app.instanceManager.listResources(instanceId, ResourceKind.MOD)
+            _uiState.update { it.copy(selectedInstanceId = instanceId, instanceMods = mods) }
+        }
     }
 
     fun createInstance(name: String, mcVersion: String, loader: ModLoader) {
-        val plan = _uiState.value.optimizationPlan
-        val created = app.instanceManager.createInstance(
-            name = name,
-            minecraftVersion = mcVersion,
-            modLoader = loader,
-            settings = InstanceSettings(
-                maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
-                renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
-                resolutionScalePercent = plan?.resolutionScalePercent ?: 75
+        viewModelScope.launch(Dispatchers.IO) {
+            val plan = _uiState.value.optimizationPlan
+            val created = app.instanceManager.createInstance(
+                name = name,
+                minecraftVersion = mcVersion,
+                modLoader = loader,
+                settings = InstanceSettings(
+                    maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
+                    renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
+                    resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
+                    targetFpsCap = plan?.targetFpsCap ?: 60
+                )
             )
-        )
-        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
-            app.instanceManager.instanceDir(created.id),
-            plan?.tier ?: PerformanceTier.POTATO
-        )
-        val updated = app.instanceManager.listInstances()
-        _uiState.update {
-            it.copy(
-                instances = updated,
-                selectedInstanceId = created.id,
-                instanceMods = emptyList(),
-                statusBanner = "Created instance '${created.name}' (${created.minecraftVersion})"
+            PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                app.instanceManager.instanceDir(created.id),
+                plan?.tier ?: PerformanceTier.POTATO,
+                created.minecraftVersion
             )
+            val updated = app.instanceManager.listInstances()
+            _uiState.update {
+                it.copy(
+                    instances = updated,
+                    selectedInstanceId = created.id,
+                    instanceMods = emptyList(),
+                    statusBanner = "Created '${created.name}' (${created.minecraftVersion})"
+                )
+            }
         }
     }
 
     fun deleteInstance(instanceId: String) {
-        app.instanceManager.deleteInstance(instanceId)
-        val remaining = app.instanceManager.listInstances()
-        val nextId = remaining.firstOrNull()?.id
-        _uiState.update {
-            it.copy(
-                instances = remaining,
-                selectedInstanceId = nextId,
-                instanceMods = nextId?.let { id -> app.instanceManager.listResources(id, ResourceKind.MOD) }.orEmpty(),
-                statusBanner = "Instance deleted."
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            app.instanceManager.deleteInstance(instanceId)
+            val remaining = app.instanceManager.listInstances()
+            val nextId = remaining.firstOrNull()?.id
+            val nextMods = nextId?.let { id -> app.instanceManager.listResources(id, ResourceKind.MOD) }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    instances = remaining,
+                    selectedInstanceId = nextId,
+                    instanceMods = nextMods,
+                    statusBanner = "Profile deleted."
+                )
+            }
         }
     }
 
     fun applyPerformancePreset(tier: PerformanceTier) {
-        val current = _uiState.value.activeInstance
-        val device = _uiState.value.deviceProfile
-        val basePlan = device?.let { PotatoOptimizer.buildPlan(it, preferShaders = tier == PerformanceTier.HIGH) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = _uiState.value.activeInstance
+            val device = _uiState.value.deviceProfile
+            val basePlan = device?.let { PotatoOptimizer.buildPlan(it, preferShaders = tier == PerformanceTier.HIGH) }
 
-        val targetScale = when (tier) {
-            PerformanceTier.POTATO -> 60
-            PerformanceTier.BALANCED -> 80
-            PerformanceTier.HIGH -> 100
-        }
-        val targetRenderer = when (tier) {
-            PerformanceTier.POTATO -> RendererBackend.GL4ES
-            PerformanceTier.BALANCED -> RendererBackend.MOBILE_GLUES
-            PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
-        }
-        val reducedAnim = tier == PerformanceTier.POTATO
-        setReducedAnimations(reducedAnim)
+            val targetScale = when (tier) {
+                PerformanceTier.POTATO -> 50
+                PerformanceTier.LOW -> 75
+                PerformanceTier.BALANCED -> 100
+                PerformanceTier.HIGH -> 100
+            }
+            val targetFps = when (tier) {
+                PerformanceTier.POTATO -> 30
+                PerformanceTier.LOW -> 60
+                PerformanceTier.BALANCED -> 60
+                PerformanceTier.HIGH -> 120
+            }
+            val targetRenderer = when (tier) {
+                PerformanceTier.POTATO -> RendererBackend.GL4ES
+                else -> RendererBackend.MOBILE_GLUES
+            }
+            val reducedAnim = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
+            setReducedAnimations(reducedAnim)
 
-        if (current != null) {
-            val updated = current.copy(
-                settings = current.settings.copy(
-                    renderer = targetRenderer,
-                    resolutionScalePercent = targetScale
+            if (current != null) {
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        renderer = targetRenderer,
+                        resolutionScalePercent = targetScale,
+                        targetFpsCap = targetFps
+                    )
                 )
-            )
-            app.instanceManager.saveInstance(updated)
-            PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
-                app.instanceManager.instanceDir(updated.id),
-                tier
-            )
-        }
+                app.instanceManager.saveInstance(updated)
+                PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                    app.instanceManager.instanceDir(updated.id),
+                    tier,
+                    updated.minecraftVersion
+                )
+            }
 
-        _uiState.update { state ->
-            state.copy(
-                instances = app.instanceManager.listInstances(),
-                optimizationPlan = basePlan?.copy(
-                    tier = tier,
-                    recommendedRenderer = targetRenderer,
-                    resolutionScalePercent = targetScale,
-                    enableReducedLauncherAnimations = reducedAnim
-                ) ?: state.optimizationPlan,
-                statusBanner = "${tier.displayName} applied ($targetScale% scale + optimized Minecraft video settings)"
-            )
+            _uiState.update { state ->
+                state.copy(
+                    instances = app.instanceManager.listInstances(),
+                    optimizationPlan = basePlan?.copy(
+                        tier = tier,
+                        recommendedRenderer = targetRenderer,
+                        resolutionScalePercent = targetScale,
+                        targetFpsCap = targetFps,
+                        enableReducedLauncherAnimations = reducedAnim
+                    ) ?: state.optimizationPlan,
+                    statusBanner = "${tier.displayName} active ($targetScale% scale • $targetFps FPS cap)"
+                )
+            }
         }
     }
 
     fun updateInstanceRenderer(renderer: RendererBackend, scalePercent: Int) {
-        val current = _uiState.value.activeInstance ?: return
-        val updated = current.copy(
-            settings = current.settings.copy(
-                renderer = renderer,
-                resolutionScalePercent = scalePercent.coerceIn(50, 100)
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = _uiState.value.activeInstance ?: return@launch
+            val updated = current.copy(
+                settings = current.settings.copy(
+                    renderer = renderer,
+                    resolutionScalePercent = scalePercent.coerceIn(50, 100)
+                )
             )
-        )
-        app.instanceManager.saveInstance(updated)
-        _uiState.update {
-            it.copy(
-                instances = app.instanceManager.listInstances(),
-                statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% scale"
-            )
+            app.instanceManager.saveInstance(updated)
+            _uiState.update {
+                it.copy(
+                    instances = app.instanceManager.listInstances(),
+                    statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% scale"
+                )
+            }
         }
     }
 
     fun toggleInstalledMod(fileName: String) {
         val instance = _uiState.value.activeInstance ?: return
-        app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
-        val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
-        _uiState.update { it.copy(instanceMods = updatedMods) }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
+            val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+            _uiState.update { it.copy(instanceMods = updatedMods) }
+        }
     }
 
     fun playActiveInstance() {
+        if (_installProgress.value != null) return
         val state = _uiState.value
-        if (state.installProgress != null) return
         val instance = state.activeInstance ?: return
         val account = state.activeAccount ?: return
         val plan = state.optimizationPlan ?: return
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(installProgress = InstallProgress("Preparing ${instance.name}...", 0, 1)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            _installProgress.value = InstallProgress("Preparing ${instance.name}...", 0, 1)
 
             val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
-                _uiState.update { it.copy(installProgress = prog) }
+                _installProgress.value = prog
             }
 
             if (vanillaResult.isFailure) {
+                _installProgress.value = null
                 _uiState.update {
-                    it.copy(
-                        installProgress = null,
-                        statusBanner = "Game install failed: ${vanillaResult.exceptionOrNull()?.message}"
-                    )
+                    it.copy(statusBanner = "Game install failed: ${vanillaResult.exceptionOrNull()?.message}")
                 }
                 return@launch
             }
@@ -316,14 +365,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
             if (instance.modLoader == ModLoader.FABRIC) {
                 val fabricRes = app.fabricInstaller.installFabric(preparedFiles) { prog ->
-                    _uiState.update { it.copy(installProgress = prog) }
+                    _installProgress.value = prog
                 }
                 if (fabricRes.isFailure) {
+                    _installProgress.value = null
                     _uiState.update {
-                        it.copy(
-                            installProgress = null,
-                            statusBanner = "Fabric setup failed: ${fabricRes.exceptionOrNull()?.message}"
-                        )
+                        it.copy(statusBanner = "Fabric setup failed: ${fabricRes.exceptionOrNull()?.message}")
                     }
                     return@launch
                 }
@@ -331,16 +378,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val authlibPath = if (account.useAuthlibInjector) {
-                _uiState.update { it.copy(installProgress = InstallProgress("Checking authlib-injector...", 0, 1)) }
+                _installProgress.value = InstallProgress("Checking authlib-injector...", 0, 1)
                 app.authlibInjectorInstaller.ensureInstalled().fold(
                     onSuccess = { it.absolutePath },
                     onFailure = { err ->
-                        _uiState.update {
-                            it.copy(
-                                installProgress = null,
-                                statusBanner = "Authlib-injector download failed: ${err.message}"
-                            )
-                        }
+                        _installProgress.value = null
+                        _uiState.update { it.copy(statusBanner = "Authlib failed: ${err.message}") }
                         return@launch
                     }
                 )
@@ -348,36 +391,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath
             }
 
-            val dir = app.instanceManager.instanceDir(instance.id)
-            val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
-                plan.recommendedRenderer
-            } else {
-                instance.settings.renderer
-            }
+            val spec = buildSpecForInstance(instance, account, plan, authlibPath, preparedFiles)
             val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
-            val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
-            val lwjglJars = app.rendererPackManager.findLwjglOverrideJars()
-            val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
-                nativeLibDir = app.applicationInfo.nativeLibraryDir,
-                backend = effectiveRenderer,
-                jreRootDir = matchingJre?.rootDir
-            )
 
-            val spec = LaunchArgsBuilder.build(
-                instance = instance,
-                instanceDir = dir,
-                account = account,
-                plan = plan,
-                authlibInjectorJarPath = authlibPath,
-                preparedGameFiles = preparedFiles,
-                lwjglOverrideJars = lwjglJars,
-                rendererLibPath = rendererLib?.absolutePath,
-                ldLibraryPath = ldLibraryPath
-            )
-
+            _installProgress.value = null
             _uiState.update {
                 it.copy(
-                    installProgress = null,
                     installedJres = app.runtimePackManager.listInstalledJres(),
                     rendererStatuses = app.rendererPackManager.listRendererStatuses(),
                     lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
@@ -390,8 +409,50 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun buildSpecForInstance(
+        instance: MinecraftInstance,
+        account: Account,
+        plan: OptimizationPlan,
+        authlibPath: String,
+        preparedFiles: PreparedGameFiles?
+    ): LaunchSpec {
+        val dir = app.instanceManager.instanceDir(instance.id)
+        val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
+            plan.recommendedRenderer
+        } else {
+            instance.settings.renderer
+        }
+        val reqJava = preparedFiles?.requiredJavaMajor ?: 21
+        val matchingJre = app.runtimePackManager.findBestJre(reqJava)
+        val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
+        val lwjglJars = app.rendererPackManager.findLwjglOverrideJars()
+        val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
+            nativeLibDir = app.applicationInfo.nativeLibraryDir,
+            backend = effectiveRenderer,
+            jreRootDir = matchingJre?.rootDir
+        )
+        val javaHome = matchingJre?.rootDir?.let { root ->
+            val jreSub = File(root, "jre")
+            if (jreSub.exists()) jreSub.absolutePath else root.absolutePath
+        }
+        return LaunchArgsBuilder.build(
+            instance = instance,
+            instanceDir = dir,
+            account = account,
+            plan = plan,
+            authlibInjectorJarPath = authlibPath,
+            preparedGameFiles = preparedFiles,
+            lwjglOverrideJars = lwjglJars,
+            rendererLibPath = rendererLib?.absolutePath,
+            ldLibraryPath = ldLibraryPath,
+            javaHomeDir = javaHome,
+            nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+            cacheDirPath = app.cacheDir.absolutePath
+        )
+    }
+
     fun installCompleteRuntime(requiredMajor: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Setting up Java & Graphics Engine...") }
 
             var jrePath = app.runtimePackManager.findBestJre(requiredMajor)?.libJliPath
@@ -422,7 +483,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             isDownloadingRuntime = false,
                             installedJres = app.runtimePackManager.listInstalledJres(),
                             readyLibJliPath = jrePath,
-                            statusBanner = "Graphics engine download failed: ${engineRes.exceptionOrNull()?.message}"
+                            statusBanner = "Graphics engine failed: ${engineRes.exceptionOrNull()?.message}"
                         )
                     }
                     return@launch
@@ -434,30 +495,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val account = state.activeAccount
                 val plan = state.optimizationPlan
                 val refreshedSpec = if (active != null && account != null && plan != null) {
-                    val effectiveRenderer = if (active.settings.renderer == RendererBackend.AUTO) {
-                        plan.recommendedRenderer
-                    } else {
-                        active.settings.renderer
-                    }
-                    val prepared = state.preparedGameFiles
-                    val matchingJre = app.runtimePackManager.findBestJre(prepared?.requiredJavaMajor ?: state.launchPreviewSpec?.requiredJavaMajor ?: 21)
-                    val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
-                    val lwjglJars = app.rendererPackManager.findLwjglOverrideJars()
-                    val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
-                        nativeLibDir = app.applicationInfo.nativeLibraryDir,
-                        backend = effectiveRenderer,
-                        jreRootDir = matchingJre?.rootDir
-                    )
-                    LaunchArgsBuilder.build(
+                    buildSpecForInstance(
                         instance = active,
-                        instanceDir = app.instanceManager.instanceDir(active.id),
                         account = account,
                         plan = plan,
-                        authlibInjectorJarPath = File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath,
-                        preparedGameFiles = prepared,
-                        lwjglOverrideJars = lwjglJars,
-                        rendererLibPath = rendererLib?.absolutePath,
-                        ldLibraryPath = ldLibraryPath
+                        authlibPath = File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath,
+                        preparedFiles = state.preparedGameFiles
                     )
                 } else state.launchPreviewSpec
 
@@ -469,29 +512,34 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     isEngineReady = app.rendererPackManager.isEngineReady(),
                     readyLibJliPath = jrePath,
                     launchPreviewSpec = refreshedSpec,
-                    statusBanner = "Java + LWJGL/GL4ES engine ready! Tap Start Game."
+                    statusBanner = "Engine ready! Tap Start Game."
                 )
             }
         }
     }
 
     fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
-        val active = _uiState.value.activeInstance
+        val state = _uiState.value
+        val active = state.activeInstance
         val jreRoot = if (!libJliPath.isNullOrBlank()) {
-            app.runtimePackManager.listInstalledJres()
-                .find { it.libJliPath == libJliPath }
-                ?.rootDir
-                ?.absolutePath
+            state.installedJres.find { it.libJliPath == libJliPath }?.rootDir?.absolutePath
                 ?: File(libJliPath).parentFile?.parentFile?.parentFile?.absolutePath.orEmpty()
         } else ""
+
+        val totalRamMb = state.deviceProfile?.totalRamMb ?: 4096
+        val lowRamFreeLauncher = totalRamMb <= 3400 && !libJliPath.isNullOrBlank()
 
         val config = PendingLaunchConfig(
             instanceName = active?.name ?: "Kryon",
             rendererId = spec.activeRenderer.id,
+            rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
             scalePercent = active?.settings?.resolutionScalePercent ?: 75,
             workingDir = spec.workingDir.absolutePath,
             jreRoot = jreRoot,
             libJliPath = libJliPath.orEmpty(),
+            nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+            ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
+            relaunchLauncherOnExit = lowRamFreeLauncher,
             launchArgs = spec.jvmArgs + spec.gameArgs,
             environment = spec.environment
         )
@@ -499,15 +547,37 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         configFile.writeText(Json.encodeToString(config))
 
         val intent = Intent(context, GameActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(GameActivity.EXTRA_CONFIG_PATH, configFile.absolutePath)
         }
         dismissLaunchPreview()
         context.startActivity(intent)
+
+        // Free ~100 MB on <= 3 GB RAM potato phones while Minecraft runs
+        if (lowRamFreeLauncher) {
+            (context as? Activity)?.finishAffinity()
+        }
+    }
+
+    fun openTouchControlsEditor(context: Context) {
+        val active = _uiState.value.activeInstance
+        val config = PendingLaunchConfig(
+            instanceName = active?.name ?: "Touch Layout",
+            rendererId = "gl4es",
+            scalePercent = active?.settings?.resolutionScalePercent ?: 75
+        )
+        val configFile = File(app.filesDir, "pending_launch.json")
+        configFile.writeText(Json.encodeToString(config))
+        context.startActivity(
+            Intent(context, GameActivity::class.java).apply {
+                putExtra(GameActivity.EXTRA_CONFIG_PATH, configFile.absolutePath)
+            }
+        )
     }
 
     fun installRecommendedJre(requiredMajor: Int) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Starting OpenJDK download...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Downloading Java $requiredMajor...") }
             val preset = app.runtimePackManager.presetForDevice(requiredMajor)
             val result = app.runtimePackManager.downloadAndInstallJre(preset) { status ->
                 _uiState.update { it.copy(statusBanner = status) }
@@ -519,13 +589,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             isDownloadingRuntime = false,
                             installedJres = app.runtimePackManager.listInstalledJres(),
                             readyLibJliPath = jre.libJliPath,
-                            statusBanner = "Installed OpenJDK ${jre.majorVersion}!"
+                            statusBanner = "Installed Java ${jre.majorVersion}!"
                         )
                     },
                     onFailure = { err ->
                         state.copy(
                             isDownloadingRuntime = false,
-                            statusBanner = "JRE install failed: ${err.message}"
+                            statusBanner = "Java install failed: ${err.message}"
                         )
                     }
                 )
@@ -534,8 +604,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLocalJre(majorVersion: Int, fileName: String, stream: InputStream) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Importing JRE archive...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Importing Java archive...") }
             val res = app.runtimePackManager.importLocalArchive(majorVersion, fileName, stream)
             _uiState.update { state ->
                 res.fold(
@@ -544,13 +614,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             isDownloadingRuntime = false,
                             installedJres = app.runtimePackManager.listInstalledJres(),
                             readyLibJliPath = jre.libJliPath,
-                            statusBanner = "Imported OpenJDK ${jre.majorVersion}"
+                            statusBanner = "Imported Java ${jre.majorVersion}"
                         )
                     },
                     onFailure = { err ->
                         state.copy(
                             isDownloadingRuntime = false,
-                            statusBanner = "JRE import failed: ${err.message}"
+                            statusBanner = "Java import failed: ${err.message}"
                         )
                     }
                 )
@@ -559,13 +629,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importRendererZip(backend: RendererBackend, stream: InputStream) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = app.rendererPackManager.importRendererZip(backend, stream)
             _uiState.update { state ->
                 res.fold(
                     onSuccess = { lib ->
                         state.copy(
                             rendererStatuses = app.rendererPackManager.listRendererStatuses(),
+                            isEngineReady = app.rendererPackManager.isEngineReady(),
                             statusBanner = "Imported ${backend.displayName} (${lib.name})"
                         )
                     },
@@ -578,14 +649,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLwjglZip(stream: InputStream) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = app.rendererPackManager.importLwjglZip(stream)
             _uiState.update { state ->
                 res.fold(
                     onSuccess = { count ->
                         state.copy(
                             lwjglJarCount = count,
-                            statusBanner = "Imported $count Android LWJGL JAR(s)."
+                            isEngineReady = app.rendererPackManager.isEngineReady(),
+                            statusBanner = "Imported $count LWJGL JAR(s)."
                         )
                     },
                     onFailure = { err ->
@@ -605,23 +677,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 accounts = app.accountRepository.loadAccounts(),
-                statusBanner = "Offline account '$username' ready."
-            )
-        }
-    }
-
-    fun addQuickElyByAccount(username: String) {
-        app.accountRepository.addQuickElyByProfile(username)
-        _uiState.update {
-            it.copy(
-                accounts = app.accountRepository.loadAccounts(),
-                statusBanner = "Ely.by profile '$username' added (auto authlib-injector enabled)."
+                statusBanner = "Offline profile '$username' ready."
             )
         }
     }
 
     fun signInElyBy(login: String, password: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val result = app.accountRepository.authenticateYggdrasil(
                 authType = AuthType.ELY_BY,
@@ -659,8 +721,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(accounts = updated) }
     }
 
-    fun fetchOnlineSkin(username: String, model: com.kryon.launcher.core.model.SkinModel = com.kryon.launcher.core.model.SkinModel.CLASSIC) {
-        viewModelScope.launch {
+    fun fetchOnlineSkin(username: String, model: SkinModel = SkinModel.CLASSIC) {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchOnlineSkin(username, model)
             _uiState.update { state ->
@@ -684,7 +746,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun fetchElyBySkin(username: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchFromElyBy(username)
             _uiState.update { state ->
@@ -744,7 +806,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun searchModrinth() {
         val state = _uiState.value
         val active = state.activeInstance
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isSearchingMods = true) }
             val res = app.modrinthClient.search(
                 ModSearchQuery(
@@ -756,14 +818,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             )
             _uiState.update { s ->
                 res.fold(
-                    onSuccess = { items ->
-                        s.copy(isSearchingMods = false, searchResults = items)
-                    },
+                    onSuccess = { items -> s.copy(isSearchingMods = false, searchResults = items) },
                     onFailure = { err ->
-                        s.copy(
-                            isSearchingMods = false,
-                            statusBanner = "Modrinth error: ${err.message}"
-                        )
+                        s.copy(isSearchingMods = false, statusBanner = "Modrinth error: ${err.message}")
                     }
                 )
             }
@@ -772,7 +829,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installModrinthProject(project: ModProject) {
         val instance = _uiState.value.activeInstance ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isInstallingItem = true, statusBanner = "Installing ${project.title}...") }
             val versionsRes = app.modrinthClient.getCompatibleVersions(
                 projectIdOrSlug = project.projectId,
@@ -784,12 +841,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val resultMsg = versionsRes.fold(
                 onSuccess = { versions ->
                     val latest = versions.firstOrNull()
-                        ?: return@fold "No compatible version found for ${instance.minecraftVersion} (${instance.modLoader.displayName})."
+                        ?: return@fold "No compatible version for ${instance.minecraftVersion} (${instance.modLoader.displayName})."
                     val artifact = latest.files.firstOrNull { it.primary } ?: latest.files.firstOrNull()
-                        ?: return@fold "No downloadable file found for ${project.title}."
+                        ?: return@fold "No downloadable file for ${project.title}."
                     val destDir = app.instanceManager.resourceDir(instance.id, project.resourceKind)
                     app.modrinthClient.downloadArtifact(artifact, destDir).fold(
-                        onSuccess = { file ->
+                        onSuccess = {
                             _uiState.update { it.copy(installedSlugs = it.installedSlugs + project.slug) }
                             "Installed ${project.title}!"
                         },
@@ -812,14 +869,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installPotatoBoostPack() {
         val instance = _uiState.value.activeInstance ?: return
-        val recommended = PotatoBoostCatalog.forLoader(instance.modLoader)
+        val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
         if (recommended.isEmpty()) {
-            _uiState.update { it.copy(statusBanner = "Switch loader to Fabric/NeoForge/Forge for Potato Boost mods.") }
+            _uiState.update { it.copy(statusBanner = "Switch profile loader to Fabric for Potato Boost mods.") }
             return
         }
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isInstallingItem = true, statusBanner = "Installing Potato Boost optimization mods...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isInstallingItem = true, statusBanner = "Installing Potato Boost FPS pack...") }
             var installedCount = 0
             val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
 
@@ -844,7 +901,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             app.instanceManager.saveInstance(updatedInstance)
             PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                 app.instanceManager.instanceDir(updatedInstance.id),
-                PerformanceTier.POTATO
+                _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO,
+                updatedInstance.minecraftVersion
             )
 
             _uiState.update {
@@ -859,14 +917,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkLastGameCrash() {
-        val crashFile = File(app.filesDir, "last_game_crash.txt")
-        if (crashFile.exists()) {
-            val preview = crashFile.readText().lineSequence().take(3).joinToString(" | ")
-            crashFile.delete()
-            if (preview.isNotBlank()) {
-                _uiState.update { it.copy(statusBanner = "Last game notice: $preview") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val crashFile = File(app.filesDir, "last_game_crash.txt")
+            val activeDir = _uiState.value.activeInstance?.let { app.instanceManager.instanceDir(it.id) }
+            val hsErr = activeDir?.let { File(it, "hs_err.log") }
+
+            val report = buildString {
+                if (crashFile.exists()) {
+                    appendLine("=== Android Crash ===")
+                    appendLine(crashFile.readText().take(2500))
+                    crashFile.delete()
+                }
+                if (hsErr != null && hsErr.exists()) {
+                    appendLine("=== JVM hs_err.log ===")
+                    appendLine(hsErr.readText().take(2500))
+                    hsErr.delete()
+                }
+            }.trim()
+
+            if (report.isNotEmpty()) {
+                _crashReportText.value = report
             }
         }
+    }
+
+    fun dismissCrashReport() {
+        _crashReportText.value = null
     }
 
     fun clearStatusBanner() {

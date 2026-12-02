@@ -62,11 +62,11 @@ fun SettingsScreen(
     onSelectTheme: (ThemePreset) -> Unit,
     onToggleReducedAnimations: (Boolean) -> Unit,
     onAddOfflineAccount: (String) -> Unit,
-    onAddQuickElyByAccount: (String) -> Unit,
     onSignInElyBy: (String, String) -> Unit,
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onUpdateRenderer: (RendererBackend, Int) -> Unit,
+    onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJre: (Int, String, InputStream) -> Unit,
     onImportRendererZip: (RendererBackend, InputStream) -> Unit,
@@ -172,28 +172,16 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                if (offlineUsername.isNotBlank()) {
-                                    onAddOfflineAccount(offlineUsername)
-                                    offlineUsername = ""
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Offline") }
-                        Button(
-                            onClick = {
-                                if (offlineUsername.isNotBlank()) {
-                                    onAddQuickElyByAccount(offlineUsername)
-                                    offlineUsername = ""
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Ely.by Quick") }
-                    }
+                    Button(
+                        onClick = {
+                            if (offlineUsername.isNotBlank()) {
+                                onAddOfflineAccount(offlineUsername)
+                                offlineUsername = ""
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Add Offline Account") }
 
                     Spacer(Modifier.height(4.dp))
                     Text("Sign in with Ely.by Account", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -310,6 +298,13 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Save Display Settings")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenControlsEditor,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Customize In-Game Touch Controls")
                     }
                 }
             }

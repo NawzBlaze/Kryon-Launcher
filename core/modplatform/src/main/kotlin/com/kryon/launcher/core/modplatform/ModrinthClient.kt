@@ -215,7 +215,6 @@ class ModrinthClient(
             ResourceKind.MOD -> "mod"
             ResourceKind.SHADER -> "shader"
             ResourceKind.RESOURCE_PACK -> "resourcepack"
-            ResourceKind.MODPACK -> "modpack"
         }
         facets.add(listOf("project_type:$projectType"))
 
@@ -236,7 +235,6 @@ class ModrinthClient(
     private fun mapProjectType(type: String): ResourceKind = when (type) {
         "shader" -> ResourceKind.SHADER
         "resourcepack" -> ResourceKind.RESOURCE_PACK
-        "modpack" -> ResourceKind.MODPACK
         else -> ResourceKind.MOD
     }
 

@@ -21,37 +21,37 @@
 ## Key Features
 
 * **Potato-Phone Optimization Engine (`:core:performance`)**
-  * Automatically profiles device RAM, CPU cores, ABI, and GPU vendor (`Adreno`, `Mali`, `PowerVR`).
-  * Caps JVM `-Xmx` safely so Android's Low Memory Killer doesn't terminate the game on 2–4 GB RAM devices.
-  * Automatically tunes Minecraft's `options.txt` (`renderDistance`, fast graphics, minimal particles, 0 mipmaps) while keeping your keybinds intact.
-  * **1-Click Potato Boost**: Installs top FPS mods (`Sodium`, `Lithium`, `FerriteCore`, `ImmediatelyFast`, `EntityCulling`, `ModernFix`) matching your loader & MC version.
-  * **Zero-Lag UI Mode**: Disables heavy UI animations and caps image memory caches on budget devices.
+  * Automatically profiles device RAM, 32/64-bit ABI, CPU cores, and SoC/GPU hints in `< 1 ms` (4 tiers: `Potato`, `Low-End`, `Balanced`, `High`).
+  * Caps JVM `-Xmx` safely (including `-XX:+UseSerialGC`, `-Xms256M`, no `AlwaysPreTouch`, 32-bit clamp, `hs_err.log`) so Android's Low Memory Killer doesn't terminate the game on 2–4 GB RAM phones.
+  * Version-aware `options.txt` tuner (`renderDistance`, fast graphics, minimal particles, 0 mipmaps, `30 FPS` thermal cap on Potato) while preserving keybinds.
+  * **1-Click Potato Boost**: Installs version-filtered FPS mods (`Sodium`, `Sodium Extra`, `Lithium`, `FerriteCore`, `ImmediatelyFast`, `EntityCulling`, `Dynamic FPS`, `Krypton`, `Clumps`, `Starlight`, `Phosphor`, `ModernFix`).
+  * **Zero-Lag UI Mode & Lite Mode**: Reduces animations, separates progress flows from main screen state, kills the launcher process on ≤3.4 GB phones during gameplay, and relaunches on exit.
 
 * **1-Click Modrinth Hub (`:core:modplatform`)**
-  * Browse and install **Mods**, **Shaders**, **Resource Packs**, and **Modpacks** directly from Modrinth API v2 with SHA-1 verification.
+  * Browse and install **Mods**, **Shaders**, and **Resource Packs** directly from Modrinth API v2 with SHA-1 verification.
   * Toggle installed mods on/off per profile cleanly.
 
 * **Accounts & Player Skin Studio (`:core:auth`, `:core:skins`)**
   * Supports **Offline**, **Ely.by**, and **Custom Authlib** profiles with automatic `-javaagent` `authlib-injector` configuration.
-  * **Pixel-Art Full-Body Skin Preview** rendered on pure Compose Canvas (zero OpenGL overhead in menus), plus Ely.by skin fetching and local `64×64` / `64×32` PNG import.
+  * **Pixel-Art Full-Body Skin Preview** rendered on pure Compose Canvas plus cached web skin gallery, Ely.by lookup, and local `64×64` / `64×32` PNG import.
 
 * **Freesm-Inspired Themes**
-  * **Catppuccin Mocha**, **Catppuccin Latte**, **Rosé Pine**, **Fluent Dark**, and **AMOLED Potato Black**.
+  * **Obsidian Violet (Catppuccin Mocha)**, **Daylight Crisp (Catppuccin Latte)**, **Rosé Pine**, **Fluent Dark**, and **AMOLED Potato Black**.
 
-* **Mojang & Fabric Installer + Scaled Game Surface (`:core:installer`, `:core:runtime`)**
+* **Mojang & Fabric Installer + Pocket-Style Controls (`:core:installer`, `:core:runtime`)**
   * Downloads `version_manifest_v2.json`, client JARs, OS-filtered libraries, game assets, Fabric loader libraries, and Android OpenJDK (Java 8 / 17 / 21).
-  * `GameActivity` with hardware `SurfaceView` resolution scaling (`50%`–`100%`), holdable virtual GLFW touch controls, and a live console log drawer.
+  * `GameActivity` in an isolated `:game` process using `CallbackBridge` / `ZLBridge` / `VMLauncher` (`libpojavexec.so` + LWJGL 3.3.3 + `GL4ES` / `MobileGlues`), Pocket/Bedrock-style left joystick + right action cluster + 9-slot hotbar, interactive Control Layout Editor, hardware keyboard/gamepad support, and full Crash Report dialog.
 
 ---
 
 ## Current Status & Roadmap
 
-- [x] Multi-module Kotlin + Jetpack Compose architecture & C11 JNI bridge
-- [x] Device profiler, JVM tuner, `options.txt` Potato Tuner, & 1-Click Potato Boost
-- [x] Offline / Ely.by / Custom Authlib accounts + Full-Body Skin Studio
+- [x] Multi-module Kotlin + Jetpack Compose architecture & Pojav/Zalith host-side bridge (`CallbackBridge`, `ZLBridge`, `VMLauncher`)
+- [x] 4-tier Device profiler, Potato JVM tuner, version-aware `options.txt` Tuner, & 1-Click Potato Boost
+- [x] Offline / Ely.by / Custom Authlib accounts + Full-Body Skin Studio & Web Skin Gallery
 - [x] Live Modrinth v2 browser + Mojang & Fabric downloader + OpenJDK `.tar.xz` installer
-- [x] `GameActivity` with `EGL/GLESv2` surface probe, holdable touch controls, & log pipe
-- [x] **1-Tap Android LWJGL 3.3.3 + GL4ES / MobileGlues Engine Setup (`v0.2.0-alpha`)**
+- [x] Pocket/Bedrock-style touch controls + interactive in-game Control Layout Editor + Crash Report Viewer
+- [x] **R8 Release APK (`v0.5.0-beta`)**
 - [ ] **Next:** On-device end-to-end 3D frame verification across Adreno / Mali / x86_64 GPUs
 
 ---

@@ -4,13 +4,17 @@ import com.kryon.launcher.core.model.PerformanceTier
 import java.io.File
 
 /**
- * Automatically tunes Minecraft's `options.txt` inside an instance directory
- * so low-end ("potato") phones boot with fast graphics, minimal particles,
- * 0 mipmaps, and safe render distance out of the box.
+ * Version-aware Minecraft `options.txt` auto-tuner.
+ * Preserves existing keybinds and audio settings while enforcing safe render distance,
+ * fast graphics, minimal particles, and thermal-friendly FPS caps.
  */
 object PotatoMinecraftOptionsTuner {
 
-    fun applyOptimalVideoOptions(instanceDir: File, tier: PerformanceTier) {
+    fun applyOptimalVideoOptions(
+        instanceDir: File,
+        tier: PerformanceTier,
+        minecraftVersion: String = "1.21.1"
+    ) {
         instanceDir.mkdirs()
         val optionsFile = File(instanceDir, "options.txt")
         val existing = linkedMapOf<String, String>()
@@ -26,51 +30,79 @@ object PotatoMinecraftOptionsTuner {
             }
         }
 
+        val minor = parseMinorVersion(minecraftVersion)
         val tuned = when (tier) {
-            PerformanceTier.POTATO -> mapOf(
-                "renderDistance" to "4",
-                "simulationDistance" to "4",
-                "graphicsMode" to "0",
-                "ao" to "false",
-                "biomeBlendRadius" to "0",
-                "renderClouds" to "\"false\"",
-                "particles" to "2",
-                "entityShadows" to "false",
-                "mipmapLevels" to "0",
-                "entityDistanceScaling" to "0.5",
-                "enableVsync" to "false",
-                "maxFps" to "60",
-                "bobView" to "false"
-            )
-            PerformanceTier.BALANCED -> mapOf(
-                "renderDistance" to "7",
-                "simulationDistance" to "6",
-                "graphicsMode" to "1",
-                "ao" to "true",
-                "biomeBlendRadius" to "1",
-                "renderClouds" to "\"fast\"",
-                "particles" to "1",
-                "entityShadows" to "false",
-                "mipmapLevels" to "2",
-                "enableVsync" to "false",
-                "maxFps" to "60"
-            )
-            PerformanceTier.HIGH -> mapOf(
-                "renderDistance" to "10",
-                "simulationDistance" to "8",
-                "graphicsMode" to "1",
-                "ao" to "true",
-                "biomeBlendRadius" to "2",
-                "particles" to "0",
-                "entityShadows" to "true",
-                "mipmapLevels" to "4",
-                "enableVsync" to "false",
-                "maxFps" to "120"
-            )
+            PerformanceTier.POTATO -> buildMap {
+                put("renderDistance", "4")
+                put("simulationDistance", "4")
+                if (minor >= 16) put("graphicsMode", "0") else put("fancyGraphics", "false")
+                put("ao", if (minor >= 16) "false" else "0")
+                put("biomeBlendRadius", "0")
+                put("renderClouds", "\"false\"")
+                put("particles", "2")
+                put("entityShadows", "false")
+                put("mipmapLevels", "0")
+                put("entityDistanceScaling", "0.5")
+                put("enableVsync", "false")
+                put("maxFps", "30")
+                put("bobView", "false")
+                put("narrator", "0")
+                put("tutorialStep", "none")
+            }
+            PerformanceTier.LOW -> buildMap {
+                put("renderDistance", "6")
+                put("simulationDistance", "5")
+                if (minor >= 16) put("graphicsMode", "0") else put("fancyGraphics", "false")
+                put("ao", if (minor >= 16) "false" else "0")
+                put("biomeBlendRadius", "0")
+                put("renderClouds", "\"false\"")
+                put("particles", "2")
+                put("entityShadows", "false")
+                put("mipmapLevels", "0")
+                put("entityDistanceScaling", "0.75")
+                put("enableVsync", "false")
+                put("maxFps", "60")
+                put("narrator", "0")
+                put("tutorialStep", "none")
+            }
+            PerformanceTier.BALANCED -> buildMap {
+                put("renderDistance", "8")
+                put("simulationDistance", "6")
+                if (minor >= 16) put("graphicsMode", "1") else put("fancyGraphics", "true")
+                put("ao", if (minor >= 16) "true" else "2")
+                put("biomeBlendRadius", "1")
+                put("renderClouds", "\"fast\"")
+                put("particles", "1")
+                put("entityShadows", "false")
+                put("mipmapLevels", "2")
+                put("enableVsync", "false")
+                put("maxFps", "60")
+                put("narrator", "0")
+                put("tutorialStep", "none")
+            }
+            PerformanceTier.HIGH -> buildMap {
+                put("renderDistance", "12")
+                put("simulationDistance", "8")
+                if (minor >= 16) put("graphicsMode", "1") else put("fancyGraphics", "true")
+                put("ao", if (minor >= 16) "true" else "2")
+                put("biomeBlendRadius", "2")
+                put("particles", "0")
+                put("entityShadows", "true")
+                put("mipmapLevels", "4")
+                put("enableVsync", "false")
+                put("maxFps", "120")
+                put("narrator", "0")
+                put("tutorialStep", "none")
+            }
         }
 
         existing.putAll(tuned)
         val serialized = existing.entries.joinToString("\n") { (k, v) -> "$k:$v" } + "\n"
         optionsFile.writeText(serialized)
+    }
+
+    internal fun parseMinorVersion(version: String): Int {
+        val parts = version.split(".")
+        return parts.getOrNull(1)?.toIntOrNull() ?: 21
     }
 }

@@ -3,6 +3,7 @@ package com.kryon.launcher
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -20,48 +21,54 @@ import java.io.File
 
 class KryonApplication : Application(), ImageLoaderFactory {
 
-    lateinit var accountRepository: AccountRepository
-        private set
-    lateinit var skinRepository: SkinRepository
-        private set
-    lateinit var instanceManager: InstanceManager
-        private set
-    lateinit var modrinthClient: ModrinthClient
-        private set
-    lateinit var mojangInstaller: MojangInstaller
-        private set
-    lateinit var fabricInstaller: FabricInstaller
-        private set
-    lateinit var authlibInjectorInstaller: AuthlibInjectorInstaller
-        private set
-    lateinit var runtimePackManager: RuntimePackManager
-        private set
-    lateinit var rendererPackManager: RendererPackManager
-        private set
+    val accountRepository: AccountRepository by lazy {
+        AccountRepository(File(filesDir, "accounts/accounts.json"))
+    }
+    val skinRepository: SkinRepository by lazy {
+        SkinRepository(File(filesDir, "skins"))
+    }
+    val instanceManager: InstanceManager by lazy {
+        InstanceManager(File(filesDir, "instances"))
+    }
+    val modrinthClient: ModrinthClient by lazy {
+        ModrinthClient()
+    }
+    val mojangInstaller: MojangInstaller by lazy {
+        MojangInstaller(File(filesDir, "minecraft_shared"))
+    }
+    val fabricInstaller: FabricInstaller by lazy {
+        FabricInstaller(File(filesDir, "minecraft_shared"), mojangInstaller)
+    }
+    val authlibInjectorInstaller: AuthlibInjectorInstaller by lazy {
+        AuthlibInjectorInstaller(File(filesDir, "runtimes"))
+    }
+    val runtimePackManager: RuntimePackManager by lazy {
+        RuntimePackManager(File(filesDir, "runtimes"))
+    }
+    val rendererPackManager: RendererPackManager by lazy {
+        RendererPackManager(File(filesDir, "runtimes"))
+    }
 
     override fun onCreate() {
         super.onCreate()
-        accountRepository = AccountRepository(File(filesDir, "accounts/accounts.json"))
-        skinRepository = SkinRepository(File(filesDir, "skins"))
-        instanceManager = InstanceManager(File(filesDir, "instances"))
-        modrinthClient = ModrinthClient()
+        // Keep :game process memory footprint minimal—all repositories initialize lazily on demand.
+    }
 
-        val gameRoot = File(filesDir, "minecraft_shared")
-        val runtimeRoot = File(filesDir, "runtimes")
-        mojangInstaller = MojangInstaller(gameRoot)
-        fabricInstaller = FabricInstaller(gameRoot, mojangInstaller)
-        authlibInjectorInstaller = AuthlibInjectorInstaller(runtimeRoot)
-        runtimePackManager = RuntimePackManager(runtimeRoot)
-        rendererPackManager = RendererPackManager(runtimeRoot)
+    fun isGameProcess(): Boolean {
+        val procName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            runCatching { File("/proc/self/cmdline").readText().trim('\u0000') }.getOrDefault("")
+        }
+        return procName.endsWith(":game")
     }
 
     override fun newImageLoader(): ImageLoader {
-        // Fast, zero-EGL check of system RAM to prevent lag/OOM on potato phones
         val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         am.getMemoryInfo(memInfo)
         val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
-        val memoryPercent = if (totalRamMb <= 3400) 0.10 else 0.18
+        val memoryPercent = if (totalRamMb <= 3600) 0.08 else 0.16
 
         return ImageLoader.Builder(this)
             .allowRgb565(true)
@@ -73,7 +80,7 @@ class KryonApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "coil_icons"))
-                    .maxSizeBytes(32L * 1024L * 1024L)
+                    .maxSizeBytes(24L * 1024L * 1024L)
                     .build()
             }
             .crossfade(false)

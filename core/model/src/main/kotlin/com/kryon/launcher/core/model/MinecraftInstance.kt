@@ -5,18 +5,14 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class ModLoader(val displayName: String, val modrinthSlug: String) {
     VANILLA("Vanilla", "minecraft"),
-    FABRIC("Fabric", "fabric"),
-    NEOFORGE("NeoForge", "neoforge"),
-    FORGE("Forge", "forge"),
-    QUILT("Quilt", "quilt")
+    FABRIC("Fabric", "fabric")
 }
 
 @Serializable
 enum class ResourceKind(val folderName: String, val displayName: String) {
     MOD("mods", "Mod"),
     SHADER("shaderpacks", "Shader"),
-    RESOURCE_PACK("resourcepacks", "Resource Pack"),
-    MODPACK("modpacks", "Modpack")
+    RESOURCE_PACK("resourcepacks", "Resource Pack")
 }
 
 @Serializable
@@ -34,6 +30,8 @@ data class InstanceSettings(
     val maxMemoryMb: Int = 1024,
     val renderer: RendererBackend = RendererBackend.AUTO,
     val resolutionScalePercent: Int = 75,
+    val targetFpsCap: Int = 60,
+    val renderDistance: Int = 6,
     val customJvmArgs: String = "",
     val potatoBoostApplied: Boolean = false
 )

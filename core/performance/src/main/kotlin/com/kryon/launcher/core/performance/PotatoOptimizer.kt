@@ -15,67 +15,87 @@ object PotatoOptimizer {
         preferShaders: Boolean = false
     ): OptimizationPlan {
         val tier = when {
-            device.totalRamMb <= 3400 || device.cpuCores <= 4 -> PerformanceTier.POTATO
-            device.totalRamMb >= 6000 && !preferShaders -> PerformanceTier.BALANCED
-            device.totalRamMb >= 6000 && preferShaders -> PerformanceTier.HIGH
+            !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
+            device.totalRamMb <= 3600 || device.cpuCores <= 4 -> PerformanceTier.LOW
+            device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
         }
 
-        // Leave enough headroom for Android OS + SurfaceFlinger + GPU driver buffers
-        val maxSafeHeapMb = when {
-            device.totalRamMb <= 2200 -> 768
-            device.totalRamMb <= 3400 -> 1024
-            device.totalRamMb <= 4400 -> 1536
-            device.totalRamMb <= 6400 -> 2048
-            else -> 3072
-        }.coerceAtMost((device.availableRamMb * 0.72f).toInt().coerceAtLeast(640))
-
-        // Round down to nearest 128 MB step for predictable heap sizing
-        val roundedHeapMb = ((maxSafeHeapMb / 128) * 128).coerceAtLeast(640)
+        // Base heap on totalMem (not transient availMem), clamped safely for 32-bit address space
+        var safeHeapMb = when (tier) {
+            PerformanceTier.POTATO -> if (!device.is64Bit) 640 else 768
+            PerformanceTier.LOW -> 1024
+            PerformanceTier.BALANCED -> if (device.totalRamMb >= 5500) 2048 else 1536
+            PerformanceTier.HIGH -> 2560
+        }
+        if (!device.is64Bit) {
+            safeHeapMb = safeHeapMb.coerceAtMost(700)
+        }
 
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
-            preferShaders && device.gpuVendor == GpuVendor.ADRENO && device.totalRamMb >= 6000 ->
-                RendererBackend.MOBILE_GLUES
-            modLoader == ModLoader.FABRIC || modLoader == ModLoader.NEOFORGE ->
-                RendererBackend.MOBILE_GLUES
+            tier == PerformanceTier.LOW && device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            modLoader == ModLoader.FABRIC -> RendererBackend.MOBILE_GLUES
             else -> RendererBackend.GL4ES
         }
 
         val resolutionScale = when (tier) {
-            PerformanceTier.POTATO -> 60
-            PerformanceTier.BALANCED -> 80
+            PerformanceTier.POTATO -> 50
+            PerformanceTier.LOW -> 75
+            PerformanceTier.BALANCED -> 100
             PerformanceTier.HIGH -> 100
         }
 
+        val fpsCap = when (tier) {
+            PerformanceTier.POTATO -> 30
+            PerformanceTier.LOW -> 60
+            PerformanceTier.BALANCED -> 60
+            PerformanceTier.HIGH -> 120
+        }
+
+        val suggestedMc = when (tier) {
+            PerformanceTier.POTATO -> "1.16.5"
+            PerformanceTier.LOW -> "1.20.1"
+            PerformanceTier.BALANCED -> "1.21.1"
+            PerformanceTier.HIGH -> "1.21.4"
+        }
+
         val jvmArgs = buildJvmArgs(
-            heapMb = roundedHeapMb,
+            heapMb = safeHeapMb,
             tier = tier,
             cpuCores = device.cpuCores
         )
 
         val tips = buildList {
-            if (tier == PerformanceTier.POTATO) {
-                add("Potato Mode active: heap capped at ${roundedHeapMb} MB so Android won't kill the game.")
-                add("Render scale set to $resolutionScale% for smoother frame pacing on ${device.gpuVendor.displayName}.")
-                add("Install the 1-Click Potato Boost mod pack (Sodium + FerriteCore + EntityCulling) for 2x–3x FPS.")
-            } else {
-                add("Heap sized to ${roundedHeapMb} MB with low-pause GC tuning.")
-                if (renderer == RendererBackend.MOBILE_GLUES) {
-                    add("MobileGlues selected for Sodium & Iris shader compatibility.")
+            when (tier) {
+                PerformanceTier.POTATO -> {
+                    add("Potato Mode: 30 FPS thermal cap + 50% scale keeps budget phones smooth without throttling.")
+                    add("Heap capped at ${safeHeapMb} MB with SerialGC & -Xms256M so Android won't kill the game.")
+                    if (!device.is64Bit) add("32-bit OS detected: MC 1.16.5 + GL4ES strongly recommended.")
+                }
+                PerformanceTier.LOW -> {
+                    add("Low-End Mode: ${safeHeapMb} MB heap with SerialGC + 75% scale for steady 60 FPS.")
+                }
+                PerformanceTier.BALANCED -> {
+                    add("Balanced Mode: ${safeHeapMb} MB heap + MobileGlues for Sodium & smooth 60 FPS.")
+                }
+                PerformanceTier.HIGH -> {
+                    add("High Mode: ${safeHeapMb} MB heap + MobileGlues shader-ready setup.")
                 }
             }
             if (device.gpuVendor == GpuVendor.MALI) {
-                add("Mali GPU detected: MobileGlues / GL4ES recommended over Zink for best stability.")
+                add("Mali GPU tuned: MobileGlues / GL4ES selected for maximum stability.")
             }
         }
 
         return OptimizationPlan(
             tier = tier,
-            recommendedMaxMemoryMb = roundedHeapMb,
+            suggestedMcVersion = suggestedMc,
+            recommendedMaxMemoryMb = safeHeapMb,
             recommendedRenderer = renderer,
             resolutionScalePercent = resolutionScale,
-            enableReducedLauncherAnimations = tier == PerformanceTier.POTATO,
+            targetFpsCap = fpsCap,
+            enableReducedLauncherAnimations = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW,
             jvmArgs = jvmArgs,
             tips = tips
         )
@@ -86,38 +106,37 @@ object PotatoOptimizer {
         tier: PerformanceTier,
         cpuCores: Int
     ): List<String> {
-        val initialHeapMb = (heapMb / 2).coerceAtLeast(384)
-        val common = mutableListOf(
-            "-Xms${initialHeapMb}M",
+        val base = mutableListOf(
+            "-Xms256M",
             "-Xmx${heapMb}M",
-            "-XX:+UnlockExperimentalVMOptions",
-            "-XX:+DisableExplicitGC",
-            "-XX:+AlwaysPreTouch"
+            "-Xss512k",
+            "-XX:MaxMetaspaceSize=384m",
+            "-XX:ReservedCodeCacheSize=48m",
+            "-XX:-UsePerfData",
+            "-XX:+ReduceSignalUsage",
+            "-XX:+ExitOnOutOfMemoryError"
         )
 
-        return if (tier == PerformanceTier.POTATO) {
-            // Fewer GC worker threads = less CPU contention on budget SoCs
-            val gcThreads = (cpuCores / 2).coerceIn(1, 2)
-            common + listOf(
-                "-XX:+UseG1GC",
-                "-XX:ParallelGCThreads=$gcThreads",
-                "-XX:ConcGCThreads=1",
-                "-XX:G1HeapRegionSize=8M",
-                "-XX:MaxGCPauseMillis=35",
-                "-XX:G1NewSizePercent=15",
-                "-XX:G1ReservePercent=15"
+        return when (tier) {
+            PerformanceTier.POTATO -> base + listOf(
+                "-XX:+UseSerialGC",
+                "-XX:TieredStopAtLevel=1"
             )
-        } else {
-            val gcThreads = (cpuCores / 2).coerceIn(2, 4)
-            common + listOf(
-                "-XX:+UseG1GC",
-                "-XX:ParallelGCThreads=$gcThreads",
-                "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
-                "-XX:G1HeapRegionSize=16M",
-                "-XX:MaxGCPauseMillis=50",
-                "-XX:G1NewSizePercent=20",
-                "-XX:G1ReservePercent=20"
+            PerformanceTier.LOW -> base + listOf(
+                "-XX:+UseSerialGC"
             )
+            PerformanceTier.BALANCED, PerformanceTier.HIGH -> {
+                val gcThreads = (cpuCores / 2).coerceIn(2, 4)
+                base + listOf(
+                    "-XX:+UseG1GC",
+                    "-XX:ParallelGCThreads=$gcThreads",
+                    "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
+                    "-XX:G1HeapRegionSize=16M",
+                    "-XX:MaxGCPauseMillis=45",
+                    "-XX:G1NewSizePercent=20",
+                    "-XX:G1ReservePercent=20"
+                )
+            }
         }
     }
 }
