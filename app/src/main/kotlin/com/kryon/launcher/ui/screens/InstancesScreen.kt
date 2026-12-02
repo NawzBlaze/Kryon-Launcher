@@ -500,9 +500,28 @@ fun InstancesScreen(
                             enabled = !state.isDownloadingRuntime,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Download, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.isDownloadingRuntime) "Downloading Engine..." else "1-Tap Download Game Engine")
+                            if (state.isDownloadingRuntime) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Downloading Engine...")
+                            } else {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("1-Tap Download Game Engine")
+                            }
+                        }
+                        if (state.isDownloadingRuntime) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            state.statusBanner?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }

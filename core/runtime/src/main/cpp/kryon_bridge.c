@@ -367,19 +367,62 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeSendCursorDelta(
     enqueue_input_event(evt);
 }
 
+static void preload_jre_libs(const char* jreRoot) {
+    if (!jreRoot || !jreRoot[0]) return;
+    const char* relPaths[] = {
+        "lib/server/libjvm.so",
+        "lib/aarch64/server/libjvm.so",
+        "lib/arm/server/libjvm.so",
+        "lib/amd64/server/libjvm.so",
+        "lib/libverify.so",
+        "lib/aarch64/libverify.so",
+        "lib/libjava.so",
+        "lib/aarch64/libjava.so",
+        "lib/libnet.so",
+        "lib/aarch64/libnet.so",
+        "lib/libnio.so",
+        "lib/aarch64/libnio.so",
+        "lib/libawt.so",
+        "lib/libawt_headless.so"
+    };
+    char fullPath[1024];
+    for (size_t i = 0; i < sizeof(relPaths) / sizeof(relPaths[0]); ++i) {
+        snprintf(fullPath, sizeof(fullPath), "%s/%s", jreRoot, relPaths[i]);
+        if (access(fullPath, F_OK) == 0) {
+            void* h = dlopen(fullPath, RTLD_LAZY | RTLD_GLOBAL);
+            if (!h) {
+                LOGE("Preload %s failed: %s", fullPath, dlerror());
+            } else {
+                LOGI("Preloaded %s", fullPath);
+            }
+        }
+    }
+}
+
 JNIEXPORT jint JNICALL
 Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
     JNIEnv* env,
     jobject thiz,
+    jstring jWorkingDir,
+    jstring jJreRoot,
     jstring jLibJliPath,
     jobjectArray jArgs) {
     (void)thiz;
+    const char* workingDir = (*env)->GetStringUTFChars(env, jWorkingDir, NULL);
+    const char* jreRoot = (*env)->GetStringUTFChars(env, jJreRoot, NULL);
     const char* libJliPath = (*env)->GetStringUTFChars(env, jLibJliPath, NULL);
     if (!libJliPath) return -10;
+
+    if (workingDir && workingDir[0]) {
+        chdir(workingDir);
+    }
+    preload_jre_libs(jreRoot);
 
     void* jliHandle = dlopen(libJliPath, RTLD_LAZY | RTLD_GLOBAL);
     if (!jliHandle) {
         LOGE("dlopen failed for %s: %s", libJliPath, dlerror());
+        if (workingDir) (*env)->ReleaseStringUTFChars(env, jWorkingDir, workingDir);
+        if (jreRoot) (*env)->ReleaseStringUTFChars(env, jJreRoot, jreRoot);
         (*env)->ReleaseStringUTFChars(env, jLibJliPath, libJliPath);
         return -11;
     }
@@ -388,6 +431,8 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
     if (!jliLaunch) {
         LOGE("dlsym(JLI_Launch) failed: %s", dlerror());
         dlclose(jliHandle);
+        if (workingDir) (*env)->ReleaseStringUTFChars(env, jWorkingDir, workingDir);
+        if (jreRoot) (*env)->ReleaseStringUTFChars(env, jJreRoot, jreRoot);
         (*env)->ReleaseStringUTFChars(env, jLibJliPath, libJliPath);
         return -12;
     }
@@ -396,6 +441,8 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
     char** argv = (char**)calloc((size_t)count, sizeof(char*));
     if (!argv) {
         dlclose(jliHandle);
+        if (workingDir) (*env)->ReleaseStringUTFChars(env, jWorkingDir, workingDir);
+        if (jreRoot) (*env)->ReleaseStringUTFChars(env, jJreRoot, jreRoot);
         (*env)->ReleaseStringUTFChars(env, jLibJliPath, libJliPath);
         return -13;
     }
@@ -416,9 +463,9 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
         "1.0",
         "1.0",
         "java",
-        "java",
+        "openjdk",
         JNI_FALSE,
-        JNI_FALSE,
+        JNI_TRUE,
         JNI_FALSE,
         0
     );
@@ -427,6 +474,8 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
         free(argv[i]);
     }
     free(argv);
+    if (workingDir) (*env)->ReleaseStringUTFChars(env, jWorkingDir, workingDir);
+    if (jreRoot) (*env)->ReleaseStringUTFChars(env, jJreRoot, jreRoot);
     (*env)->ReleaseStringUTFChars(env, jLibJliPath, libJliPath);
     return (jint)exitCode;
 }

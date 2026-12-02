@@ -72,6 +72,45 @@ class SkinRepository(
         return Result.success(profile)
     }
 
+    suspend fun fetchOnlineSkin(username: String, model: SkinModel = SkinModel.CLASSIC): Result<SkinProfile> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanUser = username.trim()
+                require(cleanUser.isNotEmpty()) { "Username cannot be empty." }
+
+                val candidateUrls = listOf(
+                    "https://mc-heads.net/skin/$cleanUser",
+                    "https://minotar.net/skin/$cleanUser",
+                    "https://skinsystem.ely.by/skins/$cleanUser.png"
+                )
+                var pngBytes: ByteArray? = null
+                for (url in candidateUrls) {
+                    val downloaded = runCatching { downloadBytes(url) }.getOrNull()
+                    if (downloaded != null && SkinValidator.parsePngDimensions(downloaded)?.isValidMinecraftSkin == true) {
+                        pngBytes = downloaded
+                        break
+                    }
+                }
+                val validBytes = pngBytes ?: error("Could not find a valid Minecraft skin for '$cleanUser'.")
+
+                skinsDir.mkdirs()
+                val id = UUID.randomUUID().toString()
+                val localFile = File(skinsDir, "web_$cleanUser.png")
+                localFile.writeBytes(validBytes)
+
+                val profile = SkinProfile(
+                    id = id,
+                    name = cleanUser,
+                    model = model,
+                    localFilePath = localFile.absolutePath,
+                    remoteUrl = "https://mc-heads.net/skin/$cleanUser",
+                    isActive = true
+                )
+                upsertAndSelect(profile)
+                profile
+            }
+        }
+
     suspend fun fetchFromElyBy(username: String): Result<SkinProfile> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanUser = username.trim()

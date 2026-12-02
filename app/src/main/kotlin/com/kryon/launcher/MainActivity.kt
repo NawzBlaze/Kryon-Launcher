@@ -164,6 +164,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     )
                     KryonTab.SKINS -> SkinsScreen(
                         state = state,
+                        onFetchOnlineSkin = viewModel::fetchOnlineSkin,
                         onFetchElyBySkin = viewModel::fetchElyBySkin,
                         onImportLocalSkin = viewModel::importLocalSkin,
                         onSelectSkin = viewModel::setActiveSkin,

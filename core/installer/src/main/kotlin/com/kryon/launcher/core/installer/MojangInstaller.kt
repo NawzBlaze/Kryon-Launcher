@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -98,7 +100,7 @@ class MojangInstaller(
                 downloadBatch(
                     stageName = "Downloading game assets",
                     items = assetDownloads,
-                    concurrency = 4,
+                    concurrency = 12,
                     onProgress = onProgress
                 )
             }
@@ -122,9 +124,10 @@ class MojangInstaller(
         onProgress: (InstallProgress) -> Unit
     ) = coroutineScope {
         if (items.isEmpty()) return@coroutineScope
-        val semaphore = Semaphore(concurrency.coerceIn(1, 4))
+        val semaphore = Semaphore(concurrency.coerceIn(1, 16))
         val doneCount = AtomicInteger(0)
         val total = items.size
+        val lastEmitMs = java.util.concurrent.atomic.AtomicLong(0L)
 
         onProgress(InstallProgress(stageName, 0, total))
         items.map { (url, file, sha1) ->
@@ -132,7 +135,9 @@ class MojangInstaller(
                 semaphore.withPermit {
                     downloadWithSha1(url, file, sha1)
                     val completed = doneCount.incrementAndGet()
-                    if (completed == total || completed % 5 == 0) {
+                    val now = System.currentTimeMillis()
+                    val prev = lastEmitMs.get()
+                    if (completed == total || (now - prev >= 200L && lastEmitMs.compareAndSet(prev, now))) {
                         onProgress(InstallProgress(stageName, completed, total))
                     }
                 }
@@ -219,9 +224,17 @@ class MojangInstaller(
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        private fun defaultClient(): OkHttpClient {
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 16
+            }
+            return OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
     }
 }

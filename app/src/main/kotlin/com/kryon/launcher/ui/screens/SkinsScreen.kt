@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,11 +26,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,10 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.kryon.launcher.core.model.SkinModel
+import com.kryon.launcher.core.skins.OnlineSkinCatalog
+import com.kryon.launcher.core.skins.OnlineSkinItem
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import com.kryon.launcher.ui.components.SkinHeadPreview
@@ -54,13 +64,15 @@ import com.kryon.launcher.ui.components.SkinHeadPreview
 @Composable
 fun SkinsScreen(
     state: KryonUiState,
+    onFetchOnlineSkin: (String, SkinModel) -> Unit,
     onFetchElyBySkin: (String) -> Unit,
     onImportLocalSkin: (String, ByteArray, SkinModel) -> Unit,
     onSelectSkin: (String) -> Unit,
     onDeleteSkin: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var elyUsername by remember { mutableStateOf(state.activeAccount?.username ?: "") }
+    var searchUser by remember { mutableStateOf("") }
+    var selectedOnlineSkin by remember { mutableStateOf<OnlineSkinItem?>(null) }
     var selectedModel by remember { mutableStateOf(SkinModel.CLASSIC) }
 
     val pngPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -77,7 +89,7 @@ fun SkinsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Full-Body Character Showcase
+        // Active Character Showcase
         item {
             Box(
                 modifier = Modifier
@@ -130,21 +142,109 @@ fun SkinsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = state.activeSkin?.model?.displayName ?: "Classic (Steve) or Slim (Alex)",
+                            text = state.activeSkin?.model?.displayName ?: "Pick any online skin below",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "Ely.by skins sync automatically when you launch the game.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
+                        if (state.isBusyAuthOrSkin) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
         }
 
-        // Fetch from Ely.by
+        // Web-Streamed Online Skins Gallery (Zero storage until user taps Setup!)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Online Skins Gallery",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Streamed live from web — tap any skin, then tap Setup Skin to apply.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val filteredSkins = remember(searchUser) {
+                    if (searchUser.isBlank()) OnlineSkinCatalog.featuredSkins
+                    else OnlineSkinCatalog.featuredSkins.filter {
+                        it.displayName.contains(searchUser, ignoreCase = true) ||
+                            it.category.contains(searchUser, ignoreCase = true)
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(filteredSkins, key = { it.username }) { item ->
+                        val isPicked = selectedOnlineSkin?.username == item.username
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .width(110.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(
+                                    width = if (isPicked) 1.5.dp else 1.dp,
+                                    color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable { selectedOnlineSkin = item }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AsyncImage(
+                                    model = item.previewBodyUrl,
+                                    contentDescription = item.displayName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(width = 64.dp, height = 92.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = item.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.category,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 1-Tap Setup Selected Online Skin
+                selectedOnlineSkin?.let { picked ->
+                    Button(
+                        onClick = { onFetchOnlineSkin(picked.username, picked.model) },
+                        enabled = !state.isBusyAuthOrSkin,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (state.isBusyAuthOrSkin) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Setting up ${picked.displayName}...")
+                        } else {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Setup ${picked.displayName} Skin", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Search Any Minecraft / Ely.by Username
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -156,27 +256,36 @@ fun SkinsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Get Skin from Ely.by",
+                        text = "Search Any Player or Ely.by Skin",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     OutlinedTextField(
-                        value = elyUsername,
-                        onValueChange = { elyUsername = it },
-                        label = { Text("Ely.by Username") },
+                        value = searchUser,
+                        onValueChange = { searchUser = it },
+                        label = { Text("Player or Ely.by Username") },
                         singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
-                        onClick = { onFetchElyBySkin(elyUsername) },
-                        enabled = elyUsername.isNotBlank() && !state.isBusyAuthOrSkin,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Download & Apply Skin", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onFetchOnlineSkin(searchUser, selectedModel) },
+                            enabled = searchUser.isNotBlank() && !state.isBusyAuthOrSkin,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Setup Web Skin", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { onFetchElyBySkin(searchUser) },
+                            enabled = searchUser.isNotBlank() && !state.isBusyAuthOrSkin,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Ely.by Skin", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -194,7 +303,7 @@ fun SkinsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Use Your Own Skin (.png)",
+                        text = "Import Skin File (.png)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )

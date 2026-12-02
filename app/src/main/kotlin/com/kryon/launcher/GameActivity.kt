@@ -58,6 +58,8 @@ class GameActivity : ComponentActivity() {
         val instanceName = intent.getStringExtra(EXTRA_INSTANCE_NAME) ?: "Minecraft"
         val rendererId = intent.getStringExtra(EXTRA_RENDERER_ID) ?: "gl4es"
         val scalePercent = intent.getIntExtra(EXTRA_SCALE_PERCENT, 75).coerceIn(50, 100)
+        val workingDir = intent.getStringExtra(EXTRA_WORKING_DIR).orEmpty()
+        val jreRoot = intent.getStringExtra(EXTRA_JRE_ROOT).orEmpty()
         val libJliPath = intent.getStringExtra(EXTRA_LIB_JLI_PATH).orEmpty()
         val launchArgs = intent.getStringArrayListExtra(EXTRA_LAUNCH_ARGS).orEmpty()
         val envKeys = intent.getStringArrayListExtra(EXTRA_ENV_KEYS).orEmpty()
@@ -103,10 +105,17 @@ class GameActivity : ComponentActivity() {
                                         jvmStarted = true
                                         val envMap = envKeys.zip(envValues).toMap()
                                         thread(name = "KryonJvmThread") {
-                                            NativeBridge.setEnvironment(envMap)
-                                            val code = NativeBridge.launchJvm(libJliPath, launchArgs)
-                                            runOnUiThread {
-                                                jvmStatus = "JVM exited (code $code)"
+                                            runCatching {
+                                                NativeBridge.setEnvironment(envMap)
+                                                NativeBridge.launchJvm(workingDir, jreRoot, libJliPath, launchArgs)
+                                            }.onSuccess { code ->
+                                                runOnUiThread {
+                                                    jvmStatus = "JVM exited (code $code) — check Logs"
+                                                }
+                                            }.onFailure { err ->
+                                                runOnUiThread {
+                                                    jvmStatus = "JVM error: ${err.message}"
+                                                }
                                             }
                                         }
                                     }
@@ -376,6 +385,8 @@ class GameActivity : ComponentActivity() {
         const val EXTRA_INSTANCE_NAME = "instance_name"
         const val EXTRA_RENDERER_ID = "renderer_id"
         const val EXTRA_SCALE_PERCENT = "scale_percent"
+        const val EXTRA_WORKING_DIR = "working_dir"
+        const val EXTRA_JRE_ROOT = "jre_root"
         const val EXTRA_LIB_JLI_PATH = "lib_jli_path"
         const val EXTRA_LAUNCH_ARGS = "launch_args"
         const val EXTRA_ENV_KEYS = "env_keys"

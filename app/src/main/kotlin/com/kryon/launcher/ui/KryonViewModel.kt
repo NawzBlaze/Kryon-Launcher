@@ -33,6 +33,7 @@ import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.NativeBridge
 import com.kryon.launcher.core.runtime.RendererPackStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,7 +89,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<KryonUiState> = _uiState.asStateFlow()
 
     init {
-        bootstrap()
+        viewModelScope.launch(Dispatchers.IO) {
+            bootstrap()
+        }
     }
 
     private fun bootstrap() {
@@ -420,14 +423,44 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                val active = state.activeInstance
+                val account = state.activeAccount
+                val plan = state.optimizationPlan
+                val refreshedSpec = if (active != null && account != null && plan != null) {
+                    val effectiveRenderer = if (active.settings.renderer == RendererBackend.AUTO) {
+                        plan.recommendedRenderer
+                    } else {
+                        active.settings.renderer
+                    }
+                    val matchingJre = app.runtimePackManager.findBestJre(state.launchPreviewSpec?.requiredJavaMajor ?: 21)
+                    val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
+                    val lwjglJars = app.rendererPackManager.findLwjglOverrideJars()
+                    val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
+                        nativeLibDir = app.applicationInfo.nativeLibraryDir,
+                        backend = effectiveRenderer,
+                        jreRootDir = matchingJre?.rootDir
+                    )
+                    LaunchArgsBuilder.build(
+                        instance = active,
+                        instanceDir = app.instanceManager.instanceDir(active.id),
+                        account = account,
+                        plan = plan,
+                        authlibInjectorJarPath = File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath,
+                        lwjglOverrideJars = lwjglJars,
+                        rendererLibPath = rendererLib?.absolutePath,
+                        ldLibraryPath = ldLibraryPath
+                    )
+                } else state.launchPreviewSpec
+
+                state.copy(
                     isDownloadingRuntime = false,
                     installedJres = app.runtimePackManager.listInstalledJres(),
                     rendererStatuses = app.rendererPackManager.listRendererStatuses(),
                     lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
                     isEngineReady = app.rendererPackManager.isEngineReady(),
                     readyLibJliPath = jrePath,
+                    launchPreviewSpec = refreshedSpec,
                     statusBanner = "Java + LWJGL/GL4ES engine ready! Tap Start Game."
                 )
             }
@@ -436,10 +469,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
         val active = _uiState.value.activeInstance
+        val jreRoot = libJliPath?.let { path ->
+            // lib/jli/libjli.so -> jreRoot
+            File(path).parentFile?.parentFile?.parentFile?.absolutePath.orEmpty()
+        }.orEmpty()
         val intent = Intent(context, GameActivity::class.java).apply {
             putExtra(GameActivity.EXTRA_INSTANCE_NAME, active?.name ?: "Kryon")
             putExtra(GameActivity.EXTRA_RENDERER_ID, spec.activeRenderer.id)
             putExtra(GameActivity.EXTRA_SCALE_PERCENT, active?.settings?.resolutionScalePercent ?: 75)
+            putExtra(GameActivity.EXTRA_WORKING_DIR, spec.workingDir.absolutePath)
+            putExtra(GameActivity.EXTRA_JRE_ROOT, jreRoot)
             putExtra(GameActivity.EXTRA_LIB_JLI_PATH, libJliPath.orEmpty())
             putStringArrayListExtra(GameActivity.EXTRA_LAUNCH_ARGS, ArrayList(spec.jvmArgs + spec.gameArgs))
             putStringArrayListExtra(GameActivity.EXTRA_ENV_KEYS, ArrayList(spec.environment.keys.toList()))
@@ -601,6 +640,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun removeAccount(accountId: String) {
         val updated = app.accountRepository.removeAccount(accountId)
         _uiState.update { it.copy(accounts = updated) }
+    }
+
+    fun fetchOnlineSkin(username: String, model: com.kryon.launcher.core.model.SkinModel = com.kryon.launcher.core.model.SkinModel.CLASSIC) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusyAuthOrSkin = true) }
+            val res = app.skinRepository.fetchOnlineSkin(username, model)
+            _uiState.update { state ->
+                res.fold(
+                    onSuccess = { profile ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            skins = app.skinRepository.loadSkins(),
+                            statusBanner = "Applied skin '${profile.name}'!"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            statusBanner = "Skin setup failed: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
     }
 
     fun fetchElyBySkin(username: String) {

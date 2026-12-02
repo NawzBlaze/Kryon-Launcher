@@ -59,9 +59,9 @@ object NativeBridge {
         if (loaded) nativeSendCursorDelta(dx, dy)
     }
 
-    fun launchJvm(libJliPath: String, args: List<String>): Int {
+    fun launchJvm(workingDir: String, jreRoot: String, libJliPath: String, args: List<String>): Int {
         if (!loaded) return -1
-        return nativeLaunchJvm(libJliPath, args.toTypedArray())
+        return nativeLaunchJvm(workingDir, jreRoot, libJliPath, args.toTypedArray())
     }
 
     @JvmStatic
@@ -84,5 +84,5 @@ object NativeBridge {
     private external fun nativeSendKeyEvent(keyCode: Int, action: Int)
     private external fun nativeSendMouseButton(button: Int, action: Int)
     private external fun nativeSendCursorDelta(dx: Float, dy: Float)
-    private external fun nativeLaunchJvm(libJliPath: String, args: Array<String>): Int
+    private external fun nativeLaunchJvm(workingDir: String, jreRoot: String, libJliPath: String, args: Array<String>): Int
 }
