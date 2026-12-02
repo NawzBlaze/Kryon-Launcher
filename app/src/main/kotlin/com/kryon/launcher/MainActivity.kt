@@ -73,6 +73,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
 
+    LaunchedEffect(Unit) {
+        viewModel.checkLastGameCrash()
+    }
+
     LaunchedEffect(state.statusBanner) {
         if (!state.statusBanner.isNullOrBlank()) {
             delay(2800L)

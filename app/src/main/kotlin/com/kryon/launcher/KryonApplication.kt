@@ -1,6 +1,8 @@
 package com.kryon.launcher
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -11,7 +13,6 @@ import com.kryon.launcher.core.installer.FabricInstaller
 import com.kryon.launcher.core.installer.MojangInstaller
 import com.kryon.launcher.core.instances.InstanceManager
 import com.kryon.launcher.core.modplatform.ModrinthClient
-import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.runtime.RendererPackManager
 import com.kryon.launcher.core.runtime.RuntimePackManager
 import com.kryon.launcher.core.skins.SkinRepository
@@ -55,10 +56,15 @@ class KryonApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        // Cap image memory cache strictly so 2-3 GB RAM potato phones stay lag-free
-        val device = DeviceProfiler.inspect(this)
-        val memoryPercent = if (device.totalRamMb <= 3400) 0.10 else 0.18
+        // Fast, zero-EGL check of system RAM to prevent lag/OOM on potato phones
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt()
+        val memoryPercent = if (totalRamMb <= 3400) 0.10 else 0.18
+
         return ImageLoader.Builder(this)
+            .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(memoryPercent)

@@ -44,16 +44,29 @@ object LaunchArgsBuilder {
         val combinedClasspath = buildList {
             addAll(lwjglOverrideJars)
             if (preparedGameFiles != null) {
-                addAll(preparedGameFiles.classpathJars)
+                val filtered = if (lwjglOverrideJars.isNotEmpty()) {
+                    preparedGameFiles.classpathJars.filterNot { path ->
+                        val norm = path.replace('\\', '/')
+                        "/org/lwjgl/" in norm
+                    }
+                } else {
+                    preparedGameFiles.classpathJars
+                }
+                addAll(filtered)
             }
         }.distinct()
+
+        val lwjglNativeDir = rendererLibPath?.let { File(it).parentFile?.absolutePath }
+        val libPathValue = ldLibraryPath ?: "${instanceDir.absolutePath}/natives"
 
         val jvmArgs = buildList {
             add("java")
             addAll(plan.jvmArgs)
             add("-Duser.home=${instanceDir.absolutePath}")
-            add("-Djava.library.path=${ldLibraryPath ?: "${instanceDir.absolutePath}/natives"}")
+            add("-Djava.library.path=$libPathValue")
+            add("-Dorg.lwjgl.librarypath=${lwjglNativeDir ?: libPathValue}")
             add("-Dorg.lwjgl.opengl.libname=${rendererLibPath ?: "libGL.so"}")
+            add("-Djava.awt.headless=false")
             if (account.useAuthlibInjector) {
                 val target = when (account.authType) {
                     AuthType.ELY_BY -> "ely.by"
@@ -89,8 +102,12 @@ object LaunchArgsBuilder {
         val env = buildMap {
             put("HOME", instanceDir.absolutePath)
             put("KRYON_RENDERER", effectiveRenderer.id)
+            put("RENDERER", effectiveRenderer.id)
             put("KRYON_RESOLUTION_SCALE", instance.settings.resolutionScalePercent.toString())
             put("LIBGL_ES", if (effectiveRenderer == RendererBackend.GL4ES) "2" else "3")
+            if (!lwjglNativeDir.isNullOrBlank()) {
+                put("POJAV_NATIVEDIR", lwjglNativeDir)
+            }
             if (!rendererLibPath.isNullOrBlank()) {
                 put("KRYON_EGL_LIBRARY", rendererLibPath)
             }

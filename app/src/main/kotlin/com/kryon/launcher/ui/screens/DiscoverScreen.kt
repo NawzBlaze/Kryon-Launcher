@@ -117,7 +117,8 @@ fun DiscoverScreen(
 
         // Quick Search Presets for Easy Discovery
         val quickQueries = listOf(
-            "Optimization" to "sodium",
+            "FPS Boost" to "sodium",
+            "Bedrock Touch" to "touchcontroller",
             "MiniMap" to "minimap",
             "Inventory" to "jei",
             "Dynamic Lights" to "lambdynamiclights"

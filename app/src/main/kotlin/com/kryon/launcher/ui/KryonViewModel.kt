@@ -7,7 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kryon.launcher.GameActivity
 import com.kryon.launcher.KryonApplication
+import com.kryon.launcher.PendingLaunchConfig
 import com.kryon.launcher.core.installer.InstallProgress
+import com.kryon.launcher.core.installer.PreparedGameFiles
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.DeviceProfile
@@ -39,6 +41,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.InputStream
 
@@ -67,6 +71,7 @@ data class KryonUiState(
     val isInstallingItem: Boolean = false,
     val isBusyAuthOrSkin: Boolean = false,
     val statusBanner: String? = null,
+    val preparedGameFiles: PreparedGameFiles? = null,
     val launchPreviewSpec: LaunchSpec? = null,
     val readyLibJliPath: String? = null
 ) {
@@ -377,6 +382,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     rendererStatuses = app.rendererPackManager.listRendererStatuses(),
                     lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
                     isEngineReady = app.rendererPackManager.isEngineReady(),
+                    preparedGameFiles = preparedFiles,
                     launchPreviewSpec = spec,
                     readyLibJliPath = matchingJre?.libJliPath
                 )
@@ -433,7 +439,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         active.settings.renderer
                     }
-                    val matchingJre = app.runtimePackManager.findBestJre(state.launchPreviewSpec?.requiredJavaMajor ?: 21)
+                    val prepared = state.preparedGameFiles
+                    val matchingJre = app.runtimePackManager.findBestJre(prepared?.requiredJavaMajor ?: state.launchPreviewSpec?.requiredJavaMajor ?: 21)
                     val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
                     val lwjglJars = app.rendererPackManager.findLwjglOverrideJars()
                     val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
@@ -447,6 +454,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         account = account,
                         plan = plan,
                         authlibInjectorJarPath = File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath,
+                        preparedGameFiles = prepared,
                         lwjglOverrideJars = lwjglJars,
                         rendererLibPath = rendererLib?.absolutePath,
                         ldLibraryPath = ldLibraryPath
@@ -469,20 +477,29 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
         val active = _uiState.value.activeInstance
-        val jreRoot = libJliPath?.let { path ->
-            // lib/jli/libjli.so -> jreRoot
-            File(path).parentFile?.parentFile?.parentFile?.absolutePath.orEmpty()
-        }.orEmpty()
+        val jreRoot = if (!libJliPath.isNullOrBlank()) {
+            app.runtimePackManager.listInstalledJres()
+                .find { it.libJliPath == libJliPath }
+                ?.rootDir
+                ?.absolutePath
+                ?: File(libJliPath).parentFile?.parentFile?.parentFile?.absolutePath.orEmpty()
+        } else ""
+
+        val config = PendingLaunchConfig(
+            instanceName = active?.name ?: "Kryon",
+            rendererId = spec.activeRenderer.id,
+            scalePercent = active?.settings?.resolutionScalePercent ?: 75,
+            workingDir = spec.workingDir.absolutePath,
+            jreRoot = jreRoot,
+            libJliPath = libJliPath.orEmpty(),
+            launchArgs = spec.jvmArgs + spec.gameArgs,
+            environment = spec.environment
+        )
+        val configFile = File(app.filesDir, "pending_launch.json")
+        configFile.writeText(Json.encodeToString(config))
+
         val intent = Intent(context, GameActivity::class.java).apply {
-            putExtra(GameActivity.EXTRA_INSTANCE_NAME, active?.name ?: "Kryon")
-            putExtra(GameActivity.EXTRA_RENDERER_ID, spec.activeRenderer.id)
-            putExtra(GameActivity.EXTRA_SCALE_PERCENT, active?.settings?.resolutionScalePercent ?: 75)
-            putExtra(GameActivity.EXTRA_WORKING_DIR, spec.workingDir.absolutePath)
-            putExtra(GameActivity.EXTRA_JRE_ROOT, jreRoot)
-            putExtra(GameActivity.EXTRA_LIB_JLI_PATH, libJliPath.orEmpty())
-            putStringArrayListExtra(GameActivity.EXTRA_LAUNCH_ARGS, ArrayList(spec.jvmArgs + spec.gameArgs))
-            putStringArrayListExtra(GameActivity.EXTRA_ENV_KEYS, ArrayList(spec.environment.keys.toList()))
-            putStringArrayListExtra(GameActivity.EXTRA_ENV_VALUES, ArrayList(spec.environment.values.toList()))
+            putExtra(GameActivity.EXTRA_CONFIG_PATH, configFile.absolutePath)
         }
         dismissLaunchPreview()
         context.startActivity(intent)
@@ -837,6 +854,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
                     statusBanner = "Potato Boost installed $installedCount/${recommended.size} FPS mods!"
                 )
+            }
+        }
+    }
+
+    fun checkLastGameCrash() {
+        val crashFile = File(app.filesDir, "last_game_crash.txt")
+        if (crashFile.exists()) {
+            val preview = crashFile.readText().lineSequence().take(3).joinToString(" | ")
+            crashFile.delete()
+            if (preview.isNotBlank()) {
+                _uiState.update { it.copy(statusBanner = "Last game notice: $preview") }
             }
         }
     }

@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
@@ -217,17 +218,26 @@ fun InstancesScreen(
                             ),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = if (active?.settings?.potatoBoostApplied == true) Icons.Default.CheckCircle else Icons.Default.Bolt,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (active?.settings?.potatoBoostApplied == true) "Boosted" else "Boost FPS",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
+                            if (state.isInstallingItem) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Boosting...", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(
+                                    imageVector = if (active?.settings?.potatoBoostApplied == true) Icons.Default.CheckCircle else Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (active?.settings?.potatoBoostApplied == true) "Boosted" else "Boost FPS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -473,7 +483,13 @@ fun InstancesScreen(
         val engineReady = state.isEngineReady
         val allReady = jliPath != null && engineReady
         AlertDialog(
-            onDismissRequest = onDismissLaunchPreview,
+            onDismissRequest = {
+                if (!state.isDownloadingRuntime) onDismissLaunchPreview()
+            },
+            properties = DialogProperties(
+                dismissOnClickOutside = !state.isDownloadingRuntime,
+                dismissOnBackPress = !state.isDownloadingRuntime
+            ),
             title = { Text(if (allReady) "Ready to Play!" else "Quick One-Time Setup", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -527,12 +543,16 @@ fun InstancesScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
-                    Text(if (allReady) "Start Game" else "Preview Controls")
+                if (!state.isDownloadingRuntime) {
+                    Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
+                        Text(if (allReady) "Start Game" else "Preview Controls")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismissLaunchPreview) { Text("Cancel") }
+                if (!state.isDownloadingRuntime) {
+                    TextButton(onClick = onDismissLaunchPreview) { Text("Cancel") }
+                }
             }
         )
     }
