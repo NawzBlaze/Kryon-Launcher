@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer crisp faceted diamond frame -->
+    <path
+        android:fillColor="#313244"
+        android:pathData="M54,20 L84,54 L54,88 L24,54 Z" />
+    <!-- Left vertical pillar of stylized K-crystal -->
+    <path
+        android:fillColor="#CBA6F7"
+        android:pathData="M37,35 L46,35 L46,73 L37,73 Z" />
+    <!-- Upper angled facet -->
+    <path
+        android:fillColor="#89B4FA"
+        android:pathData="M48,54 L67,33 L75,40 L56,54 Z" />
+    <!-- Lower angled facet -->
+    <path
+        android:fillColor="#B4BEFE"
+        android:pathData="M48,54 L56,54 L75,68 L67,75 Z" />
+    <!-- Center prism highlight -->
+    <path
+        android:fillColor="#F5E0DC"
+        android:pathData="M46,48 L54,54 L46,60 Z" />
+</vector>

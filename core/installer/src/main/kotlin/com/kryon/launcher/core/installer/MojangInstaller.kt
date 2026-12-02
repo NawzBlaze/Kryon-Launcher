@@ -1,0 +1,227 @@
+package com.kryon.launcher.core.installer
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class MojangInstaller(
+    private val gameDataRoot: File,
+    private val httpClient: OkHttpClient = defaultClient()
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val versionsDir: File get() = File(gameDataRoot, "versions")
+    private val librariesDir: File get() = File(gameDataRoot, "libraries")
+    private val assetsDir: File get() = File(gameDataRoot, "assets")
+
+    suspend fun fetchVersionManifest(): Result<VersionManifestV2> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cacheFile = File(gameDataRoot, "version_manifest_v2.json")
+            val body = downloadText(MANIFEST_V2_URL)
+            cacheFile.parentFile?.mkdirs()
+            cacheFile.writeText(body)
+            json.decodeFromString<VersionManifestV2>(body)
+        }
+    }
+
+    suspend fun installVanilla(
+        minecraftVersion: String,
+        onProgress: (InstallProgress) -> Unit = {}
+    ): Result<PreparedGameFiles> = withContext(Dispatchers.IO) {
+        runCatching {
+            onProgress(InstallProgress("Fetching Mojang manifest...", 0, 1))
+            val manifest = fetchVersionManifest().getOrThrow()
+            val summary = manifest.versions.find { it.id == minecraftVersion }
+                ?: error("Minecraft version '$minecraftVersion' not found in Mojang manifest.")
+
+            val versionFolder = File(versionsDir, minecraftVersion).apply { mkdirs() }
+            val versionJsonFile = File(versionFolder, "$minecraftVersion.json")
+            val versionJsonText = if (versionJsonFile.exists() && summary.sha1.isNotBlank() && sha1Hex(versionJsonFile).equals(summary.sha1, true)) {
+                versionJsonFile.readText()
+            } else {
+                downloadText(summary.url).also { versionJsonFile.writeText(it) }
+            }
+
+            val details = json.decodeFromString<MojangVersionDetails>(versionJsonText)
+
+            // 1. Client JAR
+            val clientArtifact = details.downloads.client
+                ?: error("Missing client download in $minecraftVersion.json")
+            val clientJar = File(versionFolder, "$minecraftVersion.jar")
+            onProgress(InstallProgress("Downloading client $minecraftVersion.jar...", 0, 1))
+            downloadWithSha1(clientArtifact.url, clientJar, clientArtifact.sha1)
+
+            // 2. Libraries (filtered for Android/Java non-desktop-native jars)
+            val usableLibs = details.libraries.filter { isLibraryAllowedOnAndroid(it) }
+            val libArtifacts = usableLibs.mapNotNull { lib ->
+                val artifact = lib.downloads?.artifact ?: return@mapNotNull null
+                val relPath = artifact.path.ifBlank { mavenCoordToPath(lib.name) }
+                artifact.url to Triple(File(librariesDir, relPath), artifact.sha1, relPath)
+            }
+
+            downloadBatch(
+                stageName = "Downloading libraries",
+                items = libArtifacts.map { (url, triple) -> Triple(url, triple.first, triple.second) },
+                concurrency = 3,
+                onProgress = onProgress
+            )
+
+            val classpath = libArtifacts.map { (_, triple) -> triple.first.absolutePath } + clientJar.absolutePath
+
+            // 3. Asset Index & Objects
+            val assetInfo = details.assetIndex
+            val assetIndexId = assetInfo?.id ?: details.assets.ifBlank { minecraftVersion }
+            if (assetInfo != null) {
+                val indexesDir = File(assetsDir, "indexes").apply { mkdirs() }
+                val indexFile = File(indexesDir, "${assetInfo.id}.json")
+                downloadWithSha1(assetInfo.url, indexFile, assetInfo.sha1)
+
+                val assetIndex = json.decodeFromString<MojangAssetIndex>(indexFile.readText())
+                val objectsDir = File(assetsDir, "objects").apply { mkdirs() }
+                val assetDownloads = assetIndex.objects.values.distinctBy { it.hash }.map { obj ->
+                    val prefix = obj.hash.substring(0, 2)
+                    val target = File(objectsDir, "$prefix/${obj.hash}")
+                    Triple("$RESOURCES_BASE_URL/$prefix/${obj.hash}", target, obj.hash)
+                }
+
+                downloadBatch(
+                    stageName = "Downloading game assets",
+                    items = assetDownloads,
+                    concurrency = 4,
+                    onProgress = onProgress
+                )
+            }
+
+            PreparedGameFiles(
+                minecraftVersion = minecraftVersion,
+                mainClass = details.mainClass,
+                requiredJavaMajor = details.javaVersion?.majorVersion ?: 21,
+                assetIndexId = assetIndexId,
+                assetsDirPath = assetsDir.absolutePath,
+                clientJarPath = clientJar.absolutePath,
+                classpathJars = classpath
+            )
+        }
+    }
+
+    internal suspend fun downloadBatch(
+        stageName: String,
+        items: List<Triple<String, File, String>>,
+        concurrency: Int,
+        onProgress: (InstallProgress) -> Unit
+    ) = coroutineScope {
+        if (items.isEmpty()) return@coroutineScope
+        val semaphore = Semaphore(concurrency.coerceIn(1, 4))
+        val doneCount = AtomicInteger(0)
+        val total = items.size
+
+        onProgress(InstallProgress(stageName, 0, total))
+        items.map { (url, file, sha1) ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    downloadWithSha1(url, file, sha1)
+                    val completed = doneCount.incrementAndGet()
+                    if (completed == total || completed % 5 == 0) {
+                        onProgress(InstallProgress(stageName, completed, total))
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+
+    internal fun downloadWithSha1(url: String, target: File, expectedSha1: String) {
+        if (target.exists() && target.length() > 0L) {
+            if (expectedSha1.isBlank() || sha1Hex(target).equals(expectedSha1, ignoreCase = true)) {
+                return
+            }
+        }
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code} downloading $url")
+            val body = response.body?.byteStream() ?: error("Empty body for $url")
+            temp.outputStream().use { out -> body.copyTo(out) }
+        }
+        if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
+            temp.delete()
+            error("SHA-1 mismatch for ${target.name}")
+        }
+        if (target.exists()) target.delete()
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+    }
+
+    private fun downloadText(url: String): String {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("HTTP ${response.code} fetching $url")
+            return response.body?.string() ?: error("Empty response from $url")
+        }
+    }
+
+    companion object {
+        const val MANIFEST_V2_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+        const val RESOURCES_BASE_URL = "https://resources.download.minecraft.net"
+        private const val USER_AGENT = "KryonLauncher/0.1.0"
+
+        fun isLibraryAllowedOnAndroid(library: MojangLibrary): Boolean {
+            // Skip explicit desktop native-only jars (Windows/macOS/Linux native bundles)
+            if (library.natives.isNotEmpty()) return false
+            val artifactPath = library.downloads?.artifact?.path.orEmpty()
+            if ("-natives-" in artifactPath) return false
+
+            if (library.rules.isEmpty()) return true
+            var allowed = false
+            for (rule in library.rules) {
+                val osName = rule.os?.name
+                val matchesCurrentOs = osName == null || osName == "linux"
+                if (matchesCurrentOs) {
+                    allowed = rule.action == "allow"
+                }
+            }
+            return allowed
+        }
+
+        fun mavenCoordToPath(coordinate: String): String {
+            val parts = coordinate.split(":")
+            require(parts.size >= 3) { "Invalid Maven coordinate: $coordinate" }
+            val groupPath = parts[0].replace('.', '/')
+            val artifact = parts[1]
+            val version = parts[2]
+            val classifier = parts.getOrNull(3)?.let { "-$it" }.orEmpty()
+            return "$groupPath/$artifact/$version/$artifact-$version$classifier.jar"
+        }
+
+        fun sha1Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-1")
+            file.inputStream().use { input ->
+                val buf = ByteArray(8192)
+                var read = input.read(buf)
+                while (read > 0) {
+                    digest.update(buf, 0, read)
+                    read = input.read(buf)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+}

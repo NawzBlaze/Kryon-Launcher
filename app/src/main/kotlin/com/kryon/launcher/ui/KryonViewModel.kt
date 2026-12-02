@@ -1,0 +1,726 @@
+package com.kryon.launcher.ui
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.kryon.launcher.GameActivity
+import com.kryon.launcher.KryonApplication
+import com.kryon.launcher.core.installer.InstallProgress
+import com.kryon.launcher.core.model.Account
+import com.kryon.launcher.core.model.AuthType
+import com.kryon.launcher.core.model.DeviceProfile
+import com.kryon.launcher.core.model.InstalledResource
+import com.kryon.launcher.core.model.InstanceSettings
+import com.kryon.launcher.core.model.MinecraftInstance
+import com.kryon.launcher.core.model.ModLoader
+import com.kryon.launcher.core.model.ModProject
+import com.kryon.launcher.core.model.ModSearchQuery
+import com.kryon.launcher.core.model.OptimizationPlan
+import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.ResourceKind
+import com.kryon.launcher.core.model.SkinModel
+import com.kryon.launcher.core.model.SkinProfile
+import com.kryon.launcher.core.model.ThemePreset
+import com.kryon.launcher.core.performance.DeviceProfiler
+import com.kryon.launcher.core.performance.PotatoBoostCatalog
+import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
+import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.runtime.InstalledJre
+import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.LaunchSpec
+import com.kryon.launcher.core.runtime.NativeBridge
+import com.kryon.launcher.core.runtime.RendererPackStatus
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.InputStream
+
+data class KryonUiState(
+    val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
+    val reducedAnimations: Boolean = false,
+    val deviceProfile: DeviceProfile? = null,
+    val optimizationPlan: OptimizationPlan? = null,
+    val nativeBridgeVersion: String = "checking...",
+    val installedJres: List<InstalledJre> = emptyList(),
+    val rendererStatuses: List<RendererPackStatus> = emptyList(),
+    val lwjglJarCount: Int = 0,
+    val isDownloadingRuntime: Boolean = false,
+    val installProgress: InstallProgress? = null,
+    val instances: List<MinecraftInstance> = emptyList(),
+    val selectedInstanceId: String? = null,
+    val instanceMods: List<InstalledResource> = emptyList(),
+    val accounts: List<Account> = emptyList(),
+    val skins: List<SkinProfile> = emptyList(),
+    val searchResults: List<ModProject> = emptyList(),
+    val installedSlugs: Set<String> = emptySet(),
+    val searchResourceKind: ResourceKind = ResourceKind.MOD,
+    val searchQuery: String = "",
+    val isSearchingMods: Boolean = false,
+    val isInstallingItem: Boolean = false,
+    val isBusyAuthOrSkin: Boolean = false,
+    val statusBanner: String? = null,
+    val launchPreviewSpec: LaunchSpec? = null,
+    val readyLibJliPath: String? = null
+) {
+    val activeInstance: MinecraftInstance?
+        get() = instances.find { it.id == selectedInstanceId } ?: instances.firstOrNull()
+
+    val activeAccount: Account?
+        get() = accounts.find { it.isSelected } ?: accounts.firstOrNull()
+
+    val activeSkin: SkinProfile?
+        get() = skins.find { it.isActive } ?: skins.firstOrNull()
+}
+
+class KryonViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as KryonApplication
+    private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
+
+    private val _uiState = MutableStateFlow(KryonUiState())
+    val uiState: StateFlow<KryonUiState> = _uiState.asStateFlow()
+
+    init {
+        bootstrap()
+    }
+
+    private fun bootstrap() {
+        val device = DeviceProfiler.inspect(app)
+        val plan = PotatoOptimizer.buildPlan(device)
+        val savedThemeName = prefs.getString("theme_preset", null)
+        val initialTheme = savedThemeName?.let { name ->
+            ThemePreset.entries.find { it.name == name }
+        } ?: if (plan.tier == PerformanceTier.POTATO) {
+            ThemePreset.AMOLED_POTATO
+        } else {
+            ThemePreset.CATPPUCCIN_MOCHA
+        }
+
+        val reducedAnim = prefs.getBoolean("reduced_anim", plan.enableReducedLauncherAnimations)
+
+        var instances = app.instanceManager.listInstances()
+        if (instances.isEmpty()) {
+            val starter = app.instanceManager.createInstance(
+                name = "Survival 1.21.1",
+                minecraftVersion = "1.21.1",
+                modLoader = ModLoader.FABRIC,
+                settings = InstanceSettings(
+                    maxMemoryMb = plan.recommendedMaxMemoryMb,
+                    renderer = plan.recommendedRenderer,
+                    resolutionScalePercent = plan.resolutionScalePercent
+                )
+            )
+            PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                app.instanceManager.instanceDir(starter.id),
+                plan.tier
+            )
+            instances = listOf(starter)
+        }
+
+        var accounts = app.accountRepository.loadAccounts()
+        if (accounts.isEmpty()) {
+            app.accountRepository.addOfflineAccount("Player")
+            accounts = app.accountRepository.loadAccounts()
+        }
+
+        val skins = app.skinRepository.loadSkins()
+        val selectedId = instances.firstOrNull()?.id
+        val mods = selectedId?.let { app.instanceManager.listResources(it, ResourceKind.MOD) }.orEmpty()
+
+        _uiState.update {
+            it.copy(
+                themePreset = initialTheme,
+                reducedAnimations = reducedAnim,
+                deviceProfile = device,
+                optimizationPlan = plan,
+                nativeBridgeVersion = NativeBridge.bridgeVersion(),
+                installedJres = app.runtimePackManager.listInstalledJres(),
+                rendererStatuses = app.rendererPackManager.listRendererStatuses(),
+                lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
+                instances = instances,
+                selectedInstanceId = selectedId,
+                instanceMods = mods,
+                accounts = accounts,
+                skins = skins
+            )
+        }
+    }
+
+    fun selectTheme(preset: ThemePreset) {
+        prefs.edit().putString("theme_preset", preset.name).apply()
+        _uiState.update { it.copy(themePreset = preset) }
+    }
+
+    fun setReducedAnimations(enabled: Boolean) {
+        prefs.edit().putBoolean("reduced_anim", enabled).apply()
+        _uiState.update { it.copy(reducedAnimations = enabled) }
+    }
+
+    fun selectInstance(instanceId: String) {
+        val mods = app.instanceManager.listResources(instanceId, ResourceKind.MOD)
+        _uiState.update { it.copy(selectedInstanceId = instanceId, instanceMods = mods) }
+    }
+
+    fun createInstance(name: String, mcVersion: String, loader: ModLoader) {
+        val plan = _uiState.value.optimizationPlan
+        val created = app.instanceManager.createInstance(
+            name = name,
+            minecraftVersion = mcVersion,
+            modLoader = loader,
+            settings = InstanceSettings(
+                maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
+                renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
+                resolutionScalePercent = plan?.resolutionScalePercent ?: 75
+            )
+        )
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            app.instanceManager.instanceDir(created.id),
+            plan?.tier ?: PerformanceTier.POTATO
+        )
+        val updated = app.instanceManager.listInstances()
+        _uiState.update {
+            it.copy(
+                instances = updated,
+                selectedInstanceId = created.id,
+                instanceMods = emptyList(),
+                statusBanner = "Created instance '${created.name}' (${created.minecraftVersion})"
+            )
+        }
+    }
+
+    fun deleteInstance(instanceId: String) {
+        app.instanceManager.deleteInstance(instanceId)
+        val remaining = app.instanceManager.listInstances()
+        val nextId = remaining.firstOrNull()?.id
+        _uiState.update {
+            it.copy(
+                instances = remaining,
+                selectedInstanceId = nextId,
+                instanceMods = nextId?.let { id -> app.instanceManager.listResources(id, ResourceKind.MOD) }.orEmpty(),
+                statusBanner = "Instance deleted."
+            )
+        }
+    }
+
+    fun applyPerformancePreset(tier: PerformanceTier) {
+        val current = _uiState.value.activeInstance
+        val device = _uiState.value.deviceProfile
+        val basePlan = device?.let { PotatoOptimizer.buildPlan(it, preferShaders = tier == PerformanceTier.HIGH) }
+
+        val targetScale = when (tier) {
+            PerformanceTier.POTATO -> 60
+            PerformanceTier.BALANCED -> 80
+            PerformanceTier.HIGH -> 100
+        }
+        val targetRenderer = when (tier) {
+            PerformanceTier.POTATO -> RendererBackend.GL4ES
+            PerformanceTier.BALANCED -> RendererBackend.MOBILE_GLUES
+            PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
+        }
+        val reducedAnim = tier == PerformanceTier.POTATO
+        setReducedAnimations(reducedAnim)
+
+        if (current != null) {
+            val updated = current.copy(
+                settings = current.settings.copy(
+                    renderer = targetRenderer,
+                    resolutionScalePercent = targetScale
+                )
+            )
+            app.instanceManager.saveInstance(updated)
+            PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                app.instanceManager.instanceDir(updated.id),
+                tier
+            )
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                instances = app.instanceManager.listInstances(),
+                optimizationPlan = basePlan?.copy(
+                    tier = tier,
+                    recommendedRenderer = targetRenderer,
+                    resolutionScalePercent = targetScale,
+                    enableReducedLauncherAnimations = reducedAnim
+                ) ?: state.optimizationPlan,
+                statusBanner = "${tier.displayName} applied ($targetScale% scale + optimized Minecraft video settings)"
+            )
+        }
+    }
+
+    fun updateInstanceRenderer(renderer: RendererBackend, scalePercent: Int) {
+        val current = _uiState.value.activeInstance ?: return
+        val updated = current.copy(
+            settings = current.settings.copy(
+                renderer = renderer,
+                resolutionScalePercent = scalePercent.coerceIn(50, 100)
+            )
+        )
+        app.instanceManager.saveInstance(updated)
+        _uiState.update {
+            it.copy(
+                instances = app.instanceManager.listInstances(),
+                statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% scale"
+            )
+        }
+    }
+
+    fun toggleInstalledMod(fileName: String) {
+        val instance = _uiState.value.activeInstance ?: return
+        app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
+        val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+        _uiState.update { it.copy(instanceMods = updatedMods) }
+    }
+
+    fun playActiveInstance() {
+        val state = _uiState.value
+        if (state.installProgress != null) return
+        val instance = state.activeInstance ?: return
+        val account = state.activeAccount ?: return
+        val plan = state.optimizationPlan ?: return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(installProgress = InstallProgress("Preparing ${instance.name}...", 0, 1)) }
+
+            val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
+                _uiState.update { it.copy(installProgress = prog) }
+            }
+
+            if (vanillaResult.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        installProgress = null,
+                        statusBanner = "Game install failed: ${vanillaResult.exceptionOrNull()?.message}"
+                    )
+                }
+                return@launch
+            }
+
+            var preparedFiles = vanillaResult.getOrThrow()
+
+            if (instance.modLoader == ModLoader.FABRIC) {
+                val fabricRes = app.fabricInstaller.installFabric(preparedFiles) { prog ->
+                    _uiState.update { it.copy(installProgress = prog) }
+                }
+                if (fabricRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            installProgress = null,
+                            statusBanner = "Fabric setup failed: ${fabricRes.exceptionOrNull()?.message}"
+                        )
+                    }
+                    return@launch
+                }
+                preparedFiles = fabricRes.getOrThrow()
+            }
+
+            val authlibPath = if (account.useAuthlibInjector) {
+                _uiState.update { it.copy(installProgress = InstallProgress("Checking authlib-injector...", 0, 1)) }
+                app.authlibInjectorInstaller.ensureInstalled().fold(
+                    onSuccess = { it.absolutePath },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(
+                                installProgress = null,
+                                statusBanner = "Authlib-injector download failed: ${err.message}"
+                            )
+                        }
+                        return@launch
+                    }
+                )
+            } else {
+                File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath
+            }
+
+            val dir = app.instanceManager.instanceDir(instance.id)
+            val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
+                plan.recommendedRenderer
+            } else {
+                instance.settings.renderer
+            }
+            val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
+            val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
+            val lwjglJars = app.rendererPackManager.findLwjglOverrideJars()
+            val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
+                nativeLibDir = app.applicationInfo.nativeLibraryDir,
+                backend = effectiveRenderer,
+                jreRootDir = matchingJre?.rootDir
+            )
+
+            val spec = LaunchArgsBuilder.build(
+                instance = instance,
+                instanceDir = dir,
+                account = account,
+                plan = plan,
+                authlibInjectorJarPath = authlibPath,
+                preparedGameFiles = preparedFiles,
+                lwjglOverrideJars = lwjglJars,
+                rendererLibPath = rendererLib?.absolutePath,
+                ldLibraryPath = ldLibraryPath
+            )
+
+            _uiState.update {
+                it.copy(
+                    installProgress = null,
+                    installedJres = app.runtimePackManager.listInstalledJres(),
+                    launchPreviewSpec = spec,
+                    readyLibJliPath = matchingJre?.libJliPath
+                )
+            }
+        }
+    }
+
+    fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
+        val active = _uiState.value.activeInstance
+        val intent = Intent(context, GameActivity::class.java).apply {
+            putExtra(GameActivity.EXTRA_INSTANCE_NAME, active?.name ?: "Kryon")
+            putExtra(GameActivity.EXTRA_RENDERER_ID, spec.activeRenderer.id)
+            putExtra(GameActivity.EXTRA_SCALE_PERCENT, active?.settings?.resolutionScalePercent ?: 75)
+            putExtra(GameActivity.EXTRA_LIB_JLI_PATH, libJliPath.orEmpty())
+            putStringArrayListExtra(GameActivity.EXTRA_LAUNCH_ARGS, ArrayList(spec.jvmArgs + spec.gameArgs))
+            putStringArrayListExtra(GameActivity.EXTRA_ENV_KEYS, ArrayList(spec.environment.keys.toList()))
+            putStringArrayListExtra(GameActivity.EXTRA_ENV_VALUES, ArrayList(spec.environment.values.toList()))
+        }
+        dismissLaunchPreview()
+        context.startActivity(intent)
+    }
+
+    fun installRecommendedJre(requiredMajor: Int) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Starting OpenJDK download...") }
+            val preset = app.runtimePackManager.presetForDevice(requiredMajor)
+            val result = app.runtimePackManager.downloadAndInstallJre(preset) { status ->
+                _uiState.update { it.copy(statusBanner = status) }
+            }
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { jre ->
+                        state.copy(
+                            isDownloadingRuntime = false,
+                            installedJres = app.runtimePackManager.listInstalledJres(),
+                            readyLibJliPath = jre.libJliPath,
+                            statusBanner = "Installed OpenJDK ${jre.majorVersion}!"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isDownloadingRuntime = false,
+                            statusBanner = "JRE install failed: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun importLocalJre(majorVersion: Int, fileName: String, stream: InputStream) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Importing JRE archive...") }
+            val res = app.runtimePackManager.importLocalArchive(majorVersion, fileName, stream)
+            _uiState.update { state ->
+                res.fold(
+                    onSuccess = { jre ->
+                        state.copy(
+                            isDownloadingRuntime = false,
+                            installedJres = app.runtimePackManager.listInstalledJres(),
+                            readyLibJliPath = jre.libJliPath,
+                            statusBanner = "Imported OpenJDK ${jre.majorVersion}"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isDownloadingRuntime = false,
+                            statusBanner = "JRE import failed: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun importRendererZip(backend: RendererBackend, stream: InputStream) {
+        viewModelScope.launch {
+            val res = app.rendererPackManager.importRendererZip(backend, stream)
+            _uiState.update { state ->
+                res.fold(
+                    onSuccess = { lib ->
+                        state.copy(
+                            rendererStatuses = app.rendererPackManager.listRendererStatuses(),
+                            statusBanner = "Imported ${backend.displayName} (${lib.name})"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(statusBanner = "Renderer import failed: ${err.message}")
+                    }
+                )
+            }
+        }
+    }
+
+    fun importLwjglZip(stream: InputStream) {
+        viewModelScope.launch {
+            val res = app.rendererPackManager.importLwjglZip(stream)
+            _uiState.update { state ->
+                res.fold(
+                    onSuccess = { count ->
+                        state.copy(
+                            lwjglJarCount = count,
+                            statusBanner = "Imported $count Android LWJGL JAR(s)."
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(statusBanner = "LWJGL import failed: ${err.message}")
+                    }
+                )
+            }
+        }
+    }
+
+    fun dismissLaunchPreview() {
+        _uiState.update { it.copy(launchPreviewSpec = null) }
+    }
+
+    fun addOfflineAccount(username: String) {
+        app.accountRepository.addOfflineAccount(username)
+        _uiState.update {
+            it.copy(
+                accounts = app.accountRepository.loadAccounts(),
+                statusBanner = "Offline account '$username' ready."
+            )
+        }
+    }
+
+    fun addQuickElyByAccount(username: String) {
+        app.accountRepository.addQuickElyByProfile(username)
+        _uiState.update {
+            it.copy(
+                accounts = app.accountRepository.loadAccounts(),
+                statusBanner = "Ely.by profile '$username' added (auto authlib-injector enabled)."
+            )
+        }
+    }
+
+    fun signInElyBy(login: String, password: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusyAuthOrSkin = true) }
+            val result = app.accountRepository.authenticateYggdrasil(
+                authType = AuthType.ELY_BY,
+                authServerBaseUrl = com.kryon.launcher.core.auth.AccountRepository.ELY_BY_AUTH_URL,
+                login = login,
+                password = password
+            )
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { acc ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            accounts = app.accountRepository.loadAccounts(),
+                            statusBanner = "Signed into Ely.by as ${acc.username}"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            statusBanner = "Ely.by sign-in failed: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun selectAccount(accountId: String) {
+        val updated = app.accountRepository.selectAccount(accountId)
+        _uiState.update { it.copy(accounts = updated) }
+    }
+
+    fun removeAccount(accountId: String) {
+        val updated = app.accountRepository.removeAccount(accountId)
+        _uiState.update { it.copy(accounts = updated) }
+    }
+
+    fun fetchElyBySkin(username: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusyAuthOrSkin = true) }
+            val res = app.skinRepository.fetchFromElyBy(username)
+            _uiState.update { state ->
+                res.fold(
+                    onSuccess = { profile ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            skins = app.skinRepository.loadSkins(),
+                            statusBanner = "Fetched Ely.by skin for ${profile.elyByUsername}"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            statusBanner = "Skin fetch failed: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun importLocalSkin(name: String, pngBytes: ByteArray, model: SkinModel) {
+        val res = app.skinRepository.importLocalPng(name, pngBytes, model)
+        _uiState.update { state ->
+            res.fold(
+                onSuccess = { profile ->
+                    state.copy(
+                        skins = app.skinRepository.loadSkins(),
+                        statusBanner = "Imported skin '${profile.name}'"
+                    )
+                },
+                onFailure = { err ->
+                    state.copy(statusBanner = err.message ?: "Invalid skin PNG")
+                }
+            )
+        }
+    }
+
+    fun setActiveSkin(skinId: String) {
+        _uiState.update { it.copy(skins = app.skinRepository.setActiveSkin(skinId)) }
+    }
+
+    fun deleteSkin(skinId: String) {
+        _uiState.update { it.copy(skins = app.skinRepository.deleteSkin(skinId)) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun selectSearchResourceKind(kind: ResourceKind) {
+        _uiState.update { it.copy(searchResourceKind = kind) }
+        searchModrinth()
+    }
+
+    fun searchModrinth() {
+        val state = _uiState.value
+        val active = state.activeInstance
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingMods = true) }
+            val res = app.modrinthClient.search(
+                ModSearchQuery(
+                    query = state.searchQuery,
+                    resourceKind = state.searchResourceKind,
+                    minecraftVersion = active?.minecraftVersion,
+                    modLoader = active?.modLoader
+                )
+            )
+            _uiState.update { s ->
+                res.fold(
+                    onSuccess = { items ->
+                        s.copy(isSearchingMods = false, searchResults = items)
+                    },
+                    onFailure = { err ->
+                        s.copy(
+                            isSearchingMods = false,
+                            statusBanner = "Modrinth error: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun installModrinthProject(project: ModProject) {
+        val instance = _uiState.value.activeInstance ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInstallingItem = true, statusBanner = "Installing ${project.title}...") }
+            val versionsRes = app.modrinthClient.getCompatibleVersions(
+                projectIdOrSlug = project.projectId,
+                minecraftVersion = instance.minecraftVersion,
+                modLoader = instance.modLoader,
+                resourceKind = project.resourceKind
+            )
+
+            val resultMsg = versionsRes.fold(
+                onSuccess = { versions ->
+                    val latest = versions.firstOrNull()
+                        ?: return@fold "No compatible version found for ${instance.minecraftVersion} (${instance.modLoader.displayName})."
+                    val artifact = latest.files.firstOrNull { it.primary } ?: latest.files.firstOrNull()
+                        ?: return@fold "No downloadable file found for ${project.title}."
+                    val destDir = app.instanceManager.resourceDir(instance.id, project.resourceKind)
+                    app.modrinthClient.downloadArtifact(artifact, destDir).fold(
+                        onSuccess = { file ->
+                            _uiState.update { it.copy(installedSlugs = it.installedSlugs + project.slug) }
+                            "Installed ${project.title}!"
+                        },
+                        onFailure = { err -> "Download failed: ${err.message}" }
+                    )
+                },
+                onFailure = { err -> "Lookup failed: ${err.message}" }
+            )
+
+            val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+            _uiState.update {
+                it.copy(
+                    isInstallingItem = false,
+                    instanceMods = updatedMods,
+                    statusBanner = resultMsg
+                )
+            }
+        }
+    }
+
+    fun installPotatoBoostPack() {
+        val instance = _uiState.value.activeInstance ?: return
+        val recommended = PotatoBoostCatalog.forLoader(instance.modLoader)
+        if (recommended.isEmpty()) {
+            _uiState.update { it.copy(statusBanner = "Switch loader to Fabric/NeoForge/Forge for Potato Boost mods.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInstallingItem = true, statusBanner = "Installing Potato Boost optimization mods...") }
+            var installedCount = 0
+            val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+
+            for (mod in recommended) {
+                val versions = app.modrinthClient.getCompatibleVersions(
+                    projectIdOrSlug = mod.modrinthSlug,
+                    minecraftVersion = instance.minecraftVersion,
+                    modLoader = instance.modLoader,
+                    resourceKind = ResourceKind.MOD
+                ).getOrNull().orEmpty()
+                val artifact = versions.firstOrNull()?.files?.let { files ->
+                    files.firstOrNull { it.primary } ?: files.firstOrNull()
+                }
+                if (artifact != null && app.modrinthClient.downloadArtifact(artifact, destDir).isSuccess) {
+                    installedCount++
+                }
+            }
+
+            val updatedInstance = instance.copy(
+                settings = instance.settings.copy(potatoBoostApplied = true)
+            )
+            app.instanceManager.saveInstance(updatedInstance)
+            PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                app.instanceManager.instanceDir(updatedInstance.id),
+                PerformanceTier.POTATO
+            )
+
+            _uiState.update {
+                it.copy(
+                    isInstallingItem = false,
+                    instances = app.instanceManager.listInstances(),
+                    instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
+                    statusBanner = "Potato Boost installed $installedCount/${recommended.size} FPS mods!"
+                )
+            }
+        }
+    }
+
+    fun clearStatusBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+}
