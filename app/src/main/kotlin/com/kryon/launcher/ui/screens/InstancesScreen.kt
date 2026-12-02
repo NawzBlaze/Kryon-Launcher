@@ -470,9 +470,11 @@ fun InstancesScreen(
     // Simple, Human-Readable Launch Checklist Dialog
     state.launchPreviewSpec?.let { spec ->
         val jliPath = state.readyLibJliPath
+        val engineReady = state.isEngineReady
+        val allReady = jliPath != null && engineReady
         AlertDialog(
             onDismissRequest = onDismissLaunchPreview,
-            title = { Text("Ready to Launch", fontWeight = FontWeight.Bold) },
+            title = { Text(if (allReady) "Ready to Play!" else "Quick One-Time Setup", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     LaunchChecklistRow(
@@ -480,12 +482,16 @@ fun InstancesScreen(
                         ready = true
                     )
                     LaunchChecklistRow(
-                        label = "Java ${spec.requiredJavaMajor} Engine",
+                        label = "Java ${spec.requiredJavaMajor} Runtime",
                         ready = jliPath != null
                     )
-                    if (jliPath == null) {
+                    LaunchChecklistRow(
+                        label = "LWJGL & GL4ES / MobileGlues Engine",
+                        ready = engineReady
+                    )
+                    if (!allReady) {
                         Text(
-                            text = "One quick download needed: tap below to install Java ${spec.requiredJavaMajor} for your phone.",
+                            text = "Tap below once to download the missing open-source Java & Android 3D graphics engine.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -496,14 +502,14 @@ fun InstancesScreen(
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text(if (state.isDownloadingRuntime) "Installing Java..." else "Download Java ${spec.requiredJavaMajor}")
+                            Text(if (state.isDownloadingRuntime) "Downloading Engine..." else "1-Tap Download Game Engine")
                         }
                     }
                 }
             },
             confirmButton = {
                 Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
-                    Text(if (jliPath != null) "Start Game" else "Preview Game Controls")
+                    Text(if (allReady) "Start Game" else "Preview Controls")
                 }
             },
             dismissButton = {

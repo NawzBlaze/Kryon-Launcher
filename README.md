@@ -51,7 +51,8 @@
 - [x] Offline / Ely.by / Custom Authlib accounts + Full-Body Skin Studio
 - [x] Live Modrinth v2 browser + Mojang & Fabric downloader + OpenJDK `.tar.xz` installer
 - [x] `GameActivity` with `EGL/GLESv2` surface probe, holdable touch controls, & log pipe
-- [ ] **In Progress:** Built-in Android-patched LWJGL + `GL4ES` / `MobileGlues` native renderer bundle for out-of-the-box 3D Minecraft rendering without external imports
+- [x] **1-Tap Android LWJGL 3.3.3 + GL4ES / MobileGlues Engine Setup (`v0.2.0-alpha`)**
+- [ ] **Next:** On-device end-to-end 3D frame verification across Adreno / Mali / x86_64 GPUs
 
 ---
 

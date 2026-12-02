@@ -50,6 +50,7 @@ data class KryonUiState(
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
+    val isEngineReady: Boolean = false,
     val isDownloadingRuntime: Boolean = false,
     val installProgress: InstallProgress? = null,
     val instances: List<MinecraftInstance> = emptyList(),
@@ -143,6 +144,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 installedJres = app.runtimePackManager.listInstalledJres(),
                 rendererStatuses = app.rendererPackManager.listRendererStatuses(),
                 lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
+                isEngineReady = app.rendererPackManager.isEngineReady(),
                 instances = instances,
                 selectedInstanceId = selectedId,
                 instanceMods = mods,
@@ -369,8 +371,64 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     installProgress = null,
                     installedJres = app.runtimePackManager.listInstalledJres(),
+                    rendererStatuses = app.rendererPackManager.listRendererStatuses(),
+                    lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
+                    isEngineReady = app.rendererPackManager.isEngineReady(),
                     launchPreviewSpec = spec,
                     readyLibJliPath = matchingJre?.libJliPath
+                )
+            }
+        }
+    }
+
+    fun installCompleteRuntime(requiredMajor: Int) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingRuntime = true, statusBanner = "Setting up Java & Graphics Engine...") }
+
+            var jrePath = app.runtimePackManager.findBestJre(requiredMajor)?.libJliPath
+            if (jrePath == null) {
+                val preset = app.runtimePackManager.presetForDevice(requiredMajor)
+                val jreRes = app.runtimePackManager.downloadAndInstallJre(preset) { status ->
+                    _uiState.update { it.copy(statusBanner = status) }
+                }
+                if (jreRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingRuntime = false,
+                            statusBanner = "Java download failed: ${jreRes.exceptionOrNull()?.message}"
+                        )
+                    }
+                    return@launch
+                }
+                jrePath = jreRes.getOrThrow().libJliPath
+            }
+
+            if (!app.rendererPackManager.isEngineReady()) {
+                val engineRes = app.rendererPackManager.downloadCompleteEnginePack { status ->
+                    _uiState.update { it.copy(statusBanner = status) }
+                }
+                if (engineRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingRuntime = false,
+                            installedJres = app.runtimePackManager.listInstalledJres(),
+                            readyLibJliPath = jrePath,
+                            statusBanner = "Graphics engine download failed: ${engineRes.exceptionOrNull()?.message}"
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isDownloadingRuntime = false,
+                    installedJres = app.runtimePackManager.listInstalledJres(),
+                    rendererStatuses = app.rendererPackManager.listRendererStatuses(),
+                    lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars().size,
+                    isEngineReady = app.rendererPackManager.isEngineReady(),
+                    readyLibJliPath = jrePath,
+                    statusBanner = "Java + LWJGL/GL4ES engine ready! Tap Start Game."
                 )
             }
         }

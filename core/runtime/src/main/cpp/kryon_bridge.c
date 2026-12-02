@@ -430,3 +430,36 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
     (*env)->ReleaseStringUTFChars(env, jLibJliPath, libJliPath);
     return (jint)exitCode;
 }
+
+/* Fallback JNI hooks for org.lwjgl.glfw.CallbackBridge when Kryon bridge is active */
+JNIEXPORT void JNICALL
+Java_org_lwjgl_glfw_CallbackBridge_nativeSendData(
+    JNIEnv* env, jclass clazz, jboolean isAndroid, jint type, jstring data) {
+    (void)env; (void)clazz; (void)isAndroid; (void)type; (void)data;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_lwjgl_glfw_CallbackBridge_nativeSetInputReady(
+    JNIEnv* env, jclass clazz, jboolean ready) {
+    (void)env; (void)clazz;
+    return ready;
+}
+
+JNIEXPORT jstring JNICALL
+Java_org_lwjgl_glfw_CallbackBridge_nativeClipboard(
+    JNIEnv* env, jclass clazz, jint action, jbyteArray copy) {
+    (void)env; (void)clazz; (void)action; (void)copy;
+    return (*env)->NewStringUTF(env, "");
+}
+
+JNIEXPORT void JNICALL
+Java_org_lwjgl_glfw_CallbackBridge_nativeSetGrabbing(
+    JNIEnv* env, jclass clazz, jboolean grab) {
+    (void)env; (void)clazz; (void)grab;
+}
+
+JNIEXPORT void JNICALL
+Java_org_lwjgl_glfw_CallbackBridge_nativeSetCursorShape(
+    JNIEnv* env, jclass clazz, jint shape) {
+    (void)env; (void)clazz; (void)shape;
+}
