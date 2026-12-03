@@ -135,7 +135,10 @@ jobs:
           if [ -n "$hit" ]; then
             names=$(awk -f /tmp/failing-tests.awk $hit 2>/dev/null | head -12 | paste -sd', ' -)
             echo "::error title=Failing unit tests::${names:-see job summary}"
-          else
+          elif [ "${{ steps.unit_tests.outputs.unit_test_status }}" != "0" ]; then
+            # Only complain when the task actually failed. A green run can legitimately produce
+            # no fresh XML (Gradle reports the test task UP-TO-DATE from cache), and this step
+            # used to flag that as an error, which put a false failure on a passing run.
             why=$(grep -hE 'FAILURE:|What went wrong|Execution failed|> Task .*FAILED' /tmp/unit-tests.log 2>/dev/null | head -3 | paste -sd' | ' -)
             echo "::error title=Unit test task failed without JUnit results::${why:-see job summary}"
           fi
