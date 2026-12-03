@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -42,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +61,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kryon.launcher.ui.KryonViewModel
 import com.kryon.launcher.ui.components.KryonTopBar
@@ -79,6 +84,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when (context) {
+    is LifecycleOwner -> context
+    is ContextWrapper -> findLifecycleOwner(context.baseContext)
+    else -> null
+}
+
 private enum class KryonTab(val labelRes: Int, val icon: ImageVector) {
     PLAY(R.string.tab_play, Icons.Default.PlayArrow),
     DISCOVER(R.string.tab_mods, Icons.Default.Explore),
@@ -95,8 +106,13 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val crashReport by viewModel.crashReportText.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        viewModel.checkLastGameCrash()
+    val lifecycleOwner = findLifecycleOwner(context)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.checkLastGameCrash()
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
 
     LaunchedEffect(state.statusBanner) {
@@ -199,7 +215,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onCreateInstance = viewModel::createInstance,
                         onDeleteInstance = viewModel::deleteInstance,
                         onToggleMod = viewModel::toggleInstalledMod,
-                        onInstallPotatoBoost = viewModel::installPotatoBoostPack,
                         onApplyPreset = viewModel::applyPerformancePreset,
                         onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
                         onPlayInstance = viewModel::playActiveInstance,
@@ -214,8 +229,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onQueryChange = viewModel::updateSearchQuery,
                         onSelectKind = viewModel::selectSearchResourceKind,
                         onSearch = viewModel::searchModrinth,
-                        onInstallProject = viewModel::installModrinthProject,
-                        onInstallPotatoBoost = viewModel::installPotatoBoostPack
+                        onInstallProject = viewModel::installModrinthProject
                     )
                     KryonTab.SKINS -> SkinsScreen(
                         state = state,

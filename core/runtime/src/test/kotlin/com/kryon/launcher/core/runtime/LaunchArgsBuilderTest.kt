@@ -51,7 +51,11 @@ class LaunchArgsBuilderTest {
             id = "survival-1",
             name = "Survival",
             minecraftVersion = "1.21.1",
-            modLoader = ModLoader.FABRIC
+            modLoader = ModLoader.FABRIC,
+            settings = com.kryon.launcher.core.model.InstanceSettings(
+                maxMemoryMb = 2048,
+                customJvmArgs = "-Xms2G -Xmx4096M -XX:+UseParallelGC -Dcustom.option=kept"
+            )
         )
         val gl4esSpec = LaunchArgsBuilder.build(
             instance = gl4esInstance,
@@ -69,6 +73,10 @@ class LaunchArgsBuilderTest {
         assertEquals("1", gl4esSpec.environment["LIBGL_NOERROR"])
         assertTrue(gl4esSpec.jvmArgs.contains("-javaagent:/data/authlib-injector.jar=ely.by"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=/data/native_engine/libgl4es_114.so"))
+        assertTrue(gl4esSpec.jvmArgs.contains("-Xmx768M"))
+        assertFalse(gl4esSpec.jvmArgs.contains("-Xmx4096M"))
+        assertFalse(gl4esSpec.jvmArgs.contains("-XX:+UseParallelGC"))
+        assertTrue(gl4esSpec.jvmArgs.contains("-Dcustom.option=kept"))
 
         val mgInstance = gl4esInstance.copy(
             settings = gl4esInstance.settings.copy(renderer = RendererBackend.MOBILE_GLUES, maxMemoryMb = 2048)
@@ -88,7 +96,8 @@ class LaunchArgsBuilderTest {
         assertEquals("libmobileglues.so", mgSpec.environment["POJAVEXEC_EGL"])
         assertEquals("libmobileglues.so", mgSpec.environment["LIBGL_EGL"])
         assertEquals("/data/mobileglues", mgSpec.environment["MG_DIR_PATH"])
-        assertTrue(mgSpec.jvmArgs.contains("-Xmx2048M"))
+        // The instance request cannot exceed the active plan's safe heap budget.
+        assertTrue(mgSpec.jvmArgs.contains("-Xmx768M"))
 
         // Redact sensitive token from logged args
         val redacted = LaunchArgsBuilder.redactSensitiveArgs(mgSpec.jvmArgs + mgSpec.gameArgs)
@@ -124,6 +133,6 @@ class LaunchArgsBuilderTest {
             authlibInjectorJarPath = "",
             is64BitProcess = false
         )
-        assertTrue(spec.jvmArgs.contains("-Xmx700M"))
+        assertTrue(spec.jvmArgs.contains("-Xmx640M"))
     }
 }

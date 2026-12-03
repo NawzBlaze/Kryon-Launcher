@@ -64,10 +64,10 @@ fun KryonTopBar(
                     )
                     Text(
                         text = when (performanceTier) {
-                            PerformanceTier.POTATO -> "Potato Mode • 30 FPS Safe"
-                            PerformanceTier.LOW -> "Low-End • 60 FPS Target"
-                            PerformanceTier.BALANCED -> "Balanced • 60 FPS"
-                            PerformanceTier.HIGH -> "High Quality • Shaders"
+                            PerformanceTier.POTATO -> "Minimal game settings"
+                            PerformanceTier.LOW -> "Low game settings"
+                            PerformanceTier.BALANCED -> "Balanced game settings"
+                            PerformanceTier.HIGH -> "Higher game settings"
                             null -> "Minecraft Java Edition"
                         },
                         style = MaterialTheme.typography.labelSmall,

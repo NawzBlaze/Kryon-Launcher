@@ -39,6 +39,57 @@ class ModrinthClientTest {
     }
 
     @Test
+    fun `coordinator does not report an existing mod ready when a required dependency is unavailable`() = runBlocking {
+        val modsDir = tempFolder.newFolder("missing-dependency")
+        val existingParent = File(modsDir, "parent-1.0.jar").apply { writeText("jar") }
+        val fakeApi = object : ModrinthApi {
+            override suspend fun getProject(projectIdOrSlug: String): Result<ModProject> =
+                Result.success(ModProject(projectIdOrSlug, projectIdOrSlug, projectIdOrSlug, ""))
+
+            override suspend fun getCompatibleVersions(
+                projectIdOrSlug: String,
+                minecraftVersion: String?,
+                modLoader: ModLoader?,
+                resourceKind: ResourceKind
+            ): Result<List<ModVersion>> = when (projectIdOrSlug) {
+                "parent" -> Result.success(
+                    listOf(
+                        ModVersion(
+                            id = "parent-v1",
+                            projectId = "parent-id",
+                            name = "1.0",
+                            versionNumber = "1.0",
+                            gameVersions = listOf("1.21.1"),
+                            loaders = listOf("fabric"),
+                            files = listOf(ModFileArtifact("https://example/parent.jar", existingParent.name, 10)),
+                            dependencies = listOf(ModDependency("missing-dep-id", null, "required"))
+                        )
+                    )
+                )
+                "missing-dep-id" -> Result.success(emptyList())
+                else -> Result.failure(IllegalArgumentException("Unexpected project"))
+            }
+
+            override suspend fun downloadArtifact(artifact: ModFileArtifact, destinationDir: File): Result<File> =
+                Result.failure(AssertionError("Should not download when a required dependency is unavailable"))
+        }
+
+        val outcome = ModInstallCoordinator(fakeApi).installBatch(
+            targets = listOf("parent" to "Parent Mod"),
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.FABRIC,
+            resourceKind = ResourceKind.MOD,
+            destinationDir = modsDir,
+            existingByProjectOrSlug = mapOf("parent-id" to existingParent.name, "parent" to existingParent.name)
+        )
+
+        assertTrue(outcome.installed.isEmpty())
+        assertTrue(outcome.failed.any { it.first == "Parent Mod" && it.second.contains("missing-dep-id") })
+        assertTrue(outcome.skipped.any { it.first == "missing-dep-id" })
+        assertTrue(existingParent.isFile)
+    }
+
+    @Test
     fun `coordinator deduplicates existing mods, installs required dependencies, and skips incompatible mods`() = runBlocking {
         val modsDir = tempFolder.newFolder("mods")
         val existingSodium = File(modsDir, "sodium-fabric-0.6.0.jar").apply { writeText("jar") }

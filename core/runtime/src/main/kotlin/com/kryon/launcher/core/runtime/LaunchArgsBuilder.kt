@@ -19,7 +19,9 @@ data class LaunchSpec(
     val jvmArgs: List<String>,
     val gameArgs: List<String>,
     val environment: Map<String, String>,
-    val activeRenderer: RendererBackend
+    val activeRenderer: RendererBackend,
+    /** Full JRE-inclusive linker path for ZLBridge.setLdLibraryPath; never export it to JLI. */
+    val runtimeLibraryPath: String = ""
 )
 
 object LaunchArgsBuilder {
@@ -96,9 +98,12 @@ object LaunchArgsBuilder {
         }
 
         // Honor per-instance maxMemoryMb while enforcing 32-bit safety cap
-        val effectiveHeapMb = instance.settings.maxMemoryMb.let { requested ->
-            if (!is64BitProcess) requested.coerceIn(384, 700) else requested.coerceIn(384, 4096)
-        }
+        val hardHeapCeiling = if (!is64BitProcess) 700 else 4096
+        val requestedHeapMb = instance.settings.maxMemoryMb.coerceIn(384, hardHeapCeiling)
+        // A profile setting is not a promise to exceed the active tier/device budget. The plan
+        // already includes the safe device ceiling; apply it to the actual launch args as well.
+        val safePlanHeapMb = plan.recommendedMaxMemoryMb.coerceIn(384, hardHeapCeiling)
+        val effectiveHeapMb = minOf(requestedHeapMb, safePlanHeapMb)
         val effectiveJvmMemoryAndGcArgs = applyHeapOverride(plan.jvmArgs, effectiveHeapMb)
 
         val cacioDir = cacioDirPath?.let(::File)?.takeIf { it.isDirectory }
@@ -197,7 +202,7 @@ object LaunchArgsBuilder {
             }
 
             if (instance.settings.customJvmArgs.isNotBlank()) {
-                addAll(splitPreservingQuotes(instance.settings.customJvmArgs))
+                addAll(safeCustomJvmArgs(splitPreservingQuotes(instance.settings.customJvmArgs)))
             }
 
             if (combinedClasspath.isNotEmpty()) {
@@ -294,6 +299,15 @@ object LaunchArgsBuilder {
         if (!replacedXms) mapped.add(0, "-Xms${xmsMb}M")
         if (!replacedXmx) mapped.add(1, "-Xmx${targetHeapMb}M")
         return mapped
+    }
+
+    internal fun safeCustomJvmArgs(args: List<String>): List<String> = args.filterNot { arg ->
+        val option = arg.substringBefore('=')
+        option.startsWith("-Xms") || option.startsWith("-Xmx") ||
+            option == "-XX:InitialHeapSize" || option == "-XX:MaxHeapSize" ||
+            option == "-XX:MaxRAM" || option == "-XX:MaxRAMPercentage" ||
+            option == "-XX:MinRAMPercentage" ||
+            Regex("^-XX:[+-]Use[A-Za-z0-9]*GC$").matches(arg)
     }
 
     internal fun splitPreservingQuotes(input: String): List<String> {

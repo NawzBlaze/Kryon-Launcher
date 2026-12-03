@@ -86,18 +86,18 @@ object PotatoOptimizer {
         val tips = buildList {
             when (tier) {
                 PerformanceTier.POTATO -> {
-                    add("Potato Preset: $fpsCap FPS cap + $resolutionScale% render scale + SerialGC.")
-                    add("Heap set to $safeHeapMb MB with -Xms256M to avoid Android Low Memory Killer.")
-                    if (!device.is64Bit) add("32-bit ABI detected: heap clamped to <= 700 MB; MC 1.16.5 + GL4ES recommended.")
+                    add("Minimal preset: $fpsCap FPS ceiling, $resolutionScale% render scale, and SerialGC. The ceiling does not guarantee that frame rate.")
+                    add("Heap set to $safeHeapMb MB with -Xms256M; Android may still stop the game under memory pressure.")
+                    if (!device.is64Bit) add("32-bit ABI detected: heap clamped to <= 700 MB; older supported Minecraft versions may use less memory.")
                 }
                 PerformanceTier.LOW -> {
-                    add("Low-End Preset: $safeHeapMb MB heap with SerialGC + $resolutionScale% scale (up to $fpsCap FPS cap).")
+                    add("Low preset: $safeHeapMb MB heap, SerialGC, $resolutionScale% scale, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
                 }
                 PerformanceTier.BALANCED -> {
-                    add("Balanced Preset: $safeHeapMb MB heap with G1GC + ${renderer.displayName} (up to $fpsCap FPS cap).")
+                    add("Balanced preset: $safeHeapMb MB heap, G1GC, ${renderer.displayName}, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
                 }
                 PerformanceTier.HIGH -> {
-                    add("High Preset: $safeHeapMb MB heap with G1GC + MobileGlues (up to $fpsCap FPS cap; actual FPS depends on GPU/mods).")
+                    add("High preset: $safeHeapMb MB heap, G1GC, MobileGlues, and a $fpsCap FPS ceiling; actual frame rate depends on the device, drivers, and mods.")
                 }
             }
             if (device.gpuVendor == GpuVendor.MALI) {
@@ -119,10 +119,11 @@ object PotatoOptimizer {
     }
 
     fun safeDeviceHeapCeilingMb(device: DeviceProfile): Int {
-        if (!device.is64Bit) return 700
-        // Leave headroom for ART, surface/EGL buffers, and Android OS
-        val halfRam = (device.totalRamMb * 0.55f).toInt()
-        return halfRam.coerceIn(768, 4096)
+        // Leave room for ART, the launcher, surfaces/EGL buffers, and Android itself.
+        val totalRamBudget = (device.totalRamMb * 0.55f).toInt()
+        val abiCeiling = if (device.is64Bit) 4096 else 700
+        // Keep a usable minimum; the actual 32-bit cap remains lower than the 64-bit cap.
+        return totalRamBudget.coerceIn(384, abiCeiling)
     }
 
     fun buildJvmArgs(
@@ -158,7 +159,6 @@ object PotatoOptimizer {
                     "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
                     "-XX:G1HeapRegionSize=16M",
                     "-XX:MaxGCPauseMillis=45",
-                    "-XX:G1NewSizePercent=20",
                     "-XX:G1ReservePercent=20"
                 )
             }

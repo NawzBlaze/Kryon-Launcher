@@ -67,9 +67,30 @@ class PotatoOptimizerTest {
         assertEquals(2560, highPlan.recommendedMaxMemoryMb)
         assertTrue(highPlan.jvmArgs.contains("-Xmx2560M"))
         assertTrue(highPlan.jvmArgs.contains("-XX:+UseG1GC"))
+        assertFalse(highPlan.jvmArgs.any { it.contains("G1NewSizePercent") })
         assertEquals(RendererBackend.MOBILE_GLUES, highPlan.recommendedRenderer)
         assertEquals(100, highPlan.resolutionScalePercent)
         assertEquals(120, highPlan.targetFpsCap)
+    }
+
+    @Test
+    fun `heap ceilings honor low total RAM and 32-bit ABI limits`() {
+        val lowRam32 = DeviceProfile(
+            deviceName = "Low RAM 32-bit",
+            totalRamMb = 1024,
+            availableRamMb = 512,
+            cpuCores = 4,
+            is64Bit = false,
+            primaryAbi = "armeabi-v7a",
+            androidApiLevel = 29,
+            gpuVendor = GpuVendor.UNKNOWN,
+            gpuRendererName = "unknown"
+        )
+
+        assertEquals(563, PotatoOptimizer.safeDeviceHeapCeilingMb(lowRam32))
+        val plan = PotatoOptimizer.buildPlanForTier(lowRam32, PerformanceTier.HIGH, overrideMaxMemoryMb = 2048)
+        assertTrue(plan.recommendedMaxMemoryMb <= 563)
+        assertTrue(plan.jvmArgs.contains("-Xmx${plan.recommendedMaxMemoryMb}M"))
     }
 
     @Test

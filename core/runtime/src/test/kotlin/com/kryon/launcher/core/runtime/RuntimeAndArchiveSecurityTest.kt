@@ -7,14 +7,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assume.assumeNoException
 import org.junit.rules.TemporaryFolder
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.tukaani.xz.LZMA2Options
 import org.tukaani.xz.XZOutputStream
+import com.kryon.launcher.core.model.RendererBackend
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -66,6 +69,140 @@ class RuntimeAndArchiveSecurityTest {
         val inspected = mgr.inspectJreDirectory(File(root, "jre-21"), "arm64-v8a")
         assertTrue(inspected.isFailure)
         assertTrue(inspected.exceptionOrNull()?.message?.contains("Incompatible JRE architecture") == true)
+    }
+
+    @Test
+    fun `rejects Java launcher ELF ABI mismatch even when libjli and libjvm match`() {
+        val root = tempFolder.newFolder("runtimes-java-abi")
+        createFakeJre(root, "jre-21", "21.0.13.1", "aarch64", elfMachine = 183)
+        writeFakeElf(File(root, "jre-21/bin/java"), machine = 62)
+
+        val inspected = RuntimePackManager(root, activeAbiProvider = { "arm64-v8a" })
+            .inspectJreDirectory(File(root, "jre-21"), "arm64-v8a")
+        assertTrue(inspected.isFailure)
+        assertTrue(inspected.exceptionOrNull()?.message?.contains("bin/java ELF: x86_64") == true)
+    }
+
+    @Test
+    fun `tar extraction preserves owner execute mode and leaves data files non executable`() {
+        val dest = tempFolder.newFolder("tar_mode_dest")
+        val tarBytes = buildTarBytes(
+            listOf(
+                Triple("bin/java", "launcher".toByteArray(), 0b111_101_101),
+                Triple("conf/release", "metadata".toByteArray(), 0b110_100_100)
+            )
+        )
+        ArchiveSecurity.extractTarXzSafe(ByteArrayInputStream(tarBytes), dest)
+        assumePosixPermissions(File(dest, "bin/java"))
+
+        assertTrue(File(dest, "bin/java").canExecute())
+        assertFalse(File(dest, "conf/release").canExecute())
+    }
+
+    @Test
+    fun `post preparation restores owner execute for launcher after mode loss`() {
+        val root = tempFolder.newFolder("runtime-mode-restore")
+        val jre = File(root, "jre-21")
+        createFakeJre(root, "jre-21", "21.0.13.1", "aarch64", elfMachine = 183)
+        val java = File(jre, "bin/java")
+        val binDir = java.parentFile
+        assumePosixPermissions(java)
+        assertTrue(java.setExecutable(false, false))
+        assertTrue(binDir.setExecutable(false, false))
+        assertFalse(java.canExecute())
+        assertFalse(binDir.canExecute())
+
+        RuntimePackManager(root, activeAbiProvider = { "arm64-v8a" })
+            .postPrepareJre(jre, engineDir = null, activeAbi = "arm64-v8a")
+
+        assertTrue(java.canExecute())
+        assertTrue(binDir.canExecute())
+    }
+
+    @Test
+    fun `launch diagnostics separate file ABI mode mount policy and Android app-data policy`() {
+        val root = tempFolder.newFolder("diagnostics")
+        val java = File(root, "bin/java").apply { parentFile?.mkdirs() }
+        writeFakeElf(java, machine = 183)
+        assumePosixPermissions(java)
+        java.setExecutable(false, false)
+        val mounts = "tmpfs / tmpfs rw,nosuid,nodev,noexec,relatime 0 0\n"
+
+        val diagnostic = JavaLaunchDiagnostics.inspect(
+            javaFile = java,
+            expectedAbi = "arm64-v8a",
+            androidApi = 35,
+            targetSdk = 35,
+            mountTable = mounts
+        )
+
+        assertTrue(diagnostic.exists)
+        assertTrue(diagnostic.isRegularFile)
+        assertEquals("arm64-v8a", diagnostic.elfAbi)
+        assertEquals("0644", diagnostic.mode)
+        assertFalse(diagnostic.ownerExecuteBit)
+        assertTrue(diagnostic.parentDirectoriesTraversable)
+        assertEquals(true, diagnostic.noExecMount)
+        assertFalse(diagnostic.androidDataExecPolicyMayDeny)
+        assertTrue(diagnostic.toReportString().contains("canonical path"))
+        assertTrue(diagnostic.toReportString().contains("ELF64"))
+
+        val appDataRisk = JavaLaunchDiagnostics.inspect(
+            javaFile = File("/data/user/0/example/files/runtimes/jre-21/bin/java"),
+            expectedAbi = "arm64-v8a",
+            androidApi = 35,
+            targetSdk = 35,
+            mountTable = null,
+            selinuxContext = "u:object_r:app_data_file:s0"
+        )
+        assertTrue(appDataRisk.androidDataExecPolicyMayDeny)
+        assertTrue(appDataRisk.toReportString().contains("SELinux context=u:object_r:app_data_file:s0"))
+    }
+
+    @Test
+    fun `launch diagnostics identify broken Java symlink separately from missing file`() {
+        val root = tempFolder.newFolder("broken-java-link")
+        val java = File(root, "bin/java").apply { parentFile?.mkdirs() }
+        try {
+            Files.createSymbolicLink(java.toPath(), File("missing-java-target").toPath())
+        } catch (error: Exception) {
+            assumeNoException("Symbolic links are not available on this test host", error)
+        }
+
+        val diagnostic = JavaLaunchDiagnostics.inspect(
+            javaFile = java,
+            expectedAbi = "arm64-v8a",
+            androidApi = 35,
+            targetSdk = 35,
+            mountTable = null
+        )
+
+        assertFalse(diagnostic.exists)
+        assertTrue(diagnostic.isSymbolicLink)
+        assertEquals("broken symlink", diagnostic.fileType)
+        assertNull(diagnostic.elfAbi)
+    }
+
+    @Test
+    fun `process library path excludes JRE server while native linker path retains it`() {
+        val root = tempFolder.newFolder("paths")
+        val jre = File(root, "jre-21").apply { mkdirs() }
+        File(jre, "lib/server").mkdirs()
+        val appNative = File(root, "app-lib").apply { mkdirs() }
+        val manager = RendererPackManager(root, activeAbiProvider = { "arm64-v8a" })
+
+        val processPath = manager.buildProcessLibraryPath(
+            nativeLibDir = appNative.absolutePath,
+            backend = RendererBackend.MOBILE_GLUES
+        )
+        val runtimePath = manager.buildNativeLibraryPath(
+            nativeLibDir = appNative.absolutePath,
+            backend = RendererBackend.MOBILE_GLUES,
+            jreRootDir = jre
+        )
+
+        assertFalse(processPath.split(File.pathSeparator).any { it == File(jre, "lib/server").absolutePath })
+        assertTrue(runtimePath.split(File.pathSeparator).contains(File(jre, "lib/server").absolutePath))
     }
 
     @Test
@@ -130,6 +267,32 @@ class RuntimeAndArchiveSecurityTest {
         assertTrue(failed)
     }
 
+    private fun assumePosixPermissions(file: File) {
+        try {
+            Files.getPosixFilePermissions(file.toPath())
+        } catch (error: Exception) {
+            assumeNoException("POSIX mode bits are not available on this test host", error)
+        }
+    }
+
+    private fun buildTarBytes(entries: List<Triple<String, ByteArray, Int>>): ByteArray {
+        val baos = ByteArrayOutputStream()
+        XZOutputStream(baos, LZMA2Options(1)).use { xzOut ->
+            TarArchiveOutputStream(xzOut).use { tarOut ->
+                entries.forEach { (name, bytes, mode) ->
+                    val entry = TarArchiveEntry(name).apply {
+                        size = bytes.size.toLong()
+                        this.mode = mode
+                    }
+                    tarOut.putArchiveEntry(entry)
+                    tarOut.write(bytes)
+                    tarOut.closeArchiveEntry()
+                }
+            }
+        }
+        return baos.toByteArray()
+    }
+
     private fun buildZipBytes(entries: List<Pair<String, ByteArray>>): ByteArray {
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zos ->
@@ -145,13 +308,16 @@ class RuntimeAndArchiveSecurityTest {
     private fun createFakeJre(root: File, dirName: String, version: String, osArch: String, elfMachine: Int) {
         val dir = File(root, dirName).apply { mkdirs() }
         File(dir, "release").writeText("JAVA_VERSION=\"$version\"\nOS_ARCH=\"$osArch\"\nOS_NAME=\"Linux\"\n")
+        val binDir = File(dir, "bin").apply { mkdirs() }
         val libDir = File(dir, "lib/jli").apply { mkdirs() }
         val serverDir = File(dir, "lib/server").apply { mkdirs() }
+        writeFakeElf(File(binDir, "java"), elfMachine).setExecutable(true, false)
         writeFakeElf(File(libDir, "libjli.so"), elfMachine)
         writeFakeElf(File(serverDir, "libjvm.so"), elfMachine)
     }
 
-    private fun writeFakeElf(file: File, machine: Int) {
+    private fun writeFakeElf(file: File, machine: Int): File {
+        file.parentFile?.mkdirs()
         val bytes = ByteArray(24)
         bytes[0] = 0x7f
         bytes[1] = 'E'.code.toByte()
@@ -162,5 +328,6 @@ class RuntimeAndArchiveSecurityTest {
         bytes[18] = (machine and 0xFF).toByte()
         bytes[19] = ((machine ushr 8) and 0xFF).toByte()
         file.writeBytes(bytes)
+        return file
     }
 }

@@ -399,23 +399,31 @@ class ModInstallCoordinator(
             val existingFile = existingFileName?.let { File(destinationDir, it) }
             val existingDisabled = existingFileName?.let { File(destinationDir, "$it.disabled") }
 
+            // Resolve required dependencies for both fresh and already-installed targets. Do not
+            // claim a mod is ready when dependency lookup/download failed or hit the depth limit.
+            val requiredDependencyIds = chosen.dependencies
+                .filter { it.dependencyType == "required" }
+                .mapNotNull { it.projectId }
+                .distinct()
+            if (depth < maxDepth) {
+                for (depId in requiredDependencyIds) {
+                    if (depId !in activeProjectFiles) {
+                        val depTitle = api.getProject(depId).getOrNull()?.title ?: depId
+                        installRecursive(depId, depTitle, depth + 1)
+                    }
+                }
+            }
+            val unresolvedDependencies = requiredDependencyIds.filterNot { it in activeProjectFiles }
+            if (unresolvedDependencies.isNotEmpty()) {
+                failed.add(label to "Required dependencies unavailable: ${unresolvedDependencies.joinToString()}")
+                return
+            }
+
             if (existingFileName == artifact.fileName &&
                 ((existingFile != null && existingFile.isFile) || (existingDisabled != null && existingDisabled.isFile))
             ) {
                 skipped.add(label to "Already installed (${artifact.fileName})")
-                // Still verify required dependencies are satisfied
             } else {
-                // Install required dependencies first
-                if (depth < maxDepth) {
-                    for (dep in chosen.dependencies) {
-                        val depId = dep.projectId ?: continue
-                        if (dep.dependencyType == "required" && depId !in activeProjectFiles) {
-                            val depTitle = api.getProject(depId).getOrNull()?.title ?: depId
-                            installRecursive(depId, depTitle, depth + 1)
-                        }
-                    }
-                }
-
                 val dlRes = api.downloadArtifact(artifact, destinationDir)
                 if (dlRes.isFailure) {
                     failed.add(label to (dlRes.exceptionOrNull()?.message ?: "Download error"))
