@@ -82,11 +82,12 @@ data class MinecraftVersion(
             val cmp = thisKey[i].compareTo(otherKey[i])
             if (cmp != 0) return cmp
         }
-        // Same base version: a final release is newer than any of its pre-releases,
-        // e.g. 1.21.1 > 1.21.1-pre1 > 1.21.1-pre2 > 1.21.1-rc1.
+        // Same base version: snapshot < pre-release < release candidate < final release, and
+        // within a stage the numeric suffix decides, so
+        // 1.21.1 > 1.21.1-rc1 > 1.21.1-pre10 > 1.21.1-pre2 > 1.21.1-pre1.
         val preCompare = comparePreRelease(preRelease, other.preRelease)
         if (preCompare != 0) return preCompare
-        return raw.compareTo(other.raw)
+        return raw.compareTo(other.raw, ignoreCase = true)
     }
 
     private fun comparePreRelease(a: String?, b: String?): Int = when {
@@ -159,7 +160,10 @@ data class MinecraftVersion(
                     major = maj,
                     minor = min,
                     patch = pat,
-                    preRelease = suffix.takeIf { it.isNotBlank() && it.first().isLetter() }
+                    // Normalise to lower case: "1.21.4-RC1" and "1.21.4-rc1" are the same release,
+                    // and Mojang publishes the lower-case spelling. Leaving the raw case made
+                    // compareTo() return non-zero for two spellings of the same version.
+                    preRelease = suffix.takeIf { it.isNotBlank() && it.first().isLetter() }?.lowercase()
                 )
             }
             return null

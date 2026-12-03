@@ -296,4 +296,34 @@ class ModrinthClientTest {
 
         assertTrue(outcome.failed.any { it.second.contains("install limit") })
     }
+
+    @Test
+    fun `download refuses a body larger than the declared artifact size`() {
+        val oversized = 8L * 1024 * 1024
+        val fakeClient = object : okhttp3.OkHttpClient() {
+            override fun newCall(request: okhttp3.Request): okhttp3.Call {
+                val response = okhttp3.Response.Builder()
+                    .code(200)
+                    .message("OK")
+                    .body(object : okhttp3.ResponseBody() {
+                        override fun byteStream(): java.io.InputStream =
+                            java.io.ByteArrayInputStream(ByteArray(oversized.toInt()))
+                    })
+                    .build()
+                return okhttp3.Call.withResponse(response)
+            }
+        }
+        val client = ModrinthClient(fakeClient)
+        val artifact = ModFileArtifact(
+            url = "https://cdn.example/mod.jar",
+            fileName = "mod.jar",
+            sizeBytes = 1024L,
+            sha1 = null
+        )
+        val dest = tempFolder.newFolder("downloads")
+        val result = runBlocking { client.downloadArtifact(artifact, dest) }
+        assertTrue("an oversized body must fail, not fill the device", result.isFailure)
+        assertFalse("the partial file must not be left behind", File(dest, "mod.jar").exists())
+        assertFalse("the temp file must be cleaned up", File(dest, "mod.jar.tmp").exists())
+    }
 }

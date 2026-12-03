@@ -1277,7 +1277,7 @@ class GameActivity : ComponentActivity() {
             val processPathHasJreServer = containsJreServerPath(processLibraryPath, config.jreRoot)
             val runtimePathHasJreServer = containsJreServerPath(runtimeLibraryPath, config.jreRoot)
             log("Library path split: process entries=${processLibraryPath.split(File.pathSeparator).count { it.isNotBlank() }} containsJreServer=$processPathHasJreServer; Android-linker entries=${runtimeLibraryPath.split(File.pathSeparator).count { it.isNotBlank() }} containsJreServer=$runtimePathHasJreServer")
-            log("JLI argv[0] = '${config.launchArgs.firstOrNull().orEmpty().take(160)}' (in-process form avoids an execve of bin/java)")
+            log("JLI argv[0] = '${config.launchArgs.firstOrNull().orEmpty().take(160)}' (a label in the in-process dlopen(JLI_Launch) form; JLI re-exec targets /proc/self/exe, so the load-bearing guard is keeping lib/server out of the process LD_LIBRARY_PATH)")
             if (processPathHasJreServer) {
                 error("Unsafe LD_LIBRARY_PATH includes the JRE lib/server directory; refusing JLI re-exec from app-private storage.")
             }
@@ -1400,7 +1400,7 @@ class GameActivity : ComponentActivity() {
             error("Invalid Java launcher: expected a regular ELF executable for $activeAbi.\n${before.toReportString()}")
         }
         if (before.noExecMount == true) {
-            log("Java runtime is on a noexec mount. This does not by itself prevent in-process dlopen/JLI; if JLI attempts execve(), the OS may deny it. Continuing with the separated process library path.\n${before.toReportString()}")
+            log("Java runtime is on a noexec mount. This does not by itself prevent in-process dlopen/JLI; if RequiresSetenv() turns TRUE, JLI will execve(/proc/self/exe) and the OS may deny it. Continuing with the separated process library path.\n${before.toReportString()}")
         }
 
         if (!before.ownerExecuteBit && !JavaLaunchDiagnostics.restoreOwnerExecute(javaFile)) {
@@ -1426,7 +1426,7 @@ class GameActivity : ComponentActivity() {
             error("Java launcher preflight failed after permission repair.\n${after.toReportString()}")
         }
         if (after.androidDataExecPolicyMayDeny) {
-            log("Android policy note: targetSdk=${appInfo.targetSdkVersion} may deny execve() from app-private storage even when canExecute=true; JLI re-exec is avoided by keeping JRE lib/server out of process LD_LIBRARY_PATH.")
+            log("Android policy note: targetSdk=${appInfo.targetSdkVersion} may deny execve() from app-private storage even when canExecute=true; JLI re-exec is avoided by keeping JRE lib/server out of process LD_LIBRARY_PATH (execname resolves to /proc/self/exe, i.e. app_process, not bin/java).")
         }
     }
 

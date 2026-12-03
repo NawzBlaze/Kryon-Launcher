@@ -95,4 +95,22 @@ class MinecraftVersionTest {
         assertTrue(snapshot.usesModernVideoOptions)
         assertTrue(snapshot.supportsSimulationDistance)
     }
+
+    @Test
+    fun `pre-release tags are case-insensitive and ordered snapshot pre rc release`() {
+        // Mojang publishes lower case, but manifests/users can carry any case. Two spellings of the
+        // same release must compare equal, otherwise version pickers and "is this newer?" checks
+        // disagree for the same build.
+        assertEquals(0, MinecraftVersion.parse("1.21.4-rc1").compareTo(MinecraftVersion.parse("1.21.4-RC1")))
+        assertEquals(0, MinecraftVersion.parse("1.21.4-Pre2").compareTo(MinecraftVersion.parse("1.21.4-pre2")))
+
+        // Documented stage order within one base version.
+        val ordered = listOf(
+            "1.21.4-pre1", "1.21.4-pre2", "1.21.4-pre10", "1.21.4-rc1", "1.21.4-rc2", "1.21.4"
+        ).map { MinecraftVersion.parse(it) }
+        assertEquals(ordered, ordered.sorted())
+        ordered.zipWithNext().forEach { (older, newer) ->
+            assertTrue("$older should sort before $newer", older < newer)
+        }
+    }
 }

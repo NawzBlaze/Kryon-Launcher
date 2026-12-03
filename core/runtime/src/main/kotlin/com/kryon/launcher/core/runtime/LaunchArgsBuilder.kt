@@ -55,9 +55,22 @@ object LaunchArgsBuilder {
         surfaceWidth: Int = 1280,
         surfaceHeight: Int = 720,
         /**
-         * Android's JLI build (Pojav/Zalith contract) is entered through dlopen(JLI_Launch).
-         * Passing the on-disk launcher path as argv[0] lets OpenJDK 21 re-exec it, which Android
-         * denies from app-private storage. Default to the in-process form on Android.
+         * Android's JLI build (Pojav/Zalith contract) is entered in-process through
+         * dlopen("libjli.so") + JLI_Launch(), so no new process image is loaded and argv[0] is
+         * only a label. Default to that form on Android.
+         *
+         * Why re-exec must still be prevented (OpenJDK 21 java_md.c, verified against source and
+         * reproduced with a real launcher):
+         *  - `RequiresSetenv()` returns TRUE when LD_LIBRARY_PATH (a) is non-null, (b) is not
+         *    already prefixed by dirname(jvmpath), and (c) contains a "lib/client" or "lib/server"
+         *    entry that really holds libjvm.so. SETENV_REQUIRED is defined unconditionally in
+         *    java_md.c, so this applies to any Unix build, Android included.
+         *  - On TRUE, JLI `putenv()`s a new LD_LIBRARY_PATH and calls `execve(execname, argv, envp)`.
+         *  - `execname` is NOT argv[0]: `SetExecname()` reads `/proc/self/exe` on Linux (argv[0] is
+         *    only a FindExecName fallback). Inside an Android app process that resolves to the
+         *    app_process zygote binary at `/system/bin/app_process64`, so a re-exec would restart
+         *    the app process rather than run bin/java.
+         * So the protection is "never let RequiresSetenv() become TRUE", not "keep argv[0] short".
          */
         inProcessJli: Boolean = true
     ): LaunchSpec {
@@ -102,6 +115,10 @@ object LaunchArgsBuilder {
         val openAlPath = engineDir?.let { File(it, "libopenal.so").takeIf(File::exists)?.absolutePath }
         val freetypePath = lwjglNativesDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
             ?: engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
+        // HotSpot writes the full command line into this file ("Command Line:" and
+        // "java_command:"), which would persist the session token on disk. The path is still
+        // emitted for local diagnosis, but anything that copies/shares it must go through
+        // redactCrashReport() first.
         val hsErrPath = File(instanceDir, "hs_err.log").absolutePath
 
         val rendererLibNameOrPath = when (effectiveRenderer) {
@@ -122,16 +139,15 @@ object LaunchArgsBuilder {
         val cacioJars = cacioDir?.listFiles { f -> f.isFile && f.name.endsWith(".jar") }?.sortedBy { it.name }.orEmpty()
         val isJava8 = requiredJava <= 8
 
-        // Root cause of "Permission denied, trying to exec .../bin/java": OpenJDK 21's
-        // CreateExecutionEnvironment re-execs argv[0] via execv() when LD_LIBRARY_PATH already
-        // contains a JVM dir. On Android, exec of app-writable files is blocked for targetSdk>=29,
-        // so argv[0] must be a bare program name and LD_LIBRARY_PATH must stay out of the process
-        // environment. ZLBridge.setLdLibraryPath still receives the full JRE path for dlopen().
+        // OpenJDK 21 CreateExecutionEnvironment calls execve(execname, argv, envp) when
+        // RequiresSetenv() is TRUE, and on Linux execname comes from /proc/self/exe rather than
+        // argv[0]. The load-bearing part of the fix is therefore keeping JRE lib/server (and any
+        // other libjvm.so holder) out of the *process* LD_LIBRARY_PATH; ZLBridge.setLdLibraryPath
+        // still receives the full JRE path for dlopen(). In the in-process (Android) form argv[0]
+        // is only a label, so a bare "java" is used; the non-in-process form keeps the on-disk
+        // launcher path, matching how a normal `bin/java` invocation names itself.
         val jliNeedsExecutableArgv0 = !inProcessJli && !javaHomeDir.isNullOrBlank()
         val jvmArgs = buildList {
-            // argv[0] only supplies JLI's program name when JLI is already running in-process via
-            // the bridge's dlopen. Using a bare name keeps an unexpected re-exec from targeting an
-            // app-private file, which Android refuses to execute.
             add(if (jliNeedsExecutableArgv0) "$javaHomeDir/bin/java" else "java")
             addAll(effectiveJvmMemoryAndGcArgs)
             add("-XX:ErrorFile=$hsErrPath")
@@ -331,9 +347,10 @@ object LaunchArgsBuilder {
     }
 
     /**
-     * OpenJDK 21 `CreateExecutionEnvironment` re-execs itself only when LD_LIBRARY_PATH already
-     * points at a directory containing libjvm.so. Returns those entries so the launcher can report
-     * the exact trigger instead of blaming Android for every "Permission denied".
+     * OpenJDK 21 `RequiresSetenv()` becomes TRUE only when LD_LIBRARY_PATH names a `lib/client` or
+     * `lib/server` directory that actually contains libjvm.so (and is not already the prefix of
+     * dirname(jvmpath)). Returns those entries so the launcher can report the exact trigger instead
+     * of blaming Android for every "Permission denied".
      */
     fun jliReexecTriggers(ldLibraryPath: String?): List<String> {
         if (ldLibraryPath.isNullOrBlank()) return emptyList()
@@ -377,6 +394,39 @@ object LaunchArgsBuilder {
     }
 
     private val SENSITIVE_ARG_NAMES = setOf("--accessToken", "--session", "--clientToken", "--authToken")
+
+    /**
+     * Removes session material from JVM crash logs (hs_err*.log) and launcher crash reports.
+     *
+     * HotSpot records the whole command line verbatim in `hs_err` files, e.g.
+     * `java_command: net.minecraft.client.main.Main --accessToken eyJhb... --uuid ...`.
+     * Those files are archived and offered to the user through a Share action, so they must be
+     * scrubbed before they are displayed, copied or shared. This covers:
+     *  - `--accessToken <v>` / `--accessToken=<v>` and the other sensitive CLI names,
+     *  - any remaining JWT-shaped token (three dot-separated base64url segments),
+     *  - `-D<name>=<value>` for obviously secret system properties.
+     */
+    fun redactCrashReport(text: String): String {
+        if (text.isEmpty()) return text
+        var out = text
+        // CLI forms, both "name value" and "name=value", anywhere in a line.
+        for (name in SENSITIVE_ARG_NAMES) {
+            val sep = Regex.escape(name)
+            out = out.replace(Regex("($sep)([ \\t]+)(\\S+)"), "$1$2$REDACTED")
+            out = out.replace(Regex("($sep)=(\\S+)"), "$1=$REDACTED")
+        }
+        // JWT-shaped leftovers (header.payload.signature), even without a known flag in front.
+        out = out.replace(
+            Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])"),
+            REDACTED
+        )
+        // Secret-bearing system properties.
+        out = out.replace(
+            Regex("(-D(?:[A-Za-z0-9_.]*)(?:token|secret|password|session)[A-Za-z0-9_.]*=)(\\S+)", RegexOption.IGNORE_CASE),
+            "$1$REDACTED"
+        )
+        return out
+    }
 
     /**
      * Removes session/access tokens from anything that may be logged, copied or shared.

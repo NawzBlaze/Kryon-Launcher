@@ -246,16 +246,31 @@ class ModrinthClient(
                     .header("User-Agent", USER_AGENT)
                     .build()
 
+                // The API reports the artifact size; enforce it so a broken or hostile response
+                // cannot stream an unbounded body onto the device. Allow some slack for a CDN
+                // that reports a slightly different length, but never an unlimited copy.
+                val declaredSize = artifact.sizeBytes
+                val sizeLimit = if (declaredSize > 0L) declaredSize + (1L shl 20) else 0L
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         error("Download failed (${response.code}) for $safeFileName")
                     }
-                    val stream = response.body?.byteStream() ?: error("Empty download body")
+                    val body = response.body ?: error("Empty download body")
+                    val stream = body.byteStream()
                     tempFile.outputStream().use { out ->
-                        stream.copyTo(out)
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (sizeLimit > 0L && total > sizeLimit) {
+                                error("Download for $safeFileName exceeded the expected size of $declaredSize bytes")
+                            }
+                            out.write(buffer, 0, read)
+                        }
                     }
                 }
-
                 if (!artifact.sha1.isNullOrBlank()) {
                     val actualSha1 = sha1Hex(tempFile)
                     if (!actualSha1.equals(artifact.sha1, ignoreCase = true)) {

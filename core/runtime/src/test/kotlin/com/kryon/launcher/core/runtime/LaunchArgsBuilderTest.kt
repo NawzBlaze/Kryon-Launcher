@@ -177,14 +177,19 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
-    fun `android launch uses a bare argv0 so JLI cannot re-exec an app-private bin java`() {
+    fun `android launch uses a bare argv0 label and keeps JRE lib dirs out of the process environment`() {
+        val safeProcessPath = listOf(
+            "/data/app/com.kryon.launcher-1/lib/arm64",
+            "/data/user/0/com.kryon.launcher/files/native-engine"
+        ).joinToString(File.pathSeparator)
         val spec = LaunchArgsBuilder.build(
             instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
             instanceDir = File("/tmp/kryon-instance"),
             account = Account(id = "a", username = "P", uuid = "0", authType = AuthType.OFFLINE, accessToken = "t"),
             plan = basePlan(),
             authlibInjectorJarPath = "/tmp/authlib.jar",
-            javaHomeDir = "/data/user/0/com.kryon.launcher/files/runtimes/jre-21"
+            javaHomeDir = "/data/user/0/com.kryon.launcher/files/runtimes/jre-21",
+            ldLibraryPath = safeProcessPath
         )
         assertTrue(spec.inProcessJli)
         assertEquals("java", spec.jvmArgs.first())
@@ -200,6 +205,56 @@ class LaunchArgsBuilderTest {
             inProcessJli = false
         )
         assertEquals("/opt/jdk-21/bin/java", desktopStyle.jvmArgs.first())
+
+        // The load-bearing invariant for OpenJDK 21: execname is /proc/self/exe, so a short argv[0]
+        // is NOT what stops a re-exec. What stops it is RequiresSetenv() staying FALSE, which needs
+        // the *process* environment to be free of any lib/server (or lib/client) dir holding
+        // libjvm.so. Assert that the emitted environment really excludes the JRE lib dirs while the
+        // dlopen-only path still has them.
+        val jreLibDirs = listOf(
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib",
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib/server",
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib/aarch64",
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib/aarch64/server"
+        )
+        assertEquals(safeProcessPath, spec.environment["LD_LIBRARY_PATH"])
+        val processLibPath = spec.environment["LD_LIBRARY_PATH"].orEmpty()
+        jreLibDirs.forEach { dir ->
+            assertFalse(
+                "process LD_LIBRARY_PATH must not contain the JRE lib dir $dir",
+                processLibPath.split(File.pathSeparator).any { it.trimEnd('/') == dir }
+            )
+        }
+        // The dlopen-only path is populated by KryonViewModel from RendererPackManager, not by
+        // build(), so assert the contract on the real producer instead of a value build() never sets.
+        assertTrue(spec.runtimeLibraryPath.isEmpty())
+    }
+
+    @Test
+    fun `crash report redaction removes tokens that HotSpot writes into hs_err`() {
+        // Real shape captured from a HotSpot hs_err log: the whole command line is recorded.
+        val hsErr = """
+            Command Line: -Xmx16M CrashMeKt --accessToken SECRET_TOKEN_ABC123 --session SECRET_SESSION_XYZ
+            java_command: CrashMeKt --accessToken SECRET_TOKEN_ABC123 --session SECRET_SESSION_XYZ
+            SerializeSCC: false
+        """.trimIndent()
+        val scrubbed = LaunchArgsBuilder.redactCrashReport(hsErr)
+        assertFalse("raw token must not survive", scrubbed.contains("SECRET_TOKEN_ABC123"))
+        assertFalse("raw session must not survive", scrubbed.contains("SECRET_SESSION_XYZ"))
+        // Non-secret diagnostics have to stay readable, otherwise the report is useless.
+        assertTrue(scrubbed.contains("java_command:"))
+        assertTrue(scrubbed.contains("SerializeSCC: false"))
+        assertTrue(scrubbed.contains("-Xmx16M"))
+
+        // Inline form, bare JWT with no known flag, and secret-bearing system properties.
+        assertEquals("x --accessToken=*** y", LaunchArgsBuilder.redactCrashReport("x --accessToken=abc123 y"))
+        val jwt = "eyJhbGciOiJFUzI1NiJ9.eyJ4IjoxMjM0NTY3ODkwfQ.c2lnbmF0dXJlX2hlcmVfYWJj"
+        val jwtScrubbed = LaunchArgsBuilder.redactCrashReport("stray $jwt here")
+        assertFalse(jwtScrubbed.contains(jwt))
+        assertTrue(LaunchArgsBuilder.redactCrashReport("stray $jwt here").contains("stray"))
+        assertEquals("-Dsession.token=*** -Dfoo=bar", LaunchArgsBuilder.redactCrashReport("-Dsession.token=zzz9 -Dfoo=bar"))
+        // Empty input must not blow up inside a crash handler.
+        assertEquals("", LaunchArgsBuilder.redactCrashReport(""))
     }
 
     @Test

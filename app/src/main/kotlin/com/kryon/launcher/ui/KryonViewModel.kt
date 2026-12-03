@@ -1296,7 +1296,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 if (hsErr.isFile && hsErr.length() > 0L) {
                     val dest = File(crashDir, "hs_err_${inst.id}_${System.currentTimeMillis()}.log")
                     runCatching {
-                        hsErr.copyTo(dest, overwrite = true)
+                        // HotSpot writes the full command line into hs_err, including the session
+                        // token. These files are shown and shared from the crash dialog, so scrub
+                        // before they are archived anywhere.
+                        val scrubbed = LaunchArgsBuilder.redactCrashReport(hsErr.readText())
+                        dest.writeText(scrubbed)
                         hsErr.delete()
                     }
                 }
@@ -1321,7 +1325,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             displayedCrashFiles = files
 
             val latest = files.first()
-            val formatted = formatCrashTextPreservingRootCause(latest.readText())
+            // Defence in depth: reports written before this build may still contain a token.
+            val formatted = formatCrashTextPreservingRootCause(
+                LaunchArgsBuilder.redactCrashReport(latest.readText())
+            )
             _crashReportText.value = formatted
         }
     }
