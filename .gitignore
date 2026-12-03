@@ -22,3 +22,5 @@ keystore.properties
 .DS_Store
 Thumbs.db
 *.log
+# Downloaded design/reference artifacts are inputs, not sources.
+google_drive/
