@@ -356,17 +356,17 @@ class RuntimeAndArchiveSecurityTest {
         val archive = tempFolder.newFile("jre-part.tar.xz")
         archive.writeBytes(ByteArray(4096) { (it % 251).toByte() })
 
-        val actual = RuntimePackManager().sha256Hex(archive)
+        val actual = RuntimePackManager.sha256Hex(archive)
         assertEquals(64, actual.length)
 
         // Correct digest: accepted.
-        RuntimePackManager().verifyArchiveDigest(archive, actual)
-        RuntimePackManager().verifyArchiveDigest(archive, actual.uppercase())
+        RuntimePackManager.verifyArchiveDigest(archive, actual)
+        RuntimePackManager.verifyArchiveDigest(archive, actual.uppercase())
 
         // Wrong digest: must throw, and the message must say it was not installed.
         var thrown: Throwable? = null
         try {
-            RuntimePackManager().verifyArchiveDigest(archive, "0".repeat(64))
+            RuntimePackManager.verifyArchiveDigest(archive, "0".repeat(64))
         } catch (e: Throwable) {
             thrown = e
         }
@@ -376,8 +376,8 @@ class RuntimeAndArchiveSecurityTest {
         assertTrue("message should say it was not installed: $message", message.contains("not installed"))
 
         // No pinned digest: documented as allowed so an unpinned runtime still installs.
-        RuntimePackManager().verifyArchiveDigest(archive, null)
-        RuntimePackManager().verifyArchiveDigest(archive, "")
+        RuntimePackManager.verifyArchiveDigest(archive, null)
+        RuntimePackManager.verifyArchiveDigest(archive, "")
     }
 
     @Test

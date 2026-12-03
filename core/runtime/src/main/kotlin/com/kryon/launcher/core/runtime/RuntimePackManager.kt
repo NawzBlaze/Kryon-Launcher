@@ -233,31 +233,6 @@ class RuntimePackManager(
      * Returns normally when [expectedSha256] is null (no digest is pinned for that archive yet),
      * so the launcher keeps working, but a digest that *is* known is always enforced.
      */
-    internal fun verifyArchiveDigest(archive: File, expectedSha256: String?) {
-        if (expectedSha256.isNullOrBlank()) return
-        val actual = sha256Hex(archive)
-        if (!actual.equals(expectedSha256, ignoreCase = true)) {
-            error(
-                "Runtime archive ${archive.name} failed integrity verification " +
-                    "(expected SHA-256 $expectedSha256, got $actual). The download was corrupted or " +
-                    "tampered with; it was not installed."
-            )
-        }
-    }
-
-    internal fun sha256Hex(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(256 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
     internal fun inspectJreDirectory(root: File, activeAbi: String): Result<InstalledJre> = runCatching {
         if (!root.exists()) error("Runtime directory does not exist.")
         val releaseFile = File(root, "release")
@@ -387,7 +362,38 @@ class RuntimePackManager(
             "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/2.9/ZalithLauncher/src/main/assets/runtimes"
         private const val USER_AGENT = "KryonLauncher/0.6.0"
 
+        /**
+         * Enforces the pinned SHA-256 for one downloaded archive, if one is known.
+         *
+         * Returns normally when [expectedSha256] is null (no digest is pinned for that archive yet),
+         * so the launcher keeps working, but a digest that *is* known is always enforced.
+         */
+        internal fun verifyArchiveDigest(archive: File, expectedSha256: String?) {
+            if (expectedSha256.isNullOrBlank()) return
+            val actual = sha256Hex(archive)
+            if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                error(
+                    "Runtime archive ${archive.name} failed integrity verification " +
+                        "(expected SHA-256 $expectedSha256, got $actual). The download was corrupted or " +
+                        "tampered with; it was not installed."
+                )
+            }
+        }
+
         /** Upper bound for one runtime archive part; real parts are ~60-120 MB. */
+        internal fun sha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
         internal const val MAX_RUNTIME_ARCHIVE_BYTES = 1024L * 1024L * 1024L
 
         fun resolvePresetMajor(requiredMajor: Int): Int {
