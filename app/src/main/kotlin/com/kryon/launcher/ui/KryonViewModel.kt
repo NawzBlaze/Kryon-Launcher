@@ -146,10 +146,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
         var instances = app.instanceManager.listInstances()
         if (instances.isEmpty()) {
+            // First run: create one ready-to-play instance instead of an empty Play tab.
+            //
+            // This used to default to FABRIC. On a low-end phone the plan also picks the oldest
+            // supported version (POTATO -> 1.16.5), so a brand-new user silently got "Fabric
+            // 1.16.5" with no mods installed and no explanation. Vanilla matches what a new user
+            // expects and is the only loader that is guaranteed installable for every supported
+            // version; the create dialog already offers Fabric/Forge/NeoForge explicitly.
             val starter = app.instanceManager.createInstance(
                 name = "Survival ${basePlan.suggestedMcVersion}",
                 minecraftVersion = basePlan.suggestedMcVersion,
-                modLoader = ModLoader.FABRIC,
+                modLoader = ModLoader.VANILLA,
                 settings = InstanceSettings(
                     maxMemoryMb = basePlan.recommendedMaxMemoryMb,
                     renderer = basePlan.recommendedRenderer,
@@ -163,6 +170,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 starter.minecraftVersion
             )
             instances = listOf(starter)
+            _uiState.update {
+                it.copy(
+                    statusBanner = "Created a starter instance: Vanilla ${basePlan.suggestedMcVersion} " +
+                        "tuned for your device. Create another profile to use Fabric or to pick a different version."
+                )
+            }
         }
 
         var accounts = app.accountRepository.loadAccounts()
