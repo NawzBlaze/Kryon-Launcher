@@ -147,8 +147,11 @@ data class JavaLaunchDiagnostics(
         private fun readMountTable(): String? = runCatching { File("/proc/self/mounts").readText() }.getOrNull()
 
         private fun readSelinuxContext(file: File): String? = runCatching {
-            android.system.Os.getxattr(file.absolutePath, "security.selinux")
-                .toString(Charsets.UTF_8)
+            // Os.getxattr returns ByteArray? : a missing attribute (the common case on devices
+            // without SELinux labels on app data) yields null, and calling toString on a nullable
+            // receiver does not compile.
+            val raw = android.system.Os.getxattr(file.absolutePath, "security.selinux") ?: return null
+            raw.toString(Charsets.UTF_8)
                 .trimEnd('\u0000')
                 .takeIf { it.isNotBlank() }
         }.getOrNull()
