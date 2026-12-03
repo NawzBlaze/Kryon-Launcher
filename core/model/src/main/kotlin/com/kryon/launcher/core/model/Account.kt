@@ -38,5 +38,7 @@ data class Account(
     val skinUrl: String? = null,
     val skinModel: SkinModel = SkinModel.CLASSIC,
     val useAuthlibInjector: Boolean = authType == AuthType.ELY_BY || authType == AuthType.CUSTOM_AUTHLIB,
-    val isSelected: Boolean = false
+    val isSelected: Boolean = false,
+    /** True when the stored session could not be decrypted and the player must sign in again. */
+    val needsReauthentication: Boolean = false
 )

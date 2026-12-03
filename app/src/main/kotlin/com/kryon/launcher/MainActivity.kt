@@ -222,7 +222,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             viewModel.launchGameSurface(context, spec, jliPath)
                         },
                         onInstallJre = viewModel::installCompleteRuntime,
-                        onDismissLaunchPreview = viewModel::dismissLaunchPreview
+                        onDismissLaunchPreview = viewModel::dismissLaunchPreview,
+                        onBlockedPlay = viewModel::reportLaunchBlocked
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,

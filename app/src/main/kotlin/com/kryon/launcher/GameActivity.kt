@@ -140,7 +140,11 @@ data class PendingLaunchConfig(
     val runtimeLibraryPath: String = "",
     val relaunchLauncherOnExit: Boolean = false,
     val launchArgs: List<String> = emptyList(),
-    val environment: Map<String, String> = emptyMap()
+    val environment: Map<String, String> = emptyMap(),
+    /** Account identity used to re-read the token at launch time; tokens are never written here. */
+    val accountId: String = "",
+    /** True when the launch needs a Microsoft/Ely.by session token from the account store. */
+    val needsSessionToken: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -151,12 +155,19 @@ class GameActivity : ComponentActivity() {
     private var launchStage = "Game activity setup"
     @Volatile
     private var isExiting = false
+    /** Non-secret facts that can stop JLI from starting, written into the crash report. */
+    private val processJliBlockers = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var relaunchOnExit = false
     private var hostBridgeLoaded = false
     private var releaseAllInputsAction: (() -> Unit)? = null
     private var backAction: (() -> Unit)? = null
     private var gamepadDirectEnabled = false
     private var lastPointerButtons = 0
+    // GLFW key codes currently held (touch, joystick, hardware keyboard) so that pause,
+    // focus loss or surface teardown can release exactly those instead of a hardcoded list.
+    private val heldGlfwKeys = mutableSetOf<Int>()
+    /** Held in memory only for the launch call; never written to disk or logs. */
+    private var gameSessionToken: String? = null
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,7 +176,30 @@ class GameActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
-        val config = readAndDeleteConfig(configPath)
+        var config = readAndDeleteConfig(configPath)
+        if (config.needsSessionToken) {
+            // The launch config file never holds the session token; it is injected in memory only.
+            val account = (application as? KryonApplication)?.accountRepository
+                ?.loadAccounts()
+                ?.find { it.id == config.accountId }
+            val token = account?.accessToken
+            if (token.isNullOrBlank()) {
+                writeCrashReport(
+                    config = config,
+                    header = "Login session unavailable",
+                    body = "The account selected for this launch (${config.accountId}) has no stored session token. " +
+                        "Sign in again from Settings, then press Play."
+                )
+                finish()
+                return
+            }
+            gameSessionToken = token
+            config = config.copy(
+                launchArgs = config.launchArgs.map { arg ->
+                    if (arg == LaunchArgsBuilder.TOKEN_PLACEHOLDER) token else arg
+                }
+            )
+        }
         relaunchOnExit = config.relaunchLauncherOnExit
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -248,17 +282,19 @@ class GameActivity : ComponentActivity() {
             }
 
             fun releaseAllKeys() {
-                listOf(
-                    GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D,
-                    GLFW_KEY_SPACE, GLFW_KEY_LEFT_SHIFT, GLFW_KEY_LEFT_CONTROL
-                ).forEach {
-                    if (hostBridgeLoaded) CallbackBridge.sendKeyPress(it, false)
-                }
+                // Release everything actually held (touch buttons, joystick, hardware keyboard),
+                // not a fixed list: otherwise a key pressed before pause stays "down" in-game.
+                val held = heldGlfwKeys.toList()
                 if (hostBridgeLoaded) {
+                    held.forEach { CallbackBridge.sendKeyPress(it, false) }
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
                     CallbackBridge.resetInputState()
                 }
+                heldGlfwKeys.clear()
+                // The game no longer thinks any mouse button is down; drop the stale mirror so the
+                // next hover/press after resuming re-sends real state instead of a bogus diff.
+                lastPointerButtons = 0
                 sneakLocked = false
                 sprintLocked = false
             }
@@ -381,7 +417,13 @@ class GameActivity : ComponentActivity() {
                                             CallbackBridge.physicalHeight = physH
                                             CallbackBridge.nativeSendScreenSize(scaled.gameWidth, scaled.gameHeight)
                                         }.onFailure { err ->
-                                            appendLog("Surface setup failed: ${err.message}")
+                                            // Never let this look like a renderer/EGL crash: surface wiring
+                                            // happens in Kotlin before the game draws a single frame.
+                                            appendLog(
+                                                "Could not attach the game surface to the engine: ${err.message}. " +
+                                                    "This is a launcher surface-setup error, not a renderer or GPU error."
+                                            )
+                                            android.util.Log.e("KryonGame", "setupBridgeWindow failed", err)
                                         }
                                     }
 
@@ -411,6 +453,10 @@ class GameActivity : ComponentActivity() {
                                     surfaceWidth: Int,
                                     surfaceHeight: Int
                                 ) {
+                                    if (surfaceWidth <= 0 || surfaceHeight <= 0) {
+                                        appendLog("Ignoring surface resize to ${surfaceWidth}x$surfaceHeight")
+                                        return
+                                    }
                                     // Do NOT re-multiply by scalePercent here; surfaceWidth/Height is already the scaled buffer size!
                                     if (hostBridgeLoaded && surfaceWidth > 0 && surfaceHeight > 0) {
                                         CallbackBridge.windowWidth = surfaceWidth
@@ -427,6 +473,9 @@ class GameActivity : ComponentActivity() {
                                     releaseAllKeys()
                                     if (hostBridgeLoaded) {
                                         runCatching { ZLBridge.releaseBridgeWindow() }
+                                            .onFailure { err ->
+                                                appendLog("Could not detach the game surface: ${err.message}")
+                                            }
                                     }
                                 }
                             })
@@ -762,7 +811,8 @@ class GameActivity : ComponentActivity() {
                             BedrockJoystickPad(
                                 size = (128 * layoutConfig.buttonScale).dp,
                                 editMode = editMode,
-                                hostBridgeLoaded = hostBridgeLoaded
+                                hostBridgeLoaded = hostBridgeLoaded,
+                                heldGlfwKeys = heldGlfwKeys
                             )
                         }
 
@@ -893,6 +943,8 @@ class GameActivity : ComponentActivity() {
                                         if (hostBridgeLoaded) {
                                             CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
                                         }
+                                        if (sprintLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
+                                        else heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
                                     }
                                 )
                                 BedrockHoldAction(
@@ -911,8 +963,14 @@ class GameActivity : ComponentActivity() {
                                     label = "Jump",
                                     size = btnSize,
                                     enabled = !editMode,
-                                    onPress = { if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true) },
-                                    onRelease = { if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, false) }
+                                    onPress = {
+                                        if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true)
+                                        heldGlfwKeys.add(GLFW_KEY_SPACE)
+                                    },
+                                    onRelease = {
+                                        if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, false)
+                                        heldGlfwKeys.remove(GLFW_KEY_SPACE)
+                                    }
                                 )
                                 BedrockSquareAction(
                                     icon = Icons.Default.ArrowDownward,
@@ -925,6 +983,8 @@ class GameActivity : ComponentActivity() {
                                         if (hostBridgeLoaded) {
                                             CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, sneakLocked)
                                         }
+                                        if (sneakLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
+                                        else heldGlfwKeys.remove(GLFW_KEY_LEFT_SHIFT)
                                     }
                                 )
                                 BedrockHoldAction(
@@ -1044,12 +1104,14 @@ class GameActivity : ComponentActivity() {
                     val ch = if (unicode > 0) unicode.toChar() else '\u0000'
                     if (event.repeatCount == 0) {
                         CallbackBridge.sendKeyPress(glfwCode, ch, event.scanCode, true)
+                        heldGlfwKeys.add(glfwCode)
                     } else if (ch != '\u0000') {
                         CallbackBridge.sendChar(ch)
                     }
                 }
                 KeyEvent.ACTION_UP -> {
                     CallbackBridge.sendKeyPress(glfwCode, '\u0000', event.scanCode, false)
+                    heldGlfwKeys.remove(glfwCode)
                 }
             }
             return true
@@ -1215,6 +1277,7 @@ class GameActivity : ComponentActivity() {
             val processPathHasJreServer = containsJreServerPath(processLibraryPath, config.jreRoot)
             val runtimePathHasJreServer = containsJreServerPath(runtimeLibraryPath, config.jreRoot)
             log("Library path split: process entries=${processLibraryPath.split(File.pathSeparator).count { it.isNotBlank() }} containsJreServer=$processPathHasJreServer; Android-linker entries=${runtimeLibraryPath.split(File.pathSeparator).count { it.isNotBlank() }} containsJreServer=$runtimePathHasJreServer")
+            log("JLI argv[0] = '${config.launchArgs.firstOrNull().orEmpty().take(160)}' (a label in the in-process dlopen(JLI_Launch) form; JLI re-exec targets /proc/self/exe, so the load-bearing guard is keeping lib/server out of the process LD_LIBRARY_PATH)")
             if (processPathHasJreServer) {
                 error("Unsafe LD_LIBRARY_PATH includes the JRE lib/server directory; refusing JLI re-exec from app-private storage.")
             }
@@ -1238,6 +1301,22 @@ class GameActivity : ComponentActivity() {
             Os.setenv("AWTSTUB_HEIGHT", height.toString(), true)
             Os.setenv("DALVIK_JAVAVM", ZLBridge.getJavaVMPointer().toString(), true)
             Os.setenv("DALVIK_APPLICATION", ZLBridge.jObjectToString(applicationContext), true)
+
+            // OpenJDK 21 re-execs argv[0] only if LD_LIBRARY_PATH is set AND contains libjvm.so.
+            // Android denies exec of app-private files, so remove that trigger entirely instead of
+            // relying on the OS error. The bridge keeps its own JRE search path for dlopen().
+            // Defensive: whatever inherited the process env, JLI must not see a JVM dir in it.
+            val exportedLibraryPath = runCatching { Os.getenv("LD_LIBRARY_PATH") }.getOrNull()
+            val reexecTriggers = LaunchArgsBuilder.jliReexecTriggers(exportedLibraryPath)
+            if (reexecTriggers.isNotEmpty()) {
+                runCatching { Os.unsetenv("LD_LIBRARY_PATH") }
+                log(
+                    "Removed LD_LIBRARY_PATH before JLI because it contained libjvm.so in " +
+                        reexecTriggers.joinToString() + "; leaving it would make JLI re-exec bin/java, " +
+                        "which Android blocks for app-private files."
+                )
+                processJliBlockers.add("LD_LIBRARY_PATH contained libjvm.so: ${reexecTriggers.joinToString()}")
+            }
 
             launchStage = "Checking Java launcher and loading JRE libraries"
             log("Phase 3/5: Checking the Java launcher path and preloading JRE libraries...")
@@ -1321,7 +1400,7 @@ class GameActivity : ComponentActivity() {
             error("Invalid Java launcher: expected a regular ELF executable for $activeAbi.\n${before.toReportString()}")
         }
         if (before.noExecMount == true) {
-            error("Java runtime is on a noexec mount. Changing its mode bits cannot fix execve(); the runtime must be on a filesystem that permits execution.\n${before.toReportString()}")
+            log("Java runtime is on a noexec mount. This does not by itself prevent in-process dlopen/JLI; if RequiresSetenv() turns TRUE, JLI will execve(/proc/self/exe) and the OS may deny it. Continuing with the separated process library path.\n${before.toReportString()}")
         }
 
         if (!before.ownerExecuteBit && !JavaLaunchDiagnostics.restoreOwnerExecute(javaFile)) {
@@ -1347,7 +1426,7 @@ class GameActivity : ComponentActivity() {
             error("Java launcher preflight failed after permission repair.\n${after.toReportString()}")
         }
         if (after.androidDataExecPolicyMayDeny) {
-            log("Android policy note: targetSdk=${appInfo.targetSdkVersion} may deny execve() from app-private storage even when canExecute=true; JLI re-exec is avoided by keeping JRE lib/server out of process LD_LIBRARY_PATH.")
+            log("Android policy note: targetSdk=${appInfo.targetSdkVersion} may deny execve() from app-private storage even when canExecute=true; JLI re-exec is avoided by keeping JRE lib/server out of process LD_LIBRARY_PATH (execname resolves to /proc/self/exe, i.e. app_process, not bin/java).")
         }
     }
 
@@ -1420,6 +1499,11 @@ class GameActivity : ComponentActivity() {
                 appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
                 appendLine("Launch stage: $launchStage")
+                if (processJliBlockers.isNotEmpty()) {
+                    appendLine("JLI pre-launch adjustments:")
+                    synchronized(processJliBlockers) { processJliBlockers.toList() }.forEach { appendLine("  $it") }
+                }
+                appendLine("argv[0] passed to JLI: ${config.launchArgs.firstOrNull()?.take(120) ?: "(none)"}")
                 if (config.jreRoot.isNotBlank()) {
                     val expectedAbi = AbiUtils.activeProcessAbi()
                     val root = File(config.jreRoot)
@@ -1516,7 +1600,8 @@ class GameActivity : ComponentActivity() {
 private fun BedrockJoystickPad(
     size: Dp,
     editMode: Boolean,
-    hostBridgeLoaded: Boolean
+    hostBridgeLoaded: Boolean,
+    heldGlfwKeys: MutableSet<Int>
 ) {
     val density = LocalDensity.current
     val radiusPx = with(density) { (size / 2).toPx() }
@@ -1529,11 +1614,26 @@ private fun BedrockJoystickPad(
         if (newMask == activeMask) return
         val diff = newMask xor activeMask
         if (hostBridgeLoaded) {
-            if ((diff and 1) != 0) CallbackBridge.sendKeyPress(87, (newMask and 1) != 0)
-            if ((diff and 2) != 0) CallbackBridge.sendKeyPress(65, (newMask and 2) != 0)
-            if ((diff and 4) != 0) CallbackBridge.sendKeyPress(83, (newMask and 4) != 0)
-            if ((diff and 8) != 0) CallbackBridge.sendKeyPress(68, (newMask and 8) != 0)
-            if ((diff and 16) != 0) CallbackBridge.sendKeyPress(341, (newMask and 16) != 0)
+            if ((diff and 1) != 0) {
+                CallbackBridge.sendKeyPress(87, (newMask and 1) != 0)
+                if ((newMask and 1) != 0) heldGlfwKeys.add(87) else heldGlfwKeys.remove(87)
+            }
+            if ((diff and 2) != 0) {
+                CallbackBridge.sendKeyPress(65, (newMask and 2) != 0)
+                if ((newMask and 2) != 0) heldGlfwKeys.add(65) else heldGlfwKeys.remove(65)
+            }
+            if ((diff and 4) != 0) {
+                CallbackBridge.sendKeyPress(83, (newMask and 4) != 0)
+                if ((newMask and 4) != 0) heldGlfwKeys.add(83) else heldGlfwKeys.remove(83)
+            }
+            if ((diff and 8) != 0) {
+                CallbackBridge.sendKeyPress(68, (newMask and 8) != 0)
+                if ((newMask and 8) != 0) heldGlfwKeys.add(68) else heldGlfwKeys.remove(68)
+            }
+            if ((diff and 16) != 0) {
+                CallbackBridge.sendKeyPress(341, (newMask and 16) != 0)
+                if ((newMask and 16) != 0) heldGlfwKeys.add(341) else heldGlfwKeys.remove(341)
+            }
         }
         activeMask = newMask
     }

@@ -147,6 +147,13 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (account.needsReauthentication) {
+                            Text(
+                                text = "Session expired — sign in again to use this account. It cannot join online servers until then.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                     if (account.isSelected) {
                         Icon(Icons.Default.CheckCircle, contentDescription = "Selected account", tint = MaterialTheme.colorScheme.primary)

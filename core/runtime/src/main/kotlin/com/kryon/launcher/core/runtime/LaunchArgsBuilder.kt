@@ -17,11 +17,17 @@ data class LaunchSpec(
     val requiredJavaMajor: Int,
     val lwjglVersion: String,
     val jvmArgs: List<String>,
+    /** true when JLI should run fully in-process (no argv[0] executable path / execve re-exec). */
+    val inProcessJli: Boolean = false,
     val gameArgs: List<String>,
     val environment: Map<String, String>,
     val activeRenderer: RendererBackend,
     /** Full JRE-inclusive linker path for ZLBridge.setLdLibraryPath; never export it to JLI. */
-    val runtimeLibraryPath: String = ""
+    val runtimeLibraryPath: String = "",
+    /** Account selected for this launch, so its token can be read in memory instead of on disk. */
+    val accountId: String = "",
+    /** True when `--accessToken` holds a placeholder that must be replaced before JLI starts. */
+    val needsSessionToken: Boolean = false
 )
 
 object LaunchArgsBuilder {
@@ -47,7 +53,26 @@ object LaunchArgsBuilder {
         mobileGluesDirPath: String? = null,
         is64BitProcess: Boolean = true,
         surfaceWidth: Int = 1280,
-        surfaceHeight: Int = 720
+        surfaceHeight: Int = 720,
+        /**
+         * Android's JLI build (Pojav/Zalith contract) is entered in-process through
+         * dlopen("libjli.so") + JLI_Launch(), so no new process image is loaded and argv[0] is
+         * only a label. Default to that form on Android.
+         *
+         * Why re-exec must still be prevented (OpenJDK 21 java_md.c, verified against source and
+         * reproduced with a real launcher):
+         *  - `RequiresSetenv()` returns TRUE when LD_LIBRARY_PATH (a) is non-null, (b) is not
+         *    already prefixed by dirname(jvmpath), and (c) contains a "lib/client" or "lib/server"
+         *    entry that really holds libjvm.so. SETENV_REQUIRED is defined unconditionally in
+         *    java_md.c, so this applies to any Unix build, Android included.
+         *  - On TRUE, JLI `putenv()`s a new LD_LIBRARY_PATH and calls `execve(execname, argv, envp)`.
+         *  - `execname` is NOT argv[0]: `SetExecname()` reads `/proc/self/exe` on Linux (argv[0] is
+         *    only a FindExecName fallback). Inside an Android app process that resolves to the
+         *    app_process zygote binary at `/system/bin/app_process64`, so a re-exec would restart
+         *    the app process rather than run bin/java.
+         * So the protection is "never let RequiresSetenv() become TRUE", not "keep argv[0] short".
+         */
+        inProcessJli: Boolean = true
     ): LaunchSpec {
         val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
             plan.recommendedRenderer
@@ -90,6 +115,10 @@ object LaunchArgsBuilder {
         val openAlPath = engineDir?.let { File(it, "libopenal.so").takeIf(File::exists)?.absolutePath }
         val freetypePath = lwjglNativesDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
             ?: engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
+        // HotSpot writes the full command line into this file ("Command Line:" and
+        // "java_command:"), which would persist the session token on disk. The path is still
+        // emitted for local diagnosis, but anything that copies/shares it must go through
+        // redactCrashReport() first.
         val hsErrPath = File(instanceDir, "hs_err.log").absolutePath
 
         val rendererLibNameOrPath = when (effectiveRenderer) {
@@ -110,8 +139,16 @@ object LaunchArgsBuilder {
         val cacioJars = cacioDir?.listFiles { f -> f.isFile && f.name.endsWith(".jar") }?.sortedBy { it.name }.orEmpty()
         val isJava8 = requiredJava <= 8
 
+        // OpenJDK 21 CreateExecutionEnvironment calls execve(execname, argv, envp) when
+        // RequiresSetenv() is TRUE, and on Linux execname comes from /proc/self/exe rather than
+        // argv[0]. The load-bearing part of the fix is therefore keeping JRE lib/server (and any
+        // other libjvm.so holder) out of the *process* LD_LIBRARY_PATH; ZLBridge.setLdLibraryPath
+        // still receives the full JRE path for dlopen(). In the in-process (Android) form argv[0]
+        // is only a label, so a bare "java" is used; the non-in-process form keeps the on-disk
+        // launcher path, matching how a normal `bin/java` invocation names itself.
+        val jliNeedsExecutableArgv0 = !inProcessJli && !javaHomeDir.isNullOrBlank()
         val jvmArgs = buildList {
-            add(if (!javaHomeDir.isNullOrBlank()) "$javaHomeDir/bin/java" else "java")
+            add(if (jliNeedsExecutableArgv0) "$javaHomeDir/bin/java" else "java")
             addAll(effectiveJvmMemoryAndGcArgs)
             add("-XX:ErrorFile=$hsErrPath")
             if (!javaHomeDir.isNullOrBlank()) {
@@ -216,6 +253,9 @@ object LaunchArgsBuilder {
             add(mainClass)
         }
 
+        val needsSession = account.authType == AuthType.MICROSOFT ||
+            account.authType == AuthType.ELY_BY ||
+            account.authType == AuthType.CUSTOM_AUTHLIB
         val gameArgs = buildList {
             add("--username"); add(account.username)
             add("--uuid"); add(account.uuid.replace("-", ""))
@@ -224,7 +264,9 @@ object LaunchArgsBuilder {
             add("--assetsDir"); add(preparedGameFiles?.assetsDirPath ?: File(instanceDir, "assets").absolutePath)
             add("--assetIndex"); add(preparedGameFiles?.assetIndexId ?: instance.minecraftVersion)
             add("--userType"); add(if (account.authType == AuthType.MICROSOFT) "msa" else "mojang")
-            add("--accessToken"); add(account.accessToken.ifBlank { "0" })
+            // The real token is injected by GameActivity in memory; the persisted launch spec only
+            // ever carries a placeholder so no credential is written to disk or diagnostics.
+            add("--accessToken"); add(if (needsSession) TOKEN_PLACEHOLDER else "0")
             add("--versionType"); add("KryonLauncher")
         }
 
@@ -275,7 +317,10 @@ object LaunchArgsBuilder {
             jvmArgs = jvmArgs,
             gameArgs = gameArgs,
             environment = env,
-            activeRenderer = effectiveRenderer
+            activeRenderer = effectiveRenderer,
+            accountId = account.id,
+            needsSessionToken = needsSession,
+            inProcessJli = inProcessJli
         )
     }
 
@@ -299,6 +344,19 @@ object LaunchArgsBuilder {
         if (!replacedXms) mapped.add(0, "-Xms${xmsMb}M")
         if (!replacedXmx) mapped.add(1, "-Xmx${targetHeapMb}M")
         return mapped
+    }
+
+    /**
+     * OpenJDK 21 `RequiresSetenv()` becomes TRUE only when LD_LIBRARY_PATH names a `lib/client` or
+     * `lib/server` directory that actually contains libjvm.so (and is not already the prefix of
+     * dirname(jvmpath)). Returns those entries so the launcher can report the exact trigger instead
+     * of blaming Android for every "Permission denied".
+     */
+    fun jliReexecTriggers(ldLibraryPath: String?): List<String> {
+        if (ldLibraryPath.isNullOrBlank()) return emptyList()
+        return ldLibraryPath.split(File.pathSeparator)
+            .filter { it.isNotBlank() }
+            .filter { entry -> File(entry, "libjvm.so").isFile || File(entry, "server/libjvm.so").isFile }
     }
 
     internal fun safeCustomJvmArgs(args: List<String>): List<String> = args.filterNot { arg ->
@@ -335,22 +393,82 @@ object LaunchArgsBuilder {
         return result
     }
 
+    private val SENSITIVE_ARG_NAMES = setOf("--accessToken", "--session", "--clientToken", "--authToken")
+
+    /**
+     * Removes session material from JVM crash logs (hs_err*.log) and launcher crash reports.
+     *
+     * HotSpot records the whole command line verbatim in `hs_err` files, e.g.
+     * `java_command: net.minecraft.client.main.Main --accessToken eyJhb... --uuid ...`.
+     * Those files are archived and offered to the user through a Share action, so they must be
+     * scrubbed before they are displayed, copied or shared. This covers:
+     *  - `--accessToken <v>` / `--accessToken=<v>` and the other sensitive CLI names,
+     *  - any remaining JWT-shaped token (three dot-separated base64url segments),
+     *  - `-D<name>=<value>` for obviously secret system properties.
+     */
+    fun redactCrashReport(text: String): String {
+        if (text.isEmpty()) return text
+        var out = text
+        // CLI forms, both "name value" and "name=value", anywhere in a line.
+        for (name in SENSITIVE_ARG_NAMES) {
+            val sep = Regex.escape(name)
+            out = out.replace(Regex("($sep)([ \\t]+)(\\S+)"), "$1$2$REDACTED")
+            out = out.replace(Regex("($sep)=(\\S+)"), "$1=$REDACTED")
+        }
+        // JWT-shaped leftovers (header.payload.signature), even without a known flag in front.
+        out = out.replace(
+            Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])"),
+            REDACTED
+        )
+        // Secret-bearing system properties.
+        out = out.replace(
+            Regex("(-D(?:[A-Za-z0-9_.]*)(?:token|secret|password|session)[A-Za-z0-9_.]*=)(\\S+)", RegexOption.IGNORE_CASE),
+            "$1$REDACTED"
+        )
+        return out
+    }
+
+    /**
+     * Removes session/access tokens from anything that may be logged, copied or shared.
+     * Covers the separate form (`--accessToken <value>`) and the inline form
+     * (`--accessToken=<value>`), which JOptSimple-style parsers such as Minecraft's also accept.
+     */
     fun redactSensitiveArgs(args: List<String>): List<String> {
         val redacted = ArrayList<String>(args.size)
         var hideNext = false
         for (arg in args) {
             if (hideNext) {
-                redacted.add("***")
+                redacted.add(REDACTED)
                 hideNext = false
-            } else {
-                redacted.add(arg)
-                if (arg == "--accessToken" || arg == "--session") {
+                continue
+            }
+            val name = arg.substringBefore('=')
+            when {
+                name !in SENSITIVE_ARG_NAMES -> redacted.add(arg)
+                arg.contains('=') -> redacted.add("$name=$REDACTED")
+                else -> {
+                    redacted.add(arg)
                     hideNext = true
                 }
             }
         }
         return redacted
     }
+
+    /** True when [text] still contains a token-shaped value for a credential argument, or a known token. */
+    fun containsSensitiveToken(text: String, knownTokens: Collection<String> = emptyList()): Boolean {
+        val tokenArg = Regex("""--(?:accessToken|session|clientToken|authToken)[= ]([^\s"']+)""")
+        val allowed = setOf(REDACTED, TOKEN_PLACEHOLDER, "0")
+        if (tokenArg.findAll(text).any { it.groupValues[1].isNotBlank() && it.groupValues[1] !in allowed }) {
+            return true
+        }
+        return knownTokens.any { token -> token.length >= 8 && text.contains(token) }
+    }
+
+    const val REDACTED = "***"
+
+    /** Written into the on-disk launch config in place of the real session token. */
+    const val TOKEN_PLACEHOLDER = "__KRYON_SESSION_TOKEN__"
 
     private val JAVA9_PLUS_OPENS = listOf(
         "--add-exports=java.desktop/java.awt=ALL-UNNAMED",

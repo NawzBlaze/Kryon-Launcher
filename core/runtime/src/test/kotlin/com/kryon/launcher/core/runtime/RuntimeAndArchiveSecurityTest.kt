@@ -43,6 +43,26 @@ class RuntimeAndArchiveSecurityTest {
     }
 
     @Test
+    fun `Java readiness compatibility mirrors version-specific runtime fallback rules`() {
+        assertTrue(JavaRuntimeCompatibility.isMajorCompatible(8, 8))
+        assertFalse(JavaRuntimeCompatibility.isMajorCompatible(21, 8))
+        assertTrue(JavaRuntimeCompatibility.isMajorCompatible(17, 11))
+        assertFalse(JavaRuntimeCompatibility.isMajorCompatible(21, 17))
+        assertTrue(JavaRuntimeCompatibility.isMajorCompatible(21, 19))
+        assertFalse(JavaRuntimeCompatibility.isMajorCompatible(17, 21))
+        assertTrue(JavaRuntimeCompatibility.isMajorCompatible(25, 25))
+        assertFalse(JavaRuntimeCompatibility.isMajorCompatible(21, 25))
+        assertTrue(JavaRuntimeCompatibility.isMajorCompatible(26, 25))
+    }
+
+    @Test
+    fun `preset selection refuses to silently substitute Java 25 for newer requirements`() {
+        val error = runCatching { RuntimePackManager.resolvePresetMajor(26) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("required Java 26"))
+    }
+
+    @Test
     fun `findBestJre selects Java 25 and presetForDevice targets jre-25`() {
         val root = tempFolder.newFolder("runtimes25")
         createFakeJre(root, "jre-21", "21.0.13.1", "amd64", elfMachine = 62)

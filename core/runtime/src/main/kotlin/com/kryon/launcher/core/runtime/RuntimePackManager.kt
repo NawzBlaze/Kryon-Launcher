@@ -23,6 +23,16 @@ data class RuntimePackPreset(
     val archiveUrls: List<String>
 )
 
+/** Mirrors the launcher's runtime fallback rules so readiness indicators cannot overstate support. */
+object JavaRuntimeCompatibility {
+    fun isMajorCompatible(installedMajor: Int, requiredMajor: Int): Boolean = when (requiredMajor) {
+        in Int.MIN_VALUE..8 -> installedMajor == 8
+        in 9..17 -> installedMajor == requiredMajor || installedMajor == 17
+        in 18..21 -> installedMajor == requiredMajor || installedMajor == 21
+        else -> installedMajor >= requiredMajor
+    }
+}
+
 class RuntimePackManager(
     private val runtimesRootDir: File,
     private val httpClient: OkHttpClient = defaultClient(),
@@ -45,21 +55,16 @@ class RuntimePackManager(
      */
     fun findBestJre(requiredMajor: Int): InstalledJre? {
         val compatible = listInstalledJres()
-        if (requiredMajor <= 8) {
-            // MC <= 1.16.5 requires Java 8 specifically (later majors break legacy mods/ASM/Nashorn)
-            return compatible.find { it.majorVersion == 8 }
+            .filter { JavaRuntimeCompatibility.isMajorCompatible(it.majorVersion, requiredMajor) }
+        return when (requiredMajor) {
+            in Int.MIN_VALUE..8 -> compatible.firstOrNull()
+            in 9..17 -> compatible.firstOrNull { it.majorVersion == requiredMajor }
+                ?: compatible.firstOrNull { it.majorVersion == 17 }
+            in 18..21 -> compatible.firstOrNull { it.majorVersion == requiredMajor }
+                ?: compatible.firstOrNull { it.majorVersion == 21 }
+            else -> compatible.firstOrNull { it.majorVersion == requiredMajor }
+                ?: compatible.minByOrNull { it.majorVersion }
         }
-        if (requiredMajor in 9..17) {
-            return compatible.find { it.majorVersion == requiredMajor }
-                ?: compatible.find { it.majorVersion == 17 }
-        }
-        if (requiredMajor in 18..21) {
-            return compatible.find { it.majorVersion == requiredMajor }
-                ?: compatible.find { it.majorVersion == 21 }
-        }
-        // Java 22+ (including Java 25 for MC 26.x)
-        return compatible.find { it.majorVersion == requiredMajor }
-            ?: compatible.filter { it.majorVersion >= requiredMajor }.minByOrNull { it.majorVersion }
     }
 
     fun presetForDevice(requiredMajor: Int): RuntimePackPreset {
@@ -315,11 +320,16 @@ class RuntimePackManager(
             "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/2.9/ZalithLauncher/src/main/assets/runtimes"
         private const val USER_AGENT = "KryonLauncher/0.6.0"
 
-        fun resolvePresetMajor(requiredMajor: Int): Int = when {
-            requiredMajor <= 8 -> 8
-            requiredMajor <= 17 -> 17
-            requiredMajor <= 21 -> 21
-            else -> 25
+        fun resolvePresetMajor(requiredMajor: Int): Int {
+            require(requiredMajor <= 25) {
+                "No bundled Java runtime preset is available for required Java $requiredMajor (maximum bundled major is 25)."
+            }
+            return when {
+                requiredMajor <= 8 -> 8
+                requiredMajor <= 17 -> 17
+                requiredMajor <= 21 -> 21
+                else -> 25
+            }
         }
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()

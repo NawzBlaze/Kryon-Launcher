@@ -72,4 +72,44 @@ class AuthAccountTest {
         assertFalse(onDisk.contains("raw-secret-token-123"))
         assertTrue(onDisk.contains("enc:"))
     }
+
+    @Test
+    fun `undecryptable session clears the token and asks for a fresh sign-in`() {
+        val file = tempFolder.newFile("broken_session.json")
+        val stored = listOf(
+            Account(
+                id = "2",
+                username = "DeadSession",
+                uuid = "00000000-0000-0000-0000-000000000002",
+                authType = AuthType.ELY_BY,
+                accessToken = "enc:v1:not-decryptable",
+                isSelected = true
+            )
+        )
+        file.writeText(Json.encodeToString(stored))
+
+        val failingProtector = object : TokenProtector {
+            override fun isProtected(stored: String) = stored.startsWith("enc:")
+            override fun protect(plaintext: String) = "enc:ok:$plaintext"
+            override fun unprotect(stored: String): String? = null
+        }
+        val repo = AccountRepository(file, tokenProtector = failingProtector)
+        val accounts = repo.loadAccounts()
+
+        assertEquals(1, accounts.size)
+        assertTrue(accounts[0].needsReauthentication)
+        assertTrue(accounts[0].accessToken.isBlank())
+        // The failure must survive the immediate migration save, not be re-read as a healthy account.
+        val reloaded = repo.loadAccounts()
+        assertTrue(reloaded[0].needsReauthentication)
+        assertTrue(reloaded[0].accessToken.isBlank())
+    }
+
+    @Test
+    fun `missing session marking is persisted and offline accounts stay usable`() {
+        val repo = AccountRepository(tempFolder.newFile("mixed_accounts.json"))
+        val offline = repo.addOfflineAccount("LanPlayer")
+        assertFalse(offline.needsReauthentication)
+        assertTrue(repo.loadAccounts().any { it.username == "LanPlayer" && !it.needsReauthentication })
+    }
 }

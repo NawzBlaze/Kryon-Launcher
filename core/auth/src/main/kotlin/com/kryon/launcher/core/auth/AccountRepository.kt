@@ -75,12 +75,21 @@ class AccountRepository(
                 needsMigrationSave = true
                 acc
             } else {
-                val plain = tokenProtector.unprotect(rawToken).orEmpty()
-                acc.copy(accessToken = plain)
+                val plain = tokenProtector.unprotect(rawToken)
+                if (plain == null) {
+                    // Keystore key was invalidated (restore/re-install, lock-screen change) or the
+                    // blob is corrupt. Never pretend this account can launch: drop the dead token and
+                    // flag it so the UI asks for a fresh sign-in.
+                    needsMigrationSave = true
+                    acc.copy(accessToken = "", needsReauthentication = true)
+                } else {
+                    acc.copy(accessToken = plain)
+                }
             }
         }
 
         if (needsMigrationSave) {
+            // saveAccounts() must not re-encrypt the marker flag away; it only touches tokens.
             saveAccounts(decrypted)
         }
         return decrypted

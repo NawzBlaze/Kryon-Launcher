@@ -135,4 +135,155 @@ class LaunchArgsBuilderTest {
         )
         assertTrue(spec.jvmArgs.contains("-Xmx640M"))
     }
+
+    @Test
+    fun `session token is never emitted verbatim and is redacted in both argument forms`() {
+        val account = Account(
+            id = "acc-1",
+            username = "KryonDev",
+            uuid = "00000000-0000-0000-0000-000000000001",
+            authType = AuthType.MICROSOFT,
+            accessToken = "secret-session-token-value"
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
+            instanceDir = File("/tmp/kryon-instance"),
+            account = account,
+            plan = basePlan(),
+            authlibInjectorJarPath = "/tmp/authlib.jar"
+        )
+
+        assertFalse(spec.gameArgs.contains("secret-session-token-value"))
+        assertTrue(spec.gameArgs.contains(LaunchArgsBuilder.TOKEN_PLACEHOLDER))
+        assertTrue(spec.needsSessionToken)
+        assertEquals("acc-1", spec.accountId)
+
+        assertEquals(
+            listOf("--username", "Dev", "--accessToken", LaunchArgsBuilder.REDACTED),
+            LaunchArgsBuilder.redactSensitiveArgs(listOf("--username", "Dev", "--accessToken", "abc"))
+        )
+        assertEquals(
+            listOf("--accessToken=${LaunchArgsBuilder.REDACTED}"),
+            LaunchArgsBuilder.redactSensitiveArgs(listOf("--accessToken=abc"))
+        )
+        assertEquals(
+            listOf("--session=${LaunchArgsBuilder.REDACTED}", "--version", "1.21.1"),
+            LaunchArgsBuilder.redactSensitiveArgs(listOf("--session=abc", "--version", "1.21.1"))
+        )
+        assertTrue(LaunchArgsBuilder.containsSensitiveToken("--accessToken abc"))
+        assertTrue(LaunchArgsBuilder.containsSensitiveToken("--accessToken=abc"))
+        assertFalse(LaunchArgsBuilder.containsSensitiveToken("--accessToken ${LaunchArgsBuilder.REDACTED}"))
+        assertFalse(LaunchArgsBuilder.containsSensitiveToken("--accessToken ${LaunchArgsBuilder.TOKEN_PLACEHOLDER}"))
+    }
+
+    @Test
+    fun `android launch uses a bare argv0 label and keeps JRE lib dirs out of the process environment`() {
+        val safeProcessPath = listOf(
+            "/data/app/com.kryon.launcher-1/lib/arm64",
+            "/data/user/0/com.kryon.launcher/files/native-engine"
+        ).joinToString(File.pathSeparator)
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
+            instanceDir = File("/tmp/kryon-instance"),
+            account = Account(id = "a", username = "P", uuid = "0", authType = AuthType.OFFLINE, accessToken = "t"),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/tmp/authlib.jar",
+            javaHomeDir = "/data/user/0/com.kryon.launcher/files/runtimes/jre-21",
+            ldLibraryPath = safeProcessPath
+        )
+        assertTrue(spec.inProcessJli)
+        assertEquals("java", spec.jvmArgs.first())
+        assertFalse(spec.jvmArgs.any { it.endsWith("/bin/java") })
+
+        val desktopStyle = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
+            instanceDir = File("/tmp/kryon-instance"),
+            account = Account(id = "a", username = "P", uuid = "0", authType = AuthType.OFFLINE, accessToken = "t"),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/tmp/authlib.jar",
+            javaHomeDir = "/opt/jdk-21",
+            inProcessJli = false
+        )
+        assertEquals("/opt/jdk-21/bin/java", desktopStyle.jvmArgs.first())
+
+        // The load-bearing invariant for OpenJDK 21: execname is /proc/self/exe, so a short argv[0]
+        // is NOT what stops a re-exec. What stops it is RequiresSetenv() staying FALSE, which needs
+        // the *process* environment to be free of any lib/server (or lib/client) dir holding
+        // libjvm.so. Assert that the emitted environment really excludes the JRE lib dirs while the
+        // dlopen-only path still has them.
+        val jreLibDirs = listOf(
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib",
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib/server",
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib/aarch64",
+            "/data/user/0/com.kryon.launcher/files/runtimes/jre-21/lib/aarch64/server"
+        )
+        assertEquals(safeProcessPath, spec.environment["LD_LIBRARY_PATH"])
+        val processLibPath = spec.environment["LD_LIBRARY_PATH"].orEmpty()
+        jreLibDirs.forEach { dir ->
+            assertFalse(
+                "process LD_LIBRARY_PATH must not contain the JRE lib dir $dir",
+                processLibPath.split(File.pathSeparator).any { it.trimEnd('/') == dir }
+            )
+        }
+        // The dlopen-only path is populated by KryonViewModel from RendererPackManager, not by
+        // build(), so assert the contract on the real producer instead of a value build() never sets.
+        assertTrue(spec.runtimeLibraryPath.isEmpty())
+    }
+
+    @Test
+    fun `crash report redaction removes tokens that HotSpot writes into hs_err`() {
+        // Real shape captured from a HotSpot hs_err log: the whole command line is recorded.
+        val hsErr = """
+            Command Line: -Xmx16M CrashMeKt --accessToken SECRET_TOKEN_ABC123 --session SECRET_SESSION_XYZ
+            java_command: CrashMeKt --accessToken SECRET_TOKEN_ABC123 --session SECRET_SESSION_XYZ
+            SerializeSCC: false
+        """.trimIndent()
+        val scrubbed = LaunchArgsBuilder.redactCrashReport(hsErr)
+        assertFalse("raw token must not survive", scrubbed.contains("SECRET_TOKEN_ABC123"))
+        assertFalse("raw session must not survive", scrubbed.contains("SECRET_SESSION_XYZ"))
+        // Non-secret diagnostics have to stay readable, otherwise the report is useless.
+        assertTrue(scrubbed.contains("java_command:"))
+        assertTrue(scrubbed.contains("SerializeSCC: false"))
+        assertTrue(scrubbed.contains("-Xmx16M"))
+
+        // Inline form, bare JWT with no known flag, and secret-bearing system properties.
+        assertEquals("x --accessToken=*** y", LaunchArgsBuilder.redactCrashReport("x --accessToken=abc123 y"))
+        val jwt = "eyJhbGciOiJFUzI1NiJ9.eyJ4IjoxMjM0NTY3ODkwfQ.c2lnbmF0dXJlX2hlcmVfYWJj"
+        val jwtScrubbed = LaunchArgsBuilder.redactCrashReport("stray $jwt here")
+        assertFalse(jwtScrubbed.contains(jwt))
+        assertTrue(LaunchArgsBuilder.redactCrashReport("stray $jwt here").contains("stray"))
+        assertEquals("-Dsession.token=*** -Dfoo=bar", LaunchArgsBuilder.redactCrashReport("-Dsession.token=zzz9 -Dfoo=bar"))
+        // Empty input must not blow up inside a crash handler.
+        assertEquals("", LaunchArgsBuilder.redactCrashReport(""))
+    }
+
+    @Test
+    fun `jli re-exec triggers are reported only for paths that actually contain libjvm`() {
+        val root = File(System.getProperty("java.io.tmpdir"), "kryon-jli-${System.nanoTime()}")
+        val emptyDir = File(root, "unrelated").apply { mkdirs() }
+        val jvmDir = File(root, "lib/server").apply { mkdirs() }
+        File(jvmDir, "libjvm.so").writeText("stub")
+        try {
+            assertEquals(
+                listOf(jvmDir.absolutePath),
+                LaunchArgsBuilder.jliReexecTriggers(listOf(emptyDir, jvmDir, File(root, "missing")).joinToString(File.pathSeparator))
+            )
+            assertTrue(LaunchArgsBuilder.jliReexecTriggers(emptyDir.absolutePath).isEmpty())
+            assertTrue(LaunchArgsBuilder.jliReexecTriggers(null).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun basePlan() = OptimizationPlan(
+        tier = PerformanceTier.BALANCED,
+        suggestedMcVersion = "1.21.1",
+        recommendedMaxMemoryMb = 2048,
+        recommendedRenderer = RendererBackend.MOBILE_GLUES,
+        resolutionScalePercent = 100,
+        targetFpsCap = 60,
+        enableReducedLauncherAnimations = false,
+        jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
+        tips = emptyList()
+    )
 }

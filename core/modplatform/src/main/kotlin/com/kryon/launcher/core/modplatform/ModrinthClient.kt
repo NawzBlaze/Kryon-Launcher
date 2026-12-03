@@ -246,16 +246,31 @@ class ModrinthClient(
                     .header("User-Agent", USER_AGENT)
                     .build()
 
+                // The API reports the artifact size; enforce it so a broken or hostile response
+                // cannot stream an unbounded body onto the device. Allow some slack for a CDN
+                // that reports a slightly different length, but never an unlimited copy.
+                val declaredSize = artifact.sizeBytes
+                val sizeLimit = if (declaredSize > 0L) declaredSize + (1L shl 20) else 0L
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         error("Download failed (${response.code}) for $safeFileName")
                     }
-                    val stream = response.body?.byteStream() ?: error("Empty download body")
+                    val body = response.body ?: error("Empty download body")
+                    val stream = body.byteStream()
                     tempFile.outputStream().use { out ->
-                        stream.copyTo(out)
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (sizeLimit > 0L && total > sizeLimit) {
+                                error("Download for $safeFileName exceeded the expected size of $declaredSize bytes")
+                            }
+                            out.write(buffer, 0, read)
+                        }
                     }
                 }
-
                 if (!artifact.sha1.isNullOrBlank()) {
                     val actualSha1 = sha1Hex(tempFile)
                     if (!actualSha1.equals(artifact.sha1, ignoreCase = true)) {
@@ -357,8 +372,8 @@ class ModInstallCoordinator(
         val visited = mutableSetOf<String>()
         val activeProjectFiles = existingByProjectOrSlug.toMutableMap()
 
-        suspend fun installRecursive(projectKey: String, label: String, depth: Int) {
-            if (!visited.add(projectKey)) return
+        suspend fun installRecursive(projectKey: String, label: String, depth: Int): Boolean {
+            if (!visited.add(projectKey)) return true
 
             val versionsRes = api.getCompatibleVersions(
                 projectIdOrSlug = projectKey,
@@ -368,13 +383,20 @@ class ModInstallCoordinator(
             )
             val versions = versionsRes.getOrElse { err ->
                 failed.add(label to (err.message ?: "Lookup failed"))
-                return
+                return false
             }
 
-            val chosen = versions.firstOrNull()
+            // Belt-and-braces: never install a build the API returned for a different game version
+            // or loader, even if the server ignored a filter. This prevents a silently broken mod.
+            val compatible = versions.filter { v ->
+                (v.gameVersions.isEmpty() || minecraftVersion in v.gameVersions) &&
+                    (resourceKind != ResourceKind.MOD || modLoader == ModLoader.VANILLA ||
+                        v.loaders.isEmpty() || modLoader.modrinthSlug in v.loaders)
+            }
+            val chosen = compatible.firstOrNull()
             if (chosen == null) {
                 skipped.add(label to "No $minecraftVersion (${modLoader.displayName}) release")
-                return
+                return false
             }
 
             // Check incompatible dependencies against installed projects
@@ -385,13 +407,13 @@ class ModInstallCoordinator(
             }
             if (conflict != null) {
                 skipped.add(label to "Conflicts with installed mod (${conflict.projectId})")
-                return
+                return false
             }
 
             val artifact = chosen.files.firstOrNull { it.primary } ?: chosen.files.firstOrNull()
             if (artifact == null) {
                 failed.add(label to "No downloadable file")
-                return
+                return false
             }
 
             val existingFileName = activeProjectFiles[chosen.projectId]
@@ -401,8 +423,10 @@ class ModInstallCoordinator(
 
             // Resolve required dependencies for both fresh and already-installed targets. Do not
             // claim a mod is ready when dependency lookup/download failed or hit the depth limit.
+            // Modrinth also marks a version dependency as "required"; those are satisfied by any
+            // installed version of the parent project, so only project-scoped deps can be resolved here.
             val requiredDependencyIds = chosen.dependencies
-                .filter { it.dependencyType == "required" }
+                .filter { it.dependencyType == "required" && it.projectId != null }
                 .mapNotNull { it.projectId }
                 .distinct()
             if (depth < maxDepth) {
@@ -415,19 +439,28 @@ class ModInstallCoordinator(
             }
             val unresolvedDependencies = requiredDependencyIds.filterNot { it in activeProjectFiles }
             if (unresolvedDependencies.isNotEmpty()) {
-                failed.add(label to "Required dependencies unavailable: ${unresolvedDependencies.joinToString()}")
-                return
+                failed.add(
+                    label to if (depth >= maxDepth) {
+                        "Nested required dependency is deeper than the ${maxDepth}-level install limit: " +
+                            unresolvedDependencies.joinToString()
+                    } else {
+                        "Required dependency could not be installed: ${unresolvedDependencies.joinToString()}"
+                    }
+                )
+                return false
             }
 
             if (existingFileName == artifact.fileName &&
                 ((existingFile != null && existingFile.isFile) || (existingDisabled != null && existingDisabled.isFile))
             ) {
+                // Existing installs still need dependency checks done above; record once, then stop.
                 skipped.add(label to "Already installed (${artifact.fileName})")
+                return true
             } else {
                 val dlRes = api.downloadArtifact(artifact, destinationDir)
                 if (dlRes.isFailure) {
                     failed.add(label to (dlRes.exceptionOrNull()?.message ?: "Download error"))
-                    return
+                    return false
                 }
                 val savedFile = dlRes.getOrThrow()
 
@@ -454,6 +487,7 @@ class ModInstallCoordinator(
                     )
                 )
             }
+            return true
         }
 
         for ((slugOrId, title) in targets) {
