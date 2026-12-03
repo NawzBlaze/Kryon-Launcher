@@ -82,7 +82,9 @@ data class JavaLaunchDiagnostics(
 
         /** Uses only the file's owner execute bit: this JRE is private to the application UID. */
         fun restoreOwnerExecute(file: File): Boolean =
-            file.isFile && file.setExecutable(true, ownerOnly = true)
+            // File.setExecutable is a Java method: named arguments are a compile error here,
+            // and `true` means owner-only, matching the other call sites in this module.
+            file.isFile && file.setExecutable(true, true)
 
         private fun parentDirectoriesTraversable(file: File): Boolean {
             var parent = file.absoluteFile.parentFile ?: return false
