@@ -12,13 +12,25 @@ import java.io.File
  */
 class ProguardKeepRulesTest {
 
-    private val rules: String by lazy {
-        // Gradle runs unit tests with the module directory as the working directory; fall back to
-        // walking up so the test also works from an IDE with a different root.
+    /**
+     * The repository root, resolved once. Unit tests are run by Gradle (and by IDEs) with varying
+     * working directories, so every path must be anchored to a directory that actually contains
+     * `app/proguard-rules.pro`; a bare relative path can silently resolve to a *different* file
+     * (for example the root `build.gradle.kts` instead of `app/build.gradle.kts`).
+     */
+    private val projectRoot: File by lazy {
         var dir: File? = File(".").absoluteFile
         while (dir != null && !File(dir, "app/proguard-rules.pro").isFile) dir = dir.parentFile
-        val f = File(dir ?: File("."), "app/proguard-rules.pro")
-        assertTrue("proguard-rules.pro not found from ${File(".").absolutePath}", f.isFile)
+        assertTrue(
+            "app/proguard-rules.pro not found by walking up from ${File(".").absolutePath}",
+            dir != null
+        )
+        dir!!
+    }
+
+    private val rules: String by lazy {
+        val f = File(projectRoot, "app/proguard-rules.pro")
+        assertTrue("proguard-rules.pro not found at ${f.absolutePath}", f.isFile)
         f.readText()
     }
 
@@ -72,8 +84,9 @@ class ProguardKeepRulesTest {
 
     @Test
     fun `release build really is minified and shrunk`() {
-        val buildFile = File("build.gradle.kts")
-        assertTrue("app/build.gradle.kts not found", buildFile.isFile)
+        // Must be the *app* module script; the root build.gradle.kts has no android block at all.
+        val buildFile = File(projectRoot, "app/build.gradle.kts")
+        assertTrue("app/build.gradle.kts not found at ${buildFile.absolutePath}", buildFile.isFile)
         val text = buildFile.readText()
         assertTrue("release must keep R8 enabled", text.contains("isMinifyEnabled = true"))
         assertTrue("release must keep resource shrinking", text.contains("isShrinkResources = true"))

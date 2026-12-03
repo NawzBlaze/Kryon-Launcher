@@ -303,6 +303,9 @@ class GameActivity : ComponentActivity() {
                 releaseAllInputsAction = ::releaseAllKeys
                 backAction = {
                     when {
+                        // A second Escape/back must close the dialog instead of re-sending Escape
+                        // to the game while the dialog is already on screen.
+                        showExitConfirm -> showExitConfirm = false
                         showChatIme -> showChatIme = false
                         showConsole -> showConsole = false
                         editMode -> {
@@ -1092,6 +1095,23 @@ class GameActivity : ComponentActivity() {
                 ensureGamepadDirectInputEnabled()
                 val pressed: Byte = if (event.action == KeyEvent.ACTION_DOWN) 1 else 0
                 CallbackBridge.sGamepadButtonBuffer.put(btnIdx, pressed)
+                return true
+            }
+        }
+
+        // A physical Escape key must reach Kryon's own pause/exit dialog, not only the game.
+        // backAction() already forwards one Escape to the game (so the game shows its pause menu)
+        // and then opens the confirm dialog, which is exactly what the on-screen back gesture does.
+        // Without this a keyboard user could not reach the dialog at all, because Escape is mapped
+        // and every mapped key is consumed before onKeyDown/onBackPressed can see it.
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            if (event.repeatCount == 0) {
+                val hadEscape = heldGlfwKeys.contains(GLFW_KEY_ESCAPE)
+                if (hadEscape) {
+                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, '\u0000', event.scanCode, false)
+                    heldGlfwKeys.remove(GLFW_KEY_ESCAPE)
+                }
+                backAction?.invoke()
                 return true
             }
         }
