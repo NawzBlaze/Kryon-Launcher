@@ -171,21 +171,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val skins = app.skinRepository.loadSkins()
         val selectedId = instances.firstOrNull()?.id
         val active = instances.firstOrNull()
-        val effectivePlan = if (active != null && savedTier == null) {
-            PotatoOptimizer.buildPlanForTier(
-                device = device,
-                tier = basePlan.tier,
-                modLoader = active.modLoader,
-                overrideMaxMemoryMb = active.settings.maxMemoryMb
-            )
-        } else if (active != null) {
-            PotatoOptimizer.buildPlanForTier(
-                device = device,
-                tier = basePlan.tier,
-                modLoader = active.modLoader,
-                overrideMaxMemoryMb = active.settings.maxMemoryMb
-            )
-        } else basePlan
+        val effectivePlan = active?.let { planForInstance(device, basePlan.tier, it) } ?: basePlan
 
         val mods = selectedId?.let { app.instanceManager.listResources(it, ResourceKind.MOD) }.orEmpty()
         val trackedSlugs = selectedId?.let { id ->
@@ -249,14 +235,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     .map { it.slug }.filter { it.isNotBlank() }.toSet()
                 val device = _uiState.value.deviceProfile
                 val currentTier = _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO
-                val updatedPlan = device?.let {
-                    PotatoOptimizer.buildPlanForTier(
-                        device = it,
-                        tier = currentTier,
-                        modLoader = target.modLoader,
-                        overrideMaxMemoryMb = target.settings.maxMemoryMb
-                    )
-                }
+                val updatedPlan = device?.let { planForInstance(it, currentTier, target) }
                 _uiState.update {
                     it.copy(
                         instances = instances,
@@ -400,12 +379,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                 val updatedPlan = device?.let {
                     val currentTier = _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO
-                    PotatoOptimizer.buildPlanForTier(
-                        device = it,
-                        tier = currentTier,
-                        modLoader = updated.modLoader,
-                        overrideMaxMemoryMb = safeMem
-                    )
+                    planForInstance(it, currentTier, updated)
                 }
 
                 _uiState.update {
@@ -510,6 +484,25 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun planForInstance(
+        device: DeviceProfile,
+        tier: PerformanceTier,
+        instance: MinecraftInstance
+    ): OptimizationPlan {
+        val settings = instance.settings
+        val plan = PotatoOptimizer.buildPlanForTier(
+            device = device,
+            tier = tier,
+            modLoader = instance.modLoader,
+            overrideMaxMemoryMb = settings.maxMemoryMb
+        )
+        return plan.copy(
+            recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
+            resolutionScalePercent = settings.resolutionScalePercent.coerceIn(50, 100),
+            targetFpsCap = settings.targetFpsCap.coerceIn(30, 120)
+        )
+    }
+
     private fun buildSpecForInstance(
         instance: MinecraftInstance,
         account: Account,
@@ -531,7 +524,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val lwjglJars = app.rendererPackManager.findLwjglOverrideJars(lwjglVer, includeLwjglx = false)
         val lwjglNatives = app.rendererPackManager.lwjglNativesDir(lwjglVer).takeIf { it.isDirectory }?.absolutePath
         val jnaDir = app.rendererPackManager.findJnaNativesDir(preparedFiles?.jnaVersion)?.absolutePath
-        val ldLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
+        val processLibraryPath = app.rendererPackManager.buildProcessLibraryPath(
+            nativeLibDir = app.applicationInfo.nativeLibraryDir,
+            backend = effectiveRenderer,
+            lwjglVersion = lwjglVer,
+            jnaVersion = preparedFiles?.jnaVersion
+        )
+        val runtimeLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
             backend = effectiveRenderer,
             jreRootDir = matchingJre?.rootDir,
@@ -560,7 +559,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             lwjglOverrideJars = lwjglJars,
             lwjglNativesDir = lwjglNatives,
             rendererLibPath = rendererLib?.absolutePath,
-            ldLibraryPath = ldLibraryPath,
+            ldLibraryPath = processLibraryPath,
             javaHomeDir = javaHome,
             nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
             cacheDirPath = app.cacheDir.absolutePath,
@@ -570,7 +569,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             resolvConfPath = resolvFile.absolutePath,
             mobileGluesDirPath = mobileGluesDir.absolutePath,
             is64BitProcess = Process.is64Bit()
-        )
+        ).copy(runtimeLibraryPath = runtimeLibraryPath)
     }
 
     private fun ensureResolvConf(): File {
@@ -713,6 +712,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             libJliPath = libJliPath,
             nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
             ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
+            runtimeLibraryPath = spec.runtimeLibraryPath,
             relaunchLauncherOnExit = lowRamFreeLauncher,
             launchArgs = spec.jvmArgs + spec.gameArgs,
             environment = spec.environment
@@ -1155,15 +1155,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    val alreadyCount = outcome.skipped.count { it.second.startsWith("Already") }
-                    val boostActuallyReady = outcome.installed.isNotEmpty() || alreadyCount > 0
-
-                    if (boostActuallyReady) {
-                        val updatedInstance = instance.copy(
-                            settings = instance.settings.copy(potatoBoostApplied = true)
-                        )
-                        app.instanceManager.saveInstance(updatedInstance)
+                    val installedSlugs = outcome.installed.map { it.slug }.toSet()
+                    val alreadyInstalledLabels = outcome.skipped
+                        .filter { it.second.startsWith("Already") }
+                        .map { it.first }
+                        .toSet()
+                    val allRecommendedReady = recommended.all { mod ->
+                        mod.modrinthSlug in installedSlugs || mod.displayName in alreadyInstalledLabels
                     }
+                    val updatedInstance = instance.copy(
+                        settings = instance.settings.copy(potatoBoostApplied = allRecommendedReady)
+                    )
+                    app.instanceManager.saveInstance(updatedInstance)
                     PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                         app.instanceManager.instanceDir(instance.id),
                         _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO,
@@ -1175,11 +1178,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         .map { it.slug }.filter { it.isNotBlank() }.toSet()
 
                     val summary = buildString {
-                        append("Boost: ${outcome.installed.size} installed")
-                        if (outcome.skipped.isNotEmpty()) append(", ${outcome.skipped.size} skipped")
-                        if (outcome.failed.isNotEmpty()) {
-                            append(", ${outcome.failed.size} failed (${outcome.failed.first().first})")
+                        append("Performance mods: ${outcome.installed.size} installed")
+                        if (outcome.skipped.isNotEmpty()) {
+                            append("; skipped: ${outcome.skipped.joinToString { "${it.first} (${it.second})" }}")
                         }
+                        if (outcome.failed.isNotEmpty()) {
+                            append("; failed: ${outcome.failed.joinToString { "${it.first} (${it.second})" }}")
+                        }
+                        if (allRecommendedReady) append("; recommended set ready")
                     }
 
                     _uiState.update {

@@ -283,8 +283,8 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Zero-Lag Launcher Mode", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text("Turns off heavy UI animations on older phones", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Reduced launcher animations", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Uses fewer visual effects in the launcher; does not change game performance settings.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = state.reducedAnimations,
@@ -436,9 +436,9 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Compatibility & Limitations", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Supports Minecraft 1.13–26.3 (Vanilla & Fabric) on Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64). " +
-                            "Versions < 1.13 (LWJGL 2), Forge/NeoForge, and Microsoft OAuth login are not supported in this build. " +
-                            "3D performance and shader support depend on device GPU drivers.",
+                        text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64); device/runtime combinations are not broadly verified. " +
+                            "Minecraft versions below 1.13 (LWJGL 2), Forge/NeoForge, and Microsoft OAuth are not supported. " +
+                            "Graphics and shader compatibility depend on device drivers.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

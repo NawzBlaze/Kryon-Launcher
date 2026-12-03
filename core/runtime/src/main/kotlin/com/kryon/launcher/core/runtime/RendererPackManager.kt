@@ -185,19 +185,53 @@ class RendererPackManager(
         return latest ?: nativeEngineDir.takeIf { File(it, "libjnidispatch.so").isFile }
     }
 
+    /**
+     * Builds LD_LIBRARY_PATH for the embedded Java process. Keep JRE lib/server out of this
+     * environment: OpenJDK's JLI re-execs argv[0] when it finds libjvm.so there, and Android
+     * denies execve() from app-private files for apps targeting API 29+.
+     */
+    fun buildProcessLibraryPath(
+        nativeLibDir: String,
+        backend: RendererBackend,
+        lwjglVersion: String = "3.3.3",
+        jnaVersion: String? = null
+    ): String = buildLibraryPath(
+        nativeLibDir = nativeLibDir,
+        backend = backend,
+        jreRootDir = null,
+        lwjglVersion = lwjglVersion,
+        jnaVersion = jnaVersion
+    )
+
+    /** Full linker search path used only by ZLBridge.setLdLibraryPath / dlopen. */
     fun buildNativeLibraryPath(
         nativeLibDir: String,
         backend: RendererBackend,
         jreRootDir: File?,
         lwjglVersion: String = "3.3.3",
         jnaVersion: String? = null
+    ): String = buildLibraryPath(nativeLibDir, backend, jreRootDir, lwjglVersion, jnaVersion)
+
+    private fun buildLibraryPath(
+        nativeLibDir: String,
+        backend: RendererBackend,
+        jreRootDir: File?,
+        lwjglVersion: String,
+        jnaVersion: String?
     ): String {
-        val activeAbi = activeAbiProvider()
+        val activeAbi = AbiUtils.normalizeAbi(activeAbiProvider())
         val paths = mutableListOf<String>()
 
         val lwjglNatives = lwjglNativesDir(lwjglVersion)
         if (lwjglNatives.isDirectory) paths.add(lwjglNatives.absolutePath)
         findJnaNativesDir(jnaVersion)?.let { paths.add(it.absolutePath) }
+
+        val androidLibDir = if (activeAbi == "arm64-v8a" || activeAbi == "x86_64") "lib64" else "lib"
+        paths.add("/system/$androidLibDir")
+        paths.add("/vendor/$androidLibDir")
+        paths.add("/vendor/$androidLibDir/hw")
+        paths.add("/system_ext/$androidLibDir")
+
         if (nativeEngineDir.isDirectory) paths.add(nativeEngineDir.absolutePath)
         File(renderersDir, backend.id).takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
         if (nativeLibDir.isNotBlank()) paths.add(nativeLibDir)

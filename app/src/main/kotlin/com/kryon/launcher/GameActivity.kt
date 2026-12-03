@@ -102,6 +102,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.GlfwInputMapper
+import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.ui.ControlLayoutStore
@@ -114,6 +115,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.lwjgl.glfw.CallbackBridge
 import java.io.File
+import java.nio.file.Files
 import kotlin.concurrent.thread
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -132,7 +134,10 @@ data class PendingLaunchConfig(
     val jreRoot: String = "",
     val libJliPath: String = "",
     val nativeEngineDir: String = "",
+    /** Process LD_LIBRARY_PATH must not contain the JRE's lib/server directory. */
     val ldLibraryPath: String = "",
+    /** Separate Android linker search path; this may include JRE lib/server for dlopen only. */
+    val runtimeLibraryPath: String = "",
     val relaunchLauncherOnExit: Boolean = false,
     val launchArgs: List<String> = emptyList(),
     val environment: Map<String, String> = emptyMap()
@@ -142,6 +147,8 @@ class GameActivity : ComponentActivity() {
 
     @Volatile
     private var jvmStarted = false
+    @Volatile
+    private var launchStage = "Game activity setup"
     @Volatile
     private var isExiting = false
     private var relaunchOnExit = false
@@ -1193,14 +1200,23 @@ class GameActivity : ComponentActivity() {
         onFinished: (Int) -> Unit
     ) {
         val activeAbi = AbiUtils.activeProcessAbi()
+        launchStage = "JVM boot started"
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")
         log("ABI=$activeAbi | Java=${config.javaMajor} | Renderer=${config.rendererId} | POJAV_RENDERER=${config.environment["POJAV_RENDERER"]}")
         log("Paths: engine=${config.nativeEngineDir} | jre=${config.jreRoot} | workDir=${config.workingDir}")
 
         runCatching {
-            if (config.ldLibraryPath.isNotBlank()) {
-                ZLBridge.setLdLibraryPath(config.ldLibraryPath)
+            val runtimeLibraryPath = config.runtimeLibraryPath.ifBlank { config.ldLibraryPath }
+            if (runtimeLibraryPath.isNotBlank()) {
+                ZLBridge.setLdLibraryPath(runtimeLibraryPath)
+            }
+            val processLibraryPath = config.environment["LD_LIBRARY_PATH"] ?: config.ldLibraryPath
+            val processPathHasJreServer = containsJreServerPath(processLibraryPath, config.jreRoot)
+            val runtimePathHasJreServer = containsJreServerPath(runtimeLibraryPath, config.jreRoot)
+            log("Library path split: process entries=${processLibraryPath.split(File.pathSeparator).count { it.isNotBlank() }} containsJreServer=$processPathHasJreServer; Android-linker entries=${runtimeLibraryPath.split(File.pathSeparator).count { it.isNotBlank() }} containsJreServer=$runtimePathHasJreServer")
+            if (processPathHasJreServer) {
+                error("Unsafe LD_LIBRARY_PATH includes the JRE lib/server directory; refusing JLI re-exec from app-private storage.")
             }
 
             // Ensure MobileGlues directory exists if MG_DIR_PATH is configured
@@ -1213,6 +1229,7 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
+            launchStage = "Applying process environment"
             log("Phase 2/5: Applying process environment variables...")
             config.environment.forEach { (k, v) ->
                 Os.setenv(k, v, true)
@@ -1222,7 +1239,9 @@ class GameActivity : ComponentActivity() {
             Os.setenv("DALVIK_JAVAVM", ZLBridge.getJavaVMPointer().toString(), true)
             Os.setenv("DALVIK_APPLICATION", ZLBridge.jObjectToString(applicationContext), true)
 
-            log("Phase 3/5: Preloading JRE shared libraries in dependency order...")
+            launchStage = "Checking Java launcher and loading JRE libraries"
+            log("Phase 3/5: Checking the Java launcher path and preloading JRE libraries...")
+            prepareJavaLauncher(config, activeAbi, log)
             dlopenJreInOrder(config.jreRoot, config.libJliPath, activeAbi)
 
             if (config.nativeEngineDir.isNotBlank()) {
@@ -1237,6 +1256,7 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
+            launchStage = "Installing JVM exit hook and selecting working directory"
             log("Phase 4/5: Installing exit hook and working directory...")
             ZLBridge.setupExitMethod(applicationContext)
             ZLBridge.initializeGameExitHook()
@@ -1251,10 +1271,12 @@ class GameActivity : ComponentActivity() {
                 .filterNot { it.startsWith("-cp") || it.endsWith(".jar") }
                 .take(20)
                 .joinToString(" ")
+            launchStage = "Calling VMLauncher.launchJVM / JLI_Launch"
             log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
             android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
 
             val code = VMLauncher.launchJVM(config.launchArgs.toTypedArray())
+            launchStage = "VMLauncher returned with code $code"
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")
             onFinished(code)
@@ -1267,6 +1289,68 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    private fun containsJreServerPath(pathValue: String, jreRoot: String): Boolean {
+        if (pathValue.isBlank() || jreRoot.isBlank()) return false
+        val root = runCatching { File(jreRoot).canonicalPath }.getOrDefault(jreRoot)
+        return pathValue.split(File.pathSeparator).any { entry ->
+            val path = runCatching { File(entry).canonicalPath }.getOrDefault(entry)
+            path == "$root/lib/server" || path == "$root/jre/lib/server" ||
+                path.startsWith("$root/lib/") && path.contains("/server") ||
+                path.startsWith("$root/jre/lib/") && path.contains("/server")
+        }
+    }
+
+    private fun prepareJavaLauncher(config: PendingLaunchConfig, activeAbi: String, log: (String) -> Unit) {
+        val root = File(config.jreRoot)
+        val candidates = listOf(File(root, "bin/java"), File(root, "jre/bin/java"))
+        val javaFile = candidates.firstOrNull { candidate ->
+            candidate.exists() || runCatching { Files.isSymbolicLink(candidate.toPath()) }.getOrDefault(false)
+        } ?: candidates.first()
+        val appInfo = applicationInfo
+        val before = JavaLaunchDiagnostics.inspect(
+            javaFile = javaFile,
+            expectedAbi = activeAbi,
+            androidApi = Build.VERSION.SDK_INT,
+            targetSdk = appInfo.targetSdkVersion
+        )
+        log("Java launcher preflight (expected ABI=$activeAbi):\n${before.toReportString()}")
+
+        if (!before.exists || !before.isRegularFile ||
+            before.elfAbi?.let { AbiUtils.normalizeAbi(it) } != AbiUtils.normalizeAbi(activeAbi)
+        ) {
+            error("Invalid Java launcher: expected a regular ELF executable for $activeAbi.\n${before.toReportString()}")
+        }
+        if (before.noExecMount == true) {
+            error("Java runtime is on a noexec mount. Changing its mode bits cannot fix execve(); the runtime must be on a filesystem that permits execution.\n${before.toReportString()}")
+        }
+
+        if (!before.ownerExecuteBit && !JavaLaunchDiagnostics.restoreOwnerExecute(javaFile)) {
+            error("Java launcher is missing its owner execute bit and it could not be restored.\n${before.toReportString()}")
+        }
+        var directory = javaFile.absoluteFile.parentFile
+        while (directory != null && directory != root.absoluteFile.parentFile) {
+            if (!directory.canExecute() && !directory.setExecutable(true, true)) {
+                error("Java launcher parent directory is not traversable: ${directory.absolutePath}")
+            }
+            if (directory == root.absoluteFile) break
+            directory = directory.parentFile
+        }
+
+        val after = JavaLaunchDiagnostics.inspect(
+            javaFile = javaFile,
+            expectedAbi = activeAbi,
+            androidApi = Build.VERSION.SDK_INT,
+            targetSdk = appInfo.targetSdkVersion
+        )
+        log("Java launcher postflight (expected ABI=$activeAbi):\n${after.toReportString()}")
+        if (!after.ownerExecuteBit || !after.parentDirectoriesTraversable || !JavaLaunchDiagnostics.isValidForAbi(after, activeAbi)) {
+            error("Java launcher preflight failed after permission repair.\n${after.toReportString()}")
+        }
+        if (after.androidDataExecPolicyMayDeny) {
+            log("Android policy note: targetSdk=${appInfo.targetSdkVersion} may deny execve() from app-private storage even when canExecute=true; JLI re-exec is avoided by keeping JRE lib/server out of process LD_LIBRARY_PATH.")
+        }
+    }
+
     private fun dlopenJreInOrder(jreRootPath: String, libJliPath: String, activeAbi: String) {
         if (libJliPath.isNotBlank()) {
             if (!ZLBridge.dlopen(libJliPath)) {
@@ -1275,16 +1359,6 @@ class GameActivity : ComponentActivity() {
         }
         if (jreRootPath.isBlank()) return
         val jreRoot = File(jreRootPath)
-        listOf(
-            File(jreRoot, "bin/java"),
-            File(jreRoot, "jre/bin/java"),
-            File(jreRoot, "lib/jspawnhelper"),
-            File(jreRoot, "jre/lib/jspawnhelper")
-        ).forEach { bin ->
-            if (bin.isFile && !bin.canExecute()) {
-                bin.setExecutable(true, false)
-            }
-        }
         val isJdk8 = File(jreRoot, "jre").isDirectory
         val libBase = if (isJdk8) File(jreRoot, "jre/lib") else File(jreRoot, "lib")
         val archDir = AbiUtils.jreArchSubdirs(activeAbi)
@@ -1345,6 +1419,29 @@ class GameActivity : ComponentActivity() {
                 appendLine("Instance: ${config.instanceName} (${config.instanceId.ifBlank { "preview" }})")
                 appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
+                appendLine("Launch stage: $launchStage")
+                if (config.jreRoot.isNotBlank()) {
+                    val expectedAbi = AbiUtils.activeProcessAbi()
+                    val root = File(config.jreRoot)
+                    val libJli = File(config.libJliPath)
+                    appendLine("JRE root: ${root.absolutePath} (canonical=${runCatching { root.canonicalPath }.getOrDefault(root.absolutePath)}, exists=${root.isDirectory})")
+                    appendLine("libjli: ${libJli.absolutePath} (exists=${libJli.isFile}, ELF_ABI=${AbiUtils.readElfAbi(libJli) ?: "unknown"})")
+                    val javaCandidates = listOf(File(root, "bin/java"), File(root, "jre/bin/java"))
+                    val javaFile = javaCandidates.firstOrNull { it.exists() || runCatching { Files.isSymbolicLink(it.toPath()) }.getOrDefault(false) }
+                        ?: javaCandidates.first()
+                    appendLine("Android API: ${Build.VERSION.SDK_INT} | targetSdk: ${applicationInfo.targetSdkVersion}")
+                    appendLine(JavaLaunchDiagnostics.inspect(javaFile, expectedAbi, Build.VERSION.SDK_INT, applicationInfo.targetSdkVersion).toReportString())
+                    val processPath = config.environment["LD_LIBRARY_PATH"] ?: config.ldLibraryPath
+                    appendLine("Process LD_LIBRARY_PATH contains JRE lib/server: ${containsJreServerPath(processPath, config.jreRoot)}")
+                    val runtimePath = config.runtimeLibraryPath.ifBlank { config.ldLibraryPath }
+                    appendLine("Android linker path contains JRE lib/server: ${containsJreServerPath(runtimePath, config.jreRoot)}")
+                    appendLine("Process LD_LIBRARY_PATH entries:")
+                    processPath.split(File.pathSeparator).filter { it.isNotBlank() }.take(32)
+                        .forEach { appendLine("  ${it.take(240)}") }
+                    appendLine("Android linker search path entries:")
+                    runtimePath.split(File.pathSeparator).filter { it.isNotBlank() }.take(40)
+                        .forEach { appendLine("  ${it.take(240)}") }
+                }
                 appendLine()
                 appendLine(body)
             }

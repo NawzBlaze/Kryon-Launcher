@@ -196,15 +196,20 @@ class RuntimePackManager(
             ?: error("JRE archive does not contain libjli.so.")
         val jvm = findLibFile(root, "libjvm.so")
             ?: error("JRE archive does not contain libjvm.so.")
+        val javaLauncher = findJavaLauncher(root)
+            ?: error("JRE archive does not contain bin/java (or jre/bin/java).")
 
         val jliAbi = AbiUtils.readElfAbi(jli)
         val jvmAbi = AbiUtils.readElfAbi(jvm)
+        val javaAbi = AbiUtils.readElfAbi(javaLauncher)
         if (!AbiUtils.isAbiCompatible(releaseInfo.osArch, jliAbi, activeAbi) ||
-            (jvmAbi != null && jvmAbi != AbiUtils.normalizeAbi(activeAbi))
+            (jvmAbi != null && jvmAbi != AbiUtils.normalizeAbi(activeAbi)) ||
+            javaAbi != AbiUtils.normalizeAbi(activeAbi)
         ) {
             error(
                 "Incompatible JRE architecture: archive is ${releaseInfo.osArch.ifBlank { jliAbi ?: "unknown" }} " +
-                    "(ELF: ${jliAbi ?: "unknown"}), but device process requires $activeAbi."
+                    "(libjli ELF: ${jliAbi ?: "unknown"}, bin/java ELF: ${javaAbi ?: "unknown"}), " +
+                    "but device process requires $activeAbi."
             )
         }
 
@@ -233,12 +238,26 @@ class RuntimePackManager(
             ft6.copyTo(ft, overwrite = true)
         }
 
-        // Ensure bin/* binaries (e.g. bin/java for JLI_Launch) and helpers are executable.
-        listOf(File(jreRoot, "bin"), File(jreRoot, "jre/bin")).filter { it.isDirectory }.forEach { binDir ->
-            binDir.listFiles()?.forEach { if (it.isFile) it.setExecutable(true, false) }
+        // ZIP imports commonly lose mode bits. Only restore execution on the Java launcher
+        // JLI receives as argv[0], and on the JRE's process helper; do not chmod arbitrary files.
+        listOf(jreRoot, File(jreRoot, "bin"), File(jreRoot, "jre"), File(jreRoot, "jre/bin"))
+            .filter { it.exists() && it.isDirectory }
+            .forEach { directory ->
+                if (!directory.canExecute() && !directory.setExecutable(true, true)) {
+                    error("Cannot make JRE directory traversable: ${directory.absolutePath}")
+                }
+            }
+        val javaLaunchers = listOf(File(jreRoot, "bin/java"), File(jreRoot, "jre/bin/java"))
+            .filter { it.isFile }
+        javaLaunchers.forEach { launcher ->
+            if (!launcher.canExecute() && !launcher.setExecutable(true, true)) {
+                error("Cannot restore executable permission for ${launcher.absolutePath}")
+            }
         }
-        listOf(File(jreRoot, "lib/jspawnhelper"), File(jreRoot, "jre/lib/jspawnhelper")).forEach {
-            if (it.isFile) it.setExecutable(true, false)
+        listOf(File(jreRoot, "lib/jspawnhelper"), File(jreRoot, "jre/lib/jspawnhelper")).forEach { helper ->
+            if (helper.isFile && !helper.canExecute() && !helper.setExecutable(true, true)) {
+                error("Cannot restore executable permission for ${helper.absolutePath}")
+            }
         }
 
         if (engineDir != null && engineDir.isDirectory) {
@@ -280,6 +299,11 @@ class RuntimePackManager(
         }
         return stagingDir
     }
+
+    internal fun findJavaLauncher(root: File): File? = listOf(
+        File(root, "bin/java"),
+        File(root, "jre/bin/java")
+    ).firstOrNull { it.isFile }
 
     private fun findLibFile(root: File, name: String): File? {
         if (!root.exists()) return null

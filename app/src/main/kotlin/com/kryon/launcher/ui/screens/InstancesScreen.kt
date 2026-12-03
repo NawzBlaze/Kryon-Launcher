@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -67,7 +66,6 @@ import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
-import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 
@@ -80,7 +78,6 @@ fun InstancesScreen(
     onCreateInstance: (String, String, ModLoader) -> Unit,
     onDeleteInstance: (String) -> Unit,
     onToggleMod: (String) -> Unit,
-    onInstallPotatoBoost: () -> Unit,
     onApplyPreset: (PerformanceTier) -> Unit,
     onOpenDiscover: () -> Unit,
     onPlayInstance: () -> Unit,
@@ -135,7 +132,7 @@ fun InstancesScreen(
                                 Text(
                                     text = if (active != null) {
                                         "${active.minecraftVersion} • ${active.modLoader.displayName}"
-                                    } else "Ready",
+                                    } else "No profile selected",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -155,7 +152,7 @@ fun InstancesScreen(
                             state.deviceProfile?.let { dev ->
                                 if (active != null && plan != null) {
                                     Text(
-                                        text = "${dev.deviceName} (${dev.primaryAbi}) • ${active.settings.maxMemoryMb} MB heap • ${active.settings.resolutionScalePercent}% • ${plan.targetFpsCap} FPS cap",
+                                        text = "${dev.deviceName} (${dev.primaryAbi}) • ${plan.recommendedMaxMemoryMb} MB heap • ${active.settings.resolutionScalePercent}% scale • ${active.settings.targetFpsCap} FPS ceiling",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -241,38 +238,21 @@ fun InstancesScreen(
                         }
 
                         OutlinedButton(
-                            onClick = onInstallPotatoBoost,
+                            onClick = onOpenDiscover,
                             enabled = active != null && !actionsLocked,
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(vertical = 14.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = if (active?.settings?.potatoBoostApplied == true) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.onBackground
-                                }
-                            ),
                             modifier = Modifier.weight(1f)
                         ) {
-                            if (state.isInstallingItem) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Boosting...", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                            } else {
-                                Icon(
-                                    imageVector = if (active?.settings?.potatoBoostApplied == true) Icons.Default.CheckCircle else Icons.Default.Bolt,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (active?.settings?.potatoBoostApplied == true) "Boosted" else "Boost FPS",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Browse mods",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -291,7 +271,7 @@ fun InstancesScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Phone Performance Mode",
+                        text = "Game performance preset",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -320,7 +300,7 @@ fun InstancesScreen(
                             ) {
                                 Text(
                                     text = when (tier) {
-                                        PerformanceTier.POTATO -> "Potato"
+                                        PerformanceTier.POTATO -> "Minimal"
                                         PerformanceTier.LOW -> "Low"
                                         PerformanceTier.BALANCED -> "Balanced"
                                         PerformanceTier.HIGH -> "High"
@@ -333,10 +313,10 @@ fun InstancesScreen(
                                 )
                                 Text(
                                     text = when (tier) {
-                                        PerformanceTier.POTATO -> "50% • 30cap"
-                                        PerformanceTier.LOW -> "75% • 60cap"
-                                        PerformanceTier.BALANCED -> "100% • 60cap"
-                                        PerformanceTier.HIGH -> "100% • Shaders"
+                                        PerformanceTier.POTATO -> "50% • ≤30 FPS"
+                                        PerformanceTier.LOW -> "75% • ≤60 FPS"
+                                        PerformanceTier.BALANCED -> "100% • ≤60 FPS"
+                                        PerformanceTier.HIGH -> "100% • ≤120 FPS"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
@@ -430,7 +410,6 @@ fun InstancesScreen(
             }
 
             if (state.instanceMods.isEmpty() && active != null) {
-                val boostCount = PotatoBoostCatalog.forLoaderAndVersion(active.modLoader, active.minecraftVersion).size
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -439,11 +418,7 @@ fun InstancesScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("No mods installed yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = if (boostCount > 0) {
-                                "Tap 'Boost FPS' above to install up to $boostCount optimization mods for MC ${active.minecraftVersion}."
-                            } else {
-                                "Use Fabric loader on MC 1.16+ for Potato Boost, or browse Modrinth."
-                            },
+                            text = "Browse mods for Minecraft ${active.minecraftVersion}. Check each mod's game version, loader and dependencies before installing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

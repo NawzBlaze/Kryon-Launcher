@@ -13,10 +13,10 @@ enum class GpuVendor(val displayName: String) {
 
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
-    POTATO("Potato Mode", "2 GB / 32-bit safe: 30 FPS cap, 50% scale, GL4ES"),
-    LOW("Low-End", "3 GB RAM: 60 FPS target, 75% scale, SerialGC"),
-    BALANCED("Balanced", "4–6 GB RAM: 60 FPS target, 100% scale, MobileGlues"),
-    HIGH("High / Shaders", "8 GB+ RAM: 120 FPS / Shader-ready MobileGlues")
+    POTATO("Minimal", "Lower memory use and render scale; GL4ES with a 30 FPS ceiling"),
+    LOW("Low", "Reduced render scale, SerialGC, and a 60 FPS ceiling"),
+    BALANCED("Balanced", "Standard render scale, G1GC, and a 60 FPS ceiling"),
+    HIGH("High", "Higher memory and graphics settings with MobileGlues; 120 FPS ceiling")
 }
 
 @Serializable
