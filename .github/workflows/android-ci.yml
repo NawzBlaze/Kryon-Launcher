@@ -64,30 +64,75 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        id: unit_tests
+        # Output is captured so the failure can be annotated: Gradle's own log and the HTML/XML
+        # reports are served from storage that is not always reachable, but check annotations are.
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace > /tmp/unit-tests.log 2>&1
+          status=$?
+          cat /tmp/unit-tests.log
+          echo "unit_test_status=$status" >> "$GITHUB_OUTPUT"
+          exit $status
 
-      # The test report and log archives are not readable from every environment, so the failures
-      # are also written to the job summary, which is available from the run page and the API.
-      # This runs even when the tests fail; it never turns a failure into a success.
-      - name: Report failing tests in the job summary
+      # Runs even when the tests fail; it never changes the outcome of the build by itself.
+      - name: Report failing tests
         if: always()
         run: |
           {
             echo '## Unit test failures'
             found=0
             for f in $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null); do
-              fails=$(grep -c '<failure' "$f" 2>/dev/null || true)
-              if [ "${fails:-0}" -gt 0 ]; then
+              if grep -qE '<(failure|error)' "$f" 2>/dev/null; then
                 found=1
                 echo "### $f"
-                grep -oE '<testcase name="[^"]*"[^>]*classname="[^"]*"' "$f" 2>/dev/null | head -50
-                echo '```'
-                sed -n '/<failure/,/<\/failure>/p' "$f" 2>/dev/null | head -60
-                echo '```'
+                sed -n '/<failure/,/<\/failure>/p' "$f" 2>/dev/null | head -40
+                sed -n '/<error/,/<\/error>/p' "$f" 2>/dev/null | head -20
               fi
             done
-            if [ "$found" -eq 0 ]; then echo 'No JUnit XML failures found (the failing step may have failed before running tests).'; fi
+            if [ "$found" -eq 0 ]; then
+              echo 'No JUnit XML failures were produced. The task failed before running tests,'
+              echo 'which almost always means the test sources did not compile or a task was skipped.'
+              echo '### Last lines of the Gradle output'
+              echo '```'
+              tail -40 /tmp/unit-tests.log 2>/dev/null || echo '(no captured output)'
+              echo '```'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          # Annotations are the channel that is readable from every client.
+          errors=$(grep -hE '^e: .*\.kt:[0-9]+:[0-9]+ ' /tmp/unit-tests.log 2>/dev/null | head -8)
+          if [ -n "$errors" ]; then
+            while IFS= read -r line; do
+              echo "::error title=Kotlin compile error::$(echo "$line" | cut -c1-900)"
+            done <<< "$errors"
+            exit 0
+          fi
+
+          cat > /tmp/failing-tests.awk <<'AWK'
+          /<testcase / {
+            line = $0; name = ""; class = ""
+            if (match(line, /name="[^"]*"/))      { name  = substr(line, RSTART+6,  RLENGTH-7) }
+            if (match(line, /classname="[^"]*"/)) { class = substr(line, RSTART+11, RLENGTH-12) }
+            pending = class "." name
+            if (line ~ /\/>/) { if (line ~ /<(failure|error)/) print pending; pending = "" }
+            next
+          }
+          /<(failure|error)[ >]/ { if (pending != "") { print pending; pending = "" } next }
+          /<\/testcase>/ { pending = "" }
+          AWK
+          files=$(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null | head -40)
+          hit=""
+          if [ -n "$files" ]; then
+            hit=$(grep -lE '<(failure|error)' $files 2>/dev/null | head -5)
+          fi
+          if [ -n "$hit" ]; then
+            names=$(awk -f /tmp/failing-tests.awk $hit 2>/dev/null | head -12 | paste -sd', ' -)
+            echo "::error title=Failing unit tests::${names:-see job summary}"
+          else
+            why=$(grep -hE 'FAILURE:|What went wrong|Execution failed|> Task .*FAILED' /tmp/unit-tests.log 2>/dev/null | head -3 | paste -sd' | ' -)
+            echo "::error title=Unit test task failed without JUnit results::${why:-see job summary}"
+          fi
 
       # Separate step so a unit-test failure is not reported as a compile failure and vice versa.
       - name: Compile debug sources

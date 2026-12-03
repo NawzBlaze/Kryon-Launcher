@@ -46,5 +46,5 @@ Kryon Launcher integrates, adapts, or downloads at runtime the following open-so
 
 * AndroidX (`core-ktx`, `lifecycle`, `activity-compose`, `navigation-compose`), Jetpack Compose BOM, Material 3 — **Apache License 2.0**
 * Kotlin Standard Library, `kotlinx.coroutines`, `kotlinx.serialization` — **Apache License 2.0**
-* OkHttp (`4.12.0`), Coil (`2.7.0`), Apache Commons Compress (`1.27.1`) — **Apache License 2.0**
+* OkHttp (`4.12.0`) and its `okio` I/O dependency, Coil (`2.7.0`), Apache Commons Compress (`1.27.1`) — **Apache License 2.0**
 * XZ for Java (`org.tukaani:xz`) — **0BSD / Public Domain**

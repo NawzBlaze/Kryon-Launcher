@@ -155,6 +155,9 @@ class GameActivity : ComponentActivity() {
     private var launchStage = "Game activity setup"
     @Volatile
     private var isExiting = false
+
+    /** Exit status produced by `-XX:+ExitOnOutOfMemoryError` (the flags we pass to the game JVM). */
+    private val EXIT_CODE_OUT_OF_MEMORY = 3
     /** Non-secret facts that can stop JLI from starting, written into the crash report. */
     private val processJliBlockers = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var relaunchOnExit = false
@@ -349,6 +352,13 @@ class GameActivity : ComponentActivity() {
                             if (code != 0 || isSignal) {
                                 val note = if (isSignal) {
                                     "Terminated by native signal ($code). Note: raw GPU/C native signals do not produce a Java stack trace; check hs_err.log and latest_kryon.log below."
+                                } else if (code == EXIT_CODE_OUT_OF_MEMORY) {
+                                    // -XX:+ExitOnOutOfMemoryError makes the JVM shut down immediately: it prints
+                                    // only "Terminating due to java.lang.OutOfMemoryError" and writes no stack
+                                    // trace and no hs_err file. Without this mapping the user just sees "Exited (3)".
+                                    "Minecraft ran out of memory (-Xmx is too small for this instance and renderer). " +
+                                        "Lower Render Distance/Simulation Distance or the mod count, close other apps, " +
+                                        "or pick a lower memory preset. Exit code $code is the JVM's out-of-memory shutdown."
                                 } else {
                                     "JVM exited with non-zero code $code."
                                 }
@@ -442,7 +452,11 @@ class GameActivity : ComponentActivity() {
                                             ) { exitCode ->
                                                 runOnUiThread {
                                                     jvmExitedCode = exitCode
-                                                    jvmStatus = if (exitCode == 0) "Exited cleanly" else "Exited ($exitCode)"
+                                                    jvmStatus = when (exitCode) {
+                                                        0 -> "Exited cleanly"
+                                                        EXIT_CODE_OUT_OF_MEMORY -> "Out of memory (JVM exit 3)"
+                                                        else -> "Exited ($exitCode)"
+                                                    }
                                                     if (exitCode != 0) showConsole = true
                                                 }
                                             }
