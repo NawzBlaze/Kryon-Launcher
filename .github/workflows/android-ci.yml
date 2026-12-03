@@ -6,21 +6,50 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
+      # android-actions/setup-android@v3 asks sdkmanager for the 'tools' package, which Google
+      # stopped serving (android-actions/setup-android#537). That fails the step before any
+      # build runs, so every downstream step was skipped. v4 defaults to 'platform-tools',
+      # and the SDK packages this project actually compiles against are installed explicitly
+      # below so the build does not depend on what the runner image happens to ship.
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Show toolchain versions
+        run: |
+          java -version
+          ./gradlew --version
+
+      - name: Install SDK packages required by :app
+        run: |
+          # compileSdk 35 -> platforms;android-35, plus the build-tools AGP 8.7.3 resolves to.
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager --licenses > /dev/null || true
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
@@ -28,21 +57,61 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Run unit tests
-        run: ./gradlew test --no-daemon
+      # Separate step so a unit-test failure is not reported as a compile failure and vice versa.
+      - name: Compile debug sources
+        run: ./gradlew :app:compileDebugKotlin --no-daemon --stacktrace
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Lint (fails on errors)
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
 
-      - name: Upload Debug APK artifact
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      # The release variant is minified (R8) and resource-shrunk, which can break in ways debug
+      # does not. It is unsigned here on purpose: this validates that release compiles and R8
+      # succeeds, not that a store-ready artifact was produced.
+      - name: Build minified release APK (unsigned)
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Upload unit test reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: KryonLauncher-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: unit-test-reports
+          path: |
+            **/build/reports/tests/**
+            **/build/test-results/**
+          retention-days: 7
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: '**/build/reports/lint-results*.html'
+          retention-days: 7
+
+      - name: Upload APKs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KryonLauncher-APKs
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+          retention-days: 7
+
+      - name: Summarize build outputs
+        if: always()
+        run: |
+          {
+            echo '### APKs'
+            find app/build/outputs/apk -name '*.apk' -printf '%p (%s bytes)\n' 2>/dev/null || echo 'none produced'
+          } >> "$GITHUB_STEP_SUMMARY"
