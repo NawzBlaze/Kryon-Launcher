@@ -61,6 +61,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontFamily
 import com.kryon.launcher.ui.theme.KryonTokens
+import com.kryon.launcher.R
+import com.kryon.launcher.core.model.RendererBackend
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -744,6 +746,8 @@ internal fun RendererBackend.telemetryLabel(): String = when (this) {
     RendererBackend.AUTO -> "Auto"
     RendererBackend.GL4ES -> "GL4ES"
     RendererBackend.MOBILE_GLUES -> "Glues"
+    // Keeps the build green if a renderer is added later; the new backend name shows verbatim.
+    else -> displayName.substringBefore(' ')
 }
 
 @Composable
