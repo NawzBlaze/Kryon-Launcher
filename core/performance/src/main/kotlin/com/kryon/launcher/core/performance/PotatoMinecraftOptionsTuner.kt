@@ -1,12 +1,13 @@
 package com.kryon.launcher.core.performance
 
+import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.PerformanceTier
 import java.io.File
 
 /**
  * Version-aware Minecraft `options.txt` auto-tuner.
- * Preserves existing keybinds and audio settings while enforcing safe render distance,
- * fast graphics, minimal particles, and thermal-friendly FPS caps.
+ * Creates a backup before modifying, preserves existing keybinds and audio settings,
+ * and emits only keys supported by the target Minecraft version (including year-based 26.x).
  */
 object PotatoMinecraftOptionsTuner {
 
@@ -19,7 +20,10 @@ object PotatoMinecraftOptionsTuner {
         val optionsFile = File(instanceDir, "options.txt")
         val existing = linkedMapOf<String, String>()
 
-        if (optionsFile.exists()) {
+        if (optionsFile.isFile) {
+            val backupFile = File(instanceDir, "options.txt.bak")
+            runCatching { optionsFile.copyTo(backupFile, overwrite = true) }
+
             optionsFile.readLines().forEach { line ->
                 val idx = line.indexOf(':')
                 if (idx > 0) {
@@ -30,19 +34,22 @@ object PotatoMinecraftOptionsTuner {
             }
         }
 
-        val minor = parseMinorVersion(minecraftVersion)
+        val parsed = MinecraftVersion.parseOrNull(minecraftVersion)
+        val modern = parsed?.usesModernVideoOptions ?: true
+        val simDist = parsed?.supportsSimulationDistance ?: true
+
         val tuned = when (tier) {
             PerformanceTier.POTATO -> buildMap {
                 put("renderDistance", "4")
-                put("simulationDistance", "4")
-                if (minor >= 16) put("graphicsMode", "0") else put("fancyGraphics", "false")
-                put("ao", if (minor >= 16) "false" else "0")
-                put("biomeBlendRadius", "0")
+                if (simDist) put("simulationDistance", "4")
+                if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
+                put("ao", if (modern) "false" else "0")
+                if (modern) put("biomeBlendRadius", "0")
                 put("renderClouds", "\"false\"")
                 put("particles", "2")
                 put("entityShadows", "false")
                 put("mipmapLevels", "0")
-                put("entityDistanceScaling", "0.5")
+                if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
                 put("maxFps", "30")
                 put("bobView", "false")
@@ -51,15 +58,15 @@ object PotatoMinecraftOptionsTuner {
             }
             PerformanceTier.LOW -> buildMap {
                 put("renderDistance", "6")
-                put("simulationDistance", "5")
-                if (minor >= 16) put("graphicsMode", "0") else put("fancyGraphics", "false")
-                put("ao", if (minor >= 16) "false" else "0")
-                put("biomeBlendRadius", "0")
+                if (simDist) put("simulationDistance", "5")
+                if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
+                put("ao", if (modern) "false" else "0")
+                if (modern) put("biomeBlendRadius", "0")
                 put("renderClouds", "\"false\"")
                 put("particles", "2")
                 put("entityShadows", "false")
                 put("mipmapLevels", "0")
-                put("entityDistanceScaling", "0.75")
+                if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
                 put("maxFps", "60")
                 put("narrator", "0")
@@ -67,10 +74,10 @@ object PotatoMinecraftOptionsTuner {
             }
             PerformanceTier.BALANCED -> buildMap {
                 put("renderDistance", "8")
-                put("simulationDistance", "6")
-                if (minor >= 16) put("graphicsMode", "1") else put("fancyGraphics", "true")
-                put("ao", if (minor >= 16) "true" else "2")
-                put("biomeBlendRadius", "1")
+                if (simDist) put("simulationDistance", "6")
+                if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
+                put("ao", if (modern) "true" else "2")
+                if (modern) put("biomeBlendRadius", "1")
                 put("renderClouds", "\"fast\"")
                 put("particles", "1")
                 put("entityShadows", "false")
@@ -82,10 +89,10 @@ object PotatoMinecraftOptionsTuner {
             }
             PerformanceTier.HIGH -> buildMap {
                 put("renderDistance", "12")
-                put("simulationDistance", "8")
-                if (minor >= 16) put("graphicsMode", "1") else put("fancyGraphics", "true")
-                put("ao", if (minor >= 16) "true" else "2")
-                put("biomeBlendRadius", "2")
+                if (simDist) put("simulationDistance", "8")
+                if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
+                put("ao", if (modern) "true" else "2")
+                if (modern) put("biomeBlendRadius", "2")
                 put("particles", "0")
                 put("entityShadows", "true")
                 put("mipmapLevels", "4")
@@ -98,11 +105,12 @@ object PotatoMinecraftOptionsTuner {
 
         existing.putAll(tuned)
         val serialized = existing.entries.joinToString("\n") { (k, v) -> "$k:$v" } + "\n"
-        optionsFile.writeText(serialized)
-    }
-
-    internal fun parseMinorVersion(version: String): Int {
-        val parts = version.split(".")
-        return parts.getOrNull(1)?.toIntOrNull() ?: 21
+        val tempFile = File(instanceDir, "options.txt.tmp")
+        tempFile.writeText(serialized)
+        if (optionsFile.exists()) optionsFile.delete()
+        if (!tempFile.renameTo(optionsFile)) {
+            tempFile.copyTo(optionsFile, overwrite = true)
+            tempFile.delete()
+        }
     }
 }

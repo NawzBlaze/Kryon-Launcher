@@ -1,9 +1,10 @@
 package com.kryon.launcher.core.runtime
 
-import android.os.Build
 import com.kryon.launcher.core.model.RendererBackend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -17,34 +18,109 @@ data class RendererPackStatus(
     val isInstalled: Boolean
 )
 
+data class EngineDiagnostic(
+    val isReady: Boolean,
+    val missingItems: List<String>
+)
+
+@Serializable
+private data class ZalithManifest(
+    val algorithm: String = "SHA-1",
+    val files: List<ZalithManifestEntry> = emptyList()
+)
+
+@Serializable
+private data class ZalithManifestEntry(
+    val path: String,
+    val size: Long = -1L,
+    val sha1: String = ""
+)
+
 class RendererPackManager(
     private val runtimesRootDir: File,
-    private val httpClient: OkHttpClient = defaultClient()
+    private val httpClient: OkHttpClient = defaultClient(),
+    private val activeAbiProvider: () -> String = { AbiUtils.activeProcessAbi() }
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
 
     private val renderersDir: File get() = File(runtimesRootDir, "renderers")
-    private val lwjglDir: File get() = File(runtimesRootDir, "lwjgl")
+    val lwjglRootDir: File get() = File(runtimesRootDir, "lwjgl")
     val nativeEngineDir: File get() = File(runtimesRootDir, "native_engine")
     val cacio8Dir: File get() = File(runtimesRootDir, "cacio8")
     val cacio17Dir: File get() = File(runtimesRootDir, "cacio17")
+    val launcherComponentsDir: File get() = File(runtimesRootDir, "launcher_components")
+    val jnaRootDir: File get() = File(runtimesRootDir, "jna")
 
     @Volatile
-    private var cachedEngineReady: Boolean? = null
+    private var cachedDiagnostic: EngineDiagnostic? = null
 
     fun invalidateCache() {
-        cachedEngineReady = null
+        cachedDiagnostic = null
     }
 
-    fun isEngineReady(): Boolean {
-        cachedEngineReady?.let { return it }
-        val hasLwjgl = findLwjglOverrideJars().isNotEmpty()
-        val hasPojavHost = File(nativeEngineDir, "libpojavexec.so").exists()
+    fun diagnoseEngine(): EngineDiagnostic {
+        cachedDiagnostic?.let { return it }
+        val missing = mutableListOf<String>()
+        val abi = activeAbiProvider()
+
+        REQUIRED_ENGINE_LIBS.forEach { libName ->
+            val file = File(nativeEngineDir, libName)
+            if (!file.isFile || file.length() == 0L) {
+                missing.add("native_engine/$libName")
+            } else {
+                val elfAbi = AbiUtils.readElfAbi(file)
+                if (elfAbi != null && elfAbi != abi) {
+                    missing.add("native_engine/$libName (ABI mismatch: $elfAbi != $abi)")
+                }
+            }
+        }
+
         val hasGl = findRendererLib(RendererBackend.GL4ES) != null ||
             findRendererLib(RendererBackend.MOBILE_GLUES) != null
-        val ready = hasLwjgl && hasPojavHost && hasGl
-        cachedEngineReady = ready
-        return ready
+        if (!hasGl) {
+            missing.add("renderer (libgl4es_114.so or libmobileglues.so)")
+        }
+
+        if (!isLwjglBundleValid("3.3.3", abi)) {
+            missing.add("lwjgl/3.3.3")
+        }
+
+        if (!File(cacio17Dir, "cacio-agent.jar").isFile) {
+            missing.add("cacio17/cacio-agent.jar")
+        }
+
+        if (!File(launcherComponentsDir, "MioLibPatcher.jar").isFile ||
+            !File(launcherComponentsDir, "MioLaunchWrapper.jar").isFile
+        ) {
+            missing.add("launcher_components/MioLibPatcher.jar")
+        }
+
+        return EngineDiagnostic(
+            isReady = missing.isEmpty(),
+            missingItems = missing
+        ).also { cachedDiagnostic = it }
     }
+
+    fun isEngineReady(): Boolean = diagnoseEngine().isReady
+
+    fun isLwjglVersionReady(lwjglVersion: String): Boolean =
+        isLwjglBundleValid(lwjglVersion, activeAbiProvider())
+
+    private fun isLwjglBundleValid(lwjglVersion: String, abi: String): Boolean {
+        val dir = lwjglVersionDir(lwjglVersion)
+        val nativesDir = lwjglNativesDir(lwjglVersion)
+        if (!File(dir, "lwjgl.jar").isFile) return false
+        if (!File(dir, "lwjgl-$lwjglVersion-merged-modules.jar").isFile) return false
+        val requiredNatives = listOf("liblwjgl.so", "liblwjgl_opengl.so", "libfreetype.so")
+        return requiredNatives.all { name ->
+            val f = File(nativesDir, name)
+            f.isFile && f.length() > 0L && (AbiUtils.readElfAbi(f)?.let { it == abi } ?: true)
+        }
+    }
+
+    fun lwjglVersionDir(lwjglVersion: String): File = File(lwjglRootDir, lwjglVersion)
+
+    fun lwjglNativesDir(lwjglVersion: String): File = File(lwjglVersionDir(lwjglVersion), "natives")
 
     fun listRendererStatuses(): List<RendererPackStatus> {
         return listOf(
@@ -57,200 +133,379 @@ class RendererPackManager(
     }
 
     fun findRendererLib(backend: RendererBackend): File? {
-        val dir = File(renderersDir, backend.id)
-        if (dir.exists()) {
-            dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".so") }?.let { return it }
+        val customDir = File(renderersDir, backend.id)
+        if (customDir.exists()) {
+            customDir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".so") }?.let { return it }
         }
         if (nativeEngineDir.exists()) {
             val targetNames = when (backend) {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> listOf("libgl4es_114.so", "libgl4es.so")
                 RendererBackend.MOBILE_GLUES -> listOf("libmobileglues.so", "libMG.so")
             }
-            nativeEngineDir.listFiles()?.firstOrNull { it.name in targetNames }?.let { return it }
+            nativeEngineDir.listFiles()?.firstOrNull { it.isFile && it.name in targetNames }?.let { return it }
         }
         return null
     }
 
-    fun findLwjglOverrideJars(): List<String> {
-        if (!lwjglDir.exists()) return emptyList()
-        return lwjglDir.listFiles()
+    fun findOptionalEngineLib(name: String): File? =
+        File(nativeEngineDir, name).takeIf { it.isFile && it.length() > 0L }
+
+    fun findLwjglOverrideJars(
+        lwjglVersion: String = "3.3.3",
+        includeLwjglx: Boolean = false
+    ): List<String> {
+        val versionDir = lwjglVersionDir(lwjglVersion)
+        val candidates = if (versionDir.isDirectory) versionDir else lwjglRootDir
+        if (!candidates.exists()) return emptyList()
+
+        return candidates.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".jar") }
+            ?.filter { includeLwjglx || it.name != "lwjgl-lwjglx.jar" }
+            ?.sortedBy { file ->
+                when (file.name) {
+                    "lwjgl.jar" -> 0
+                    "lwjgl-$lwjglVersion-merged-modules.jar" -> 1
+                    "lwjgl-lwjglx.jar" -> 3
+                    else -> 2
+                }
+            }
             ?.map { it.absolutePath }
             .orEmpty()
     }
 
-    fun buildNativeLibraryPath(nativeLibDir: String, backend: RendererBackend, jreRootDir: File?): String {
-        val paths = mutableListOf(nativeEngineDir.absolutePath, nativeLibDir)
-        File(renderersDir, backend.id).takeIf { it.exists() }?.let { paths.add(it.absolutePath) }
-        if (jreRootDir != null) {
-            listOf("lib", "lib/jli", "lib/server", "jre/lib", "jre/lib/aarch64", "jre/lib/aarch64/server")
-                .map { File(jreRootDir, it) }
-                .filter { it.exists() }
-                .forEach { paths.add(it.absolutePath) }
+    fun findJnaNativesDir(jnaVersion: String? = null): File? {
+        if (jnaVersion != null) {
+            val specific = File(jnaRootDir, jnaVersion)
+            if (File(specific, "libjnidispatch.so").isFile) return specific
+        }
+        // Fallback: latest extracted JNA or nativeEngineDir's libjnidispatch.so
+        val latest = jnaRootDir.listFiles()
+            ?.filter { it.isDirectory && File(it, "libjnidispatch.so").isFile }
+            ?.maxByOrNull { it.name }
+        return latest ?: nativeEngineDir.takeIf { File(it, "libjnidispatch.so").isFile }
+    }
+
+    fun buildNativeLibraryPath(
+        nativeLibDir: String,
+        backend: RendererBackend,
+        jreRootDir: File?,
+        lwjglVersion: String = "3.3.3",
+        jnaVersion: String? = null
+    ): String {
+        val activeAbi = activeAbiProvider()
+        val paths = mutableListOf<String>()
+
+        val lwjglNatives = lwjglNativesDir(lwjglVersion)
+        if (lwjglNatives.isDirectory) paths.add(lwjglNatives.absolutePath)
+        findJnaNativesDir(jnaVersion)?.let { paths.add(it.absolutePath) }
+        if (nativeEngineDir.isDirectory) paths.add(nativeEngineDir.absolutePath)
+        File(renderersDir, backend.id).takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+        if (nativeLibDir.isNotBlank()) paths.add(nativeLibDir)
+
+        if (jreRootDir != null && jreRootDir.isDirectory) {
+            val archSubdirs = AbiUtils.jreArchSubdirs(activeAbi)
+            val bases = listOf(jreRootDir, File(jreRootDir, "jre")).filter { it.isDirectory }
+            bases.forEach { base ->
+                val lib = File(base, "lib")
+                if (lib.isDirectory) {
+                    paths.add(lib.absolutePath)
+                    File(lib, "jli").takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+                    File(lib, "server").takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+                    File(lib, "client").takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+                    archSubdirs.forEach { arch ->
+                        val archDir = File(lib, arch)
+                        if (archDir.isDirectory) {
+                            paths.add(archDir.absolutePath)
+                            File(archDir, "jli").takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+                            File(archDir, "server").takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+                            File(archDir, "client").takeIf { it.isDirectory }?.let { paths.add(it.absolutePath) }
+                        }
+                    }
+                }
+            }
         }
         return paths.distinct().joinToString(File.pathSeparator)
     }
 
     /**
-     * 1-Tap downloads Android-patched LWJGL 3.3.3 JARs + GPL-3.0 native host/renderer/OpenAL
-     * shared libraries and CacioCavallo in a single fast archive pass.
+     * Downloads the pinned ZalithLauncher 2.9 ABI-specific APK and extracts ONLY the required
+     * native engine, LWJGL 3.3.3 & 3.4.1, Caciocavallo, JNA, and patcher components,
+     * verifying manifests, SHA-1 hashes, and ELF ABI compatibility.
      */
     suspend fun downloadCompleteEnginePack(
         onStatus: (String) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val abi = resolveSupportedAbi()
-            val apkUrl = "https://github.com/ZalithLauncher/ZalithLauncher2/releases/download/2.9/ZalithLauncher-2.9-$abi.apk"
-            val tempApk = File(runtimesRootDir, "engine-$abi.apk")
-            onStatus("Downloading Android GL4ES/MobileGlues + LWJGL engine ($abi)...")
-            downloadFile(apkUrl, tempApk)
+            val abi = activeAbiProvider()
+            runtimesRootDir.mkdirs()
+            ArchiveSecurity.ensureFreeSpace(runtimesRootDir, 380L * 1024L * 1024L)
 
-            onStatus("Extracting native libraries, LWJGL 3.3.3 & AWT bridges...")
-            nativeEngineDir.mkdirs()
-            lwjglDir.mkdirs()
-            cacio8Dir.mkdirs()
-            cacio17Dir.mkdirs()
+            val apkUrl = "https://github.com/ZalithLauncher/ZalithLauncher2/releases/download/$ZALITH_VERSION/ZalithLauncher-$ZALITH_VERSION-$abi.apk"
+            val tempApk = File(runtimesRootDir, "engine-$abi.apk.tmp")
+            val stagingRoot = File(runtimesRootDir, "engine-staging-${System.currentTimeMillis()}")
+            stagingRoot.mkdirs()
 
-            val libPrefix = "lib/$abi/"
-            val lwjglJarPrefix = "assets/app_runtime/lwjgl/3.3.3/"
-            val lwjglNativePrefix = "assets/app_runtime/lwjgl/3.3.3/natives/$abi/"
-            val cacio8Prefix = "assets/components/caciocavallo/"
-            val cacio17Prefix = "assets/components/caciocavallo17/"
+            val stagedEngine = File(stagingRoot, "native_engine").apply { mkdirs() }
+            val stagedLwjgl333 = File(stagingRoot, "lwjgl/3.3.3").apply { mkdirs() }
+            val stagedLwjgl341 = File(stagingRoot, "lwjgl/3.4.1").apply { mkdirs() }
+            val stagedCacio8 = File(stagingRoot, "cacio8").apply { mkdirs() }
+            val stagedCacio17 = File(stagingRoot, "cacio17").apply { mkdirs() }
+            val stagedLauncher = File(stagingRoot, "launcher_components").apply { mkdirs() }
+            val stagedJna = File(stagingRoot, "jna").apply { mkdirs() }
 
-            tempApk.inputStream().buffered().use { fis ->
-                ZipInputStream(fis).use { zipIn ->
-                    var entry = zipIn.nextEntry
-                    while (entry != null) {
-                        val name = entry.name
-                        if (!entry.isDirectory) {
-                            when {
-                                name.startsWith(libPrefix) && name.endsWith(".so") -> {
-                                    writeSafeEntry(zipIn, nativeEngineDir, name.removePrefix(libPrefix), executable = true)
+            try {
+                onStatus("Downloading Android GL4ES/MobileGlues + LWJGL engine ($abi)...")
+                downloadFile(apkUrl, tempApk)
+
+                onStatus("Extracting & verifying native libraries, LWJGL & bridges...")
+                val libPrefix = "lib/$abi/"
+                val lwjgl333Prefix = "assets/app_runtime/lwjgl/3.3.3/"
+                val lwjgl333NativesPrefix = "assets/app_runtime/lwjgl/3.3.3/natives/$abi/"
+                val lwjgl341Prefix = "assets/app_runtime/lwjgl/3.4.1/"
+                val lwjgl341NativesPrefix = "assets/app_runtime/lwjgl/3.4.1/natives/$abi/"
+                val cacio8Prefix = "assets/components/caciocavallo/"
+                val cacio17Prefix = "assets/components/caciocavallo17/"
+                val launcherPrefix = "assets/components/launcher/"
+                val jnaPrefix = "assets/runtimes/jna/"
+
+                val manifests = mutableMapOf<File, ZalithManifest>()
+                var totalExtractedBytes = 0L
+
+                tempApk.inputStream().buffered().use { fis ->
+                    ZipInputStream(fis).use { zipIn ->
+                        var entry = zipIn.nextEntry
+                        while (entry != null) {
+                            val name = entry.name
+                            if (!entry.isDirectory) {
+                                val target: File? = when {
+                                    name.startsWith(libPrefix) -> {
+                                        val libName = name.removePrefix(libPrefix)
+                                        if (libName in ALLOWED_ENGINE_LIBS) {
+                                            ArchiveSecurity.resolveSafeEntry(stagedEngine, libName)
+                                        } else null
+                                    }
+                                    name.startsWith(lwjgl333NativesPrefix) && name.endsWith(".so") -> {
+                                        val rel = name.removePrefix(lwjgl333NativesPrefix)
+                                        ArchiveSecurity.resolveSafeEntry(File(stagedLwjgl333, "natives"), rel)
+                                    }
+                                    name.startsWith(lwjgl333Prefix) && (name.endsWith(".jar") || name.endsWith("manifest.json")) -> {
+                                        val rel = name.removePrefix(lwjgl333Prefix)
+                                        if (!rel.contains("/")) ArchiveSecurity.resolveSafeEntry(stagedLwjgl333, rel) else null
+                                    }
+                                    name.startsWith(lwjgl341NativesPrefix) && name.endsWith(".so") -> {
+                                        val rel = name.removePrefix(lwjgl341NativesPrefix)
+                                        ArchiveSecurity.resolveSafeEntry(File(stagedLwjgl341, "natives"), rel)
+                                    }
+                                    name.startsWith(lwjgl341Prefix) && (name.endsWith(".jar") || name.endsWith("manifest.json")) -> {
+                                        val rel = name.removePrefix(lwjgl341Prefix)
+                                        if (!rel.contains("/")) ArchiveSecurity.resolveSafeEntry(stagedLwjgl341, rel) else null
+                                    }
+                                    name.startsWith(cacio8Prefix) && (name.endsWith(".jar") || name.endsWith("manifest.json")) -> {
+                                        ArchiveSecurity.resolveSafeEntry(stagedCacio8, name.removePrefix(cacio8Prefix))
+                                    }
+                                    name.startsWith(cacio17Prefix) && (name.endsWith(".jar") || name.endsWith("manifest.json")) -> {
+                                        ArchiveSecurity.resolveSafeEntry(stagedCacio17, name.removePrefix(cacio17Prefix))
+                                    }
+                                    name.startsWith(launcherPrefix) && (name.endsWith(".jar") || name.endsWith("manifest.json")) -> {
+                                        ArchiveSecurity.resolveSafeEntry(stagedLauncher, name.removePrefix(launcherPrefix))
+                                    }
+                                    name == "assets/components/log4j-1.12.xml" -> {
+                                        ArchiveSecurity.resolveSafeEntry(stagedLauncher, "log4j-1.12.xml")
+                                    }
+                                    name == "assets/components/log4j-1.7.xml" -> {
+                                        ArchiveSecurity.resolveSafeEntry(stagedLauncher, "log4j-1.7.xml")
+                                    }
+                                    name.startsWith(jnaPrefix) && (name.endsWith("/natives/$abi/libjnidispatch.so") || name == "${jnaPrefix}manifest.json") -> {
+                                        val rel = name.removePrefix(jnaPrefix).replace("/natives/$abi/", "/")
+                                        ArchiveSecurity.resolveSafeEntry(stagedJna, rel)
+                                    }
+                                    else -> null
                                 }
-                                name.startsWith(lwjglNativePrefix) && name.endsWith(".so") -> {
-                                    writeSafeEntry(zipIn, nativeEngineDir, name.removePrefix(lwjglNativePrefix), executable = true)
-                                }
-                                name.startsWith(lwjglJarPrefix) && name.endsWith(".jar") -> {
-                                    writeSafeEntry(zipIn, lwjglDir, name.substringAfterLast('/'), executable = false)
-                                }
-                                name.startsWith(cacio8Prefix) && name.endsWith(".jar") -> {
-                                    writeSafeEntry(zipIn, cacio8Dir, name.substringAfterLast('/'), executable = false)
-                                }
-                                name.startsWith(cacio17Prefix) && name.endsWith(".jar") -> {
-                                    writeSafeEntry(zipIn, cacio17Dir, name.substringAfterLast('/'), executable = false)
+
+                                if (target != null) {
+                                    target.parentFile?.mkdirs()
+                                    val written = ArchiveSecurity.copyBounded(
+                                        input = zipIn,
+                                        outFile = target,
+                                        maxEntryBytes = ArchiveSecurity.DEFAULT_MAX_ENTRY_BYTES,
+                                        remainingBudget = ArchiveSecurity.DEFAULT_MAX_TOTAL_BYTES - totalExtractedBytes
+                                    )
+                                    totalExtractedBytes += written
+                                    if (target.name.endsWith(".so")) {
+                                        target.setExecutable(true, false)
+                                    }
+                                    if (target.name == "manifest.json") {
+                                        val parsed = json.decodeFromString<ZalithManifest>(target.readText())
+                                        manifests[target.parentFile!!] = parsed
+                                    }
                                 }
                             }
+                            zipIn.closeEntry()
+                            entry = zipIn.nextEntry
                         }
-                        zipIn.closeEntry()
-                        entry = zipIn.nextEntry
                     }
                 }
-            }
-            tempApk.delete()
 
-            // Fallback: fetch LWJGL JARs directly if archive layout didn't include them
-            if (findLwjglOverrideJars().isEmpty()) {
-                LWJGL_333_JARS.forEachIndexed { idx, jarName ->
-                    onStatus("Downloading LWJGL 3.3.3 (${idx + 1}/${LWJGL_333_JARS.size})...")
-                    downloadFile("$ZALITH2_LWJGL_BASE/$jarName", File(lwjglDir, jarName))
+                // Verify extracted files against manifest.json SHA-1 & size
+                onStatus("Verifying extracted component checksums...")
+                verifyExtractedManifests(manifests, abi)
+
+                // Verify all required native engine libraries exist and match active ABI
+                REQUIRED_ENGINE_LIBS.forEach { libName ->
+                    val f = File(stagedEngine, libName)
+                    if (!f.isFile || f.length() == 0L) {
+                        error("Extracted engine archive is missing required library: $libName")
+                    }
+                    val elfAbi = AbiUtils.readElfAbi(f)
+                    if (elfAbi != null && elfAbi != abi) {
+                        error("ABI mismatch in $libName: expected $abi, got $elfAbi")
+                    }
                 }
-            }
+                if (!File(stagedEngine, "libgl4es_114.so").isFile && !File(stagedEngine, "libmobileglues.so").isFile) {
+                    error("Extracted engine archive did not contain GL4ES or MobileGlues renderer library.")
+                }
 
-            invalidateCache()
-            Unit
+                // Atomic swap of each staged component
+                ArchiveSecurity.swapDirectoryAtomically(stagedEngine, nativeEngineDir)
+                ArchiveSecurity.swapDirectoryAtomically(File(stagingRoot, "lwjgl"), lwjglRootDir)
+                ArchiveSecurity.swapDirectoryAtomically(stagedCacio8, cacio8Dir)
+                ArchiveSecurity.swapDirectoryAtomically(stagedCacio17, cacio17Dir)
+                ArchiveSecurity.swapDirectoryAtomically(stagedLauncher, launcherComponentsDir)
+                ArchiveSecurity.swapDirectoryAtomically(stagedJna, jnaRootDir)
+
+                invalidateCache()
+                val diag = diagnoseEngine()
+                if (!diag.isReady) {
+                    error("Engine verification failed after extraction: missing ${diag.missingItems.joinToString()}")
+                }
+            } finally {
+                if (tempApk.exists()) tempApk.delete()
+                if (stagingRoot.exists()) stagingRoot.deleteRecursively()
+            }
         }
     }
 
-    private fun writeSafeEntry(zipIn: ZipInputStream, destDir: File, fileName: String, executable: Boolean) {
-        if (fileName.contains("..") || fileName.contains("/") || fileName.contains("\\")) return
-        val outFile = File(destDir, fileName)
-        if (!outFile.canonicalPath.startsWith(destDir.canonicalPath)) return
-        outFile.outputStream().use { out -> zipIn.copyTo(out) }
-        if (executable) outFile.setExecutable(true, false)
+    private fun verifyExtractedManifests(manifests: Map<File, ZalithManifest>, abi: String) {
+        manifests.forEach { (baseDir, manifest) ->
+            val isLwjgl = baseDir.name == "3.3.3" || baseDir.name == "3.4.1"
+            val isJna = baseDir.name == "jna"
+            manifest.files.forEach { entry ->
+                val relPath = when {
+                    isLwjgl && entry.path.startsWith("natives/$abi/") ->
+                        "natives/${entry.path.removePrefix("natives/$abi/")}"
+                    isLwjgl && entry.path.startsWith("natives/") ->
+                        return@forEach // Other ABI
+                    isJna && entry.path.contains("/natives/$abi/") ->
+                        entry.path.replace("/natives/$abi/", "/")
+                    isJna && entry.path.contains("/natives/") ->
+                        return@forEach // Other ABI
+                    else -> entry.path
+                }
+                val target = File(baseDir, relPath)
+                if (!target.isFile) {
+                    error("Missing manifest file: ${baseDir.name}/$relPath")
+                }
+                if (entry.size > 0L && target.length() != entry.size) {
+                    error("Size mismatch for ${baseDir.name}/$relPath (expected ${entry.size}, got ${target.length()})")
+                }
+                if (entry.sha1.isNotBlank() && manifest.algorithm.equals("SHA-1", ignoreCase = true)) {
+                    val actual = ArchiveSecurity.sha1Hex(target)
+                    if (!actual.equals(entry.sha1, ignoreCase = true)) {
+                        error("SHA-1 mismatch for ${baseDir.name}/$relPath")
+                    }
+                }
+            }
+        }
     }
 
     fun importRendererZip(backend: RendererBackend, stream: InputStream): Result<File> = runCatching {
-        val target = File(renderersDir, backend.id)
-        if (target.exists()) target.deleteRecursively()
-        target.mkdirs()
-        unzipSafe(stream, target)
-        invalidateCache()
-        findRendererLib(backend) ?: error("No .so renderer library found in archive.")
+        val activeAbi = activeAbiProvider()
+        renderersDir.mkdirs()
+        val staging = File(renderersDir, "${backend.id}.staging")
+        if (staging.exists()) staging.deleteRecursively()
+        try {
+            stream.use { input ->
+                ArchiveSecurity.extractZipSafe(input, staging)
+            }
+            val soFiles = staging.walkTopDown().filter { it.isFile && it.name.endsWith(".so") }.toList()
+            val candidate = soFiles.firstOrNull() ?: error("No .so renderer library found in archive.")
+            soFiles.forEach { so ->
+                val elfAbi = AbiUtils.readElfAbi(so)
+                if (elfAbi != null && elfAbi != activeAbi) {
+                    error("Renderer ${so.name} is for $elfAbi, but device process requires $activeAbi.")
+                }
+                so.setExecutable(true, false)
+            }
+            val target = File(renderersDir, backend.id)
+            ArchiveSecurity.swapDirectoryAtomically(staging, target)
+            invalidateCache()
+            File(target, candidate.relativeTo(staging).path)
+        } finally {
+            if (staging.exists()) staging.deleteRecursively()
+        }
     }
 
     fun importLwjglZip(stream: InputStream): Result<Int> = runCatching {
-        if (lwjglDir.exists()) lwjglDir.deleteRecursively()
-        lwjglDir.mkdirs()
-        unzipSafe(stream, lwjglDir)
-        invalidateCache()
-        findLwjglOverrideJars().size
+        val staging = File(runtimesRootDir, "lwjgl-import-${System.currentTimeMillis()}.staging")
+        try {
+            stream.use { input ->
+                ArchiveSecurity.extractZipSafe(input, staging)
+            }
+            val jarCount = staging.walkTopDown().count { it.isFile && it.name.endsWith(".jar") }
+            if (jarCount == 0) error("Archive did not contain any LWJGL JAR files.")
+            val target = File(lwjglRootDir, "3.3.3")
+            target.parentFile?.mkdirs()
+            ArchiveSecurity.swapDirectoryAtomically(staging, target)
+            invalidateCache()
+            jarCount
+        } finally {
+            if (staging.exists()) staging.deleteRecursively()
+        }
     }
 
     private fun downloadFile(url: String, target: File) {
         target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        val request = Request.Builder().url(url).header("User-Agent", "KryonLauncher/0.5.0").build()
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code} downloading ${target.name}")
-            val body = response.body?.byteStream() ?: error("Empty response for ${target.name}")
-            temp.outputStream().use { out -> body.copyTo(out) }
-        }
-        if (target.exists()) target.delete()
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-    }
-
-    private fun resolveSupportedAbi(): String {
-        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-        return when {
-            abi.startsWith("arm64") -> "arm64-v8a"
-            abi.startsWith("armeabi") -> "armeabi-v7a"
-            abi.startsWith("x86_64") -> "x86_64"
-            abi.startsWith("x86") -> "x86"
-            else -> "arm64-v8a"
-        }
-    }
-
-    private fun unzipSafe(stream: InputStream, destDir: File) {
-        val canonicalDest = destDir.canonicalPath
-        ZipInputStream(stream).use { zipIn ->
-            var entry = zipIn.nextEntry
-            while (entry != null) {
-                val outFile = File(destDir, entry.name)
-                if (!outFile.canonicalPath.startsWith(canonicalDest)) {
-                    throw SecurityException("Blocked unsafe zip path: ${entry.name}")
-                }
-                if (entry.isDirectory) {
-                    outFile.mkdirs()
-                } else {
-                    outFile.parentFile?.mkdirs()
-                    outFile.outputStream().use { out -> zipIn.copyTo(out) }
-                }
-                zipIn.closeEntry()
-                entry = zipIn.nextEntry
+        val temp = File(target.parentFile, "${target.name}.dl")
+        try {
+            val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code} downloading ${target.name}")
+                val body = response.body?.byteStream() ?: error("Empty response for ${target.name}")
+                temp.outputStream().use { out -> body.copyTo(out) }
             }
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
     }
 
     companion object {
-        private const val ZALITH2_LWJGL_BASE =
-            "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/main/ZalithLauncher/src/main/assets/app_runtime/lwjgl/3.3.3"
+        const val ZALITH_VERSION = "2.9"
+        private const val USER_AGENT = "KryonLauncher/0.6.0"
 
-        private val LWJGL_333_JARS = listOf(
-            "lwjgl.jar",
-            "lwjgl-3.3.3-merged-modules.jar",
-            "lwjgl-freetype.jar",
-            "lwjgl-lwjglx.jar",
-            "lwjgl-nanovg.jar",
-            "lwjgl-openal.jar",
-            "lwjgl-shaderc.jar",
-            "lwjgl-spvc.jar",
-            "lwjgl-stb.jar",
-            "lwjgl-tinyfd.jar",
-            "lwjgl-vma.jar",
-            "lwjgl-vulkan.jar"
+        val REQUIRED_ENGINE_LIBS = setOf(
+            "libbytehook.so",
+            "libdriver_helper.so",
+            "libpojavexec.so",
+            "libexithook.so",
+            "libpojavexec_awt.so",
+            "libopenal.so",
+            "libawt_xawt.so",
+            "libjsound.so"
+        )
+
+        val ALLOWED_ENGINE_LIBS = REQUIRED_ENGINE_LIBS + setOf(
+            "libgl4es_114.so",
+            "libmobileglues.so",
+            "libSimpleFPEWrapper.so",
+            "libshaderconv.so",
+            "libc++_shared.so",
+            "liblinkerhook.so",
+            "libjnidispatch.so",
+            "libunpack200.so"
         )
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()

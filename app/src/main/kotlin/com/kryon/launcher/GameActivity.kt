@@ -1,18 +1,25 @@
 package com.kryon.launcher
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.system.Os
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,15 +51,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ControlCamera
 import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,7 +67,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,8 +85,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -85,6 +100,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.runtime.AbiUtils
+import com.kryon.launcher.core.runtime.GlfwInputMapper
+import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.ui.ControlLayoutStore
 import com.movtery.zalithlauncher.bridge.LoggerBridge
 import com.movtery.zalithlauncher.bridge.NativeLibraryLoader
@@ -98,10 +117,14 @@ import java.io.File
 import kotlin.concurrent.thread
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.system.exitProcess
 
 @Serializable
 data class PendingLaunchConfig(
+    val instanceId: String = "",
     val instanceName: String = "Minecraft",
+    val minecraftVersion: String = "",
+    val javaMajor: Int = 21,
     val rendererId: String = "gl4es",
     val rendererLibPath: String = "",
     val scalePercent: Int = 75,
@@ -117,45 +140,74 @@ data class PendingLaunchConfig(
 
 class GameActivity : ComponentActivity() {
 
+    @Volatile
     private var jvmStarted = false
+    @Volatile
+    private var isExiting = false
     private var relaunchOnExit = false
+    private var hostBridgeLoaded = false
+    private var releaseAllInputsAction: (() -> Unit)? = null
+    private var backAction: (() -> Unit)? = null
+    private var gamepadDirectEnabled = false
+    private var lastPointerButtons = 0
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
+        val config = readAndDeleteConfig(configPath)
+        relaunchOnExit = config.relaunchLauncherOnExit
+
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            runCatching {
-                File(filesDir, "last_game_crash.txt").writeText(
-                    "Thread ${t.name}: ${e.stackTraceToString()}"
-                )
-            }
+            writeCrashReport(
+                config = config,
+                header = "Android Uncaught Exception on thread ${t.name}",
+                body = e.stackTraceToString()
+            )
             previousHandler?.uncaughtException(t, e)
         }
 
-        val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
-        val config = runCatching {
-            val file = File(configPath)
-            if (configPath.isNotBlank() && file.exists()) {
-                val decoded = json.decodeFromString<PendingLaunchConfig>(file.readText())
-                file.delete()
-                decoded
-            } else {
-                PendingLaunchConfig()
-            }
-        }.getOrDefault(PendingLaunchConfig())
-
-        relaunchOnExit = config.relaunchLauncherOnExit
-
         if (config.nativeEngineDir.isNotBlank()) {
             NativeLibraryLoader.configureEngineDir(config.nativeEngineDir)
+            hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
         }
-        val hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
+        android.util.Log.e("KryonGame", "onCreate: hostBridgeLoaded=$hostBridgeLoaded err=${NativeLibraryLoader.getLastError()} jli=${config.libJliPath} args=${config.launchArgs.size}")
 
-        setupClipboardBridge()
+        val logFile = File(config.workingDir.ifBlank { filesDir.absolutePath }, "latest_kryon.log")
+        if (hostBridgeLoaded) {
+            setupClipboardBridge()
+            setupLinkBridge()
+            runCatching {
+                logFile.parentFile?.mkdirs()
+                logFile.writeText("")
+                LoggerBridge.start(logFile.absolutePath)
+                android.util.Log.e("KryonGame", "LoggerBridge.start ok: ${logFile.absolutePath}")
+            }.onFailure { err ->
+                android.util.Log.e("KryonGame", "LoggerBridge.start failed: ${err.message}", err)
+            }
+            ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
+                android.util.Log.e("KryonGame", "sExitListener(early): code=$code isSignal=$isSignal")
+                if (code != 0 || isSignal) {
+                    val logTail = runCatching {
+                        if (logFile.isFile) logFile.readLines().takeLast(60).joinToString("\n") else ""
+                    }.getOrDefault("")
+                    writeCrashReport(config, "Minecraft JVM Exit ($code)", "Early JVM exit code=$code isSignal=$isSignal\n\n$logTail")
+                }
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                backAction?.invoke()
+            }
+        })
 
         val initialLayout = ControlLayoutStore.load(filesDir)
+        val isPreviewOnly = config.libJliPath.isBlank()
 
         setContent {
             var layoutConfig by remember { mutableStateOf(initialLayout) }
@@ -163,16 +215,19 @@ class GameActivity : ComponentActivity() {
             var showControls by remember { mutableStateOf(true) }
             var showConsole by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
+            var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
             var sneakLocked by remember { mutableStateOf(false) }
             var sprintLocked by remember { mutableStateOf(false) }
             var selectedSlot by remember { mutableIntStateOf(0) }
+            var firstFrameRendered by remember { mutableStateOf(false) }
+            var jvmExitedCode by remember { mutableStateOf<Int?>(null) }
             var jvmStatus by remember {
                 mutableStateOf(
                     when {
-                        config.libJliPath.isBlank() -> "Controls Preview (${config.rendererId})"
-                        !hostBridgeLoaded -> "Engine missing — check Settings"
-                        else -> "${config.instanceName} • Running"
+                        isPreviewOnly -> "Controls Layout Editor"
+                        !hostBridgeLoaded -> "Engine load failed"
+                        else -> "${config.instanceName} • Starting JVM..."
                     }
                 )
             }
@@ -180,73 +235,163 @@ class GameActivity : ComponentActivity() {
 
             fun appendLog(line: String) {
                 runOnUiThread {
-                    if (consoleLines.size >= 140) consoleLines.removeAt(0)
+                    if (consoleLines.size >= 200) consoleLines.removeAt(0)
                     consoleLines.add(line)
                 }
             }
 
             fun releaseAllKeys() {
-                listOf(GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D, GLFW_KEY_SPACE, GLFW_KEY_LEFT_SHIFT, GLFW_KEY_LEFT_CONTROL).forEach {
-                    CallbackBridge.sendKeyPress(it, false)
+                listOf(
+                    GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D,
+                    GLFW_KEY_SPACE, GLFW_KEY_LEFT_SHIFT, GLFW_KEY_LEFT_CONTROL
+                ).forEach {
+                    if (hostBridgeLoaded) CallbackBridge.sendKeyPress(it, false)
                 }
-                CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
-                CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
+                if (hostBridgeLoaded) {
+                    CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
+                    CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
+                    CallbackBridge.resetInputState()
+                }
                 sneakLocked = false
                 sprintLocked = false
+            }
+
+            DisposableEffect(Unit) {
+                releaseAllInputsAction = ::releaseAllKeys
+                backAction = {
+                    when {
+                        showChatIme -> showChatIme = false
+                        showConsole -> showConsole = false
+                        editMode -> {
+                            ControlLayoutStore.save(filesDir, layoutConfig)
+                            editMode = false
+                        }
+                        isPreviewOnly -> exitToLauncher(config)
+                        jvmExitedCode != null -> exitToLauncher(config)
+                        else -> {
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
+                                CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
+                            }
+                            showExitConfirm = true
+                        }
+                    }
+                }
+                onDispose {
+                    releaseAllInputsAction = null
+                    backAction = null
+                }
             }
 
             LaunchedEffect(hostBridgeLoaded) {
                 if (hostBridgeLoaded) {
                     runCatching {
-                        LoggerBridge.start(File(config.workingDir.ifBlank { filesDir.absolutePath }, "latest_kryon.log").absolutePath)
                         LoggerBridge.setListener { text ->
-                            text.lineSequence().filter { it.isNotBlank() }.forEach(::appendLog)
-                        }
-                        ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
-                            appendLog("JVM exited (code=$code, signal=$isSignal)")
-                            runOnUiThread {
-                                jvmStatus = "Exited ($code)"
-                                showConsole = true
+                            text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                                android.util.Log.e("KryonJvmLog", line.take(800))
+                                appendLog(line)
                             }
                         }
+                        CallbackBridge.setGraphicOutputListener(
+                            CallbackBridge.GraphicOutputListener {
+                                firstFrameRendered = true
+                                jvmStatus = "${config.instanceName} • Rendering"
+                            }
+                        )
+                        ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
+                            appendLog("JVM exit signal received (code=$code, isSignal=$isSignal)")
+                            if (code != 0 || isSignal) {
+                                val note = if (isSignal) {
+                                    "Terminated by native signal ($code). Note: raw GPU/C native signals do not produce a Java stack trace; check hs_err.log and latest_kryon.log below."
+                                } else {
+                                    "JVM exited with non-zero code $code."
+                                }
+                                val logTail = runCatching {
+                                    if (logFile.isFile) logFile.readLines().takeLast(60).joinToString("\n") else ""
+                                }.getOrDefault("")
+                                writeCrashReport(config, "Minecraft JVM Exit ($code)", "$note\n\n$logTail")
+                            }
+                            runOnUiThread {
+                                jvmExitedCode = code
+                                jvmStatus = if (code == 0 && !isSignal) "Exited cleanly" else "Exited ($code)"
+                                if (code != 0 || isSignal) showConsole = true
+                            }
+                        }
+                    }.onFailure { err ->
+                        appendLog("LoggerBridge init error: ${err.message}")
                     }
-                } else {
-                    appendLog("Host engine (libpojavexec.so) not found in ${config.nativeEngineDir}. Run 1-Tap Engine Setup.")
+                } else if (!isPreviewOnly) {
+                    val reason = NativeLibraryLoader.getLastError()
+                        ?: "Host engine missing in ${config.nativeEngineDir}"
+                    appendLog("NATIVE ENGINE ERROR: $reason")
+                    showConsole = true
                 }
             }
 
             val scalePercent = config.scalePercent.coerceIn(50, 100)
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
+
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
+                            var lastSetGameW = -1
+                            var lastSetGameH = -1
+
+                            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                val physW = v.width
+                                val physH = v.height
+                                if (physW > 0 && physH > 0) {
+                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scalePercent)
+                                    if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
+                                        lastSetGameW = scaled.gameWidth
+                                        lastSetGameH = scaled.gameHeight
+                                        holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                                    }
+                                    CallbackBridge.physicalWidth = physW
+                                    CallbackBridge.physicalHeight = physH
+                                }
+                            }
+
                             holder.addCallback(object : SurfaceHolder.Callback {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
-                                    val w = (width * (scalePercent / 100f)).toInt().coerceAtLeast(640)
-                                    val h = (height * (scalePercent / 100f)).toInt().coerceAtLeast(360)
-                                    holder.setFixedSize(w, h)
+                                    val physW = width.coerceAtLeast(1)
+                                    val physH = height.coerceAtLeast(1)
+                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scalePercent)
+                                    if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
+                                        lastSetGameW = scaled.gameWidth
+                                        lastSetGameH = scaled.gameHeight
+                                        holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                                    }
 
                                     if (hostBridgeLoaded) {
                                         runCatching {
                                             ZLBridge.setupBridgeWindow(holder.surface)
-                                            CallbackBridge.windowWidth = w
-                                            CallbackBridge.windowHeight = h
-                                            CallbackBridge.physicalWidth = width
-                                            CallbackBridge.physicalHeight = height
-                                            CallbackBridge.nativeSendScreenSize(w, h)
+                                            CallbackBridge.windowWidth = scaled.gameWidth
+                                            CallbackBridge.windowHeight = scaled.gameHeight
+                                            CallbackBridge.physicalWidth = physW
+                                            CallbackBridge.physicalHeight = physH
+                                            CallbackBridge.nativeSendScreenSize(scaled.gameWidth, scaled.gameHeight)
                                         }.onFailure { err ->
                                             appendLog("Surface setup failed: ${err.message}")
                                         }
                                     }
 
-                                    if (hostBridgeLoaded && config.libJliPath.isNotBlank() && config.launchArgs.isNotEmpty() && !jvmStarted) {
+                                    if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted) {
                                         jvmStarted = true
+                                        android.util.Log.e("KryonGame", "surfaceCreated: starting KryonJvmThread ${scaled.gameWidth}x${scaled.gameHeight}")
                                         thread(name = "KryonJvmThread") {
-                                            bootJvmThroughZalithBridge(config, w, h, ::appendLog) { exitCode ->
+                                            bootJvmThroughZalithBridge(
+                                                config = config,
+                                                width = scaled.gameWidth,
+                                                height = scaled.gameHeight,
+                                                log = ::appendLog
+                                            ) { exitCode ->
                                                 runOnUiThread {
-                                                    jvmStatus = "Exited ($exitCode)"
-                                                    showConsole = true
+                                                    jvmExitedCode = exitCode
+                                                    jvmStatus = if (exitCode == 0) "Exited cleanly" else "Exited ($exitCode)"
+                                                    if (exitCode != 0) showConsole = true
                                                 }
                                             }
                                         }
@@ -256,17 +401,18 @@ class GameActivity : ComponentActivity() {
                                 override fun surfaceChanged(
                                     holder: SurfaceHolder,
                                     format: Int,
-                                    width: Int,
-                                    height: Int
+                                    surfaceWidth: Int,
+                                    surfaceHeight: Int
                                 ) {
-                                    if (hostBridgeLoaded) {
-                                        val w = (width * (scalePercent / 100f)).toInt().coerceAtLeast(640)
-                                        val h = (height * (scalePercent / 100f)).toInt().coerceAtLeast(360)
-                                        CallbackBridge.windowWidth = w
-                                        CallbackBridge.windowHeight = h
-                                        CallbackBridge.physicalWidth = width
-                                        CallbackBridge.physicalHeight = height
-                                        runCatching { CallbackBridge.nativeSendScreenSize(w, h) }
+                                    // Do NOT re-multiply by scalePercent here; surfaceWidth/Height is already the scaled buffer size!
+                                    if (hostBridgeLoaded && surfaceWidth > 0 && surfaceHeight > 0) {
+                                        CallbackBridge.windowWidth = surfaceWidth
+                                        CallbackBridge.windowHeight = surfaceHeight
+                                        CallbackBridge.physicalWidth = width.coerceAtLeast(surfaceWidth)
+                                        CallbackBridge.physicalHeight = height.coerceAtLeast(surfaceHeight)
+                                        runCatching {
+                                            CallbackBridge.nativeSendScreenSize(surfaceWidth, surfaceHeight)
+                                        }
                                     }
                                 }
 
@@ -277,428 +423,533 @@ class GameActivity : ComponentActivity() {
                                     }
                                 }
                             })
-                        }
+                        }.also { gameSurfaceView = it }
                     },
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(editMode) {
-                            if (!editMode) {
-                                detectDragGestures { _, dragAmount ->
-                                    CallbackBridge.sendCursorDelta(dragAmount.x, dragAmount.y)
+                        .pointerInput(editMode, hostBridgeLoaded) {
+                            if (editMode || !hostBridgeLoaded) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val viewW = size.width.toFloat().coerceAtLeast(1f)
+                                val viewH = size.height.toFloat().coerceAtLeast(1f)
+                                val gameW = CallbackBridge.windowWidth.coerceAtLeast(1)
+                                val gameH = CallbackBridge.windowHeight.coerceAtLeast(1)
+
+                                if (!CallbackBridge.isGrabbing) {
+                                    // Menu/GUI mode: absolute cursor coordinates + left click
+                                    val (gx, gy) = SurfaceScaleHelper.viewToGameCoords(
+                                        down.position.x, down.position.y, viewW, viewH, gameW, gameH
+                                    )
+                                    CallbackBridge.sendCursorPos(gx, gy)
+                                    CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true)
+                                    var prevPos = down.position
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            val (rx, ry) = SurfaceScaleHelper.viewToGameCoords(
+                                                change.position.x, change.position.y, viewW, viewH, gameW, gameH
+                                            )
+                                            CallbackBridge.sendCursorPos(rx, ry)
+                                            CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
+                                            break
+                                        }
+                                        if (change.position != prevPos) {
+                                            val (mx, my) = SurfaceScaleHelper.viewToGameCoords(
+                                                change.position.x, change.position.y, viewW, viewH, gameW, gameH
+                                            )
+                                            CallbackBridge.sendCursorPos(mx, my)
+                                            prevPos = change.position
+                                        }
+                                    }
+                                } else {
+                                    // In-world grabbed camera mode: relative look delta
+                                    var prevPos = down.position
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (event.type == PointerEventType.Move) {
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            val dx = (change.position.x - prevPos.x) * (gameW / viewW)
+                                            val dy = (change.position.y - prevPos.y) * (gameH / viewH)
+                                            if (dx != 0f || dy != 0f) {
+                                                CallbackBridge.sendCursorDelta(dx, dy)
+                                            }
+                                            prevPos = change.position
+                                            change.consume()
+                                        }
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                    }
                                 }
                             }
                         }
                 )
 
-                // Bedrock Top-Center 3 Icon Cluster (Camera F5 | Chat IME | Pause Menu)
-                Row(
+                // Top HUD layer respecting cutouts/insets
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxSize()
+                        .safeDrawingPadding()
                 ) {
-                    BedrockSquareIconBtn(
-                        icon = Icons.Default.Videocam,
-                        contentDescription = "Camera F5",
-                        alpha = layoutConfig.opacity
-                    ) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
-                    }
-                    BedrockSquareIconBtn(
-                        icon = Icons.Default.ChatBubbleOutline,
-                        contentDescription = "Chat",
-                        alpha = layoutConfig.opacity
-                    ) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
-                        showChatIme = !showChatIme
-                    }
-                    BedrockSquareIconBtn(
-                        icon = Icons.Default.Menu,
-                        contentDescription = "Pause",
-                        alpha = layoutConfig.opacity
-                    ) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
-                    }
-                }
-
-                // Compact Top-Right Utility Strip
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 10.dp, end = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SmallHudPill(if (editMode) "Done Edit" else "Edit Controls") {
-                        releaseAllKeys()
-                        if (editMode) ControlLayoutStore.save(filesDir, layoutConfig)
-                        editMode = !editMode
-                    }
-                    SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
-                        showConsole = !showConsole
-                    }
-                    SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
-                        releaseAllKeys()
-                        showControls = !showControls
-                    }
-                    SmallHudPill(
-                        label = "Exit",
-                        bgColor = Color(0xCCFB7185),
-                        textColor = Color.Black
-                    ) {
-                        exitToLauncher()
-                    }
-                }
-
-                // Compact Status Chip Top-Left
-                Surface(
-                    color = Color(0x880B0D14),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(top = 10.dp, start = 12.dp)
-                ) {
-                    Text(
-                        text = jvmStatus,
-                        color = Color(0xFFE2E8F0),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-
-                // Android Soft Keyboard Chat Input Overlay
-                if (showChatIme) {
-                    Surface(
-                        color = Color(0xDD0B0D14),
-                        shape = RoundedCornerShape(14.dp),
+                    // Bedrock Top-Center 3 Icon Cluster (Camera F5 | Chat IME | Pause Menu)
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 60.dp)
-                            .fillMaxWidth(0.58f)
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        BedrockSquareIconBtn(
+                            icon = Icons.Default.Videocam,
+                            contentDescription = "Toggle Camera Perspective F5",
+                            alpha = layoutConfig.opacity
                         ) {
-                            OutlinedTextField(
-                                value = chatDraft,
-                                onValueChange = { chatDraft = it },
-                                placeholder = { Text("Type chat or /command...") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(onSend = {
-                                    chatDraft.forEach { CallbackBridge.sendChar(it) }
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
-                                    chatDraft = ""
-                                    showChatIme = false
-                                }),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Button(onClick = {
-                                chatDraft.forEach { CallbackBridge.sendChar(it) }
-                                CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
-                                CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
-                                chatDraft = ""
-                                showChatIme = false
-                            }) { Text("Send") }
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
+                                CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
+                            }
+                        }
+                        BedrockSquareIconBtn(
+                            icon = Icons.Default.ChatBubbleOutline,
+                            contentDescription = "Open Chat Keyboard",
+                            alpha = layoutConfig.opacity
+                        ) {
+                            if (hostBridgeLoaded && !showChatIme) {
+                                CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
+                                CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
+                            }
+                            showChatIme = !showChatIme
+                        }
+                        BedrockSquareIconBtn(
+                            icon = Icons.Default.Menu,
+                            contentDescription = "Game Pause Menu",
+                            alpha = layoutConfig.opacity
+                        ) {
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
+                                CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
+                            }
                         }
                     }
-                }
 
-                // Live Console Drawer
-                if (showConsole) {
-                    Surface(
-                        color = Color(0xE80B0D14),
-                        shape = RoundedCornerShape(14.dp),
+                    // Compact Top-Right Utility Strip
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .fillMaxWidth(0.84f)
-                            .height(220.dp)
-                            .border(1.dp, Color(0x66B794F6), RoundedCornerShape(14.dp))
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LazyColumn(modifier = Modifier.padding(12.dp)) {
-                            if (consoleLines.isEmpty()) {
-                                item {
-                                    Text(
-                                        text = "Waiting for JVM / Minecraft logs...",
-                                        color = Color(0xFFA8B3CF),
-                                        fontFamily = FontFamily.Monospace,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
+                        SmallHudPill(if (editMode) "Done Edit" else "Edit Controls") {
+                            releaseAllKeys()
+                            if (editMode) ControlLayoutStore.save(filesDir, layoutConfig)
+                            editMode = !editMode
+                        }
+                        SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
+                            showConsole = !showConsole
+                        }
+                        SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
+                            releaseAllKeys()
+                            showControls = !showControls
+                        }
+                        SmallHudPill(
+                            label = "Exit",
+                            bgColor = Color(0xCCFB7185),
+                            textColor = Color.Black
+                        ) {
+                            if (isPreviewOnly || jvmExitedCode != null) {
+                                exitToLauncher(config)
                             } else {
-                                items(consoleLines) { line ->
-                                    Text(
-                                        text = line,
-                                        color = Color(0xFFF1F5F9),
-                                        fontFamily = FontFamily.Monospace,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
+                                showExitConfirm = true
                             }
                         }
                     }
-                }
 
-                // Control Layout Customizer Panel
-                if (editMode) {
+                    // Compact Status Chip Top-Left
                     Surface(
-                        color = Color(0xE6131724),
-                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0x990B0D14),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .fillMaxWidth(0.55f)
-                            .border(1.dp, Color(0x8838BDF8), RoundedCornerShape(16.dp))
+                            .align(Alignment.TopStart)
+                            .padding(top = 8.dp, start = 8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Drag Controls to Reposition",
-                                color = Color(0xFFF1F5F9),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Size: ${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                                color = Color(0xFFA8B3CF),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Slider(
-                                value = layoutConfig.buttonScale,
-                                onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
-                                valueRange = 0.7f..1.4f
-                            )
-                            Text(
-                                text = "Opacity: ${(layoutConfig.opacity * 100).roundToInt()}%",
-                                color = Color(0xFFA8B3CF),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Slider(
-                                value = layoutConfig.opacity,
-                                onValueChange = { layoutConfig = layoutConfig.copy(opacity = it) },
-                                valueRange = 0.3f..1.0f
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded) },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(if (layoutConfig.leftHanded) "Left-Handed" else "Right-Handed") }
-                                OutlinedButton(
-                                    onClick = { layoutConfig = ControlLayoutConfig() },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Reset") }
-                            }
-                            Button(
-                                onClick = {
-                                    ControlLayoutStore.save(filesDir, layoutConfig)
-                                    editMode = false
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Save Layout") }
-                        }
-                    }
-                }
-
-                // Bedrock-Style Controls Overlay
-                if (showControls) {
-                    val stickAlignment = if (layoutConfig.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
-                    val actionsAlignment = if (layoutConfig.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
-
-                    // 1. Bedrock Translucent Rounded-Square Joystick
-                    Box(
-                        modifier = Modifier
-                            .align(stickAlignment)
-                            .offset {
-                                IntOffset(
-                                    layoutConfig.joystickOffsetX.roundToInt(),
-                                    layoutConfig.joystickOffsetY.roundToInt()
-                                )
-                            }
-                            .padding(24.dp)
-                            .alpha(layoutConfig.opacity)
-                            .then(
-                                if (editMode) {
-                                    Modifier.pointerInput("dragStick") {
-                                        detectDragGestures { _, dragAmount ->
-                                            layoutConfig = layoutConfig.copy(
-                                                joystickOffsetX = layoutConfig.joystickOffsetX + dragAmount.x,
-                                                joystickOffsetY = layoutConfig.joystickOffsetY + dragAmount.y
-                                            )
-                                        }
-                                    }
-                                } else Modifier
-                            )
-                    ) {
-                        BedrockJoystickPad(
-                            size = (128 * layoutConfig.buttonScale).dp,
-                            editMode = editMode
+                        Text(
+                            text = if (firstFrameRendered) "${config.instanceName} • Active" else jvmStatus,
+                            color = Color(0xFFE2E8F0),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
 
-                    // 2. Bedrock Bottom-Center 9-Slot Hotbar + Bag (...)
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .offset { IntOffset(0, layoutConfig.hotbarOffsetY.roundToInt()) }
-                            .padding(bottom = 10.dp)
-                            .alpha(layoutConfig.opacity)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x991E222D))
-                            .border(1.5.dp, Color(0x88475569), RoundedCornerShape(8.dp))
-                            .then(
-                                if (editMode) {
-                                    Modifier.pointerInput("dragHotbar") {
-                                        detectDragGestures { _, dragAmount ->
-                                            layoutConfig = layoutConfig.copy(
-                                                hotbarOffsetY = layoutConfig.hotbarOffsetY + dragAmount.y
-                                            )
-                                        }
-                                    }
-                                } else Modifier
-                            )
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        for (slot in 0..8) {
-                            val isSelected = selectedSlot == slot
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size((32 * layoutConfig.buttonScale).dp)
-                                    .background(if (isSelected) Color(0x55FFFFFF) else Color(0x440B0D14))
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) Color.White else Color(0x5564748B)
-                                    )
-                                    .clickable(enabled = !editMode) {
-                                        selectedSlot = slot
-                                        val key = GLFW_KEY_1 + slot
-                                        CallbackBridge.sendKeyPress(key, true)
-                                        CallbackBridge.sendKeyPress(key, false)
-                                    }
-                            ) {
-                                Text(
-                                    text = "${slot + 1}",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        // Inventory "..." button like Bedrock Pocket UI
-                        Box(
-                            contentAlignment = Alignment.Center,
+                    // Android Soft Keyboard Chat Input Overlay
+                    if (showChatIme) {
+                        Surface(
+                            color = Color(0xEE0B0D14),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
-                                .size((32 * layoutConfig.buttonScale).dp)
-                                .background(Color(0x661C2235))
-                                .border(1.dp, Color(0x8864748B))
-                                .clickable(enabled = !editMode) {
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
-                                }
+                                .align(Alignment.TopCenter)
+                                .padding(top = 56.dp)
+                                .fillMaxWidth(0.62f)
                         ) {
-                            Icon(
-                                Icons.Default.MoreHoriz,
-                                contentDescription = "Inventory",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = chatDraft,
+                                    onValueChange = { chatDraft = it },
+                                    placeholder = { Text("Type chat or /command...") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(onSend = {
+                                        if (hostBridgeLoaded) {
+                                            chatDraft.forEach { CallbackBridge.sendChar(it) }
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
+                                        }
+                                        chatDraft = ""
+                                        showChatIme = false
+                                    }),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Button(onClick = {
+                                    if (hostBridgeLoaded) {
+                                        chatDraft.forEach { CallbackBridge.sendChar(it) }
+                                        CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
+                                        CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
+                                    }
+                                    chatDraft = ""
+                                    showChatIme = false
+                                }) { Text("Send") }
+                            }
                         }
                     }
 
-                    // 3. Bedrock Right Action Cluster (Sprint >>, Attack Sword, Jump Up, Crouch Down, Place +)
-                    Row(
-                        modifier = Modifier
-                            .align(actionsAlignment)
-                            .offset {
-                                IntOffset(
-                                    layoutConfig.actionsOffsetX.roundToInt(),
-                                    layoutConfig.actionsOffsetY.roundToInt()
-                                )
+                    // Live Console Drawer
+                    if (showConsole) {
+                        Surface(
+                            color = Color(0xEE0B0D14),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth(0.86f)
+                                .height(230.dp)
+                                .border(1.dp, Color(0x66B794F6), RoundedCornerShape(14.dp))
+                        ) {
+                            LazyColumn(modifier = Modifier.padding(12.dp)) {
+                                if (consoleLines.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Waiting for JVM / Minecraft logs...",
+                                            color = Color(0xFFA8B3CF),
+                                            fontFamily = FontFamily.Monospace,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                } else {
+                                    items(consoleLines) { line ->
+                                        Text(
+                                            text = line,
+                                            color = Color(0xFFF1F5F9),
+                                            fontFamily = FontFamily.Monospace,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
                             }
-                            .padding(20.dp)
-                            .alpha(layoutConfig.opacity)
-                            .then(
-                                if (editMode) {
-                                    Modifier.pointerInput("dragActions") {
-                                        detectDragGestures { _, dragAmount ->
-                                            layoutConfig = layoutConfig.copy(
-                                                actionsOffsetX = layoutConfig.actionsOffsetX + dragAmount.x,
-                                                actionsOffsetY = layoutConfig.actionsOffsetY + dragAmount.y
-                                            )
+                        }
+                    }
+
+                    // Control Layout Customizer Panel
+                    if (editMode) {
+                        Surface(
+                            color = Color(0xE6131724),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth(0.55f)
+                                .border(1.dp, Color(0x8838BDF8), RoundedCornerShape(16.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Drag Controls to Reposition",
+                                    color = Color(0xFFF1F5F9),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Size: ${(layoutConfig.buttonScale * 100).roundToInt()}%",
+                                    color = Color(0xFFA8B3CF),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Slider(
+                                    value = layoutConfig.buttonScale,
+                                    onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
+                                    valueRange = 0.7f..1.4f
+                                )
+                                Text(
+                                    text = "Opacity: ${(layoutConfig.opacity * 100).roundToInt()}%",
+                                    color = Color(0xFFA8B3CF),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Slider(
+                                    value = layoutConfig.opacity,
+                                    onValueChange = { layoutConfig = layoutConfig.copy(opacity = it) },
+                                    valueRange = 0.3f..1.0f
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded) },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(if (layoutConfig.leftHanded) "Left-Handed" else "Right-Handed") }
+                                    OutlinedButton(
+                                        onClick = { layoutConfig = ControlLayoutConfig() },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Reset") }
+                                }
+                                Button(
+                                    onClick = {
+                                        ControlLayoutStore.save(filesDir, layoutConfig)
+                                        editMode = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Save Layout") }
+                            }
+                        }
+                    }
+
+                    // Bedrock-Style Controls Overlay
+                    if (showControls) {
+                        val stickAlignment = if (layoutConfig.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
+                        val actionsAlignment = if (layoutConfig.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
+
+                        // 1. Bedrock Translucent Rounded-Square Joystick
+                        Box(
+                            modifier = Modifier
+                                .align(stickAlignment)
+                                .offset {
+                                    IntOffset(
+                                        layoutConfig.joystickOffsetX.roundToInt(),
+                                        layoutConfig.joystickOffsetY.roundToInt()
+                                    )
+                                }
+                                .padding(16.dp)
+                                .alpha(layoutConfig.opacity)
+                                .then(
+                                    if (editMode) {
+                                        Modifier.pointerInput("dragStick") {
+                                            detectDragGestures { _, dragAmount ->
+                                                layoutConfig = layoutConfig.copy(
+                                                    joystickOffsetX = layoutConfig.joystickOffsetX + dragAmount.x,
+                                                    joystickOffsetY = layoutConfig.joystickOffsetY + dragAmount.y
+                                                )
+                                            }
+                                        }
+                                    } else Modifier
+                                )
+                        ) {
+                            BedrockJoystickPad(
+                                size = (128 * layoutConfig.buttonScale).dp,
+                                editMode = editMode,
+                                hostBridgeLoaded = hostBridgeLoaded
+                            )
+                        }
+
+                        // 2. Bedrock Bottom-Center 9-Slot Hotbar + Bag (...)
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .offset { IntOffset(0, layoutConfig.hotbarOffsetY.roundToInt()) }
+                                .padding(bottom = 8.dp)
+                                .alpha(layoutConfig.opacity)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x991E222D))
+                                .border(1.5.dp, Color(0x88475569), RoundedCornerShape(8.dp))
+                                .then(
+                                    if (editMode) {
+                                        Modifier.pointerInput("dragHotbar") {
+                                            detectDragGestures { _, dragAmount ->
+                                                layoutConfig = layoutConfig.copy(
+                                                    hotbarOffsetY = layoutConfig.hotbarOffsetY + dragAmount.y
+                                                )
+                                            }
+                                        }
+                                    } else Modifier
+                                )
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (slot in 0..8) {
+                                val isSelected = selectedSlot == slot
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size((30 * layoutConfig.buttonScale).dp)
+                                        .background(if (isSelected) Color(0x55FFFFFF) else Color(0x440B0D14))
+                                        .border(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) Color.White else Color(0x5564748B)
+                                        )
+                                        .semantics {
+                                            role = Role.Button
+                                            contentDescription = "Hotbar Slot ${slot + 1}"
+                                        }
+                                        .clickable(enabled = !editMode) {
+                                            selectedSlot = slot
+                                            if (hostBridgeLoaded) {
+                                                val key = GLFW_KEY_1 + slot
+                                                CallbackBridge.sendKeyPress(key, true)
+                                                CallbackBridge.sendKeyPress(key, false)
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = "${slot + 1}",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size((30 * layoutConfig.buttonScale).dp)
+                                    .background(Color(0x661C2235))
+                                    .border(1.dp, Color(0x8864748B))
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Open Inventory"
+                                    }
+                                    .clickable(enabled = !editMode) {
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
                                         }
                                     }
-                                } else Modifier
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        val btnSize = (54 * layoutConfig.buttonScale).dp
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreHoriz,
+                                    contentDescription = "Inventory",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
 
-                        // Inner column: Sprint (>>) + Attack (Sword)
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(bottom = 18.dp)
+                        // 3. Bedrock Right Action Cluster
+                        Row(
+                            modifier = Modifier
+                                .align(actionsAlignment)
+                                .offset {
+                                    IntOffset(
+                                        layoutConfig.actionsOffsetX.roundToInt(),
+                                        layoutConfig.actionsOffsetY.roundToInt()
+                                    )
+                                }
+                                .padding(14.dp)
+                                .alpha(layoutConfig.opacity)
+                                .then(
+                                    if (editMode) {
+                                        Modifier.pointerInput("dragActions") {
+                                            detectDragGestures { _, dragAmount ->
+                                                layoutConfig = layoutConfig.copy(
+                                                    actionsOffsetX = layoutConfig.actionsOffsetX + dragAmount.x,
+                                                    actionsOffsetY = layoutConfig.actionsOffsetY + dragAmount.y
+                                                )
+                                            }
+                                        }
+                                    } else Modifier
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            BedrockSquareAction(
-                                icon = Icons.Default.DoubleArrow,
-                                label = "Sprint",
-                                size = btnSize,
-                                active = sprintLocked,
-                                enabled = !editMode,
-                                onTapToggle = {
-                                    sprintLocked = !sprintLocked
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
-                                }
-                            )
-                            BedrockHoldAction(
-                                icon = Icons.Default.SportsEsports,
-                                label = "Hit",
-                                size = btnSize,
-                                enabled = !editMode,
-                                onPress = { CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true) },
-                                onRelease = { CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false) }
-                            )
-                        }
+                            val btnSize = (52 * layoutConfig.buttonScale).dp
 
-                        // Outer column: Jump (Up) + Sneak (Down) + Use/Place (+)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            BedrockHoldAction(
-                                icon = Icons.Default.ArrowUpward,
-                                label = "Jump",
-                                size = btnSize,
-                                enabled = !editMode,
-                                onPress = { CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true) },
-                                onRelease = { CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, false) }
-                            )
-                            BedrockSquareAction(
-                                icon = Icons.Default.ArrowDownward,
-                                label = "Crouch",
-                                size = btnSize,
-                                active = sneakLocked,
-                                enabled = !editMode,
-                                onTapToggle = {
-                                    sneakLocked = !sneakLocked
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, sneakLocked)
-                                }
-                            )
-                            BedrockHoldAction(
-                                icon = Icons.Default.ControlCamera,
-                                label = "Use",
-                                size = btnSize,
-                                enabled = !editMode,
-                                onPress = { CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, true) },
-                                onRelease = { CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false) }
-                            )
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(bottom = 16.dp)
+                            ) {
+                                BedrockSquareAction(
+                                    icon = Icons.Default.DoubleArrow,
+                                    label = "Sprint",
+                                    size = btnSize,
+                                    active = sprintLocked,
+                                    enabled = !editMode,
+                                    onTapToggle = {
+                                        sprintLocked = !sprintLocked
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
+                                        }
+                                    }
+                                )
+                                BedrockHoldAction(
+                                    icon = Icons.Default.SportsEsports,
+                                    label = "Attack or Mine",
+                                    size = btnSize,
+                                    enabled = !editMode,
+                                    onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true) },
+                                    onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false) }
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                BedrockHoldAction(
+                                    icon = Icons.Default.ArrowUpward,
+                                    label = "Jump",
+                                    size = btnSize,
+                                    enabled = !editMode,
+                                    onPress = { if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true) },
+                                    onRelease = { if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, false) }
+                                )
+                                BedrockSquareAction(
+                                    icon = Icons.Default.ArrowDownward,
+                                    label = "Crouch",
+                                    size = btnSize,
+                                    active = sneakLocked,
+                                    enabled = !editMode,
+                                    onTapToggle = {
+                                        sneakLocked = !sneakLocked
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, sneakLocked)
+                                        }
+                                    }
+                                )
+                                BedrockHoldAction(
+                                    icon = Icons.Default.ControlCamera,
+                                    label = "Use or Place",
+                                    size = btnSize,
+                                    enabled = !editMode,
+                                    onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, true) },
+                                    onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false) }
+                                )
+                            }
                         }
+                    }
+
+                    if (showExitConfirm) {
+                        AlertDialog(
+                            onDismissRequest = { showExitConfirm = false },
+                            title = { Text("Exit Minecraft?", fontWeight = FontWeight.Bold) },
+                            text = { Text("Save your world in the pause menu first to avoid losing progress. Exiting stops the game JVM process.") },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        showExitConfirm = false
+                                        exitToLauncher(config)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                ) { Text("Stop & Exit") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showExitConfirm = false }) { Text("Resume") }
+                            }
+                        )
                     }
                 }
             }
@@ -709,18 +960,205 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        releaseAllInputsAction?.invoke()
+        if (hostBridgeLoaded) {
+            runCatching { CallbackBridge.nativeSetWindowAttrib(CallbackBridge.GLFW_FOCUSED, 0) }
+        }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        releaseAllInputsAction?.invoke()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runCatching { hideSystemBars() }
+        if (hostBridgeLoaded) {
+            runCatching { CallbackBridge.nativeSetWindowAttrib(CallbackBridge.GLFW_FOCUSED, 1) }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            runCatching { hideSystemBars() }
+            if (hostBridgeLoaded) {
+                runCatching { CallbackBridge.nativeSetWindowAttrib(CallbackBridge.GLFW_FOCUSED, 1) }
+            }
+        } else {
+            releaseAllInputsAction?.invoke()
+            if (hostBridgeLoaded) {
+                runCatching { CallbackBridge.nativeSetWindowAttrib(CallbackBridge.GLFW_FOCUSED, 0) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        android.util.Log.e("KryonGame", "onDestroy: isExiting=$isExiting jvmStarted=$jvmStarted")
+        releaseAllInputsAction?.invoke()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        ZLNativeInvoker.sExitListener = null
+        ZLNativeInvoker.sClipboardHandler = null
+        ZLNativeInvoker.sLinkHandler = null
+        if (hostBridgeLoaded) {
+            CallbackBridge.setGraphicOutputListener(null)
+        }
+        super.onDestroy()
+        if (isExiting && jvmStarted) {
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val glfwCode = mapAndroidKeyToGlfw(event.keyCode)
+        if (!hostBridgeLoaded) return super.dispatchKeyEvent(event)
+
+        // Handle gamepad buttons
+        val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        if (isGamepad) {
+            val btnIdx = GlfwInputMapper.mapGamepadButtonIndex(event.keyCode)
+            if (btnIdx != null) {
+                ensureGamepadDirectInputEnabled()
+                val pressed: Byte = if (event.action == KeyEvent.ACTION_DOWN) 1 else 0
+                CallbackBridge.sGamepadButtonBuffer.put(btnIdx, pressed)
+                return true
+            }
+        }
+
+        val glfwCode = GlfwInputMapper.mapAndroidKeyToGlfw(event.keyCode)
         if (glfwCode != null) {
             when (event.action) {
-                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
-                    CallbackBridge.sendKeyPress(glfwCode, true)
+                KeyEvent.ACTION_DOWN -> {
+                    val unicode = event.unicodeChar
+                    val ch = if (unicode > 0) unicode.toChar() else '\u0000'
+                    if (event.repeatCount == 0) {
+                        CallbackBridge.sendKeyPress(glfwCode, ch, event.scanCode, true)
+                    } else if (ch != '\u0000') {
+                        CallbackBridge.sendChar(ch)
+                    }
                 }
-                KeyEvent.ACTION_UP -> CallbackBridge.sendKeyPress(glfwCode, false)
+                KeyEvent.ACTION_UP -> {
+                    CallbackBridge.sendKeyPress(glfwCode, '\u0000', event.scanCode, false)
+                }
             }
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!hostBridgeLoaded) return super.onGenericMotionEvent(event)
+
+        if ((event.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) {
+            val viewW = window.decorView.width.toFloat().coerceAtLeast(1f)
+            val viewH = window.decorView.height.toFloat().coerceAtLeast(1f)
+            val gameW = CallbackBridge.windowWidth.coerceAtLeast(1)
+            val gameH = CallbackBridge.windowHeight.coerceAtLeast(1)
+
+            when (event.actionMasked) {
+                MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                    val (gx, gy) = SurfaceScaleHelper.viewToGameCoords(event.x, event.y, viewW, viewH, gameW, gameH)
+                    CallbackBridge.sendCursorPos(gx, gy)
+                    return true
+                }
+                MotionEvent.ACTION_SCROLL -> {
+                    val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL).toDouble()
+                    val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL).toDouble()
+                    CallbackBridge.sendScroll(hScroll, vScroll)
+                    return true
+                }
+                MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                    val currentButtons = event.buttonState
+                    val changed = currentButtons xor lastPointerButtons
+                    if ((changed and MotionEvent.BUTTON_PRIMARY) != 0) {
+                        CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, (currentButtons and MotionEvent.BUTTON_PRIMARY) != 0)
+                    }
+                    if ((changed and MotionEvent.BUTTON_SECONDARY) != 0) {
+                        CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, (currentButtons and MotionEvent.BUTTON_SECONDARY) != 0)
+                    }
+                    if ((changed and MotionEvent.BUTTON_TERTIARY) != 0) {
+                        CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_MIDDLE, (currentButtons and MotionEvent.BUTTON_TERTIARY) != 0)
+                    }
+                    lastPointerButtons = currentButtons
+                    return true
+                }
+            }
+        }
+
+        if ((event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+            event.actionMasked == MotionEvent.ACTION_MOVE
+        ) {
+            ensureGamepadDirectInputEnabled()
+            CallbackBridge.sGamepadAxisBuffer.put(
+                GlfwInputMapper.GLFW_GAMEPAD_AXIS_LEFT_X,
+                GlfwInputMapper.applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X))
+            )
+            CallbackBridge.sGamepadAxisBuffer.put(
+                GlfwInputMapper.GLFW_GAMEPAD_AXIS_LEFT_Y,
+                GlfwInputMapper.applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y))
+            )
+            val rx = event.getAxisValue(MotionEvent.AXIS_Z).takeIf { it != 0f }
+                ?: event.getAxisValue(MotionEvent.AXIS_RX)
+            val ry = event.getAxisValue(MotionEvent.AXIS_RZ).takeIf { it != 0f }
+                ?: event.getAxisValue(MotionEvent.AXIS_RY)
+            CallbackBridge.sGamepadAxisBuffer.put(
+                GlfwInputMapper.GLFW_GAMEPAD_AXIS_RIGHT_X,
+                GlfwInputMapper.applyDeadzone(rx)
+            )
+            CallbackBridge.sGamepadAxisBuffer.put(
+                GlfwInputMapper.GLFW_GAMEPAD_AXIS_RIGHT_Y,
+                GlfwInputMapper.applyDeadzone(ry)
+            )
+            val lt = event.getAxisValue(MotionEvent.AXIS_LTRIGGER).coerceAtLeast(event.getAxisValue(MotionEvent.AXIS_BRAKE))
+            val rt = event.getAxisValue(MotionEvent.AXIS_RTRIGGER).coerceAtLeast(event.getAxisValue(MotionEvent.AXIS_GAS))
+            CallbackBridge.sGamepadAxisBuffer.put(
+                GlfwInputMapper.GLFW_GAMEPAD_AXIS_LEFT_TRIGGER,
+                (lt * 2f - 1f).coerceIn(-1f, 1f)
+            )
+            CallbackBridge.sGamepadAxisBuffer.put(
+                GlfwInputMapper.GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                (rt * 2f - 1f).coerceIn(-1f, 1f)
+            )
+
+            val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+            val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            CallbackBridge.sGamepadButtonBuffer.put(GlfwInputMapper.GLFW_GAMEPAD_BUTTON_DPAD_LEFT, if (hatX < -0.5f) 1 else 0)
+            CallbackBridge.sGamepadButtonBuffer.put(GlfwInputMapper.GLFW_GAMEPAD_BUTTON_DPAD_RIGHT, if (hatX > 0.5f) 1 else 0)
+            CallbackBridge.sGamepadButtonBuffer.put(GlfwInputMapper.GLFW_GAMEPAD_BUTTON_DPAD_UP, if (hatY < -0.5f) 1 else 0)
+            CallbackBridge.sGamepadButtonBuffer.put(GlfwInputMapper.GLFW_GAMEPAD_BUTTON_DPAD_DOWN, if (hatY > 0.5f) 1 else 0)
+            return true
+        }
+
+        return super.onGenericMotionEvent(event)
+    }
+
+    private fun ensureGamepadDirectInputEnabled() {
+        if (!gamepadDirectEnabled) {
+            gamepadDirectEnabled = true
+            runCatching { CallbackBridge.nativeEnableGamepadDirectInput() }
+        }
+    }
+
+    private fun readAndDeleteConfig(configPath: String): PendingLaunchConfig {
+        if (configPath.isBlank()) return PendingLaunchConfig()
+        val file = File(configPath)
+        return try {
+            if (file.isFile) {
+                json.decodeFromString<PendingLaunchConfig>(file.readText())
+            } else {
+                PendingLaunchConfig()
+            }
+        } catch (_: Throwable) {
+            PendingLaunchConfig()
+        } finally {
+            runCatching {
+                if (file.exists()) file.delete()
+            }
+        }
     }
 
     private fun setupClipboardBridge() {
@@ -737,6 +1175,16 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    private fun setupLinkBridge() {
+        ZLNativeInvoker.sLinkHandler = ZLNativeInvoker.LinkOpenHandler { link ->
+            runCatching {
+                if (link.startsWith("https://") || link.startsWith("http://")) {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)))
+                }
+            }
+        }
+    }
+
     private fun bootJvmThroughZalithBridge(
         config: PendingLaunchConfig,
         width: Int,
@@ -744,59 +1192,192 @@ class GameActivity : ComponentActivity() {
         log: (String) -> Unit,
         onFinished: (Int) -> Unit
     ) {
+        val activeAbi = AbiUtils.activeProcessAbi()
+        android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
+        log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")
+        log("ABI=$activeAbi | Java=${config.javaMajor} | Renderer=${config.rendererId} | POJAV_RENDERER=${config.environment["POJAV_RENDERER"]}")
+        log("Paths: engine=${config.nativeEngineDir} | jre=${config.jreRoot} | workDir=${config.workingDir}")
+
         runCatching {
-            ZLBridge.setLdLibraryPath(config.ldLibraryPath)
+            if (config.ldLibraryPath.isNotBlank()) {
+                ZLBridge.setLdLibraryPath(config.ldLibraryPath)
+            }
 
+            // Ensure MobileGlues directory exists if MG_DIR_PATH is configured
+            config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
+                val mgDir = File(mgPath)
+                mgDir.mkdirs()
+                val mgConfig = File(mgDir, "config.json")
+                if (!mgConfig.exists()) {
+                    mgConfig.writeText("""{"enableExtTimerQuery":true,"maxGlslCacheSize":32}""")
+                }
+            }
+
+            log("Phase 2/5: Applying process environment variables...")
             config.environment.forEach { (k, v) ->
-                runCatching { Os.setenv(k, v, true) }
+                Os.setenv(k, v, true)
             }
-            runCatching { Os.setenv("AWTSTUB_WIDTH", width.toString(), true) }
-            runCatching { Os.setenv("AWTSTUB_HEIGHT", height.toString(), true) }
-            runCatching { Os.setenv("DALVIK_JAVAVM", ZLBridge.getJavaVMPointer().toString(), true) }
-            runCatching { Os.setenv("DALVIK_APPLICATION", ZLBridge.jObjectToString(applicationContext), true) }
+            Os.setenv("AWTSTUB_WIDTH", width.toString(), true)
+            Os.setenv("AWTSTUB_HEIGHT", height.toString(), true)
+            Os.setenv("DALVIK_JAVAVM", ZLBridge.getJavaVMPointer().toString(), true)
+            Os.setenv("DALVIK_APPLICATION", ZLBridge.jObjectToString(applicationContext), true)
 
-            // Dlopen JRE shared libs inside host namespace
-            if (config.jreRoot.isNotBlank()) {
-                File(config.jreRoot).walkTopDown()
-                    .filter { it.isFile && it.name.endsWith(".so") }
-                    .forEach { so -> ZLBridge.dlopen(so.absolutePath) }
-            }
+            log("Phase 3/5: Preloading JRE shared libraries in dependency order...")
+            dlopenJreInOrder(config.jreRoot, config.libJliPath, activeAbi)
+
             if (config.nativeEngineDir.isNotBlank()) {
                 val openAl = File(config.nativeEngineDir, "libopenal.so")
-                if (openAl.exists()) ZLBridge.dlopen(openAl.absolutePath)
+                if (!openAl.isFile || !ZLBridge.dlopen(openAl.absolutePath)) {
+                    error("Failed to dlopen required OpenAL library: ${openAl.absolutePath}")
+                }
             }
             if (config.rendererLibPath.isNotBlank()) {
-                ZLBridge.dlopen(config.rendererLibPath)
+                if (!ZLBridge.dlopen(config.rendererLibPath)) {
+                    error("Failed to dlopen selected renderer library: ${config.rendererLibPath}")
+                }
             }
 
+            log("Phase 4/5: Installing exit hook and working directory...")
             ZLBridge.setupExitMethod(applicationContext)
             ZLBridge.initializeGameExitHook()
             if (config.workingDir.isNotBlank()) {
-                ZLBridge.chdir(config.workingDir)
+                val rc = ZLBridge.chdir(config.workingDir)
+                if (rc != 0) error("chdir failed ($rc) for ${config.workingDir}")
             }
 
-            log("Launching JVM with ${config.launchArgs.size} arguments...")
+            CallbackBridge.nativeSetUseInputStackQueue(true)
+
+            val safeSummary = LaunchArgsBuilder.redactSensitiveArgs(config.launchArgs)
+                .filterNot { it.startsWith("-cp") || it.endsWith(".jar") }
+                .take(20)
+                .joinToString(" ")
+            log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
+            android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
+
             val code = VMLauncher.launchJVM(config.launchArgs.toTypedArray())
+            android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")
             onFinished(code)
         }.onFailure { err ->
-            log("Boot exception: ${err.stackTraceToString()}")
+            val stack = err.stackTraceToString()
+            android.util.Log.e("KryonGame", "Boot exception: ${err.message}", err)
+            log("Boot exception: $stack")
+            writeCrashReport(config, "JVM Boot Exception", stack)
             onFinished(-1)
         }
     }
 
-    private fun exitToLauncher() {
+    private fun dlopenJreInOrder(jreRootPath: String, libJliPath: String, activeAbi: String) {
+        if (libJliPath.isNotBlank()) {
+            if (!ZLBridge.dlopen(libJliPath)) {
+                error("Failed to dlopen libjli.so at $libJliPath")
+            }
+        }
+        if (jreRootPath.isBlank()) return
+        val jreRoot = File(jreRootPath)
+        listOf(
+            File(jreRoot, "bin/java"),
+            File(jreRoot, "jre/bin/java"),
+            File(jreRoot, "lib/jspawnhelper"),
+            File(jreRoot, "jre/lib/jspawnhelper")
+        ).forEach { bin ->
+            if (bin.isFile && !bin.canExecute()) {
+                bin.setExecutable(true, false)
+            }
+        }
+        val isJdk8 = File(jreRoot, "jre").isDirectory
+        val libBase = if (isJdk8) File(jreRoot, "jre/lib") else File(jreRoot, "lib")
+        val archDir = AbiUtils.jreArchSubdirs(activeAbi)
+            .map { File(libBase, it) }
+            .firstOrNull { it.isDirectory }
+            ?: libBase
+
+        val jvmLib = listOf(File(archDir, "server/libjvm.so"), File(archDir, "client/libjvm.so"))
+            .firstOrNull { it.isFile }
+            ?: error("Missing libjvm.so under ${archDir.absolutePath}")
+        if (!ZLBridge.dlopen(jvmLib.absolutePath)) {
+            error("Failed to dlopen libjvm.so at ${jvmLib.absolutePath}")
+        }
+
+        val orderedNames = listOf(
+            "libfreetype.so",
+            "libverify.so",
+            "libjava.so",
+            "libnet.so",
+            "libnio.so",
+            "libawt.so",
+            "libawt_headless.so",
+            "libawt_xawt.so",
+            "libjsound.so",
+            "libfontmanager.so"
+        )
+        val loadedCanonical = mutableSetOf<String>()
+        if (libJliPath.isNotBlank()) loadedCanonical.add(File(libJliPath).canonicalPath)
+        loadedCanonical.add(jvmLib.canonicalPath)
+
+        orderedNames.forEach { name ->
+            val candidate = File(archDir, name)
+            if (candidate.isFile) {
+                loadedCanonical.add(candidate.canonicalPath)
+                ZLBridge.dlopen(candidate.absolutePath)
+            }
+        }
+
+        jreRoot.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".so") }
+            .forEach { so ->
+                val canon = so.canonicalPath
+                if (canon !in loadedCanonical) {
+                    loadedCanonical.add(canon)
+                    ZLBridge.dlopen(so.absolutePath)
+                }
+            }
+    }
+
+    private fun writeCrashReport(config: PendingLaunchConfig, header: String, body: String) {
+        runCatching {
+            val crashDir = File(filesDir, "crashes").apply { mkdirs() }
+            val stamp = System.currentTimeMillis()
+            val outFile = File(crashDir, "crash_$stamp.txt")
+            val content = buildString {
+                appendLine("=== $header ===")
+                appendLine("TimestampMs: $stamp")
+                appendLine("Instance: ${config.instanceName} (${config.instanceId.ifBlank { "preview" }})")
+                appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
+                appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
+                appendLine()
+                appendLine(body)
+            }
+            outFile.writeText(content)
+        }
+    }
+
+    private fun exitToLauncher(config: PendingLaunchConfig) {
+        android.util.Log.e("KryonGame", "exitToLauncher: isExiting=$isExiting jvmStarted=$jvmStarted")
+        if (isExiting) return
+        isExiting = true
+        releaseAllInputsAction?.invoke()
+        ZLNativeInvoker.sExitListener = null
+        ZLNativeInvoker.sClipboardHandler = null
+        ZLNativeInvoker.sLinkHandler = null
+        if (hostBridgeLoaded) {
+            CallbackBridge.setGraphicOutputListener(null)
+        }
         if (relaunchOnExit) {
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             startActivity(intent)
         }
-        finish()
+        finishAndRemoveTask()
+        if (jvmStarted) {
+            Process.killProcess(Process.myPid())
+            exitProcess(0)
+        }
     }
 
     private fun hideSystemBars() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.let { controller ->
                 controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
                 controller.systemBarsBehavior =
@@ -810,21 +1391,6 @@ class GameActivity : ComponentActivity() {
                     View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 )
         }
-    }
-
-    private fun mapAndroidKeyToGlfw(keyCode: Int): Int? = when (keyCode) {
-        KeyEvent.KEYCODE_W -> GLFW_KEY_W
-        KeyEvent.KEYCODE_A -> GLFW_KEY_A
-        KeyEvent.KEYCODE_S -> GLFW_KEY_S
-        KeyEvent.KEYCODE_D -> GLFW_KEY_D
-        KeyEvent.KEYCODE_SPACE -> GLFW_KEY_SPACE
-        KeyEvent.KEYCODE_SHIFT_LEFT -> GLFW_KEY_LEFT_SHIFT
-        KeyEvent.KEYCODE_CTRL_LEFT -> GLFW_KEY_LEFT_CONTROL
-        KeyEvent.KEYCODE_E -> GLFW_KEY_E
-        KeyEvent.KEYCODE_T -> GLFW_KEY_T
-        KeyEvent.KEYCODE_ESCAPE -> GLFW_KEY_ESCAPE
-        KeyEvent.KEYCODE_ENTER -> GLFW_KEY_ENTER
-        else -> null
     }
 
     companion object {
@@ -845,17 +1411,15 @@ class GameActivity : ComponentActivity() {
         private const val GLFW_KEY_LEFT_CONTROL = 341
         private const val GLFW_MOUSE_BUTTON_LEFT = 0
         private const val GLFW_MOUSE_BUTTON_RIGHT = 1
+        private const val GLFW_MOUSE_BUTTON_MIDDLE = 2
     }
 }
 
-/**
- * Bedrock-style rounded-square virtual joystick pad.
- * Emits key events ONLY on direction state transitions and animates the thumb via graphicsLayer.
- */
 @Composable
 private fun BedrockJoystickPad(
     size: Dp,
-    editMode: Boolean
+    editMode: Boolean,
+    hostBridgeLoaded: Boolean
 ) {
     val density = LocalDensity.current
     val radiusPx = with(density) { (size / 2).toPx() }
@@ -867,12 +1431,20 @@ private fun BedrockJoystickPad(
     fun applyMask(newMask: Int) {
         if (newMask == activeMask) return
         val diff = newMask xor activeMask
-        if ((diff and 1) != 0) CallbackBridge.sendKeyPress(65 + 22, (newMask and 1) != 0) // W=87
-        if ((diff and 2) != 0) CallbackBridge.sendKeyPress(65, (newMask and 2) != 0)      // A=65
-        if ((diff and 4) != 0) CallbackBridge.sendKeyPress(83, (newMask and 4) != 0)      // S=83
-        if ((diff and 8) != 0) CallbackBridge.sendKeyPress(68, (newMask and 8) != 0)      // D=68
-        if ((diff and 16) != 0) CallbackBridge.sendKeyPress(341, (newMask and 16) != 0)   // Sprint Ctrl=341
+        if (hostBridgeLoaded) {
+            if ((diff and 1) != 0) CallbackBridge.sendKeyPress(87, (newMask and 1) != 0)
+            if ((diff and 2) != 0) CallbackBridge.sendKeyPress(65, (newMask and 2) != 0)
+            if ((diff and 4) != 0) CallbackBridge.sendKeyPress(83, (newMask and 4) != 0)
+            if ((diff and 8) != 0) CallbackBridge.sendKeyPress(68, (newMask and 8) != 0)
+            if ((diff and 16) != 0) CallbackBridge.sendKeyPress(341, (newMask and 16) != 0)
+        }
         activeMask = newMask
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            applyMask(0)
+        }
     }
 
     fun updateFromPos(pos: Offset) {
@@ -902,6 +1474,7 @@ private fun BedrockJoystickPad(
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0x551E222D))
             .border(2.dp, Color(0x8894A3B8), RoundedCornerShape(18.dp))
+            .semantics { contentDescription = "Movement Joystick" }
             .then(
                 if (!editMode) {
                     Modifier.pointerInput("stick") {
@@ -943,6 +1516,16 @@ private fun BedrockHoldAction(
     onRelease: () -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
+
+    DisposableEffect(enabled) {
+        onDispose {
+            if (pressed) {
+                pressed = false
+                onRelease()
+            }
+        }
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -950,6 +1533,10 @@ private fun BedrockHoldAction(
             .clip(RoundedCornerShape(10.dp))
             .background(if (pressed) Color(0xCC38BDF8) else Color(0x771E222D))
             .border(2.dp, if (pressed) Color.White else Color(0x8894A3B8), RoundedCornerShape(10.dp))
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            }
             .then(
                 if (enabled) {
                     Modifier.pointerInput(label) {
@@ -990,6 +1577,10 @@ private fun BedrockSquareAction(
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) Color(0xCC34D399) else Color(0x771E222D))
             .border(2.dp, if (active) Color.White else Color(0x8894A3B8), RoundedCornerShape(10.dp))
+            .semantics {
+                role = Role.Button
+                contentDescription = "$label toggle"
+            }
             .clickable(enabled = enabled, onClick = onTapToggle)
     ) {
         Icon(
@@ -1011,11 +1602,15 @@ private fun BedrockSquareIconBtn(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(38.dp)
+            .size(44.dp)
             .alpha(alpha)
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0x881E222D))
             .border(1.5.dp, Color(0x8894A3B8), RoundedCornerShape(8.dp))
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
             .clickable(onClick = onClick)
     ) {
         Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(20.dp))
@@ -1040,7 +1635,7 @@ private fun SmallHudPill(
             color = textColor,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
         )
     }
 }

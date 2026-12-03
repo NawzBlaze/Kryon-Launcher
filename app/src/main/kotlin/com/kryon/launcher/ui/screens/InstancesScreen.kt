@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,17 +55,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.kryon.launcher.core.installer.InstallProgress
+import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InstancesScreen(
     state: KryonUiState,
@@ -90,12 +98,20 @@ fun InstancesScreen(
         Brush.horizontalGradient(listOf(primary, secondary))
     }
 
+    val requiredJavaForActive = active?.let {
+        MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor
+    } ?: 21
+    val hasMatchingJava = state.installedJres.any { jre ->
+        if (requiredJavaForActive <= 8) jre.majorVersion == 8 else jre.majorVersion >= requiredJavaForActive
+    }
+    val actionsLocked = state.isBusyOperation || installProgress != null
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Futuristic Gaming Hero Play Console
+        // Hero Play Console
         item(key = "hero", contentType = "hero") {
             Box(
                 modifier = Modifier
@@ -137,9 +153,9 @@ fun InstancesScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             state.deviceProfile?.let { dev ->
-                                if (plan != null) {
+                                if (active != null && plan != null) {
                                     Text(
-                                        text = "${dev.deviceName} • ${dev.totalRamMb / 1024} GB RAM → ${plan.recommendedMaxMemoryMb} MB • ${plan.resolutionScalePercent}% • ${plan.targetFpsCap} FPS",
+                                        text = "${dev.deviceName} (${dev.primaryAbi}) • ${active.settings.maxMemoryMb} MB heap • ${active.settings.resolutionScalePercent}% • ${plan.targetFpsCap} FPS cap",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -148,17 +164,19 @@ fun InstancesScreen(
                         }
 
                         if (active != null && state.instances.size > 1) {
-                            IconButton(onClick = { pendingDeleteId = active.id }) {
+                            IconButton(
+                                onClick = { pendingDeleteId = active.id },
+                                enabled = !actionsLocked
+                            ) {
                                 Icon(
                                     Icons.Default.DeleteOutline,
-                                    contentDescription = "Delete Profile",
+                                    contentDescription = "Delete Profile ${active.name}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
 
-                    // Isolated Progress Bar (recomposes only here on 200ms ticks!)
                     if (installProgress != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -180,11 +198,14 @@ fun InstancesScreen(
                         }
                     }
 
-                    // Status Chips Row (Java • Engine • FPS Boost)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Wrapping status chips for narrow phones & large accessibility fonts
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         StatusChip(
-                            label = if (state.installedJres.isNotEmpty()) "Java ✓" else "Java needed",
-                            ready = state.installedJres.isNotEmpty()
+                            label = if (hasMatchingJava) "Java $requiredJavaForActive ✓" else "Java $requiredJavaForActive needed",
+                            ready = hasMatchingJava
                         )
                         StatusChip(
                             label = if (state.isEngineReady) "Engine ✓" else "Engine needed",
@@ -203,7 +224,7 @@ fun InstancesScreen(
                     ) {
                         Button(
                             onClick = onPlayInstance,
-                            enabled = active != null && installProgress == null,
+                            enabled = active != null && !actionsLocked,
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(vertical = 14.dp),
                             modifier = Modifier.weight(1.35f)
@@ -213,13 +234,15 @@ fun InstancesScreen(
                             Text(
                                 text = if (installProgress != null) "Preparing..." else "PLAY",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         OutlinedButton(
                             onClick = onInstallPotatoBoost,
-                            enabled = active != null && !state.isInstallingItem,
+                            enabled = active != null && !actionsLocked,
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(vertical = 14.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -234,7 +257,7 @@ fun InstancesScreen(
                             if (state.isInstallingItem) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Boosting...", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text("Boosting...", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                             } else {
                                 Icon(
                                     imageVector = if (active?.settings?.potatoBoostApplied == true) Icons.Default.CheckCircle else Icons.Default.Bolt,
@@ -245,7 +268,9 @@ fun InstancesScreen(
                                 Text(
                                     text = if (active?.settings?.potatoBoostApplied == true) "Boosted" else "Boost FPS",
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -283,7 +308,11 @@ fun InstancesScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onApplyPreset(tier) }
+                                .semantics {
+                                    role = Role.RadioButton
+                                    contentDescription = "${tier.displayName} performance preset"
+                                }
+                                .clickable(enabled = !actionsLocked) { onApplyPreset(tier) }
                         ) {
                             Column(
                                 modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
@@ -299,16 +328,19 @@ fun InstancesScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = when (tier) {
-                                        PerformanceTier.POTATO -> "30 FPS"
-                                        PerformanceTier.LOW -> "75% • 60"
-                                        PerformanceTier.BALANCED -> "100% • 60"
-                                        PerformanceTier.HIGH -> "Shaders"
+                                        PerformanceTier.POTATO -> "50% • 30cap"
+                                        PerformanceTier.LOW -> "75% • 60cap"
+                                        PerformanceTier.BALANCED -> "100% • 60cap"
+                                        PerformanceTier.HIGH -> "100% • Shaders"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                                     } else {
@@ -331,7 +363,10 @@ fun InstancesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Your Profiles", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { showCreateDialog = true }) {
+                    TextButton(
+                        onClick = { showCreateDialog = true },
+                        enabled = !actionsLocked
+                    ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("New Profile", fontWeight = FontWeight.SemiBold)
@@ -345,14 +380,14 @@ fun InstancesScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                             modifier = Modifier
-                                .width(156.dp)
+                                .width(164.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(
                                     width = if (isSelected) 1.5.dp else 1.dp,
                                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                                     shape = RoundedCornerShape(14.dp)
                                 )
-                                .clickable { onSelectInstance(instance.id) }
+                                .clickable(enabled = !actionsLocked) { onSelectInstance(instance.id) }
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
@@ -366,7 +401,9 @@ fun InstancesScreen(
                                 Text(
                                     text = "${instance.minecraftVersion} • ${instance.modLoader.displayName}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -403,9 +440,9 @@ fun InstancesScreen(
                         Text("No mods installed yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             text = if (boostCount > 0) {
-                                "Tap 'Boost FPS' above to auto-install $boostCount optimization mods for MC ${active.minecraftVersion}."
+                                "Tap 'Boost FPS' above to install up to $boostCount optimization mods for MC ${active.minecraftVersion}."
                             } else {
-                                "Use Fabric loader or tap Browse Mods to install packs."
+                                "Use Fabric loader on MC 1.16+ for Potato Boost, or browse Modrinth."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -436,7 +473,10 @@ fun InstancesScreen(
                             color = if (mod.enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = mod.enabled, onCheckedChange = { onToggleMod(mod.fileName) })
+                    Switch(
+                        checked = mod.enabled,
+                        onCheckedChange = { onToggleMod(mod.fileName) }
+                    )
                 }
             }
         }
@@ -454,12 +494,11 @@ fun InstancesScreen(
         )
     }
 
-    // Delete Confirmation Dialog
     pendingDeleteId?.let { delId ->
         AlertDialog(
             onDismissRequest = { pendingDeleteId = null },
             title = { Text("Delete Profile?", fontWeight = FontWeight.Bold) },
-            text = { Text("This deletes all mods, configs, and worlds inside this profile.") },
+            text = { Text("This permanently deletes all mods, configs, and worlds inside this profile.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -475,7 +514,7 @@ fun InstancesScreen(
         )
     }
 
-    // Non-Dismissible Launch Checklist Dialog
+    // Launch Checklist Dialog — never fakes readiness
     state.launchPreviewSpec?.let { spec ->
         val jliPath = state.readyLibJliPath
         val engineReady = state.isEngineReady
@@ -488,15 +527,22 @@ fun InstancesScreen(
                 dismissOnClickOutside = !state.isDownloadingRuntime,
                 dismissOnBackPress = !state.isDownloadingRuntime
             ),
-            title = { Text(if (allReady) "Ready to Play!" else "Quick One-Time Setup", fontWeight = FontWeight.Bold) },
+            title = { Text(if (allReady) "Ready to Play!" else "Runtime Setup Required", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LaunchChecklistRow("Minecraft ${active?.minecraftVersion ?: ""} & Mods", true)
-                    LaunchChecklistRow("Java ${spec.requiredJavaMajor} Runtime", jliPath != null)
-                    LaunchChecklistRow("LWJGL & GL4ES / MobileGlues Engine", engineReady)
+                    LaunchChecklistRow("Minecraft ${active?.minecraftVersion ?: ""} & Libraries", true)
+                    LaunchChecklistRow("Java ${spec.requiredJavaMajor} Runtime (${state.deviceProfile?.primaryAbi ?: ""})", jliPath != null)
+                    LaunchChecklistRow("LWJGL ${spec.lwjglVersion} & ${spec.activeRenderer.displayName}", engineReady)
                     if (!allReady) {
+                        if (state.engineMissingItems.isNotEmpty()) {
+                            Text(
+                                text = "Missing: ${state.engineMissingItems.take(4).joinToString()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                         Text(
-                            text = "Tap below once to download the missing open-source Java & Android 3D graphics engine.",
+                            text = "Tap below to download & verify the required Java ${spec.requiredJavaMajor} runtime and native graphics engine.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -508,11 +554,11 @@ fun InstancesScreen(
                             if (state.isDownloadingRuntime) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Downloading Engine...")
+                                Text("Setting up Engine...")
                             } else {
                                 Icon(Icons.Default.Download, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("1-Tap Download Game Engine")
+                                Text("1-Tap Download & Verify")
                             }
                         }
                         if (state.isDownloadingRuntime) {
@@ -526,8 +572,11 @@ fun InstancesScreen(
             },
             confirmButton = {
                 if (!state.isDownloadingRuntime) {
-                    Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
-                        Text(if (allReady) "Start Game" else "Preview Controls")
+                    Button(
+                        onClick = { onLaunchGameSurface(spec, jliPath) },
+                        enabled = allReady
+                    ) {
+                        Text("Start Game")
                     }
                 }
             },
@@ -561,7 +610,7 @@ private fun LaunchChecklistRow(label: String, ready: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = Icons.Default.CheckCircle,
-            contentDescription = null,
+            contentDescription = if (ready) "Ready" else "Missing",
             tint = if (ready) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
             modifier = Modifier.size(18.dp)
         )
@@ -598,19 +647,14 @@ private fun CreateInstanceDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Minecraft Version", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("Minecraft Version (1.13+ LWJGL 3)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(availableVersions) { ver ->
-                        val minor = ver.split(".").getOrNull(1)?.toIntOrNull() ?: 21
-                        val javaBadge = when {
-                            minor >= 21 || (minor == 20 && ver.endsWith(".5") || ver.endsWith(".6")) -> "J21"
-                            minor >= 17 -> "J17"
-                            else -> "J8"
-                        }
+                        val javaMajor = MinecraftVersion.parseOrNull(ver)?.requiredJavaMajor ?: 21
                         FilterChip(
                             selected = version == ver,
                             onClick = { version = ver },
-                            label = { Text("$ver ($javaBadge)") }
+                            label = { Text("$ver (J$javaMajor)") }
                         )
                     }
                 }

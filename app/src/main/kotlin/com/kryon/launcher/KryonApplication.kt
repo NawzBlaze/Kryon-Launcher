@@ -22,7 +22,10 @@ import java.io.File
 class KryonApplication : Application(), ImageLoaderFactory {
 
     val accountRepository: AccountRepository by lazy {
-        AccountRepository(File(filesDir, "accounts/accounts.json"))
+        AccountRepository(
+            storageFile = File(filesDir, "accounts/accounts.json"),
+            tokenProtector = AndroidKeystoreTokenProtector()
+        )
     }
     val skinRepository: SkinRepository by lazy {
         SkinRepository(File(filesDir, "skins"))

@@ -74,6 +74,7 @@ fun SkinsScreen(
     var searchUser by remember { mutableStateOf("") }
     var selectedOnlineSkin by remember { mutableStateOf<OnlineSkinItem?>(null) }
     var selectedModel by remember { mutableStateOf(SkinModel.CLASSIC) }
+    var pendingDeleteSkinId by remember { mutableStateOf<String?>(null) }
 
     val pngPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -365,15 +366,35 @@ fun SkinsScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = { onDeleteSkin(skin.id) }) {
+                    IconButton(onClick = { pendingDeleteSkinId = skin.id }) {
                         Icon(
                             Icons.Default.DeleteOutline,
-                            contentDescription = "Delete",
+                            contentDescription = "Delete ${skin.name}",
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
                 }
             }
         }
+    }
+
+    pendingDeleteSkinId?.let { skinId ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDeleteSkinId = null },
+            title = { Text("Delete Skin?", fontWeight = FontWeight.Bold) },
+            text = { Text("Remove this saved skin from your library?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSkin(skinId)
+                        pendingDeleteSkinId = null
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingDeleteSkinId = null }) { Text("Cancel") }
+            }
+        )
     }
 }

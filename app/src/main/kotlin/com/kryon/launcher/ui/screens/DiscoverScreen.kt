@@ -213,7 +213,7 @@ fun DiscoverScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Button(
                                     onClick = onInstallPotatoBoost,
-                                    enabled = !state.isInstallingItem,
+                                    enabled = !state.isInstallingItem && !state.isBusyOperation,
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
@@ -222,6 +222,25 @@ fun DiscoverScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (state.searchResults.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("No results found", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Try a different keyword or check your internet connection.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -274,13 +293,13 @@ fun DiscoverScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = { onInstallProject(project) },
-                                enabled = !state.isInstallingItem && active != null,
+                                enabled = !state.isInstallingItem && !state.isBusyOperation && active != null,
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isInstalled) Icons.Default.Check else Icons.Default.Download,
-                                    contentDescription = "Install",
+                                    contentDescription = if (isInstalled) "Reinstall ${project.title}" else "Install ${project.title}",
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

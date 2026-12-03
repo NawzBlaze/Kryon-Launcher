@@ -2,36 +2,39 @@
 
 ## 1. Design Principles
 1. **Zero-Bloat Launcher UI:** Never allocate heavy 3D OpenGL contexts just to render the launcher menu; use lightweight Jetpack Compose Canvas for skin previews and Coil with strict memory budgets for icons.
-2. **Potato-First Defaults:** Every new device is profiled on startup (`DeviceProfiler`). Devices with <= 3 GB RAM or weak GPUs automatically get safe memory ceilings, reduced render scale (`65%`), and lightweight Potato UI mode.
-3. **Clean Separation of Concerns:** All business logic lives in independent Gradle modules (`core:*`), making unit testing fast on desktop JVM without needing an Android emulator for core logic.
+2. **Potato-First Defaults:** Device RAM, 32/64-bit ABI, CPU cores, and SoC hints are inspected on startup (`DeviceProfiler`). Low-RAM and 32-bit devices get safe `-Xmx` ceilings, SerialGC, reduced resolution scale, and reduced UI animations.
+3. **Clean Separation of Concerns:** Domain models, performance tuning, auth, skins, Modrinth client, instance management, installers, and runtime/arg construction live in independent Gradle modules (`core:*`) for fast JVM unit testing.
 
 ## 2. Module Responsibilities
 
 ### `:core:model`
-Pure Kotlin data classes with `kotlinx.serialization`:
-- `MinecraftInstance`, `ModLoader` (`VANILLA`, `FABRIC`, `NEOFORGE`, `FORGE`, `QUILT`)
-- `Account` (`Offline`, `ElyBy`, `CustomAuthlib`, `Microsoft`)
-- `SkinProfile`, `SkinModel` (`CLASSIC`, `SLIM`)
-- `RendererBackend` (`GL4ES`, `MOBILE_GLUES`, `ZINK_TURNIP`, `VIRGL`, `ANGLE`)
-- `DeviceProfile`, `PotatoPreset`
+Pure Kotlin domain models and version comparator (`kotlinx.serialization`):
+- `MinecraftVersion`: Parses and compares both traditional (`1.16.5`, `1.21.4`) and year-based (`26.1`, `26.3`) versions, maps Java requirements (`8`, `17`, `21`, `25`), LWJGL version (`3.3.3` vs `3.4.1`), and blocks unsupported `< 1.13` LWJGL 2 versions.
+- `MinecraftInstance`, `ModLoader` (`VANILLA`, `FABRIC`)
+- `Account`, `SkinProfile`, `SkinModel` (`CLASSIC`, `SLIM`)
+- `RendererBackend` (`AUTO`, `GL4ES`, `MOBILE_GLUES`)
+- `DeviceProfile`, `OptimizationPlan`, `PerformanceTier`, `ControlLayoutConfig`
 
 ### `:core:performance`
-- **`DeviceProfiler`**: Reads `/proc/meminfo` / `ActivityManager.MemoryInfo`, CPU core count, primary ABI, and GLES renderer string.
-- **`PotatoOptimizer`**:
-  - Caps JVM `-Xmx` safely (e.g., `768m` on 2 GB devices, `1152m` on 3 GB, `1536m` on 4 GB, `2560m+` on 6–8 GB+).
-  - Selects GC flags (`-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 ...` or compact low-overhead flags for Java 8/17/21).
-  - Selects optimal `RendererBackend` and resolution scale (`50%`–`100%`).
-  - Curates the **Potato Boost** Modrinth optimization bundle (`sodium`, `lithium`, `ferrite-core`, `immediatelyfast`, `entityculling`, `modernfix`).
+- **`DeviceProfiler`**: Reads `ActivityManager.MemoryInfo`, `Process.is64Bit()`, `Build.SUPPORTED_ABIS`, CPU count, and SoC hardware strings.
+- **`PotatoOptimizer`**: Computes complete, consistent `OptimizationPlan` presets (`POTATO`, `LOW`, `BALANCED`, `HIGH`) with 32-bit heap clamping (`<= 700 MB`), SerialGC/G1GC selection, and per-instance heap override support.
+- **`PotatoMinecraftOptionsTuner`**: Backs up `options.txt` and tunes video settings cleanly for both `1.x` and `26.x` versions while preserving keybinds.
+- **`PotatoBoostCatalog`**: Version- and loader-filtered Modrinth optimization mod catalog.
 
 ### `:core:auth` & `:core:skins`
-- Unified `AccountRepository` supporting Offline, Ely.by, Custom Yggdrasil (`authlib-injector`), and Microsoft.
-- Automatic JVM `-javaagent:<path>/authlib-injector.jar=<authUrl>` generation inside `LaunchArgsBuilder`.
-- `SkinValidator` checks PNG dimensions (`64x64`, `64x32`), computes skin type (`CLASSIC` vs `SLIM`), and extracts head/body texture regions for lag-free Compose rendering.
+- **`AccountRepository`**: Manages Offline and Ely.by Yggdrasil accounts with `TokenProtector` encryption (`AndroidKeystoreTokenProtector` AES-256-GCM on Android) and transparent legacy plaintext migration.
+- **`SkinRepository` & `SkinValidator`**: Validates `64x64` / `64x32` PNGs and fetches skins from web/Ely.by.
 
 ### `:core:modplatform` & `:core:instances`
-- `ModrinthClient` queries `https://api.modrinth.com/v2/search` & `/project/{id}/version` with strict timeouts and pagination.
-- `InstanceManager` stores isolated instances in `filesDir/instances/<id>/` with `kryon.json` metadata and `mods/`, `shaderpacks/`, `resourcepacks/` folders.
+- **`ModrinthClient` & `ModInstallCoordinator`**: Queries Modrinth API v2, validates SHA-1 checksums, sanitizes filenames, resolves `required` dependencies, checks `incompatible` conflicts, and avoids duplicate JARs via `tracked_resources.json`.
+- **`InstanceManager`**: Stores isolated instances in `filesDir/instances/<id>/` with atomic `.tmp` writes.
+
+### `:core:installer`
+- **`MojangInstaller` & `FabricInstaller`**: Fetches `version_manifest_v2.json`, client JARs, OS-filtered libraries, asset objects (with SHA-1 verification), and Fabric Meta profiles (deduplicating Maven artifacts by `group/artifact` so loader libraries take precedence).
+- **`AuthlibInjectorInstaller`**: Downloads pinned `authlib-injector-1.2.8.jar` with SHA-256 verification.
 
 ### `:core:runtime`
-- Native C++20 JNI bridge (`libkryon_bridge.so`) exposing device/ABI capabilities, fast native memory metrics, and launch environment preparation.
-- `RuntimeRegistry` manages pluggable Android OpenJDK (Java 8 / 17 / 21) and LWJGL/Renderer (`GL4ES`, `MobileGlues`, `Zink`) packages so Kryon can download/link open-source runtime bundles cleanly without bloating the base APK.
+- **Pojav/Zalith Java Bridges**: `ZLBridge`, `ZLNativeInvoker`, `LoggerBridge`, `NativeLibraryLoader`, `VMLauncher`, `CallbackBridge`, and `CriticalNativeTest` matching `libpojavexec.so` / `libexithook.so` / `libpojavexec_awt.so`.
+- **`kryon_bridge.c` (`libkryon_bridge.so`)**: C11 JNI helper for native memory/CPU inspection.
+- **`RuntimePackManager` & `RendererPackManager`**: Hardened archive extraction (`ArchiveSecurity`), `release` + ELF machine ABI verification (`AbiUtils`), selective Zalith `2.9` component extraction with `manifest.json` SHA-1 verification, and `OpenJDK 8/17/21/25` management.
+- **`LaunchArgsBuilder`**, **`SurfaceScaleHelper`**, **`GlfwInputMapper`**: Builds verified Pojav/Zalith env (`POJAV_RENDERER`, `LIBGL_*`, `POJAVEXEC_EGL`, `MG_DIR_PATH`), Caciocavallo / `MioLibPatcher` / `MioLaunchWrapper` / JNA / DNS args, single-pass surface scaling, and full keyboard/mouse/gamepad mappings.

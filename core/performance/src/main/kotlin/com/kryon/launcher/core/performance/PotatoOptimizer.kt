@@ -20,22 +20,39 @@ object PotatoOptimizer {
             device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
         }
+        return buildPlanForTier(
+            device = device,
+            tier = tier,
+            modLoader = modLoader
+        )
+    }
 
-        // Base heap on totalMem (not transient availMem), clamped safely for 32-bit address space
-        var safeHeapMb = when (tier) {
+    /**
+     * Builds a complete, internally consistent [OptimizationPlan] for the requested [tier],
+     * optionally honoring a user/instance memory cap while clamping safely for 32-bit and low-RAM devices.
+     */
+    fun buildPlanForTier(
+        device: DeviceProfile,
+        tier: PerformanceTier,
+        modLoader: ModLoader = ModLoader.FABRIC,
+        overrideMaxMemoryMb: Int? = null
+    ): OptimizationPlan {
+        val tierDefaultHeapMb = when (tier) {
             PerformanceTier.POTATO -> if (!device.is64Bit) 640 else 768
             PerformanceTier.LOW -> 1024
             PerformanceTier.BALANCED -> if (device.totalRamMb >= 5500) 2048 else 1536
             PerformanceTier.HIGH -> 2560
         }
-        if (!device.is64Bit) {
-            safeHeapMb = safeHeapMb.coerceAtMost(700)
-        }
+
+        val maxSafeForDevice = safeDeviceHeapCeilingMb(device)
+        val safeHeapMb = (overrideMaxMemoryMb ?: tierDefaultHeapMb)
+            .coerceIn(384, maxSafeForDevice)
 
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
             tier == PerformanceTier.LOW && device.androidApiLevel < 29 -> RendererBackend.GL4ES
             modLoader == ModLoader.FABRIC -> RendererBackend.MOBILE_GLUES
+            tier == PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
             else -> RendererBackend.GL4ES
         }
 
@@ -69,22 +86,22 @@ object PotatoOptimizer {
         val tips = buildList {
             when (tier) {
                 PerformanceTier.POTATO -> {
-                    add("Potato Mode: 30 FPS thermal cap + 50% scale keeps budget phones smooth without throttling.")
-                    add("Heap capped at ${safeHeapMb} MB with SerialGC & -Xms256M so Android won't kill the game.")
-                    if (!device.is64Bit) add("32-bit OS detected: MC 1.16.5 + GL4ES strongly recommended.")
+                    add("Potato Preset: $fpsCap FPS cap + $resolutionScale% render scale + SerialGC.")
+                    add("Heap set to $safeHeapMb MB with -Xms256M to avoid Android Low Memory Killer.")
+                    if (!device.is64Bit) add("32-bit ABI detected: heap clamped to <= 700 MB; MC 1.16.5 + GL4ES recommended.")
                 }
                 PerformanceTier.LOW -> {
-                    add("Low-End Mode: ${safeHeapMb} MB heap with SerialGC + 75% scale for steady 60 FPS.")
+                    add("Low-End Preset: $safeHeapMb MB heap with SerialGC + $resolutionScale% scale (up to $fpsCap FPS cap).")
                 }
                 PerformanceTier.BALANCED -> {
-                    add("Balanced Mode: ${safeHeapMb} MB heap + MobileGlues for Sodium & smooth 60 FPS.")
+                    add("Balanced Preset: $safeHeapMb MB heap with G1GC + ${renderer.displayName} (up to $fpsCap FPS cap).")
                 }
                 PerformanceTier.HIGH -> {
-                    add("High Mode: ${safeHeapMb} MB heap + MobileGlues shader-ready setup.")
+                    add("High Preset: $safeHeapMb MB heap with G1GC + MobileGlues (up to $fpsCap FPS cap; actual FPS depends on GPU/mods).")
                 }
             }
             if (device.gpuVendor == GpuVendor.MALI) {
-                add("Mali GPU tuned: MobileGlues / GL4ES selected for maximum stability.")
+                add("Mali GPU detected: ${renderer.displayName} selected; test stability on your driver.")
             }
         }
 
@@ -101,13 +118,21 @@ object PotatoOptimizer {
         )
     }
 
+    fun safeDeviceHeapCeilingMb(device: DeviceProfile): Int {
+        if (!device.is64Bit) return 700
+        // Leave headroom for ART, surface/EGL buffers, and Android OS
+        val halfRam = (device.totalRamMb * 0.55f).toInt()
+        return halfRam.coerceIn(768, 4096)
+    }
+
     fun buildJvmArgs(
         heapMb: Int,
         tier: PerformanceTier,
         cpuCores: Int
     ): List<String> {
+        val xmsMb = minOf(256, heapMb)
         val base = mutableListOf(
-            "-Xms256M",
+            "-Xms${xmsMb}M",
             "-Xmx${heapMb}M",
             "-Xss512k",
             "-XX:MaxMetaspaceSize=384m",

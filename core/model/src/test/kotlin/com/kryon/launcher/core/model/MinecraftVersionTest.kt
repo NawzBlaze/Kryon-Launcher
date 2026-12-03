@@ -1,0 +1,56 @@
+package com.kryon.launcher.core.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MinecraftVersionTest {
+
+    @Test
+    fun `parses and orders traditional and year-based versions accurately`() {
+        val v1165 = MinecraftVersion.parse("1.16.5")
+        val v1204 = MinecraftVersion.parse("1.20.4")
+        val v1205 = MinecraftVersion.parse("1.20.5")
+        val v1214 = MinecraftVersion.parse("1.21.4")
+        val v261 = MinecraftVersion.parse("26.1")
+        val v263 = MinecraftVersion.parse("26.3")
+
+        assertTrue(v1165 < v1204)
+        assertTrue(v1204 < v1205)
+        assertTrue(v1205 < v1214)
+        assertTrue(v1214 < v261)
+        assertTrue(v261 < v263)
+        assertTrue(v261.isYearBased)
+        assertTrue(v263.isYearBased)
+    }
+
+    @Test
+    fun `maps exact required Java major including Java 25 for 26_x`() {
+        assertEquals(8, MinecraftVersion.parse("1.16.5").requiredJavaMajor)
+        assertEquals(17, MinecraftVersion.parse("1.17.1").requiredJavaMajor)
+        assertEquals(17, MinecraftVersion.parse("1.20.4").requiredJavaMajor)
+        assertEquals(21, MinecraftVersion.parse("1.20.5").requiredJavaMajor)
+        assertEquals(21, MinecraftVersion.parse("1.21.4").requiredJavaMajor)
+        assertEquals(25, MinecraftVersion.parse("26.1").requiredJavaMajor)
+        assertEquals(25, MinecraftVersion.parse("26.3").requiredJavaMajor)
+    }
+
+    @Test
+    fun `blocks LWJGL 2 versions below 1_13 and selects LWJGL 3_4_1 for 26_x`() {
+        val v1122 = MinecraftVersion.parse("1.12.2")
+        assertFalse(v1122.isSupported)
+        assertNotNull(v1122.unsupportedReason())
+
+        val v113 = MinecraftVersion.parse("1.13")
+        assertTrue(v113.isSupported)
+        assertEquals("3.3.3", v113.lwjglComponentVersion)
+
+        val v263 = MinecraftVersion.parse("26.3")
+        assertTrue(v263.isSupported)
+        assertEquals("3.4.1", v263.lwjglComponentVersion)
+        assertTrue(v263.usesModernVideoOptions)
+        assertTrue(v263.supportsSimulationDistance)
+    }
+}
