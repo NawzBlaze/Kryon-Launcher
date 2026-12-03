@@ -63,13 +63,31 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Unit tests
+      # Kryon has two kinds of test task and BOTH must run:
+      #   * `testDebugUnitTest` only exists in modules with the Android library/application plugin
+      #     (:app, :core:performance, :core:runtime, :core:skins).
+      #   * the Kotlin/JVM modules (:core:model, :core:auth, :core:instances, :core:installer,
+      #     :core:modplatform) expose a plain `test` task instead. `testDebugUnitTest` is not even a
+      #     task name there, so the workflow used to run only the Android half and silently skipped
+      #     every JVM module's tests.
+      # The JVM modules are listed explicitly rather than relying on a bare `test`, because in an
+      # Android module `test` fans out to testReleaseUnitTest as well and would report the same unit
+      # tests twice. The report step below cross-checks this list against every module that has
+      # src/test sources, so a new module cannot be forgotten silently.
+      - name: Unit tests (Android variants + JVM modules)
         id: unit_tests
         # Output is captured so the failure can be annotated: Gradle's own log and the HTML/XML
         # reports are served from storage that is not always reachable, but check annotations are.
         run: |
           set +e
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace > /tmp/unit-tests.log 2>&1
+          ./gradlew \
+            testDebugUnitTest \
+            :core:model:test \
+            :core:auth:test \
+            :core:instances:test \
+            :core:installer:test \
+            :core:modplatform:test \
+            --no-daemon --stacktrace > /tmp/unit-tests.log 2>&1
           status=$?
           cat /tmp/unit-tests.log
           echo "unit_test_status=$status" >> "$GITHUB_OUTPUT"
@@ -78,40 +96,84 @@ jobs:
       # Runs even when the tests fail; it never changes the outcome of the build by itself.
       - name: Report failing tests
         if: always()
+        env:
+          UNIT_STATUS: ${{ steps.unit_tests.outputs.unit_test_status }}
         run: |
+          rm -f /tmp/missing-modules.txt
           {
-            echo '## Unit test failures'
-            found=0
-            for f in $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null); do
-              if grep -qE '<(failure|error)' "$f" 2>/dev/null; then
-                found=1
-                echo "### $f"
-                sed -n '/<failure/,/<\/failure>/p' "$f" 2>/dev/null | head -40
-                sed -n '/<error/,/<\/error>/p' "$f" 2>/dev/null | head -20
+            echo '## Unit test results per module'
+            echo ''
+            echo '| Module | Executed | Failures | Errors | Skipped |'
+            echo '|---|---|---|---|---|'
+            grand=0; gfail=0; gerr=0; gskip=0
+            # Every directory that contains JUnit XML. Gradle writes one directory per test task,
+            # so this also shows which task variant produced the results.
+            for d in $(find . -path '*/test-results/*' -name '*.xml' -printf '%h\n' 2>/dev/null | sort -u); do
+              te=$(grep -hoE 'tests="[0-9]+"'    $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              fa=$(grep -hoE 'failures="[0-9]+"' $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              er=$(grep -hoE 'errors="[0-9]+"'   $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              sk=$(grep -hoE 'skipped="[0-9]+"'  $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              mod=$(echo "$d" | sed -E 's|^\./||; s|/build/.*||')
+              task=$(echo "$d" | sed -E 's|.*/test-results/||')
+              echo "| \`$mod\` ($task) | ${te:-0} | ${fa:-0} | ${er:-0} | ${sk:-0} |"
+              grand=$((grand+${te:-0})); gfail=$((gfail+${fa:-0}))
+              gerr=$((gerr+${er:-0})); gskip=$((gskip+${sk:-0}))
+            done
+            echo ''
+            echo "**TOTAL executed=$grand failures=$gfail errors=$gerr skipped=$gskip**"
+            echo ''
+            echo "UNIT TEST TOTALS: executed=$grand failures=$gfail errors=$gerr skipped=$gskip"
+
+            # Cross-check: every module that ships src/test sources must have produced a report.
+            # This is what catches the original gap (JVM modules never ran) instead of trusting a
+            # green build status.
+            echo ''
+            echo '### Coverage check'
+            missing=0
+            for t in $(find . -path '*/src/test/*' -name '*.kt' -printf '%h\n' 2>/dev/null \
+                       | sed -E 's|/src/test/.*||; s|^\./||' | sort -u); do
+              if find "./$t" -path '*/test-results/*' -name '*.xml' 2>/dev/null | grep -q .; then
+                echo "- \`$t\` reported results"
+              else
+                missing=1
+                echo "- **\`$t\` has tests but produced NO report**"
+                echo "$t" >> /tmp/missing-modules.txt
               fi
             done
-            if [ "$found" -eq 0 ]; then
-              echo 'No JUnit XML failures were produced. The task failed before running tests,'
-              echo 'which almost always means the test sources did not compile or a task was skipped.'
-              echo '### Last lines of the Gradle output'
-              echo '```'
-              tail -40 /tmp/unit-tests.log 2>/dev/null || echo '(no captured output)'
-              echo '```'
+            [ "$missing" -eq 0 ] && echo '- All modules with tests produced JUnit results.'
+
+            found=$(grep -lE '<(failure|error)' $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null) 2>/dev/null | head -20)
+            if [ -n "$found" ]; then
+              echo ''
+              echo '### Failures'
+              for f in $found; do
+                echo "#### $f"
+                echo '```'
+                sed -n '/<failure/,/<\/failure>/p' "$f" 2>/dev/null | head -30
+                sed -n '/<error/,/<\/error>/p' "$f" 2>/dev/null | head -20
+                echo '```'
+              done
             fi
-            # A short count is also written to the log so a passing run still says how many
-            # tests actually executed, instead of only "BUILD SUCCESSFUL".
-            total=$(grep -hoE 'tests="[0-9]+"' $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null) 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
-            fail=$(grep -hoE 'failures="[0-9]+"' $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null) 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
-            echo "Unit tests executed: ${total:-0} (failures: ${fail:-0})" >> "$GITHUB_STEP_SUMMARY"
-            echo "UNIT TEST TOTALS: executed=${total:-0} failures=${fail:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # Annotations are the channel that is readable from every client.
-          errors=$(grep -hE '^e: .*\.kt:[0-9]+:[0-9]+ ' /tmp/unit-tests.log 2>/dev/null | head -8)
-          if [ -n "$errors" ]; then
+          # A module that ships tests but produced no report is an annotation, not summary text.
+          if [ -s /tmp/missing-modules.txt ]; then
+            while IFS= read -r mod; do
+              echo "::error title=Test module did not run::$mod has src/test sources but no JUnit results"
+            done < /tmp/missing-modules.txt
+          fi
+
+          # Annotations are the channel that is readable from every client, and the step summary is
+          # not returned by the jobs API. Emit the totals unconditionally so a green run still proves
+          # what executed, and emit failures when there are any.
+          totals=$(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null \
+            | xargs -r grep -hoE 'tests="[0-9]+"|failures="[0-9]+"' 2>/dev/null \
+            | sed -E 's/[^0-9]//g' | paste -sd' ' -)
+          errs=$(grep -hE '^e: .*\.kt:[0-9]+:[0-9]+ ' /tmp/unit-tests.log 2>/dev/null | head -8)
+          if [ -n "$errs" ]; then
             while IFS= read -r line; do
               echo "::error title=Kotlin compile error::$(echo "$line" | cut -c1-900)"
-            done <<< "$errors"
+            done <<< "$errs"
             exit 0
           fi
 
@@ -135,12 +197,14 @@ jobs:
           if [ -n "$hit" ]; then
             names=$(awk -f /tmp/failing-tests.awk $hit 2>/dev/null | head -12 | paste -sd', ' -)
             echo "::error title=Failing unit tests::${names:-see job summary}"
-          elif [ "${{ steps.unit_tests.outputs.unit_test_status }}" != "0" ]; then
+          elif [ "${UNIT_STATUS}" != "0" ]; then
             # Only complain when the task actually failed. A green run can legitimately produce
             # no fresh XML (Gradle reports the test task UP-TO-DATE from cache), and this step
             # used to flag that as an error, which put a false failure on a passing run.
             why=$(grep -hE 'FAILURE:|What went wrong|Execution failed|> Task .*FAILED' /tmp/unit-tests.log 2>/dev/null | head -3 | paste -sd' | ' -)
             echo "::error title=Unit test task failed without JUnit results::${why:-see job summary}"
+          else
+            echo "::notice title=Unit test totals::executed/failures pairs: ${totals:-none}"
           fi
 
       # Separate step so a unit-test failure is not reported as a compile failure and vice versa.
