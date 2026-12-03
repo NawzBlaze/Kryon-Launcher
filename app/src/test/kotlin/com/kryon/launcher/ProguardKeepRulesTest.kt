@@ -69,7 +69,7 @@ class ProguardKeepRulesTest {
         )
         assertTrue(
             "missing Companion keep rule for serializable classes",
-            rules.contains("-keepclassmembers class <1> { static <1>$Companion Companion; }") ||
+            rules.contains("-keepclassmembers class <1> { static <1>\$Companion Companion; }") ||
                 rules.contains("*** Companion;")
         )
         assertTrue(
