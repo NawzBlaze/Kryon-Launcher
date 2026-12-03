@@ -48,9 +48,16 @@ object PotatoOptimizer {
         val safeHeapMb = (overrideMaxMemoryMb ?: tierDefaultHeapMb)
             .coerceIn(384, maxSafeForDevice)
 
+        // MobileGlues runs Minecraft's desktop OpenGL on top of the *host* OpenGL ES driver:
+        // upstream documents "host OpenGL ES 3.x (best on 3.2, minimum 3.0)". GL4ES needs GLES 2.0.
+        // Selecting MobileGlues on a GLES < 3.0 device originally surfaced as an opaque driver
+        // crash inside the game. Unknown capability must not be assumed to be 3.x.
+        val glesMajor = device.glesMajor
+        val supportsMobileGlues = glesMajor >= 3
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
             tier == PerformanceTier.LOW && device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            !supportsMobileGlues -> RendererBackend.GL4ES
             modLoader == ModLoader.FABRIC -> RendererBackend.MOBILE_GLUES
             tier == PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
             else -> RendererBackend.GL4ES
@@ -102,6 +109,13 @@ object PotatoOptimizer {
             }
             if (device.gpuVendor == GpuVendor.MALI) {
                 add("Mali GPU detected: ${renderer.displayName} selected; test stability on your driver.")
+            }
+            if (!supportsMobileGlues && (modLoader == ModLoader.FABRIC || tier == PerformanceTier.HIGH)) {
+                val detected = device.glesVersion.ifBlank { "unknown" }
+                add(
+                    "GL4ES selected because MobileGlues needs OpenGL ES 3.0 or newer and this device " +
+                        "reported GLES $detected. To enable Sodium or shaders, check for a driver update."
+                )
             }
         }
 

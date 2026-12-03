@@ -50,7 +50,10 @@ class PotatoOptimizerTest {
             primaryAbi = "arm64-v8a",
             androidApiLevel = 34,
             gpuVendor = GpuVendor.ADRENO,
-            gpuRendererName = "qcom"
+            gpuRendererName = "qcom",
+            glesVersion = "3.2",
+            glesMajor = 3,
+            glesMinor = 2
         )
 
         val potatoPlan = PotatoOptimizer.buildPlanForTier(midPhone, PerformanceTier.POTATO, ModLoader.FABRIC)
@@ -109,5 +112,48 @@ class PotatoOptimizerTest {
         assertTrue("ferrite-core" in b263)
         assertFalse("starlight" in b263)
         assertFalse("phosphor" in b263)
+    }
+
+    @Test
+    fun `MobileGlues is never selected on a device without OpenGL ES 3`() {
+        // Upstream MobileGlues documents "host OpenGL ES 3.x (best on 3.2, minimum 3.0)"; GL4ES
+        // needs GLES 2.0. Selecting MobileGlues on a GLES 2.x device crashed inside the game with
+        // no actionable message, so the renderer choice must respect the reported capability.
+        fun device(gles: String, major: Int, minor: Int) = DeviceProfile(
+            deviceName = "Test",
+            totalRamMb = 6144,
+            availableRamMb = 4096,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "adreno",
+            glesVersion = gles,
+            glesMajor = major,
+            glesMinor = minor
+        )
+
+        val gles20 = PotatoOptimizer.buildPlanForTier(device("2.0", 2, 0), PerformanceTier.HIGH, ModLoader.FABRIC)
+        assertEquals(RendererBackend.GL4ES, gles20.recommendedRenderer)
+        assertTrue(
+            "the downgrade must be explained in plain language",
+            gles20.tips.any { it.contains("OpenGL ES 3.0", ignoreCase = true) }
+        )
+
+        val gles30 = PotatoOptimizer.buildPlanForTier(device("3.0", 3, 0), PerformanceTier.HIGH, ModLoader.FABRIC)
+        assertEquals(RendererBackend.MOBILE_GLUES, gles30.recommendedRenderer)
+
+        val gles32 = PotatoOptimizer.buildPlanForTier(device("3.2", 3, 2), PerformanceTier.HIGH, ModLoader.FABRIC)
+        assertEquals(RendererBackend.MOBILE_GLUES, gles32.recommendedRenderer)
+
+        // Unknown capability must fall back to the renderer with the lowest requirement, never
+        // silently assume ES 3.x and crash on the device.
+        val unknown = PotatoOptimizer.buildPlanForTier(device("", 0, 0), PerformanceTier.HIGH, ModLoader.FABRIC)
+        assertEquals(RendererBackend.GL4ES, unknown.recommendedRenderer)
+
+        // POTATO always wants GL4ES regardless of capability.
+        val potato = PotatoOptimizer.buildPlanForTier(device("3.2", 3, 2), PerformanceTier.POTATO, ModLoader.FABRIC)
+        assertEquals(RendererBackend.GL4ES, potato.recommendedRenderer)
     }
 }

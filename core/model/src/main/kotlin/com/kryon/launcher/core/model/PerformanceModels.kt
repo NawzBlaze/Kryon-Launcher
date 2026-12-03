@@ -36,7 +36,19 @@ data class DeviceProfile(
     val primaryAbi: String,
     val androidApiLevel: Int,
     val gpuVendor: GpuVendor,
-    val gpuRendererName: String
+    val gpuRendererName: String,
+    /**
+     * Highest OpenGL ES major.minor the device reports, e.g. "3.2". Empty when it could not be
+     * determined without creating a GL context (the profiler is deliberately context-free).
+     *
+     * Renderer selection depends on this: MobileGlues needs host GLES 3.0+, GL4ES needs 2.0+.
+     * An unknown value is treated as "assume the minimum we ship for", never as "supports 3.2".
+     */
+    val glesVersion: String = "",
+    /** Parsed major version of [glesVersion], or 0 when unknown. */
+    val glesMajor: Int = 0,
+    /** Parsed minor version of [glesVersion], or 0 when unknown. */
+    val glesMinor: Int = 0
 )
 
 @Serializable

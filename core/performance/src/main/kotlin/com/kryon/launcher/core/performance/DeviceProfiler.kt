@@ -37,6 +37,8 @@ object DeviceProfiler {
             Build.MODEL?.takeIf { it.isNotBlank() }
         ).joinToString(" ").ifBlank { "Android Device" }
 
+        val gles = queryGlesVersion(context)
+
         return DeviceProfile(
             deviceName = deviceName,
             totalRamMb = totalRamMb,
@@ -46,8 +48,32 @@ object DeviceProfiler {
             primaryAbi = primaryAbi,
             androidApiLevel = Build.VERSION.SDK_INT,
             gpuVendor = gpuVendor,
-            gpuRendererName = socHint.ifBlank { primaryAbi }
+            gpuRendererName = socHint.ifBlank { primaryAbi },
+            glesVersion = gles.first,
+            glesMajor = gles.second,
+            glesMinor = gles.third
         )
+    }
+
+    /**
+     * Reads the OpenGL ES version the device advertises, without creating an EGL context.
+     *
+     * [ActivityManager.deviceConfigurationInfo.reqGlEsVersion] encodes the version as
+     * `major << 16 | minor`, which is the documented way to do this off the GL thread. A GL
+     * context is deliberately never created here: the profiler runs during ViewModel bootstrap.
+     *
+     * Returns (label, major, minor), or ("", 0, 0) when the value is unavailable. Callers must
+     * treat 0 as "unknown", never as "supports the latest ES".
+     */
+    internal fun queryGlesVersion(context: Context): Triple<String, Int, Int> {
+        val encoded = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.deviceConfigurationInfo.reqGlEsVersion
+        }.getOrDefault(0)
+        if (encoded <= 0) return Triple("", 0, 0)
+        val major = encoded shr 16
+        val minor = encoded and 0xffff
+        return Triple("$major.$minor", major, minor)
     }
 
     internal fun detectGpuVendor(hint: String): GpuVendor {
