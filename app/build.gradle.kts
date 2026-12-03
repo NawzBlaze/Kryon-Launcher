@@ -27,6 +27,25 @@ val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
     file(releaseStoreFilePath).isFile
 
+// QA signing: a separate, non-production key so QA builds (1) install beside the real app and
+// (2) update over each other, since Android only allows an in-place update when the signing
+// certificate matches. Supplied by CI from GitHub Secrets and written to a temp file outside the
+// repository; nothing here is ever committed. The keystore path/alias/password names differ from
+// the release ones on purpose so a QA key can never be mistaken for a production key.
+val qaStoreFilePath = System.getenv("KRYON_QA_KEYSTORE_PATH")
+    ?: keystoreProperties.getProperty("qaStoreFile")
+val qaStorePassword = System.getenv("KRYON_QA_KEYSTORE_PASSWORD")
+    ?: keystoreProperties.getProperty("qaStorePassword")
+val qaKeyAlias = System.getenv("KRYON_QA_KEY_ALIAS")
+    ?: keystoreProperties.getProperty("qaKeyAlias")
+val qaKeyPassword = System.getenv("KRYON_QA_KEY_PASSWORD")
+    ?: keystoreProperties.getProperty("qaKeyPassword")
+val hasQaSigning = !qaStoreFilePath.isNullOrBlank() &&
+    !qaStorePassword.isNullOrBlank() &&
+    !qaKeyAlias.isNullOrBlank() &&
+    !qaKeyPassword.isNullOrBlank() &&
+    file(qaStoreFilePath).isFile
+
 android {
     namespace = "com.kryon.launcher"
     compileSdk = 35
@@ -50,6 +69,35 @@ android {
                 keyPassword = releaseKeyPassword
             }
         }
+        if (hasQaSigning) {
+            create("qa") {
+                storeFile = file(qaStoreFilePath!!)
+                storePassword = qaStorePassword
+                keyAlias = qaKeyAlias
+                keyPassword = qaKeyPassword
+            }
+        }
+    }
+
+    // Two flavors instead of an applicationIdSuffix: the QA package id has to be a fixed constant
+    // (com.kryon.launcher.qa) so every future QA APK keeps updating in place, and a suffix on the
+    // debug build type would have produced com.kryon.launcher.debug instead. The production flavor
+    // keeps the existing id untouched, which is what makes this installable alongside the user's
+    // real app without Android treating it as an update.
+    flavorDimensions += "channel"
+    productFlavors {
+        create("production") {
+            dimension = "channel"
+            applicationId = "com.kryon.launcher"
+        }
+        create("qa") {
+            dimension = "channel"
+            applicationId = "com.kryon.launcher.qa"
+            // The ���qa" source set overrides strings.xml so the icon reads "Kryon QA" on the home
+            // screen; otherwise two identical "Kryon Launcher" labels would be indistinguishable
+            // from the real app the user is trying not to disturb.
+            versionNameSuffix = "-qa"
+        }
     }
 
     buildTypes {
@@ -65,7 +113,18 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            // No applicationIdSuffix: the flavor decides the id. A suffix here would have turned the
+            // QA debug build into com.kryon.launcher.qa.debug, breaking the fixed QA id.
+            //
+            // Signing a build type rather than the qa flavor is deliberate: AGP resolves a variant's
+            // signing config from the build type first, so this is unambiguous. The consequence is
+            // that the production flavor's debug build is signed with the QA key too - acceptable,
+            // because that artifact is a development build and was previously signed with an
+            // ephemeral per-runner debug key that could never be updated over either. The production
+            // release build type and the production application id are untouched.
+            if (hasQaSigning) {
+                signingConfig = signingConfigs.getByName("qa")
+            }
         }
     }
 

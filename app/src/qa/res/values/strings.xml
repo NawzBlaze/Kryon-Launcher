@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- QA flavor only. Overrides the production label so the QA icon is tellable apart from the
+         real "Kryon Launcher" the user is deliberately leaving alone. -->
+    <string name="app_name">Kryon QA</string>
+</resources>
