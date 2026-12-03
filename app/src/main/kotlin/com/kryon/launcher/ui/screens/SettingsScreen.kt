@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
@@ -116,8 +117,31 @@ fun SettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Screen title — the Stitch "Controls & Video" screen. Every section that used to live in
+        // Settings is still on this screen, in the same order: Accounts, Memory/Display/Controls,
+        // Advanced Runtime & Renderers, Compatibility.
+        item(key = "screen_title") {
+            Column {
+                Text(
+                    text = "Controls & Settings",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Accounts, memory, renderers and the in-game touch HUD",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         // Accounts Section
-        item {
+        item(key = "accounts_header") {
             Text(
                 text = "Accounts",
                 style = MaterialTheme.typography.titleMedium,

@@ -53,7 +53,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontFamily
+import com.kryon.launcher.ui.theme.KryonTokens
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -110,7 +117,8 @@ fun InstancesScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Play Console
+        // Hero Play Stage — Stitch "Home & Play Hub": full-bleed artwork with a tonal scrim at the
+        // bottom, instance/metadata chips on top of it, and the launch actions below the stage.
         item(key = "hero", contentType = "hero") {
             Box(
                 modifier = Modifier
@@ -118,8 +126,29 @@ fun InstancesScreen(
                     .clip(RoundedCornerShape(22.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .border(1.5.dp, heroBorderBrush, RoundedCornerShape(22.dp))
-                    .padding(18.dp)
             ) {
+                // Artwork layer. The Stitch export uses a generated Minecraft screenshot hosted on
+                // lh3.googleusercontent.com; that image is not in the design ZIP, so it is not
+                // fetched or bundled. A flat vector stage stands in until the user has their own
+                // instance art (see KryonHeroStage).
+                Image(
+                    painter = painterResource(id = R.drawable.kryon_hero_fallback),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+                // Bottom scrim so the text below stays readable over the artwork.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.45f to MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                1f to MaterialTheme.colorScheme.surface
+                            )
+                        )
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -261,6 +290,45 @@ fun InstancesScreen(
             }
         }
 
+        // Runtime telemetry strip — Stitch puts Memory / Renderer / Scale directly under the hero.
+        // Every value here is what the launcher is *configured* to pass to the game (heap = -Xmx,
+        // renderer = selected backend, scale = resolution scale). The FPS cell is explicitly the
+        // configured ceiling, never a measured frame rate: the launcher has no FPS source while the
+        // game is not running, so showing a bare "120 FPS" would be a fabricated measurement.
+        if (active != null && plan != null) {
+            item(key = "telemetry", contentType = "telemetry") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(KryonTokens.GutterSm)
+                ) {
+                    TelemetryCell(
+                        label = "Heap",
+                        value = "${active.settings.maxMemoryMb} MB",
+                        accent = KryonTokens.AccentIceCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TelemetryCell(
+                        label = "Renderer",
+                        value = active.settings.renderer.telemetryLabel(),
+                        accent = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TelemetryCell(
+                        label = "Scale",
+                        value = "${active.settings.resolutionScalePercent}%",
+                        accent = KryonTokens.AccentSuccess,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TelemetryCell(
+                        label = "FPS cap",
+                        value = "${active.settings.targetFpsCap}",
+                        accent = KryonTokens.AccentWarning,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
         // 4-Tier Phone Performance Switcher
         item(key = "perf", contentType = "perf") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -358,20 +426,64 @@ fun InstancesScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(state.instances, key = { it.id }, contentType = { "profileChip" }) { instance ->
                         val isSelected = instance.id == active?.id
+                        // Stitch instance tile: thumbnail header, ACTIVE chip on the selected one,
+                        // then the name and a monospace version · modloader line.
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(KryonTokens.CornerMd),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
                             modifier = Modifier
-                                .width(164.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .width(176.dp)
+                                .clip(RoundedCornerShape(KryonTokens.CornerMd))
                                 .border(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                                    shape = RoundedCornerShape(14.dp)
+                                    width = if (isSelected) KryonTokens.FocusRingDp else KryonTokens.HairlineDp,
+                                    color = if (isSelected) {
+                                        KryonTokens.AccentIceCyan
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                    },
+                                    shape = RoundedCornerShape(KryonTokens.CornerMd)
                                 )
                                 .clickable(enabled = !actionsLocked) { onSelectInstance(instance.id) }
+                                .semantics {
+                                    this.selected = isSelected
+                                    contentDescription =
+                                        "${instance.name}, Minecraft ${instance.minecraftVersion}, " +
+                                            "${instance.modLoader.displayName}" +
+                                            if (isSelected) ", active" else ""
+                                }
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
+                            Box {
+                                Image(
+                                    painter = painterResource(id = R.drawable.kryon_hero_fallback),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                )
+                                if (isSelected) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = RoundedCornerShape(KryonTokens.CornerSm),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "ACTIVE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
                                     text = instance.name,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -379,11 +491,16 @@ fun InstancesScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "${instance.minecraftVersion} • ${instance.modLoader.displayName}",
+                                    text = "${instance.minecraftVersion} · ${instance.modLoader.displayName}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isSelected) {
+                                        KryonTokens.AccentIceCyan
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -579,6 +696,56 @@ fun InstancesScreen(
     }
 }
 
+/**
+ * One cell of the runtime telemetry strip. Deliberately shows a configured value, not a measurement:
+ * label + mono value, no fabricated live metric.
+ */
+@Composable
+private fun TelemetryCell(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(KryonTokens.CornerMd))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .border(
+                KryonTokens.HairlineDp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                RoundedCornerShape(KryonTokens.CornerMd)
+            )
+            .padding(horizontal = KryonTokens.GutterSm, vertical = 7.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "$label: $value" },
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Short, unambiguous renderer name for a narrow telemetry cell or selector. */
+internal fun RendererBackend.telemetryLabel(): String = when (this) {
+    RendererBackend.AUTO -> "Auto"
+    RendererBackend.GL4ES -> "GL4ES"
+    RendererBackend.MOBILE_GLUES -> "Glues"
+}
+
 @Composable
 private fun StatusChip(label: String, ready: Boolean) {
     Surface(
@@ -614,7 +781,7 @@ private fun LaunchChecklistRow(label: String, ready: Boolean) {
 }
 
 @Composable
-private fun CreateInstanceDialog(
+internal fun CreateInstanceDialog(
     availableVersions: List<String>,
     suggestedVersion: String,
     onDismiss: () -> Unit,
