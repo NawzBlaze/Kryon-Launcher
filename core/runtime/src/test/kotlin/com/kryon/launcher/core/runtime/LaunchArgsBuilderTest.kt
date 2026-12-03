@@ -135,4 +135,100 @@ class LaunchArgsBuilderTest {
         )
         assertTrue(spec.jvmArgs.contains("-Xmx640M"))
     }
+
+    @Test
+    fun `session token is never emitted verbatim and is redacted in both argument forms`() {
+        val account = Account(
+            id = "acc-1",
+            username = "KryonDev",
+            uuid = "00000000-0000-0000-0000-000000000001",
+            authType = AuthType.MICROSOFT,
+            accessToken = "secret-session-token-value"
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
+            instanceDir = File("/tmp/kryon-instance"),
+            account = account,
+            plan = basePlan(),
+            authlibInjectorJarPath = "/tmp/authlib.jar"
+        )
+
+        assertFalse(spec.gameArgs.contains("secret-session-token-value"))
+        assertTrue(spec.gameArgs.contains(LaunchArgsBuilder.TOKEN_PLACEHOLDER))
+        assertTrue(spec.needsSessionToken)
+        assertEquals("acc-1", spec.accountId)
+
+        assertEquals(
+            listOf("--username", "Dev", "--accessToken", LaunchArgsBuilder.REDACTED),
+            LaunchArgsBuilder.redactSensitiveArgs(listOf("--username", "Dev", "--accessToken", "abc"))
+        )
+        assertEquals(
+            listOf("--accessToken=${LaunchArgsBuilder.REDACTED}"),
+            LaunchArgsBuilder.redactSensitiveArgs(listOf("--accessToken=abc"))
+        )
+        assertEquals(
+            listOf("--session=${LaunchArgsBuilder.REDACTED}", "--version", "1.21.1"),
+            LaunchArgsBuilder.redactSensitiveArgs(listOf("--session=abc", "--version", "1.21.1"))
+        )
+        assertTrue(LaunchArgsBuilder.containsSensitiveToken("--accessToken abc"))
+        assertTrue(LaunchArgsBuilder.containsSensitiveToken("--accessToken=abc"))
+        assertFalse(LaunchArgsBuilder.containsSensitiveToken("--accessToken ${LaunchArgsBuilder.REDACTED}"))
+        assertFalse(LaunchArgsBuilder.containsSensitiveToken("--accessToken ${LaunchArgsBuilder.TOKEN_PLACEHOLDER}"))
+    }
+
+    @Test
+    fun `android launch uses a bare argv0 so JLI cannot re-exec an app-private bin java`() {
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
+            instanceDir = File("/tmp/kryon-instance"),
+            account = Account(id = "a", username = "P", uuid = "0", authType = AuthType.OFFLINE, accessToken = "t"),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/tmp/authlib.jar",
+            javaHomeDir = "/data/user/0/com.kryon.launcher/files/runtimes/jre-21"
+        )
+        assertTrue(spec.inProcessJli)
+        assertEquals("java", spec.jvmArgs.first())
+        assertFalse(spec.jvmArgs.any { it.endsWith("/bin/java") })
+
+        val desktopStyle = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(id = "i1", name = "Test", minecraftVersion = "1.21.1", modLoader = ModLoader.VANILLA),
+            instanceDir = File("/tmp/kryon-instance"),
+            account = Account(id = "a", username = "P", uuid = "0", authType = AuthType.OFFLINE, accessToken = "t"),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/tmp/authlib.jar",
+            javaHomeDir = "/opt/jdk-21",
+            inProcessJli = false
+        )
+        assertEquals("/opt/jdk-21/bin/java", desktopStyle.jvmArgs.first())
+    }
+
+    @Test
+    fun `jli re-exec triggers are reported only for paths that actually contain libjvm`() {
+        val root = File(System.getProperty("java.io.tmpdir"), "kryon-jli-${System.nanoTime()}")
+        val emptyDir = File(root, "unrelated").apply { mkdirs() }
+        val jvmDir = File(root, "lib/server").apply { mkdirs() }
+        File(jvmDir, "libjvm.so").writeText("stub")
+        try {
+            assertEquals(
+                listOf(jvmDir.absolutePath),
+                LaunchArgsBuilder.jliReexecTriggers(listOf(emptyDir, jvmDir, File(root, "missing")).joinToString(File.pathSeparator))
+            )
+            assertTrue(LaunchArgsBuilder.jliReexecTriggers(emptyDir.absolutePath).isEmpty())
+            assertTrue(LaunchArgsBuilder.jliReexecTriggers(null).isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun basePlan() = OptimizationPlan(
+        tier = PerformanceTier.BALANCED,
+        suggestedMcVersion = "1.21.1",
+        recommendedMaxMemoryMb = 2048,
+        recommendedRenderer = RendererBackend.MOBILE_GLUES,
+        resolutionScalePercent = 100,
+        targetFpsCap = 60,
+        enableReducedLauncherAnimations = false,
+        jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
+        tips = emptyList()
+    )
 }

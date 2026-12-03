@@ -37,6 +37,7 @@ import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.InstalledJre
+import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
@@ -80,7 +81,9 @@ data class KryonUiState(
     val statusBanner: String? = null,
     val preparedGameFiles: PreparedGameFiles? = null,
     val launchPreviewSpec: LaunchSpec? = null,
-    val readyLibJliPath: String? = null
+    val readyLibJliPath: String? = null,
+    /** Why the last play/prepare attempt stopped, shown as a plain-language next step. */
+    val launchBlockedReason: String? = null
 ) {
     val activeInstance: MinecraftInstance?
         get() = instances.find { it.id == selectedInstanceId } ?: instances.firstOrNull()
@@ -244,7 +247,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         installedSlugs = trackedSlugs,
                         optimizationPlan = updatedPlan ?: it.optimizationPlan,
                         preparedGameFiles = null,
-                        launchPreviewSpec = null
+                        launchPreviewSpec = null,
+                        launchBlockedReason = null
                     )
                 }
             }
@@ -253,7 +257,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createInstance(name: String, mcVersion: String, loader: ModLoader) {
         val parsed = MinecraftVersion.parseOrNull(mcVersion)
-        if (parsed != null && !parsed.isSupported) {
+        if (parsed == null) {
+            _uiState.update {
+                it.copy(statusBanner = "'$mcVersion' is not a Minecraft version Kryon understands. Pick a version from the list.")
+            }
+            return
+        }
+        if (!parsed.isSupported) {
             _uiState.update { it.copy(statusBanner = parsed.unsupportedReason()) }
             return
         }
@@ -410,7 +420,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val plan = state.optimizationPlan ?: return
 
         val parsedVersion = MinecraftVersion.parseOrNull(instance.minecraftVersion)
-        if (parsedVersion != null && !parsedVersion.isSupported) {
+        if (parsedVersion == null) {
+            _uiState.update {
+                it.copy(
+                    statusBanner = "Profile '${instance.name}' has an unreadable Minecraft version '${instance.minecraftVersion}'.",
+                    launchBlockedReason = "This profile's Minecraft version is not recognised. Edit the profile or create a new one with a listed version."
+                )
+            }
+            return
+        }
+        if (!parsedVersion.isSupported) {
             _uiState.update { it.copy(statusBanner = parsedVersion.unsupportedReason()) }
             return
         }
@@ -473,7 +492,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             engineMissingItems = if (lwjglReady) engineDiag.missingItems else engineDiag.missingItems + "lwjgl/${spec.lwjglVersion}",
                             preparedGameFiles = preparedFiles,
                             launchPreviewSpec = spec,
-                            readyLibJliPath = matchingJre?.libJliPath
+                            readyLibJliPath = matchingJre?.libJliPath,
+                            launchBlockedReason = if (matchingJre == null || !(engineDiag.isReady && lwjglReady)) {
+                                buildString {
+                                    append("Minecraft ${instance.minecraftVersion} is downloaded, but it cannot start yet: ")
+                                    val gap = buildList {
+                                        if (matchingJre == null) add("Java ${preparedFiles.requiredJavaMajor} is not installed")
+                                        if (!lwjglReady) add("LWJGL ${spec.lwjglVersion} is missing")
+                                        if (!engineDiag.isReady) add("the graphics engine is incomplete")
+                                    }
+                                    append(gap.joinToString("; "))
+                                    append(".")
+                                }
+                            } else null
                         )
                     }
                 } finally {
@@ -679,16 +710,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
         val state = _uiState.value
         if (libJliPath.isNullOrBlank() || !state.isEngineReady) {
-            _uiState.update {
-                it.copy(statusBanner = "Missing verified Java ${spec.requiredJavaMajor} or engine components. Run 1-Tap Setup first.")
-            }
+            reportLaunchBlocked()
             return
         }
         val active = state.activeInstance ?: return
         val matchedJre = state.installedJres.find { it.libJliPath == libJliPath }
-        if (matchedJre == null || matchedJre.majorVersion < spec.requiredJavaMajor) {
+        if (matchedJre == null || !JavaRuntimeCompatibility.isMajorCompatible(matchedJre.majorVersion, spec.requiredJavaMajor)) {
             _uiState.update {
-                it.copy(statusBanner = "Incompatible Java runtime for Minecraft ${active.minecraftVersion} (requires Java ${spec.requiredJavaMajor}).")
+                it.copy(
+                    launchBlockedReason = "Minecraft ${active.minecraftVersion} needs Java ${spec.requiredJavaMajor}, " +
+                        "but the selected runtime is ${matchedJre?.let { "Java ${it.majorVersion}" } ?: "missing"}. " +
+                        "Install the matching Java below.",
+                    statusBanner = "Wrong Java runtime for Minecraft ${active.minecraftVersion} (needs Java ${spec.requiredJavaMajor})."
+                )
             }
             return
         }
@@ -715,7 +749,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             runtimeLibraryPath = spec.runtimeLibraryPath,
             relaunchLauncherOnExit = lowRamFreeLauncher,
             launchArgs = spec.jvmArgs + spec.gameArgs,
-            environment = spec.environment
+            environment = spec.environment,
+            accountId = spec.accountId,
+            needsSessionToken = spec.needsSessionToken
         )
         writeLaunchConfigAtomically(config)
 
@@ -744,7 +780,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun writeLaunchConfigAtomically(config: PendingLaunchConfig) {
+    private fun writeLaunchConfigAtomically(rawConfig: PendingLaunchConfig) {
+        // Defence in depth: never persist a real token even if a future caller changes the spec.
+        val config = rawConfig.copy(
+            launchArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.launchArgs)
+                .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg }
+        )
+        if (LaunchArgsBuilder.containsSensitiveToken(config.launchArgs.joinToString(" "))) {
+            android.util.Log.e("KryonLauncher", "Refusing to persist launch config containing a token-shaped value")
+            return
+        }
         val target = File(app.filesDir, "pending_launch.json")
         val tmp = File(app.filesDir, "pending_launch.json.tmp")
         try {
@@ -898,6 +943,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissLaunchPreview() {
         _uiState.update { it.copy(launchPreviewSpec = null) }
+    }
+
+    /**
+     * Called when the user taps PLAY. Keeps the checklist dialog open on a fresh install but states
+     * plainly what is missing, instead of leaving a "Ready to Play!" panel that cannot start.
+     */
+    fun reportLaunchBlocked() {
+        val state = _uiState.value
+        val missing = buildList {
+            if (state.readyLibJliPath.isNullOrBlank()) add("Java runtime")
+            if (!state.isEngineReady) add("graphics engine (LWJGL + renderer)")
+        }
+        if (missing.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                launchBlockedReason = "Nothing starts until ${missing.joinToString(" and ")} is installed. " +
+                    "Tap Download & Verify below, then Start Game.",
+                statusBanner = "Setup needed: ${missing.joinToString(" and ")}"
+            )
+        }
+    }
+
+    fun clearLaunchBlocked() {
+        _uiState.update { it.copy(launchBlockedReason = null) }
     }
 
     fun addOfflineAccount(username: String) {

@@ -66,6 +66,7 @@ import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 
@@ -83,7 +84,8 @@ fun InstancesScreen(
     onPlayInstance: () -> Unit,
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
     onInstallJre: (Int) -> Unit,
-    onDismissLaunchPreview: () -> Unit
+    onDismissLaunchPreview: () -> Unit,
+    onBlockedPlay: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
@@ -99,7 +101,7 @@ fun InstancesScreen(
         MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor
     } ?: 21
     val hasMatchingJava = state.installedJres.any { jre ->
-        if (requiredJavaForActive <= 8) jre.majorVersion == 8 else jre.majorVersion >= requiredJavaForActive
+        JavaRuntimeCompatibility.isMajorCompatible(jre.majorVersion, requiredJavaForActive)
     }
     val actionsLocked = state.isBusyOperation || installProgress != null
 
@@ -508,6 +510,14 @@ fun InstancesScreen(
                     LaunchChecklistRow("Minecraft ${active?.minecraftVersion ?: ""} & Libraries", true)
                     LaunchChecklistRow("Java ${spec.requiredJavaMajor} Runtime (${state.deviceProfile?.primaryAbi ?: ""})", jliPath != null)
                     LaunchChecklistRow("LWJGL ${spec.lwjglVersion} & ${spec.activeRenderer.displayName}", engineReady)
+                    state.launchBlockedReason?.let { reason ->
+                        Text(
+                            text = reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     if (!allReady) {
                         if (state.engineMissingItems.isNotEmpty()) {
                             Text(
@@ -517,7 +527,8 @@ fun InstancesScreen(
                             )
                         }
                         Text(
-                            text = "Tap below to download & verify the required Java ${spec.requiredJavaMajor} runtime and native graphics engine.",
+                            text = "Download & Verify installs the Java ${spec.requiredJavaMajor} runtime and the native graphics engine, then re-checks them. " +
+                                "It needs an internet connection and roughly 250 MB of free storage.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -547,11 +558,15 @@ fun InstancesScreen(
             },
             confirmButton = {
                 if (!state.isDownloadingRuntime) {
-                    Button(
-                        onClick = { onLaunchGameSurface(spec, jliPath) },
-                        enabled = allReady
-                    ) {
-                        Text("Start Game")
+                    if (allReady) {
+                        Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
+                            Text("Start Game")
+                        }
+                    } else {
+                        // No dead "disabled" primary button that looks broken: explain instead.
+                        TextButton(onClick = { onBlockedPlay() }) {
+                            Text("Why can't I play yet?")
+                        }
                     }
                 }
             },

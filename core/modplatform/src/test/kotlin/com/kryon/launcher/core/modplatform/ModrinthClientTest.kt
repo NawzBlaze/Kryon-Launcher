@@ -192,4 +192,108 @@ class ModrinthClientTest {
         assertTrue(File(modsDir, "fabric-api-1.0.0.jar").isFile)
         assertFalse(File(modsDir, "conflict.jar").exists())
     }
+
+    @Test
+    fun `coordinator never installs a build for the wrong Minecraft version or loader`() = runBlocking {
+        val modsDir = tempFolder.newFolder("wrong-version")
+        val fakeApi = object : ModrinthApi {
+            override suspend fun getProject(projectIdOrSlug: String): Result<ModProject> =
+                Result.success(ModProject(projectIdOrSlug, projectIdOrSlug, projectIdOrSlug, ""))
+
+            override suspend fun getCompatibleVersions(
+                projectIdOrSlug: String,
+                minecraftVersion: String?,
+                modLoader: ModLoader?,
+                resourceKind: ResourceKind
+            ): Result<List<ModVersion>> = Result.success(
+                listOf(
+                    // Returned despite the 1.21.1/Fabric filter: 1.20.1 Forge build must be rejected.
+                    ModVersion(
+                        id = "wrong",
+                        projectId = "proj-wrong",
+                        name = "1.0",
+                        versionNumber = "1.0",
+                        gameVersions = listOf("1.20.1"),
+                        loaders = listOf("forge"),
+                        files = listOf(ModFileArtifact("https://example/w.jar", "wrong.jar", 10))
+                    ),
+                    ModVersion(
+                        id = "right",
+                        projectId = "proj-right",
+                        name = "2.0",
+                        versionNumber = "2.0",
+                        gameVersions = listOf("1.21.1"),
+                        loaders = listOf("fabric"),
+                        files = listOf(ModFileArtifact("https://example/r.jar", "right.jar", 10))
+                    )
+                )
+            )
+
+            override suspend fun downloadArtifact(artifact: ModFileArtifact, destinationDir: File): Result<File> {
+                assertFalse(artifact.fileName == "wrong.jar")
+                val f = File(destinationDir, artifact.fileName).apply { writeText("ok") }
+                return Result.success(f)
+            }
+        }
+
+        val outcome = ModInstallCoordinator(fakeApi).installBatch(
+            targets = listOf("any" to "Any Mod"),
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.FABRIC,
+            resourceKind = ResourceKind.MOD,
+            destinationDir = modsDir,
+            existingByProjectOrSlug = emptyMap()
+        )
+
+        assertEquals(1, outcome.installed.size)
+        assertEquals("right.jar", outcome.installed.single().fileName)
+        assertFalse(File(modsDir, "wrong.jar").exists())
+        assertTrue(File(modsDir, "right.jar").isFile)
+    }
+
+    @Test
+    fun `depth-limited nested dependency is reported as a limit, not as a mystery failure`() = runBlocking {
+        val modsDir = tempFolder.newFolder("depth-limit")
+        val fakeApi = object : ModrinthApi {
+            override suspend fun getProject(projectIdOrSlug: String): Result<ModProject> =
+                Result.success(ModProject(projectIdOrSlug, projectIdOrSlug, projectIdOrSlug, ""))
+
+            override suspend fun getCompatibleVersions(
+                projectIdOrSlug: String,
+                minecraftVersion: String?,
+                modLoader: ModLoader?,
+                resourceKind: ResourceKind
+            ): Result<List<ModVersion>> = Result.success(
+                listOf(
+                    ModVersion(
+                        id = projectIdOrSlug,
+                        projectId = projectIdOrSlug,
+                        name = "1.0",
+                        versionNumber = "1.0",
+                        gameVersions = listOf("1.21.1"),
+                        loaders = listOf("fabric"),
+                        files = listOf(ModFileArtifact("https://example/$projectIdOrSlug.jar", "$projectIdOrSlug.jar", 10)),
+                        dependencies = listOf(ModDependency("dep-$projectIdOrSlug", null, "required"))
+                    )
+                )
+            )
+
+            override suspend fun downloadArtifact(artifact: ModFileArtifact, destinationDir: File): Result<File> {
+                val f = File(destinationDir, artifact.fileName).apply { writeText("ok") }
+                return Result.success(f)
+            }
+        }
+
+        val outcome = ModInstallCoordinator(fakeApi).installBatch(
+            targets = listOf("root" to "Root"),
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.FABRIC,
+            resourceKind = ResourceKind.MOD,
+            destinationDir = modsDir,
+            existingByProjectOrSlug = emptyMap(),
+            maxDepth = 1
+        )
+
+        assertTrue(outcome.failed.any { it.second.contains("install limit") })
+    }
 }
