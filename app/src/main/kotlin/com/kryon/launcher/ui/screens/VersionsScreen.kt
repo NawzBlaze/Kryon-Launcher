@@ -287,6 +287,10 @@ fun VersionsScreen(
     if (showCreateDialog) {
         CreateInstanceDialog(
             availableVersions = state.availableMcVersions,
+            // Default to the version the optimiser currently suggests, which is the same default
+            // the Play screen uses; the user can still pick any version in the dialog.
+            suggestedVersion = state.optimizationPlan?.suggestedMcVersion
+                ?: state.availableMcVersions.firstOrNull().orEmpty(),
             onDismiss = { showCreateDialog = false },
             onCreate = { name, version, loader ->
                 showCreateDialog = false
