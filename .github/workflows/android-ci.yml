@@ -98,6 +98,12 @@ jobs:
               tail -40 /tmp/unit-tests.log 2>/dev/null || echo '(no captured output)'
               echo '```'
             fi
+            # A short count is also written to the log so a passing run still says how many
+            # tests actually executed, instead of only "BUILD SUCCESSFUL".
+            total=$(grep -hoE 'tests="[0-9]+"' $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null) 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+            fail=$(grep -hoE 'failures="[0-9]+"' $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null) 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+            echo "Unit tests executed: ${total:-0} (failures: ${fail:-0})" >> "$GITHUB_STEP_SUMMARY"
+            echo "UNIT TEST TOTALS: executed=${total:-0} failures=${fail:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
 
           # Annotations are the channel that is readable from every client.
