@@ -1,209 +1,303 @@
 package com.kryon.launcher.core.runtime
 
-import android.os.Build
-import android.system.Os
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.tukaani.xz.XZInputStream
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.InputStream
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 
 data class InstalledJre(
     val majorVersion: Int,
+    val fullVersion: String = majorVersion.toString(),
+    val osArch: String = "",
     val rootDir: File,
-    val libJliPath: String
+    val libJliPath: String,
+    val isJdk8Layout: Boolean = false
 )
 
 data class RuntimePackPreset(
     val majorVersion: Int,
     val label: String,
+    val abi: String,
     val archiveUrls: List<String>
 )
 
 class RuntimePackManager(
     private val runtimesRootDir: File,
-    private val httpClient: OkHttpClient = defaultClient()
+    private val httpClient: OkHttpClient = defaultClient(),
+    private val activeAbiProvider: () -> String = { AbiUtils.activeProcessAbi() }
 ) {
 
     fun listInstalledJres(): List<InstalledJre> {
         if (!runtimesRootDir.exists()) return emptyList()
-        return listOf(8, 17, 21).mapNotNull { major ->
-            val dir = File(runtimesRootDir, "jre-$major")
-            val jli = findLibJli(dir)
-            if (dir.exists() && jli != null) {
-                InstalledJre(majorVersion = major, rootDir = dir, libJliPath = jli.absolutePath)
-            } else null
-        }
+        val activeAbi = activeAbiProvider()
+        return runtimesRootDir.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("jre-") && !it.name.contains(".staging") && !it.name.contains(".backup") }
+            ?.mapNotNull { dir -> inspectJreDirectory(dir, activeAbi).getOrNull() }
+            ?.sortedBy { it.majorVersion }
+            .orEmpty()
     }
 
+    /**
+     * Selects a verified, ABI-compatible JRE satisfying [requiredMajor].
+     * Never falls back to an older incompatible Java major.
+     */
     fun findBestJre(requiredMajor: Int): InstalledJre? {
-        val installed = listInstalledJres()
-        return installed.find { it.majorVersion == requiredMajor }
-            ?: installed.filter { it.majorVersion >= requiredMajor }.minByOrNull { it.majorVersion }
-            ?: installed.maxByOrNull { it.majorVersion }
+        val compatible = listInstalledJres()
+        if (requiredMajor <= 8) {
+            // MC <= 1.16.5 requires Java 8 specifically (later majors break legacy mods/ASM/Nashorn)
+            return compatible.find { it.majorVersion == 8 }
+        }
+        if (requiredMajor in 9..17) {
+            return compatible.find { it.majorVersion == requiredMajor }
+                ?: compatible.find { it.majorVersion == 17 }
+        }
+        if (requiredMajor in 18..21) {
+            return compatible.find { it.majorVersion == requiredMajor }
+                ?: compatible.find { it.majorVersion == 21 }
+        }
+        // Java 22+ (including Java 25 for MC 26.x)
+        return compatible.find { it.majorVersion == requiredMajor }
+            ?: compatible.filter { it.majorVersion >= requiredMajor }.minByOrNull { it.majorVersion }
     }
 
     fun presetForDevice(requiredMajor: Int): RuntimePackPreset {
-        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-        val pojArch = when {
-            abi.startsWith("arm64") -> "arm64"
-            abi.startsWith("armeabi") -> "arm"
-            abi.startsWith("x86_64") -> "x86_64"
-            else -> "arm64"
+        val activeAbi = activeAbiProvider()
+        val targetMajor = resolvePresetMajor(requiredMajor)
+        val arch = AbiUtils.zalithArchName(activeAbi)
+
+        if (targetMajor == 25 && arch == "x86") {
+            throw IllegalStateException("Java 25 is not available for 32-bit x86 in the Zalith 2.9 runtime repository.")
         }
 
-        return when {
-            requiredMajor <= 8 -> RuntimePackPreset(
-                majorVersion = 8,
-                label = "OpenJDK 8 ($pojArch)",
-                archiveUrls = listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre8-40df388/jre8-$pojArch-20220811-release.tar.xz"
-                )
+        val base = "$ZALITH_RUNTIMES_BASE/jre-$targetMajor"
+        return RuntimePackPreset(
+            majorVersion = targetMajor,
+            label = "OpenJDK $targetMajor ($activeAbi)",
+            abi = activeAbi,
+            archiveUrls = listOf(
+                "$base/universal.tar.xz",
+                "$base/bin-$arch.tar.xz"
             )
-            requiredMajor <= 17 -> RuntimePackPreset(
-                majorVersion = 17,
-                label = "OpenJDK 17 ($pojArch)",
-                archiveUrls = listOf(
-                    "https://github.com/PojavLauncherTeam/android-openjdk-build-multiarch/releases/download/jre17-ec28559/jre17-$pojArch-20210825-release.tar.xz"
-                )
-            )
-            else -> RuntimePackPreset(
-                majorVersion = 21,
-                label = "OpenJDK 21 ($pojArch)",
-                archiveUrls = listOf(
-                    "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/main/ZalithLauncher/src/main/assets/runtimes/jre-21/universal.tar.xz",
-                    "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/main/ZalithLauncher/src/main/assets/runtimes/jre-21/bin-$pojArch.tar.xz"
-                )
-            )
-        }
+        )
     }
 
     suspend fun downloadAndInstallJre(
         preset: RuntimePackPreset,
+        engineDir: File? = null,
         onStatus: (String) -> Unit = {}
     ): Result<InstalledJre> = withContext(Dispatchers.IO) {
         runCatching {
             runtimesRootDir.mkdirs()
-            val targetDir = File(runtimesRootDir, "jre-${preset.majorVersion}")
-            if (targetDir.exists()) targetDir.deleteRecursively()
-            targetDir.mkdirs()
+            ArchiveSecurity.ensureFreeSpace(runtimesRootDir, 180L * 1024L * 1024L)
 
-            preset.archiveUrls.forEachIndexed { index, url ->
-                val archiveFile = File(runtimesRootDir, "jre-${preset.majorVersion}-part$index.tar.xz")
-                onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
+            val stagingDir = File(runtimesRootDir, "jre-${preset.majorVersion}.staging")
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
 
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "KryonLauncher/0.1.0")
-                    .build()
+            val downloadedParts = mutableListOf<File>()
+            try {
+                preset.archiveUrls.forEachIndexed { index, url ->
+                    val archiveFile = File(runtimesRootDir, "jre-${preset.majorVersion}-part$index.tar.xz.tmp")
+                    downloadedParts.add(archiveFile)
+                    onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
 
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        error("Runtime download failed (HTTP ${response.code})")
+                    val request = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", USER_AGENT)
+                        .build()
+
+                    httpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            error("Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}")
+                        }
+                        val body = response.body?.byteStream() ?: error("Empty JRE stream")
+                        archiveFile.outputStream().use { out -> body.copyTo(out) }
                     }
-                    val body = response.body?.byteStream() ?: error("Empty JRE stream")
-                    archiveFile.outputStream().use { out -> body.copyTo(out) }
+
+                    onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
+                    archiveFile.inputStream().use { fis ->
+                        ArchiveSecurity.extractTarXzSafe(fis, stagingDir)
+                    }
+                    archiveFile.delete()
                 }
 
-                onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
-                archiveFile.inputStream().use { fis ->
-                    extractTarXz(fis, targetDir)
-                }
-                archiveFile.delete()
+                postPrepareJre(stagingDir, engineDir, preset.abi)
+                val verified = inspectJreDirectory(stagingDir, preset.abi).getOrThrow()
+                val finalDir = File(runtimesRootDir, "jre-${verified.majorVersion}")
+                ArchiveSecurity.swapDirectoryAtomically(stagingDir, finalDir)
+                inspectJreDirectory(finalDir, preset.abi).getOrThrow()
+            } finally {
+                downloadedParts.forEach { if (it.exists()) it.delete() }
+                if (stagingDir.exists()) stagingDir.deleteRecursively()
             }
-
-            val jli = findLibJli(targetDir)
-                ?: error("Installed JRE archive did not contain libjli.so")
-            InstalledJre(preset.majorVersion, targetDir, jli.absolutePath)
         }
     }
 
     suspend fun importLocalArchive(
-        majorVersion: Int,
         fileName: String,
-        stream: InputStream
+        stream: java.io.InputStream,
+        engineDir: File? = null
     ): Result<InstalledJre> = withContext(Dispatchers.IO) {
         runCatching {
-            val targetDir = File(runtimesRootDir, "jre-$majorVersion")
-            if (targetDir.exists()) targetDir.deleteRecursively()
-            targetDir.mkdirs()
+            runtimesRootDir.mkdirs()
+            ArchiveSecurity.ensureFreeSpace(runtimesRootDir, 180L * 1024L * 1024L)
 
-            if (fileName.endsWith(".zip", ignoreCase = true)) {
-                extractZip(stream, targetDir)
-            } else {
-                extractTarXz(stream, targetDir)
-            }
-
-            val jli = findLibJli(targetDir)
-                ?: error("Archive does not contain libjli.so")
-            InstalledJre(majorVersion, targetDir, jli.absolutePath)
-        }
-    }
-
-    private fun extractTarXz(inputStream: InputStream, destDir: File) {
-        val buffered = BufferedInputStream(inputStream)
-        XZInputStream(buffered).use { xzIn ->
-            TarArchiveInputStream(xzIn).use { tarIn ->
-                val canonicalDest = destDir.canonicalPath
-                var entry = tarIn.nextEntry
-                while (entry != null) {
-                    val outFile = File(destDir, entry.name)
-                    if (!outFile.canonicalPath.startsWith(canonicalDest)) {
-                        throw SecurityException("Blocked unsafe tar entry: ${entry.name}")
-                    }
+            val stagingDir = File(runtimesRootDir, "jre-import-${System.currentTimeMillis()}.staging")
+            stagingDir.mkdirs()
+            try {
+                stream.use { input ->
                     when {
-                        entry.isDirectory -> outFile.mkdirs()
-                        entry.isSymbolicLink -> {
-                            outFile.parentFile?.mkdirs()
-                            runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
-                        }
+                        fileName.endsWith(".zip", ignoreCase = true) ->
+                            ArchiveSecurity.extractZipSafe(input, stagingDir)
+                        fileName.endsWith(".tar.xz", ignoreCase = true) ||
+                            fileName.endsWith(".txz", ignoreCase = true) ->
+                            ArchiveSecurity.extractTarXzSafe(input, stagingDir)
                         else -> {
-                            outFile.parentFile?.mkdirs()
-                            outFile.outputStream().use { out -> tarIn.copyTo(out) }
-                            if ((entry.mode and 0b001_000_000) != 0) {
-                                outFile.setExecutable(true, false)
-                            }
+                            // Try tar.xz by default for extensionless content URIs
+                            ArchiveSecurity.extractTarXzSafe(input, stagingDir)
                         }
                     }
-                    entry = tarIn.nextEntry
                 }
-            }
-        }
-    }
 
-    private fun extractZip(inputStream: InputStream, destDir: File) {
-        val canonicalDest = destDir.canonicalPath
-        ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
-            var entry = zipIn.nextEntry
-            while (entry != null) {
-                val outFile = File(destDir, entry.name)
-                if (!outFile.canonicalPath.startsWith(canonicalDest)) {
-                    throw SecurityException("Blocked unsafe zip entry: ${entry.name}")
-                }
-                if (entry.isDirectory) {
-                    outFile.mkdirs()
+                // Handle archives that wrap everything in a single top-level directory (e.g. jdk-21.0.5/)
+                val effectiveRoot = unwrapSingleRootDir(stagingDir)
+                val activeAbi = activeAbiProvider()
+                postPrepareJre(effectiveRoot, engineDir, activeAbi)
+
+                val verified = inspectJreDirectory(effectiveRoot, activeAbi).getOrThrow()
+                val finalDir = File(runtimesRootDir, "jre-${verified.majorVersion}")
+                if (effectiveRoot != stagingDir) {
+                    val tempMoved = File(runtimesRootDir, "jre-${verified.majorVersion}.staging_unwrapped")
+                    if (tempMoved.exists()) tempMoved.deleteRecursively()
+                    if (!effectiveRoot.renameTo(tempMoved)) {
+                        effectiveRoot.copyRecursively(tempMoved, overwrite = true)
+                    }
+                    stagingDir.deleteRecursively()
+                    ArchiveSecurity.swapDirectoryAtomically(tempMoved, finalDir)
                 } else {
-                    outFile.parentFile?.mkdirs()
-                    outFile.outputStream().use { out -> zipIn.copyTo(out) }
+                    ArchiveSecurity.swapDirectoryAtomically(stagingDir, finalDir)
                 }
-                zipIn.closeEntry()
-                entry = zipIn.nextEntry
+                inspectJreDirectory(finalDir, activeAbi).getOrThrow()
+            } finally {
+                if (stagingDir.exists()) stagingDir.deleteRecursively()
             }
         }
     }
 
-    private fun findLibJli(root: File): File? {
+    internal fun inspectJreDirectory(root: File, activeAbi: String): Result<InstalledJre> = runCatching {
+        if (!root.exists()) error("Runtime directory does not exist.")
+        val releaseFile = File(root, "release")
+        val releaseInfo = AbiUtils.parseReleaseFile(releaseFile)
+            ?: error("Missing or invalid 'release' file in JRE (cannot verify Java version & architecture).")
+
+        val jli = findLibFile(root, "libjli.so")
+            ?: error("JRE archive does not contain libjli.so.")
+        val jvm = findLibFile(root, "libjvm.so")
+            ?: error("JRE archive does not contain libjvm.so.")
+
+        val jliAbi = AbiUtils.readElfAbi(jli)
+        val jvmAbi = AbiUtils.readElfAbi(jvm)
+        if (!AbiUtils.isAbiCompatible(releaseInfo.osArch, jliAbi, activeAbi) ||
+            (jvmAbi != null && jvmAbi != AbiUtils.normalizeAbi(activeAbi))
+        ) {
+            error(
+                "Incompatible JRE architecture: archive is ${releaseInfo.osArch.ifBlank { jliAbi ?: "unknown" }} " +
+                    "(ELF: ${jliAbi ?: "unknown"}), but device process requires $activeAbi."
+            )
+        }
+
+        val isJdk8 = File(root, "jre").isDirectory && File(root, "bin/javac").isFile
+        InstalledJre(
+            majorVersion = releaseInfo.majorVersion,
+            fullVersion = releaseInfo.javaVersion,
+            osArch = releaseInfo.osArch.ifBlank { activeAbi },
+            rootDir = root,
+            libJliPath = jli.absolutePath,
+            isJdk8Layout = isJdk8
+        )
+    }
+
+    internal fun postPrepareJre(jreRoot: File, engineDir: File?, activeAbi: String) {
+        val isJdk8 = File(jreRoot, "jre").isDirectory
+        val libBase = if (isJdk8) File(jreRoot, "jre/lib") else File(jreRoot, "lib")
+        val archSubdir = AbiUtils.jreArchSubdirs(activeAbi)
+            .map { File(libBase, it) }
+            .firstOrNull { it.isDirectory }
+            ?: libBase
+
+        val ft6 = File(archSubdir, "libfreetype.so.6")
+        val ft = File(archSubdir, "libfreetype.so")
+        if (ft6.isFile && (!ft.exists() || ft.length() != ft6.length())) {
+            ft6.copyTo(ft, overwrite = true)
+        }
+
+        // Ensure bin/* binaries (e.g. bin/java for JLI_Launch) and helpers are executable.
+        listOf(File(jreRoot, "bin"), File(jreRoot, "jre/bin")).filter { it.isDirectory }.forEach { binDir ->
+            binDir.listFiles()?.forEach { if (it.isFile) it.setExecutable(true, false) }
+        }
+        listOf(File(jreRoot, "lib/jspawnhelper"), File(jreRoot, "jre/lib/jspawnhelper")).forEach {
+            if (it.isFile) it.setExecutable(true, false)
+        }
+
+        if (engineDir != null && engineDir.isDirectory) {
+            listOf("libawt_xawt.so", "libjsound.so").forEach { libName ->
+                val src = File(engineDir, libName)
+                if (src.isFile) {
+                    val dst = File(archSubdir, libName)
+                    src.copyTo(dst, overwrite = true)
+                    dst.setExecutable(true, false)
+                }
+            }
+        }
+
+        val unpack200 = engineDir?.let { File(it, "libunpack200.so") }?.takeIf { it.isFile }
+        val packFiles = jreRoot.walkTopDown().filter { it.isFile && it.name.endsWith(".pack") }.toList()
+        if (packFiles.isNotEmpty()) {
+            if (unpack200 == null) {
+                error("Java 8 archive contains .pack files, but libunpack200.so is missing.")
+            }
+            packFiles.forEach { packFile ->
+                val outJar = File(packFile.absolutePath.removeSuffix(".pack"))
+                val proc = ProcessBuilder(unpack200.absolutePath, "-r", packFile.absolutePath, outJar.absolutePath)
+                    .directory(engineDir)
+                    .redirectErrorStream(true)
+                    .start()
+                val exit = proc.waitFor()
+                if (exit != 0 || !outJar.isFile) {
+                    error("libunpack200.so failed (exit=$exit) for ${packFile.name}")
+                }
+            }
+        }
+    }
+
+    private fun unwrapSingleRootDir(stagingDir: File): File {
+        if (File(stagingDir, "release").isFile) return stagingDir
+        val children = stagingDir.listFiles().orEmpty()
+        if (children.size == 1 && children[0].isDirectory && File(children[0], "release").isFile) {
+            return children[0]
+        }
+        return stagingDir
+    }
+
+    private fun findLibFile(root: File, name: String): File? {
         if (!root.exists()) return null
-        return root.walkTopDown().firstOrNull { it.isFile && it.name == "libjli.so" }
+        return root.walkTopDown().firstOrNull { it.isFile && it.name == name }
     }
 
     companion object {
+        private const val ZALITH_RUNTIMES_BASE =
+            "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/2.9/ZalithLauncher/src/main/assets/runtimes"
+        private const val USER_AGENT = "KryonLauncher/0.6.0"
+
+        fun resolvePresetMajor(requiredMajor: Int): Int = when {
+            requiredMajor <= 8 -> 8
+            requiredMajor <= 17 -> 17
+            requiredMajor <= 21 -> 21
+            else -> 25
+        }
+
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)

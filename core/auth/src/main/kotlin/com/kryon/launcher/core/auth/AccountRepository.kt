@@ -16,6 +16,18 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+interface TokenProtector {
+    fun isProtected(stored: String): Boolean
+    fun protect(plaintext: String): String
+    fun unprotect(stored: String): String?
+}
+
+object NoOpTokenProtector : TokenProtector {
+    override fun isProtected(stored: String): Boolean = true
+    override fun protect(plaintext: String): String = plaintext
+    override fun unprotect(stored: String): String = stored
+}
+
 @Serializable
 private data class YggdrasilAuthRequest(
     val username: String,
@@ -38,23 +50,64 @@ private data class YggdrasilAuthResponse(
 
 class AccountRepository(
     private val storageFile: File,
-    private val httpClient: OkHttpClient = defaultHttpClient()
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val tokenProtector: TokenProtector = NoOpTokenProtector
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
     }
 
+    @Synchronized
     fun loadAccounts(): List<Account> {
         if (!storageFile.exists()) return emptyList()
-        return runCatching {
+        val stored = runCatching {
             json.decodeFromString<List<Account>>(storageFile.readText())
-        }.getOrDefault(emptyList())
+        }.getOrElse { return emptyList() }
+
+        var needsMigrationSave = false
+        val decrypted = stored.map { acc ->
+            val rawToken = acc.accessToken
+            if (rawToken.isBlank()) {
+                acc
+            } else if (!tokenProtector.isProtected(rawToken)) {
+                // Legacy plaintext token: preserve in memory and migrate to encrypted storage
+                needsMigrationSave = true
+                acc
+            } else {
+                val plain = tokenProtector.unprotect(rawToken).orEmpty()
+                acc.copy(accessToken = plain)
+            }
+        }
+
+        if (needsMigrationSave) {
+            saveAccounts(decrypted)
+        }
+        return decrypted
     }
 
+    @Synchronized
     fun saveAccounts(accounts: List<Account>) {
         storageFile.parentFile?.mkdirs()
-        storageFile.writeText(json.encodeToString(accounts))
+        val protectedAccounts = accounts.map { acc ->
+            if (acc.accessToken.isBlank()) {
+                acc
+            } else {
+                val enc = if (tokenProtector.isProtected(acc.accessToken)) {
+                    acc.accessToken
+                } else {
+                    tokenProtector.protect(acc.accessToken)
+                }
+                acc.copy(accessToken = enc)
+            }
+        }
+        val tempFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
+        tempFile.writeText(json.encodeToString(protectedAccounts))
+        if (storageFile.exists()) storageFile.delete()
+        if (!tempFile.renameTo(storageFile)) {
+            tempFile.copyTo(storageFile, overwrite = true)
+            tempFile.delete()
+        }
     }
 
     fun addOfflineAccount(username: String): Account {
@@ -90,13 +143,13 @@ class AccountRepository(
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body)
-                .header("User-Agent", "KryonLauncher/0.1.0")
+                .header("User-Agent", "KryonLauncher/0.6.0")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    error("Auth failed (${response.code}): ${raw.take(200)}")
+                    error("Auth failed (HTTP ${response.code})")
                 }
                 val parsed = json.decodeFromString<YggdrasilAuthResponse>(raw)
                 val profile = parsed.selectedProfile

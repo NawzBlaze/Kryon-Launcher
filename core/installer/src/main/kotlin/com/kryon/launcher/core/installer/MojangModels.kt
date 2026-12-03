@@ -134,5 +134,6 @@ data class PreparedGameFiles(
     val assetIndexId: String,
     val assetsDirPath: String,
     val clientJarPath: String,
-    val classpathJars: List<String>
+    val classpathJars: List<String>,
+    val jnaVersion: String? = null
 )

@@ -5,8 +5,8 @@
 <h1 align="center">Kryon Launcher</h1>
 
 <p align="center">
-  <strong>A fast, potato-phone friendly, open-source Minecraft: Java Edition launcher for Android.</strong><br/>
-  Inspired by FreesmLauncher & Prism Launcher, built natively with Kotlin, Jetpack Compose, and a lean C11 JNI bridge.
+  <strong>An open-source Minecraft: Java Edition launcher for Android focused on low-RAM reliability, safe JVM sizing, and transparent compatibility.</strong><br/>
+  Built with Kotlin, Jetpack Compose, and the Pojav/Zalith Android JNI runtime bridge.
 </p>
 
 <p align="center">
@@ -18,75 +18,70 @@
 
 ---
 
+## Supported Compatibility Matrix
+
+| Dimension | Supported | Unsupported / Notes |
+| --- | --- | --- |
+| **Minecraft Versions** | **1.13 – 1.21.x** (LWJGL 3.3.3), **26.1 – 26.3** (LWJGL 3.4.1) | **< 1.13** (LWJGL 2) is blocked in UI & installer until a verified LWJGL 2 bridge is added. |
+| **Mod Loaders** | **Vanilla**, **Fabric** | **Forge, NeoForge, Quilt**, and modpacks are not implemented and not offered in UI. |
+| **Java Runtimes** | **OpenJDK 8, 17, 21, 25** (Zalith 2.9 runtime packs + validated local `.tar.xz`/`.zip` import) | Exact version/ABI match enforced (`release` + ELF header check); never falls back to older incompatible Java. |
+| **Android & ABIs** | **Android 8.0+ (API 26–35+)** on **`arm64-v8a`**, **`armeabi-v7a`**, **`x86_64`** | 32-bit `x86` is not built. 32-bit ARM devices are heap-clamped to `<= 700 MB` (`-Xmx`). |
+| **Renderers** | **GL4ES** (`opengles2`), **MobileGlues** (`opengles3_mobileglues`) | GPU driver bugs vary across Adreno, Mali, PowerVR, and emulators; test on target hardware. |
+| **Accounts** | **Offline**, **Ely.by** (`authlib-injector 1.2.8` SHA-256 verified) | **Microsoft OAuth** is not implemented and not offered in UI. |
+
+---
+
 ## Key Features
 
 * **Potato-Phone Optimization Engine (`:core:performance`)**
-  * Automatically profiles device RAM, 32/64-bit ABI, CPU cores, and SoC/GPU hints in `< 1 ms` (4 tiers: `Potato`, `Low-End`, `Balanced`, `High`).
-  * Caps JVM `-Xmx` safely (including `-XX:+UseSerialGC`, `-Xms256M`, no `AlwaysPreTouch`, 32-bit clamp, `hs_err.log`) so Android's Low Memory Killer doesn't terminate the game on 2–4 GB RAM phones.
-  * Version-aware `options.txt` tuner (`renderDistance`, fast graphics, minimal particles, 0 mipmaps, `30 FPS` thermal cap on Potato) while preserving keybinds.
-  * **1-Click Potato Boost**: Installs version-filtered FPS mods (`Sodium`, `Sodium Extra`, `Lithium`, `FerriteCore`, `ImmediatelyFast`, `EntityCulling`, `Dynamic FPS`, `Krypton`, `Clumps`, `Starlight`, `Phosphor`, `ModernFix`).
-  * **Zero-Lag UI Mode & Lite Mode**: Reduces animations, separates progress flows from main screen state, kills the launcher process on ≤3.4 GB phones during gameplay, and relaunches on exit.
-
-* **1-Click Modrinth Hub (`:core:modplatform`)**
-  * Browse and install **Mods**, **Shaders**, and **Resource Packs** directly from Modrinth API v2 with SHA-1 verification.
-  * Toggle installed mods on/off per profile cleanly.
-
-* **Accounts & Player Skin Studio (`:core:auth`, `:core:skins`)**
-  * Supports **Offline**, **Ely.by**, and **Custom Authlib** profiles with automatic `-javaagent` `authlib-injector` configuration.
-  * **Pixel-Art Full-Body Skin Preview** rendered on pure Compose Canvas plus cached web skin gallery, Ely.by lookup, and local `64×64` / `64×32` PNG import.
-
-* **Freesm-Inspired Themes**
-  * **Obsidian Violet (Catppuccin Mocha)**, **Daylight Crisp (Catppuccin Latte)**, **Rosé Pine**, **Fluent Dark**, and **AMOLED Potato Black**.
-
-* **Mojang & Fabric Installer + Pocket-Style Controls (`:core:installer`, `:core:runtime`)**
-  * Downloads `version_manifest_v2.json`, client JARs, OS-filtered libraries, game assets, Fabric loader libraries, and Android OpenJDK (Java 8 / 17 / 21).
-  * `GameActivity` in an isolated `:game` process using `CallbackBridge` / `ZLBridge` / `VMLauncher` (`libpojavexec.so` + LWJGL 3.3.3 + `GL4ES` / `MobileGlues`), Pocket/Bedrock-style left joystick + right action cluster + 9-slot hotbar, interactive Control Layout Editor, hardware keyboard/gamepad support, and full Crash Report dialog.
+  * Profiles total RAM, 32/64-bit ABI, CPU cores, and SoC hints without stalling UI (`DeviceProfiler`).
+  * Recomputes complete, consistent `OptimizationPlan` presets (`Potato`, `Low-End`, `Balanced`, `High`) across heap `-Xmx`, GC (`SerialGC` vs `G1GC`), renderer backend, resolution scale, and FPS cap—while honoring per-profile memory overrides within safe device ceilings.
+  * Version-aware `options.txt` tuner (supports both traditional `1.x` and year-based `26.x` IDs) that backs up `options.txt.bak` and preserves keybinds.
+  * **Potato Boost**: Installs version- and loader-filtered Modrinth optimization mods with dependency resolution, conflict checks, JAR deduplication, and accurate installed/skipped/failed counts.
+* **Isolated `:game` Process & Native Bridge (`:core:runtime`, `:app`)**
+  * Uses the ZalithLauncher `2.9` host JNI contract (`POJAV_RENDERER`, `CriticalNativeTest`, `CallbackBridge`, `ZLBridge`, `LoggerBridge`, `VMLauncher`, Caciocavallo, `MioLibPatcher`, `MioLaunchWrapper`, JNA natives, DNS `resolv.conf`).
+  * Single-pass surface resolution scaling, `FLAG_KEEP_SCREEN_ON` during active sessions, lifecycle key/modifier release on pause/focus loss/surface destroy, touch-to-game coordinate mapping for menus + grabbed camera look, hardware keyboard/mouse/gamepad input, and clean `:game` process termination on exit so relaunching never hits a zombie JVM.
+* **Security & Privacy**
+  * Account access tokens encrypted at rest via **Android Keystore AES-256-GCM** (`AndroidKeystoreTokenProtector`), with automatic non-destructive migration of legacy plaintext `accounts.json`.
+  * `allowBackup="false"` plus `data_extraction_rules.xml` / `backup_rules.xml` excluding `accounts/`, `pending_launch.json`, and `crashes/`.
+  * Short-lived `pending_launch.json` deleted in `try/finally` on launch; `--accessToken` redacted from launcher/game logs.
+  * Hardened `.tar.xz` and `.zip` extractors blocking path traversal, escaping symlinks, and archive bombs, plus SHA-1/SHA-256 verification on downloads and Zalith component manifests.
 
 ---
 
-## Current Status & Roadmap
+## Required Runtime Downloads
 
-- [x] Multi-module Kotlin + Jetpack Compose architecture & Pojav/Zalith host-side bridge (`CallbackBridge`, `ZLBridge`, `VMLauncher`)
-- [x] 4-tier Device profiler, Potato JVM tuner, version-aware `options.txt` Tuner, & 1-Click Potato Boost
-- [x] Offline / Ely.by / Custom Authlib accounts + Full-Body Skin Studio & Web Skin Gallery
-- [x] Live Modrinth v2 browser + Mojang & Fabric downloader + OpenJDK `.tar.xz` installer
-- [x] Pocket/Bedrock-style touch controls + interactive in-game Control Layout Editor + Crash Report Viewer
-- [x] **R8 Release APK (`v0.5.0-beta`)**
-- [ ] **Next:** On-device end-to-end 3D frame verification across Adreno / Mali / x86_64 GPUs
+To keep the APK lean, Kryon downloads open-source runtime components on demand from pinned upstream releases:
+* **Engine & LWJGL Pack (~185 MB APK fetch, selective verified extraction)**: `ZalithLauncher-2.9-<abi>.apk`
+* **Java Runtimes (`jre-8`, `jre-17`, `jre-21`, `jre-25`)**: `ZalithLauncher/ZalithLauncher2` tag `2.9`
+* **authlib-injector (`1.2.8`)**: GitHub release `v1.2.8` / `authlib-injector.yushi.moe` (verified by SHA-256)
 
----
-
-## Architecture
-
-```text
-Kryon Launcher/
-├── app/                   # Jetpack Compose UI, Themes, GameActivity, ViewModel
-├── core/
-│   ├── model/             # Pure Kotlin domain models
-│   ├── performance/       # DeviceProfiler, PotatoOptimizer, options.txt Tuner
-│   ├── auth/              # Offline, Ely.by, Custom Authlib, authlib-injector
-│   ├── skins/             # PNG validator, Ely.by skin fetcher, SkinRepository
-│   ├── modplatform/       # Modrinth API v2 client & SHA-1 downloader
-│   ├── instances/         # Isolated per-version profiles & mod toggles
-│   ├── installer/         # Mojang manifest v2, Fabric Meta, authlib-injector
-│   └── runtime/           # C11 JNI bridge (EGL/input/JLI_Launch), JRE & Renderer managers
-└── docs/                  # Architecture, Contributing, Code of Conduct, Brand Assets
-```
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full license attribution.
 
 ---
 
-## Building from Source
+## Building & Release Signing
 
 ```bash
-./gradlew test assembleDebug
+# Unit tests across all modules
+./gradlew test --no-daemon
+
+# Debug APK
+./gradlew assembleDebug --no-daemon
+
+# Release APK (unsigned unless signing credentials are provided)
+./gradlew assembleRelease --no-daemon
 ```
 
 Requirements: **JDK 21**, **Android SDK 35**, **NDK 27+**, **CMake 3.22.1+**.
 
+### Release Signing
+Release builds do **not** use the Android debug key. To produce a signed release APK, supply credentials via environment variables (`KRYON_KEYSTORE_PATH`, `KRYON_KEYSTORE_PASSWORD`, `KRYON_KEY_ALIAS`, `KRYON_KEY_PASSWORD`) or a local git-ignored `keystore.properties` file (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without those, `assembleRelease` outputs an unsigned APK at `app/build/outputs/apk/release/app-release-unsigned.apk` that can be signed later with `apksigner`.
+
 ---
 
-## License & Credits
+## Known Limitations
 
-Licensed under **GNU General Public License v3.0** ([LICENSE](LICENSE)).
-
-Inspired by **FreesmLauncher**, **Prism Launcher**, **ZalithLauncher 2**, **MojoLauncher**, and **Amethyst / PojavLauncher**.
+* Background gameplay service is not implemented: backgrounding `GameActivity` releases held inputs and unfocuses the GLFW window.
+* Native C/GPU signals (`SIGSEGV`/`SIGABRT`) outside Dalvik cannot always produce a Java stack trace; Kryon retains `hs_err.log` and `latest_kryon.log` tails for diagnosis.
+* Device/GPU verification is explicitly scoped to tested environments in the release notes; universal compatibility across every Android GPU driver is not guaranteed.

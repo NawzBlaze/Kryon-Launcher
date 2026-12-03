@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">Kryon Launcher</string>
+    <string name="tab_play">Play</string>
+    <string name="tab_mods">Mods</string>
+    <string name="tab_skins">Skins</string>
+    <string name="tab_settings">Settings</string>
+    <string name="crash_dialog_title">Game Crash Report</string>
+    <string name="crash_dialog_copy">Copy</string>
+    <string name="crash_dialog_share">Share</string>
+    <string name="crash_dialog_clear">Clear &amp; Close</string>
+    <string name="unsupported_lwjgl2_notice">Minecraft versions below 1.13 require LWJGL 2 and are not supported in this release.</string>
 </resources>

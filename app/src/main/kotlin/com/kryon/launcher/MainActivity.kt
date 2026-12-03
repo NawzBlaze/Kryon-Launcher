@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -51,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,11 +79,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class KryonTab(val label: String, val icon: ImageVector) {
-    PLAY("Play", Icons.Default.PlayArrow),
-    DISCOVER("Mods", Icons.Default.Explore),
-    SKINS("Skins", Icons.Default.Face),
-    SETTINGS("Settings", Icons.Default.Settings)
+private enum class KryonTab(val labelRes: Int, val icon: ImageVector) {
+    PLAY(R.string.tab_play, Icons.Default.PlayArrow),
+    DISCOVER(R.string.tab_mods, Icons.Default.Explore),
+    SKINS(R.string.tab_skins, Icons.Default.Face),
+    SETTINGS(R.string.tab_settings, Icons.Default.Settings)
 }
 
 @Composable
@@ -96,13 +100,18 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     }
 
     LaunchedEffect(state.statusBanner) {
-        if (!state.statusBanner.isNullOrBlank()) {
-            delay(2800L)
+        val banner = state.statusBanner
+        if (!banner.isNullOrBlank()) {
+            val isError = banner.contains("fail", ignoreCase = true) ||
+                banner.contains("error", ignoreCase = true) ||
+                banner.contains("reject", ignoreCase = true) ||
+                banner.contains("missing", ignoreCase = true) ||
+                banner.contains("unsupported", ignoreCase = true)
+            delay(if (isError) 6500L else 3500L)
             viewModel.clearStatusBanner()
         }
     }
 
-    // Proper light/dark status-bar icon contrast (fixes Latte theme status bar icons)
     SideEffect {
         val window = (context as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = state.themePreset.isLight
@@ -119,21 +128,26 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal }
                     )
                     state.statusBanner?.let { banner ->
+                        val isError = banner.contains("fail", ignoreCase = true) ||
+                            banner.contains("error", ignoreCase = true) ||
+                            banner.contains("reject", ignoreCase = true) ||
+                            banner.contains("missing", ignoreCase = true) ||
+                            banner.contains("unsupported", ignoreCase = true)
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Default.Info,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -141,8 +155,19 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                     text = banner,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                IconButton(
+                                    onClick = viewModel::clearStatusBanner,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Dismiss message",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -154,11 +179,12 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     tonalElevation = 0.dp
                 ) {
                     KryonTab.entries.forEachIndexed { index, tab ->
+                        val label = stringResource(tab.labelRes)
                         NavigationBarItem(
                             selected = selectedTabIndex == index,
                             onClick = { selectedTabIndex = index },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
+                            icon = { Icon(tab.icon, contentDescription = label) },
+                            label = { Text(label, maxLines = 1) }
                         )
                     }
                 }
@@ -210,30 +236,45 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onUpdateRenderer = viewModel::updateInstanceRenderer,
                         onOpenControlsEditor = { viewModel.openTouchControlsEditor(context) },
                         onInstallRecommendedJre = viewModel::installRecommendedJre,
-                        onImportLocalJre = viewModel::importLocalJre,
-                        onImportRendererZip = viewModel::importRendererZip,
-                        onImportLwjglZip = viewModel::importLwjglZip
+                        onImportLocalJreUri = viewModel::importLocalJreUri,
+                        onImportRendererZipUri = viewModel::importRendererZipUri,
+                        onImportLwjglZipUri = viewModel::importLwjglZipUri
                     )
                 }
             }
         }
 
-        // Crash Dialog with Copy & Share
+        // Crash Dialog — retains crash files until user explicitly clears them
         crashReport?.let { report ->
             AlertDialog(
-                onDismissRequest = viewModel::dismissCrashReport,
-                title = { Text("Game Crash Report", fontWeight = FontWeight.Bold) },
+                onDismissRequest = {},
+                title = { Text(stringResource(R.string.crash_dialog_title), fontWeight = FontWeight.Bold) },
                 text = {
-                    Box(
-                        modifier = Modifier
-                            .heightIn(max = 280.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = report,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = report,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("KryonCrashLog", report))
+                            }) { Text(stringResource(R.string.crash_dialog_copy)) }
+                            TextButton(onClick = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Crash Log"))
+                            }) { Text(stringResource(R.string.crash_dialog_share)) }
+                        }
                     }
                 },
                 confirmButton = {
@@ -241,16 +282,12 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("KryonCrashLog", report))
                         viewModel.dismissCrashReport()
-                    }) { Text("Copy & Close") }
+                    }) { Text("Copy & Clear") }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, report)
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share Crash Log"))
-                    }) { Text("Share") }
+                    TextButton(onClick = viewModel::dismissCrashReport) {
+                        Text(stringResource(R.string.crash_dialog_clear))
+                    }
                 }
             )
         }

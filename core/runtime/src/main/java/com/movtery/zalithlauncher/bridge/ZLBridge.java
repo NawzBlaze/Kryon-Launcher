@@ -33,6 +33,6 @@ public final class ZLBridge {
     @Keep public static native String jObjectToString(Object object);
 
     static {
-        NativeLibraryLoader.ensureLoaded();
+        NativeLibraryLoader.loadPojavLib();
     }
 }

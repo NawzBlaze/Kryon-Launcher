@@ -39,6 +39,15 @@ private data class ModrinthHit(
 )
 
 @Serializable
+private data class ModrinthProjectDto(
+    val id: String,
+    val slug: String,
+    val title: String,
+    val description: String = "",
+    @SerialName("project_type") val projectType: String = "mod"
+)
+
+@Serializable
 private data class ModrinthVersionDto(
     val id: String,
     @SerialName("project_id") val projectId: String,
@@ -66,9 +75,34 @@ private data class ModrinthDependencyDto(
     @SerialName("dependency_type") val dependencyType: String = "optional"
 )
 
+data class InstalledModOutcome(
+    val installed: List<InstalledModItem> = emptyList(),
+    val skipped: List<Pair<String, String>> = emptyList(),
+    val failed: List<Pair<String, String>> = emptyList()
+)
+
+data class InstalledModItem(
+    val projectId: String,
+    val slug: String,
+    val title: String,
+    val versionNumber: String,
+    val fileName: String
+)
+
+interface ModrinthApi {
+    suspend fun getProject(projectIdOrSlug: String): Result<ModProject>
+    suspend fun getCompatibleVersions(
+        projectIdOrSlug: String,
+        minecraftVersion: String?,
+        modLoader: ModLoader?,
+        resourceKind: ResourceKind
+    ): Result<List<ModVersion>>
+    suspend fun downloadArtifact(artifact: ModFileArtifact, destinationDir: File): Result<File>
+}
+
 class ModrinthClient(
     private val httpClient: OkHttpClient = defaultClient()
-) {
+) : ModrinthApi {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun search(query: ModSearchQuery): Result<List<ModProject>> = withContext(Dispatchers.IO) {
@@ -112,7 +146,30 @@ class ModrinthClient(
         }
     }
 
-    suspend fun getCompatibleVersions(
+    override suspend fun getProject(projectIdOrSlug: String): Result<ModProject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("$BASE_URL/project/$projectIdOrSlug")
+                .header("User-Agent", USER_AGENT)
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    error("Modrinth project lookup failed (${response.code})")
+                }
+                val dto = json.decodeFromString<ModrinthProjectDto>(body)
+                ModProject(
+                    projectId = dto.id,
+                    slug = dto.slug,
+                    title = dto.title,
+                    description = dto.description,
+                    resourceKind = mapProjectType(dto.projectType)
+                )
+            }
+        }
+    }
+
+    override suspend fun getCompatibleVersions(
         projectIdOrSlug: String,
         minecraftVersion: String?,
         modLoader: ModLoader?,
@@ -168,44 +225,52 @@ class ModrinthClient(
         }
     }
 
-    suspend fun downloadArtifact(
+    override suspend fun downloadArtifact(
         artifact: ModFileArtifact,
         destinationDir: File
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            val safeFileName = sanitizeFileName(artifact.fileName)
             destinationDir.mkdirs()
-            val targetFile = File(destinationDir, artifact.fileName)
-            val tempFile = File(destinationDir, "${artifact.fileName}.tmp")
-
-            val request = Request.Builder()
-                .url(artifact.url)
-                .header("User-Agent", USER_AGENT)
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Download failed (${response.code}) for ${artifact.fileName}")
-                }
-                val stream = response.body?.byteStream() ?: error("Empty download body")
-                tempFile.outputStream().use { out ->
-                    stream.copyTo(out)
-                }
+            val canonicalDest = destinationDir.canonicalFile
+            val targetFile = File(canonicalDest, safeFileName).canonicalFile
+            val destPrefix = canonicalDest.path.let { if (it.endsWith(File.separator)) it else it + File.separator }
+            if (!targetFile.path.startsWith(destPrefix)) {
+                throw SecurityException("Unsafe artifact filename: ${artifact.fileName}")
             }
 
-            if (!artifact.sha1.isNullOrBlank()) {
-                val actualSha1 = sha1Hex(tempFile)
-                if (!actualSha1.equals(artifact.sha1, ignoreCase = true)) {
-                    tempFile.delete()
-                    error("Checksum mismatch for ${artifact.fileName}")
-                }
-            }
+            val tempFile = File(canonicalDest, "$safeFileName.tmp")
+            try {
+                val request = Request.Builder()
+                    .url(artifact.url)
+                    .header("User-Agent", USER_AGENT)
+                    .build()
 
-            if (targetFile.exists()) targetFile.delete()
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
-                tempFile.delete()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        error("Download failed (${response.code}) for $safeFileName")
+                    }
+                    val stream = response.body?.byteStream() ?: error("Empty download body")
+                    tempFile.outputStream().use { out ->
+                        stream.copyTo(out)
+                    }
+                }
+
+                if (!artifact.sha1.isNullOrBlank()) {
+                    val actualSha1 = sha1Hex(tempFile)
+                    if (!actualSha1.equals(artifact.sha1, ignoreCase = true)) {
+                        error("Checksum mismatch for $safeFileName")
+                    }
+                }
+
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                }
+                targetFile
+            } finally {
+                if (tempFile.exists()) tempFile.delete()
             }
-            targetFile
         }
     }
 
@@ -253,11 +318,144 @@ class ModrinthClient(
 
     companion object {
         private const val BASE_URL = "https://api.modrinth.com/v2"
-        private const val USER_AGENT = "KryonLauncher/0.1.0 (https://github.com/KryonLauncher)"
+        private const val USER_AGENT = "KryonLauncher/0.6.0 (https://github.com/KryonLauncher)"
+
+        fun sanitizeFileName(rawName: String): String {
+            val clean = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
+            if (clean.isEmpty() || clean == "." || clean == ".." || clean.contains("..")) {
+                throw SecurityException("Invalid filename: '$rawName'")
+            }
+            return clean
+        }
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
+    }
+}
+
+/**
+ * Coordinates duplicate-safe, dependency-aware mod installation with honest installed/skipped/failed reporting.
+ */
+class ModInstallCoordinator(
+    private val api: ModrinthApi
+) {
+    suspend fun installBatch(
+        targets: List<Pair<String, String>>, // (slugOrId, displayName)
+        minecraftVersion: String,
+        modLoader: ModLoader,
+        resourceKind: ResourceKind,
+        destinationDir: File,
+        existingByProjectOrSlug: Map<String, String>, // key (projectId or slug) -> installed fileName
+        maxDepth: Int = 2
+    ): InstalledModOutcome {
+        val installed = mutableListOf<InstalledModItem>()
+        val skipped = mutableListOf<Pair<String, String>>()
+        val failed = mutableListOf<Pair<String, String>>()
+
+        val visited = mutableSetOf<String>()
+        val activeProjectFiles = existingByProjectOrSlug.toMutableMap()
+
+        suspend fun installRecursive(projectKey: String, label: String, depth: Int) {
+            if (!visited.add(projectKey)) return
+
+            val versionsRes = api.getCompatibleVersions(
+                projectIdOrSlug = projectKey,
+                minecraftVersion = minecraftVersion,
+                modLoader = modLoader,
+                resourceKind = resourceKind
+            )
+            val versions = versionsRes.getOrElse { err ->
+                failed.add(label to (err.message ?: "Lookup failed"))
+                return
+            }
+
+            val chosen = versions.firstOrNull()
+            if (chosen == null) {
+                skipped.add(label to "No $minecraftVersion (${modLoader.displayName}) release")
+                return
+            }
+
+            // Check incompatible dependencies against installed projects
+            val conflict = chosen.dependencies.firstOrNull { dep ->
+                dep.dependencyType == "incompatible" &&
+                    dep.projectId != null &&
+                    dep.projectId in activeProjectFiles
+            }
+            if (conflict != null) {
+                skipped.add(label to "Conflicts with installed mod (${conflict.projectId})")
+                return
+            }
+
+            val artifact = chosen.files.firstOrNull { it.primary } ?: chosen.files.firstOrNull()
+            if (artifact == null) {
+                failed.add(label to "No downloadable file")
+                return
+            }
+
+            val existingFileName = activeProjectFiles[chosen.projectId]
+                ?: activeProjectFiles[projectKey]
+            val existingFile = existingFileName?.let { File(destinationDir, it) }
+            val existingDisabled = existingFileName?.let { File(destinationDir, "$it.disabled") }
+
+            if (existingFileName == artifact.fileName &&
+                ((existingFile != null && existingFile.isFile) || (existingDisabled != null && existingDisabled.isFile))
+            ) {
+                skipped.add(label to "Already installed (${artifact.fileName})")
+                // Still verify required dependencies are satisfied
+            } else {
+                // Install required dependencies first
+                if (depth < maxDepth) {
+                    for (dep in chosen.dependencies) {
+                        val depId = dep.projectId ?: continue
+                        if (dep.dependencyType == "required" && depId !in activeProjectFiles) {
+                            val depTitle = api.getProject(depId).getOrNull()?.title ?: depId
+                            installRecursive(depId, depTitle, depth + 1)
+                        }
+                    }
+                }
+
+                val dlRes = api.downloadArtifact(artifact, destinationDir)
+                if (dlRes.isFailure) {
+                    failed.add(label to (dlRes.exceptionOrNull()?.message ?: "Download error"))
+                    return
+                }
+                val savedFile = dlRes.getOrThrow()
+
+                // Remove stale version of the same mod to prevent duplicate JARs
+                if (existingFile != null && existingFile.name != savedFile.name && existingFile.isFile) {
+                    existingFile.delete()
+                }
+                if (existingDisabled != null && existingDisabled.name != "${savedFile.name}.disabled" && existingDisabled.isFile) {
+                    existingDisabled.delete()
+                }
+
+                val projSlug = api.getProject(chosen.projectId).getOrNull()?.slug ?: projectKey
+                activeProjectFiles[chosen.projectId] = savedFile.name
+                activeProjectFiles[projSlug] = savedFile.name
+                activeProjectFiles[projectKey] = savedFile.name
+
+                installed.add(
+                    InstalledModItem(
+                        projectId = chosen.projectId,
+                        slug = projSlug,
+                        title = label,
+                        versionNumber = chosen.versionNumber,
+                        fileName = savedFile.name
+                    )
+                )
+            }
+        }
+
+        for ((slugOrId, title) in targets) {
+            installRecursive(slugOrId, title, 0)
+        }
+
+        return InstalledModOutcome(
+            installed = installed,
+            skipped = skipped,
+            failed = failed
+        )
     }
 }

@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.installer
 
+import com.kryon.launcher.core.model.MinecraftVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,6 +14,7 @@ import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,8 +33,7 @@ class MojangInstaller(
         runCatching {
             val cacheFile = File(gameDataRoot, "version_manifest_v2.json")
             val body = downloadText(MANIFEST_V2_URL)
-            cacheFile.parentFile?.mkdirs()
-            cacheFile.writeText(body)
+            writeAtomicText(cacheFile, body)
             json.decodeFromString<VersionManifestV2>(body)
         }
     }
@@ -42,6 +43,12 @@ class MojangInstaller(
         onProgress: (InstallProgress) -> Unit = {}
     ): Result<PreparedGameFiles> = withContext(Dispatchers.IO) {
         runCatching {
+            val parsedVersion = MinecraftVersion.parseOrNull(minecraftVersion)
+            if (parsedVersion != null && !parsedVersion.isSupported) {
+                error(parsedVersion.unsupportedReason() ?: "Unsupported Minecraft version $minecraftVersion")
+            }
+
+            ensureFreeSpace(gameDataRoot, 250L * 1024L * 1024L)
             onProgress(InstallProgress("Fetching Mojang manifest...", 0, 1))
             val manifest = fetchVersionManifest().getOrThrow()
             val summary = manifest.versions.find { it.id == minecraftVersion }
@@ -49,10 +56,14 @@ class MojangInstaller(
 
             val versionFolder = File(versionsDir, minecraftVersion).apply { mkdirs() }
             val versionJsonFile = File(versionFolder, "$minecraftVersion.json")
-            val versionJsonText = if (versionJsonFile.exists() && summary.sha1.isNotBlank() && sha1Hex(versionJsonFile).equals(summary.sha1, true)) {
+            val versionJsonText = if (
+                versionJsonFile.isFile &&
+                summary.sha1.isNotBlank() &&
+                sha1Hex(versionJsonFile).equals(summary.sha1, ignoreCase = true)
+            ) {
                 versionJsonFile.readText()
             } else {
-                downloadText(summary.url).also { versionJsonFile.writeText(it) }
+                downloadText(summary.url).also { writeAtomicText(versionJsonFile, it) }
             }
 
             val details = json.decodeFromString<MojangVersionDetails>(versionJsonText)
@@ -66,6 +77,9 @@ class MojangInstaller(
 
             // 2. Libraries (filtered for Android/Java non-desktop-native jars)
             val usableLibs = details.libraries.filter { isLibraryAllowedOnAndroid(it) }
+            val jnaVersion = usableLibs.firstOrNull { it.name.startsWith("net.java.dev.jna:jna:") }
+                ?.name?.split(":")?.getOrNull(2)
+
             val libArtifacts = usableLibs.mapNotNull { lib ->
                 val artifact = lib.downloads?.artifact ?: return@mapNotNull null
                 val relPath = artifact.path.ifBlank { mavenCoordToPath(lib.name) }
@@ -100,19 +114,24 @@ class MojangInstaller(
                 downloadBatch(
                     stageName = "Downloading game assets",
                     items = assetDownloads,
-                    concurrency = 12,
+                    concurrency = 10,
                     onProgress = onProgress
                 )
             }
 
+            val requiredJava = details.javaVersion?.majorVersion
+                ?: parsedVersion?.requiredJavaMajor
+                ?: 21
+
             PreparedGameFiles(
                 minecraftVersion = minecraftVersion,
                 mainClass = details.mainClass,
-                requiredJavaMajor = details.javaVersion?.majorVersion ?: 21,
+                requiredJavaMajor = requiredJava,
                 assetIndexId = assetIndexId,
                 assetsDirPath = assetsDir.absolutePath,
                 clientJarPath = clientJar.absolutePath,
-                classpathJars = classpath
+                classpathJars = classpath,
+                jnaVersion = jnaVersion
             )
         }
     }
@@ -153,20 +172,22 @@ class MojangInstaller(
         }
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")
-        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code} downloading $url")
-            val body = response.body?.byteStream() ?: error("Empty body for $url")
-            temp.outputStream().use { out -> body.copyTo(out) }
-        }
-        if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
-            temp.delete()
-            error("SHA-1 mismatch for ${target.name}")
-        }
-        if (target.exists()) target.delete()
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
+        try {
+            val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code} downloading $url")
+                val body = response.body?.byteStream() ?: error("Empty body for $url")
+                temp.outputStream().use { out -> body.copyTo(out) }
+            }
+            if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
+                error("SHA-1 mismatch for ${target.name}")
+            }
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
     }
 
@@ -178,13 +199,34 @@ class MojangInstaller(
         }
     }
 
+    private fun writeAtomicText(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            temp.writeText(content)
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    private fun ensureFreeSpace(dir: File, requiredBytes: Long) {
+        val probe = generateSequence(dir) { it.parentFile }.firstOrNull { it.exists() } ?: return
+        val usable = probe.usableSpace
+        if (usable > 0L && usable < requiredBytes) {
+            throw IOException("Insufficient free storage (${usable / (1024 * 1024)} MB available, need at least ${requiredBytes / (1024 * 1024)} MB).")
+        }
+    }
+
     companion object {
         const val MANIFEST_V2_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val RESOURCES_BASE_URL = "https://resources.download.minecraft.net"
-        private const val USER_AGENT = "KryonLauncher/0.1.0"
+        private const val USER_AGENT = "KryonLauncher/0.6.0"
 
         fun isLibraryAllowedOnAndroid(library: MojangLibrary): Boolean {
-            // Skip explicit desktop native-only jars (Windows/macOS/Linux native bundles)
             if (library.natives.isNotEmpty()) return false
             val artifactPath = library.downloads?.artifact?.path.orEmpty()
             if ("-natives-" in artifactPath) return false

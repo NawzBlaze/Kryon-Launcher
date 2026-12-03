@@ -13,8 +13,14 @@
 -keep class com.movtery.zalithlauncher.bridge.** { *; }
 -keepclassmembers class com.movtery.zalithlauncher.bridge.** { *; }
 
+-keep class com.movtery.zalithlauncher.game.input.CriticalNativeTest { *; }
+-keepclassmembers class com.movtery.zalithlauncher.game.input.CriticalNativeTest { *; }
+
 -keep class com.oracle.dalvik.VMLauncher { *; }
 -keepclassmembers class com.oracle.dalvik.VMLauncher { *; }
+
+-keep class com.bytedance.android.bytehook.** { *; }
+-keepclassmembers class com.bytedance.android.bytehook.** { *; }
 
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;

@@ -6,13 +6,16 @@ import androidx.annotation.Keep;
 import com.movtery.zalithlauncher.bridge.LoggerBridge;
 import com.movtery.zalithlauncher.bridge.NativeLibraryLoader;
 import com.movtery.zalithlauncher.bridge.ZLNativeInvoker;
+import dalvik.annotation.optimization.CriticalNative;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import dalvik.annotation.optimization.CriticalNative;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Host-side GLFW callback & input bridge required by libpojavexec.so and Android LWJGL 3.3.3.
+ * Host-side GLFW callback & input bridge required by libpojavexec.so and Android LWJGL 3.x.
  * Adapted from Zalith Launcher 2 / PojavLauncher (GPL-3.0).
  */
 @Keep
@@ -23,6 +26,8 @@ public final class CallbackBridge {
     public static final int CLIPBOARD_PASTE = 2001;
     public static final int CLIPBOARD_OPEN = 2002;
 
+    public static final int GLFW_FOCUSED = 0x00020001;
+
     public static volatile int windowWidth, windowHeight;
     public static volatile int physicalWidth, physicalHeight;
     public static float mouseX, mouseY, deltaX, deltaY;
@@ -31,19 +36,30 @@ public final class CallbackBridge {
 
     public static final ByteBuffer sGamepadButtonBuffer;
     public static final FloatBuffer sGamepadAxisBuffer;
-    public static boolean sGamepadDirectInput = false;
+    public static volatile boolean sGamepadDirectInput = false;
 
     public interface GrabStateListener {
         void onGrabChanged(boolean grabbing);
     }
 
+    public interface GraphicOutputListener {
+        void onGraphicOutput();
+    }
+
     public static volatile GrabStateListener sGrabStateListener = null;
+    public static volatile GraphicOutputListener sGraphicOutputListener = null;
+
+    public static void setGraphicOutputListener(GraphicOutputListener listener) {
+        sGraphicOutputListener = listener;
+    }
 
     public static int getCurrentMods() {
         int mods = 0;
-        if (holdingAlt) mods |= 0x0004;
-        if (holdingCtrl) mods |= 0x0002;
         if (holdingShift) mods |= 0x0001;
+        if (holdingCtrl) mods |= 0x0002;
+        if (holdingAlt) mods |= 0x0004;
+        if (holdingCapslock) mods |= 0x0010;
+        if (holdingNumlock) mods |= 0x0020;
         return mods;
     }
 
@@ -70,15 +86,31 @@ public final class CallbackBridge {
     }
 
     public static void sendKeyPress(int keyCode, boolean isDown) {
-        if (keyCode == 340) holdingShift = isDown;
-        if (keyCode == 341) holdingCtrl = isDown;
+        sendKeyPress(keyCode, '\u0000', 0, isDown);
+    }
+
+    public static void sendKeyPress(int keyCode, char keyChar, int scancode, boolean isDown) {
+        if (keyCode == 340 || keyCode == 344) holdingShift = isDown;
+        if (keyCode == 341 || keyCode == 345) holdingCtrl = isDown;
+        if (keyCode == 342 || keyCode == 346) holdingAlt = isDown;
+        if (keyCode == 280 && isDown) holdingCapslock = !holdingCapslock;
+        if (keyCode == 282 && isDown) holdingNumlock = !holdingNumlock;
+
+        int mods = getCurrentMods();
         try {
-            nativeSendKey(keyCode, 0, isDown ? 1 : 0, getCurrentMods());
+            if (keyCode > 0) {
+                nativeSendKey(keyCode, scancode, isDown ? 1 : 0, mods);
+            }
+            if (isDown && keyChar != '\u0000' && !Character.isISOControl(keyChar)) {
+                nativeSendCharMods(keyChar, mods);
+                nativeSendChar(keyChar);
+            }
         } catch (UnsatisfiedLinkError ignored) {
         }
     }
 
     public static void sendChar(char ch) {
+        if (ch == '\u0000' || Character.isISOControl(ch)) return;
         try {
             int mods = getCurrentMods();
             nativeSendCharMods(ch, mods);
@@ -90,6 +122,27 @@ public final class CallbackBridge {
     public static void sendMouseButton(int button, boolean isDown) {
         try {
             nativeSendMouseButton(button, isDown ? 1 : 0, getCurrentMods());
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    public static void sendScroll(double xOffset, double yOffset) {
+        try {
+            nativeSendScroll(xOffset, yOffset);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    public static void resetInputState() {
+        holdingAlt = false;
+        holdingCapslock = false;
+        holdingCtrl = false;
+        holdingNumlock = false;
+        holdingShift = false;
+        deltaX = 0f;
+        deltaY = 0f;
+        try {
+            nativeResetInputState();
         } catch (UnsatisfiedLinkError ignored) {
         }
     }
@@ -107,10 +160,36 @@ public final class CallbackBridge {
     @Keep
     private static String accessAndroidClipboard(int type, String copy) {
         ZLNativeInvoker.ClipboardBridgeHandler handler = ZLNativeInvoker.sClipboardHandler;
+        if (type == CLIPBOARD_OPEN) {
+            if (copy != null) {
+                ZLNativeInvoker.openLink(copy);
+            }
+            return null;
+        }
         if (type == CLIPBOARD_COPY && handler != null && copy != null) {
             MAIN_HANDLER.post(() -> handler.setClipboardText(copy));
-        } else if (type == CLIPBOARD_PASTE && handler != null) {
-            return handler.getClipboardText();
+            return null;
+        }
+        if (type == CLIPBOARD_PASTE && handler != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return handler.getClipboardText();
+            }
+            AtomicReference<String> ref = new AtomicReference<>("");
+            CountDownLatch latch = new CountDownLatch(1);
+            MAIN_HANDLER.post(() -> {
+                try {
+                    String text = handler.getClipboardText();
+                    ref.set(text != null ? text : "");
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(1500, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return ref.get();
         }
         return "";
     }
@@ -133,12 +212,15 @@ public final class CallbackBridge {
 
     @Keep
     private static void onCursorShapeChanged(final int shape) {
-        // Optional desktop cursor hint
+        // Optional cursor shape hint
     }
 
     @Keep
     private static void onGraphicOutput() {
-        // Surface frame output signal
+        GraphicOutputListener listener = sGraphicOutputListener;
+        if (listener != null) {
+            MAIN_HANDLER.post(listener::onGraphicOutput);
+        }
     }
 
     @Keep @CriticalNative public static native void nativeSetUseInputStackQueue(boolean useInputStackQueue);
@@ -153,21 +235,25 @@ public final class CallbackBridge {
     @Keep public static native void nativeSetWindowAttrib(int attrib, int value);
     @Keep public static native void nativeSetGrabbing(boolean grab);
     @Keep public static native int getCurrentFps();
+    @Keep public static native boolean nativeEnableGamepadDirectInput();
 
     private static native ByteBuffer nativeCreateGamepadButtonBuffer();
     private static native ByteBuffer nativeCreateGamepadAxisBuffer();
 
     static {
         NativeLibraryLoader.loadPojavLib();
-        ByteBuffer btnBuf;
-        ByteBuffer axisBuf;
+        ByteBuffer btnBuf = null;
+        ByteBuffer axisBuf = null;
         try {
             btnBuf = nativeCreateGamepadButtonBuffer();
             axisBuf = nativeCreateGamepadAxisBuffer();
-        } catch (Throwable t) {
-            LoggerBridge.append("Fallback gamepad buffer init");
-            btnBuf = ByteBuffer.allocateDirect(64);
-            axisBuf = ByteBuffer.allocateDirect(64);
+        } catch (UnsatisfiedLinkError e) {
+            LoggerBridge.append("Warning: gamepad buffer JNI unavailable during init: " + e.getMessage());
+        }
+        if (btnBuf == null || axisBuf == null) {
+            LoggerBridge.append("Warning: native gamepad buffers returned null; allocating direct fallback");
+            if (btnBuf == null) btnBuf = ByteBuffer.allocateDirect(16);
+            if (axisBuf == null) axisBuf = ByteBuffer.allocateDirect(24);
         }
         sGamepadButtonBuffer = btnBuf;
         sGamepadAxisBuffer = axisBuf.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();

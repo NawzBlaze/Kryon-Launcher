@@ -4,6 +4,7 @@ import com.kryon.launcher.core.installer.PreparedGameFiles
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.MinecraftInstance
+import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.RendererBackend
 import java.io.File
@@ -14,6 +15,7 @@ data class LaunchSpec(
     val workingDir: File,
     val mainClass: String,
     val requiredJavaMajor: Int,
+    val lwjglVersion: String,
     val jvmArgs: List<String>,
     val gameArgs: List<String>,
     val environment: Map<String, String>,
@@ -30,11 +32,18 @@ object LaunchArgsBuilder {
         authlibInjectorJarPath: String,
         preparedGameFiles: PreparedGameFiles? = null,
         lwjglOverrideJars: List<String> = emptyList(),
+        lwjglNativesDir: String? = null,
         rendererLibPath: String? = null,
         ldLibraryPath: String? = null,
         javaHomeDir: String? = null,
         nativeEngineDir: String? = null,
         cacheDirPath: String? = null,
+        cacioDirPath: String? = null,
+        launcherComponentsDir: File? = null,
+        jnaBootLibDir: String? = null,
+        resolvConfPath: String? = null,
+        mobileGluesDirPath: String? = null,
+        is64BitProcess: Boolean = true,
         surfaceWidth: Int = 1280,
         surfaceHeight: Int = 720
     ): LaunchSpec {
@@ -44,15 +53,28 @@ object LaunchArgsBuilder {
             instance.settings.renderer
         }
 
+        val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
+        val requiredJava = preparedGameFiles?.requiredJavaMajor
+            ?: parsedMc?.requiredJavaMajor
+            ?: 21
+        val lwjglVersion = parsedMc?.lwjglComponentVersion ?: "3.3.3"
         val mainClass = preparedGameFiles?.mainClass ?: "net.minecraft.client.main.Main"
-        val requiredJava = preparedGameFiles?.requiredJavaMajor ?: 21
+
+        val mioWrapperJar = launcherComponentsDir
+            ?.let { File(it, "MioLaunchWrapper.jar") }
+            ?.takeIf { it.isFile }
+        val mioPatcherJar = launcherComponentsDir
+            ?.let { File(it, "MioLibPatcher.jar") }
+            ?.takeIf { it.isFile }
 
         val combinedClasspath = buildList {
             addAll(lwjglOverrideJars)
+            mioWrapperJar?.let { add(it.absolutePath) }
             if (preparedGameFiles != null) {
                 val filtered = if (lwjglOverrideJars.isNotEmpty()) {
                     preparedGameFiles.classpathJars.filterNot { path ->
-                        "/org/lwjgl/" in path.replace('\\', '/')
+                        val norm = path.replace('\\', '/')
+                        "/org/lwjgl/" in norm || "/org/lwjgl/lwjgl/" in norm
                     }
                 } else {
                     preparedGameFiles.classpathJars
@@ -62,14 +84,30 @@ object LaunchArgsBuilder {
         }.distinct()
 
         val engineDir = nativeEngineDir ?: rendererLibPath?.let { File(it).parentFile?.absolutePath }
-        val libPathValue = ldLibraryPath ?: "${instanceDir.absolutePath}/natives"
+        val libPathValue = ldLibraryPath ?: listOfNotNull(lwjglNativesDir, engineDir, "${instanceDir.absolutePath}/natives").joinToString(File.pathSeparator)
         val openAlPath = engineDir?.let { File(it, "libopenal.so").takeIf(File::exists)?.absolutePath }
-        val freetypePath = engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
+        val freetypePath = lwjglNativesDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
+            ?: engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
         val hsErrPath = File(instanceDir, "hs_err.log").absolutePath
 
+        val rendererLibNameOrPath = when (effectiveRenderer) {
+            RendererBackend.MOBILE_GLUES -> rendererLibPath ?: "libmobileglues.so"
+            RendererBackend.GL4ES, RendererBackend.AUTO -> rendererLibPath ?: "libgl4es_114.so"
+        }
+
+        // Honor per-instance maxMemoryMb while enforcing 32-bit safety cap
+        val effectiveHeapMb = instance.settings.maxMemoryMb.let { requested ->
+            if (!is64BitProcess) requested.coerceIn(384, 700) else requested.coerceIn(384, 4096)
+        }
+        val effectiveJvmMemoryAndGcArgs = applyHeapOverride(plan.jvmArgs, effectiveHeapMb)
+
+        val cacioDir = cacioDirPath?.let(::File)?.takeIf { it.isDirectory }
+        val cacioJars = cacioDir?.listFiles { f -> f.isFile && f.name.endsWith(".jar") }?.sortedBy { it.name }.orEmpty()
+        val isJava8 = requiredJava <= 8
+
         val jvmArgs = buildList {
-            add("java")
-            addAll(plan.jvmArgs)
+            add(if (!javaHomeDir.isNullOrBlank()) "$javaHomeDir/bin/java" else "java")
+            addAll(effectiveJvmMemoryAndGcArgs)
             add("-XX:ErrorFile=$hsErrPath")
             if (!javaHomeDir.isNullOrBlank()) {
                 add("-Djava.home=$javaHomeDir")
@@ -81,12 +119,52 @@ object LaunchArgsBuilder {
             add("-Duser.timezone=${TimeZone.getDefault().id}")
             add("-Dos.name=Linux")
             add("-Dos.version=Android-Kryon")
-            add("-Djava.awt.headless=true")
+            if (!jnaBootLibDir.isNullOrBlank()) {
+                add("-Djna.boot.library.path=$jnaBootLibDir")
+            }
+            if (!resolvConfPath.isNullOrBlank()) {
+                add("-Dext.net.resolvPath=$resolvConfPath")
+            }
+
+            if (cacioJars.isNotEmpty()) {
+                add("-Djava.awt.headless=false")
+                add("-Dcacio.managed.screensize=${surfaceWidth}x${surfaceHeight}")
+                add("-Dcacio.font.fontmanager=sun.awt.X11FontManager")
+                add("-Dcacio.font.fontscaler=sun.font.FreetypeFontScaler")
+                add("-Dswing.defaultlaf=javax.swing.plaf.nimbus.NimbusLookAndFeel")
+                if (isJava8) {
+                    add("-Dawt.toolkit=net.java.openjdk.cacio.ctc.CTCToolkit")
+                    add("-Djava.awt.graphicsenv=net.java.openjdk.cacio.ctc.CTCGraphicsEnvironment")
+                } else {
+                    add("-Dawt.toolkit=com.github.caciocavallosilano.cacio.ctc.CTCToolkit")
+                    add("-Djava.awt.graphicsenv=com.github.caciocavallosilano.cacio.ctc.CTCGraphicsEnvironment")
+                    val cacioAgent = File(cacioDir, "cacio-agent.jar")
+                    if (cacioAgent.isFile) {
+                        add("-javaagent:${cacioAgent.absolutePath}")
+                    }
+                    addAll(JAVA9_PLUS_OPENS)
+                }
+                val prefix = if (isJava8) "-Xbootclasspath/p:" else "-Xbootclasspath/a:"
+                add(prefix + cacioJars.joinToString(":") { it.absolutePath })
+            } else {
+                add("-Djava.awt.headless=true")
+                if (!isJava8) {
+                    add("--add-opens=java.base/java.net=ALL-UNNAMED")
+                }
+            }
+
+            if (!isJava8 && '.' in mainClass) {
+                val pkg = mainClass.substringBeforeLast('.')
+                add("--add-exports")
+                add("$pkg/$pkg=ALL-UNNAMED")
+            }
+
             add("-Djava.library.path=$libPathValue")
-            add("-Dorg.lwjgl.librarypath=${engineDir ?: libPathValue}")
-            add("-Dorg.lwjgl.opengl.libname=${rendererLibPath ?: "libGL.so"}")
+            add("-Dorg.lwjgl.librarypath=${lwjglNativesDir ?: engineDir ?: libPathValue}")
+            add("-Dorg.lwjgl.opengl.libname=$rendererLibNameOrPath")
             if (openAlPath != null) add("-Dorg.lwjgl.openal.libname=$openAlPath")
             if (freetypePath != null) add("-Dorg.lwjgl.freetype.libname=$freetypePath")
+            add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")
             add("-Dorg.lwjgl.system.allocator=system")
             add("-Dglfwstub.windowWidth=$surfaceWidth")
             add("-Dglfwstub.windowHeight=$surfaceHeight")
@@ -95,7 +173,11 @@ object LaunchArgsBuilder {
             add("-Dloader.disable_forked_guis=true")
             add("-Dsodium.checks.issue2561=false")
             add("-Dlog4j2.formatMsgNoLookups=true")
+            add("-Djava.rmi.server.useCodebaseOnly=true")
+            add("-Dcom.sun.jndi.rmi.object.trustURLCodebase=false")
+            add("-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false")
             add("-Dfile.encoding=UTF-8")
+            add("-Dminecraft.launcher.brand=KryonLauncher")
             add("-XX:ActiveProcessorCount=${Runtime.getRuntime().availableProcessors().coerceAtLeast(1)}")
 
             if (account.useAuthlibInjector) {
@@ -106,21 +188,32 @@ object LaunchArgsBuilder {
                 }
                 if (target.isNotBlank()) {
                     add("-javaagent:$authlibInjectorJarPath=$target")
+                    add("-Dauthlibinjector.side=client")
                 }
             }
-            if (instance.settings.customJvmArgs.isNotBlank()) {
-                addAll(instance.settings.customJvmArgs.trim().split(Regex("\\s+")))
+
+            if (mioPatcherJar != null) {
+                add("-javaagent:${mioPatcherJar.absolutePath}")
             }
+
+            if (instance.settings.customJvmArgs.isNotBlank()) {
+                addAll(splitPreservingQuotes(instance.settings.customJvmArgs))
+            }
+
             if (combinedClasspath.isNotEmpty()) {
                 add("-cp")
                 add(combinedClasspath.joinToString(File.pathSeparator))
+            }
+
+            if (mioWrapperJar != null) {
+                add("mio.Wrapper")
             }
             add(mainClass)
         }
 
         val gameArgs = buildList {
             add("--username"); add(account.username)
-            add("--uuid"); add(account.uuid)
+            add("--uuid"); add(account.uuid.replace("-", ""))
             add("--version"); add(instance.minecraftVersion)
             add("--gameDir"); add(instanceDir.absolutePath)
             add("--assetsDir"); add(preparedGameFiles?.assetsDirPath ?: File(instanceDir, "assets").absolutePath)
@@ -134,10 +227,27 @@ object LaunchArgsBuilder {
             put("HOME", instanceDir.absolutePath)
             if (!javaHomeDir.isNullOrBlank()) put("JAVA_HOME", javaHomeDir)
             if (!cacheDirPath.isNullOrBlank()) put("TMPDIR", cacheDirPath)
-            put("KRYON_RENDERER", effectiveRenderer.id)
-            put("RENDERER", effectiveRenderer.id)
-            put("KRYON_RESOLUTION_SCALE", instance.settings.resolutionScalePercent.toString())
-            put("LIBGL_ES", if (effectiveRenderer == RendererBackend.GL4ES) "2" else "3")
+
+            // Exact Zalith/Pojav native bridge renderer contract
+            when (effectiveRenderer) {
+                RendererBackend.GL4ES, RendererBackend.AUTO -> {
+                    put("POJAV_RENDERER", "opengles2")
+                    put("LIBGL_ES", "2")
+                    put("LIBGL_MIPMAP", "3")
+                    put("LIBGL_NOERROR", "1")
+                    put("LIBGL_NOINTOVLHACK", "1")
+                    put("LIBGL_NORMALIZE", "1")
+                }
+                RendererBackend.MOBILE_GLUES -> {
+                    put("POJAV_RENDERER", "opengles3_mobileglues")
+                    put("LIBGL_ES", "3")
+                    put("LIBGL_EGL", "libmobileglues.so")
+                    put("POJAVEXEC_EGL", "libmobileglues.so")
+                    val mgDir = mobileGluesDirPath ?: File(instanceDir, "mobileglues").absolutePath
+                    put("MG_DIR_PATH", mgDir)
+                }
+            }
+
             put("ALSOFT_DRIVERS", "opensl")
             if (!engineDir.isNullOrBlank()) {
                 put("POJAV_NATIVEDIR", engineDir)
@@ -148,6 +258,7 @@ object LaunchArgsBuilder {
             if (!ldLibraryPath.isNullOrBlank()) {
                 put("LD_LIBRARY_PATH", ldLibraryPath)
             }
+            put("KRYON_RESOLUTION_SCALE", instance.settings.resolutionScalePercent.toString())
         }
 
         return LaunchSpec(
@@ -155,10 +266,94 @@ object LaunchArgsBuilder {
             workingDir = instanceDir,
             mainClass = mainClass,
             requiredJavaMajor = requiredJava,
+            lwjglVersion = lwjglVersion,
             jvmArgs = jvmArgs,
             gameArgs = gameArgs,
             environment = env,
             activeRenderer = effectiveRenderer
         )
     }
+
+    private fun applyHeapOverride(planJvmArgs: List<String>, targetHeapMb: Int): List<String> {
+        val xmsMb = minOf(256, targetHeapMb)
+        var replacedXms = false
+        var replacedXmx = false
+        val mapped = planJvmArgs.map { arg ->
+            when {
+                arg.startsWith("-Xms") -> {
+                    replacedXms = true
+                    "-Xms${xmsMb}M"
+                }
+                arg.startsWith("-Xmx") -> {
+                    replacedXmx = true
+                    "-Xmx${targetHeapMb}M"
+                }
+                else -> arg
+            }
+        }.toMutableList()
+        if (!replacedXms) mapped.add(0, "-Xms${xmsMb}M")
+        if (!replacedXmx) mapped.add(1, "-Xmx${targetHeapMb}M")
+        return mapped
+    }
+
+    internal fun splitPreservingQuotes(input: String): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var quoteChar = '"'
+        for (ch in input.trim()) {
+            when {
+                inQuotes && ch == quoteChar -> inQuotes = false
+                !inQuotes && (ch == '"' || ch == '\'') -> {
+                    inQuotes = true
+                    quoteChar = ch
+                }
+                !inQuotes && ch.isWhitespace() -> {
+                    if (current.isNotEmpty()) {
+                        result.add(current.toString())
+                        current.clear()
+                    }
+                }
+                else -> current.append(ch)
+            }
+        }
+        if (current.isNotEmpty()) result.add(current.toString())
+        return result
+    }
+
+    fun redactSensitiveArgs(args: List<String>): List<String> {
+        val redacted = ArrayList<String>(args.size)
+        var hideNext = false
+        for (arg in args) {
+            if (hideNext) {
+                redacted.add("***")
+                hideNext = false
+            } else {
+                redacted.add(arg)
+                if (arg == "--accessToken" || arg == "--session") {
+                    hideNext = true
+                }
+            }
+        }
+        return redacted
+    }
+
+    private val JAVA9_PLUS_OPENS = listOf(
+        "--add-exports=java.desktop/java.awt=ALL-UNNAMED",
+        "--add-exports=java.desktop/java.awt.peer=ALL-UNNAMED",
+        "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
+        "--add-exports=java.desktop/sun.java2d=ALL-UNNAMED",
+        "--add-exports=java.desktop/java.awt.dnd.peer=ALL-UNNAMED",
+        "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
+        "--add-exports=java.desktop/sun.awt.event=ALL-UNNAMED",
+        "--add-exports=java.desktop/sun.awt.datatransfer=ALL-UNNAMED",
+        "--add-exports=java.desktop/sun.font=ALL-UNNAMED",
+        "--add-exports=java.base/sun.security.action=ALL-UNNAMED",
+        "--add-opens=java.base/java.util=ALL-UNNAMED",
+        "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
+        "--add-opens=java.desktop/sun.font=ALL-UNNAMED",
+        "--add-opens=java.desktop/sun.java2d=ALL-UNNAMED",
+        "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
+        "--add-opens=java.base/java.net=ALL-UNNAMED"
+    )
 }

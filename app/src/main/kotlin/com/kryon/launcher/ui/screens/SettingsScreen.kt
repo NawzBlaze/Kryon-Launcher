@@ -1,5 +1,6 @@
 package com.kryon.launcher.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -8,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,7 +29,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +41,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,17 +51,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
+import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.theme.toColorScheme
-import java.io.InputStream
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: KryonUiState,
@@ -65,32 +71,25 @@ fun SettingsScreen(
     onSignInElyBy: (String, String) -> Unit,
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
-    onUpdateRenderer: (RendererBackend, Int) -> Unit,
+    onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
-    onImportLocalJre: (Int, String, InputStream) -> Unit,
-    onImportRendererZip: (RendererBackend, InputStream) -> Unit,
-    onImportLwjglZip: (InputStream) -> Unit
+    onImportLocalJreUri: (Uri) -> Unit,
+    onImportRendererZipUri: (RendererBackend, Uri) -> Unit,
+    onImportLwjglZipUri: (Uri) -> Unit
 ) {
-    val context = LocalContext.current
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            context.contentResolver.openInputStream(uri)?.let {
-                onImportLocalJre(21, uri.lastPathSegment ?: "jre-21.tar.xz", it)
-            }
-        }
+        if (uri != null) onImportLocalJreUri(uri)
     }
     val lwjglPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            context.contentResolver.openInputStream(uri)?.let { onImportLwjglZip(it) }
-        }
+        if (uri != null) onImportLwjglZipUri(uri)
     }
     val rendererPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             val activeRenderer = state.activeInstance?.settings?.renderer
                 ?.takeIf { it != RendererBackend.AUTO }
                 ?: RendererBackend.MOBILE_GLUES
-            context.contentResolver.openInputStream(uri)?.let { onImportRendererZip(activeRenderer, it) }
+            onImportRendererZipUri(activeRenderer, uri)
         }
     }
 
@@ -98,12 +97,17 @@ fun SettingsScreen(
     var elyLogin by remember { mutableStateOf("") }
     var elyPassword by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(false) }
+    var pendingRemoveAccountId by remember { mutableStateOf<String?>(null) }
 
     val activeInstance = state.activeInstance
-    var scalePercent by remember(activeInstance?.id) {
+    val maxHeapCeiling = state.deviceProfile?.let { PotatoOptimizer.safeDeviceHeapCeilingMb(it) } ?: 3072
+    var scalePercent by remember(activeInstance?.id, activeInstance?.settings?.resolutionScalePercent) {
         mutableFloatStateOf((activeInstance?.settings?.resolutionScalePercent ?: 75).toFloat())
     }
-    var selectedRenderer by remember(activeInstance?.id) {
+    var heapMb by remember(activeInstance?.id, activeInstance?.settings?.maxMemoryMb) {
+        mutableFloatStateOf((activeInstance?.settings?.maxMemoryMb ?: 1024).coerceIn(384, maxHeapCeiling).toFloat())
+    }
+    var selectedRenderer by remember(activeInstance?.id, activeInstance?.settings?.renderer) {
         mutableStateOf(activeInstance?.settings?.renderer ?: RendererBackend.AUTO)
     }
 
@@ -139,17 +143,17 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(account.username, fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (account.useAuthlibInjector) "${account.authType.displayName} • Skins Enabled" else account.authType.displayName,
+                            text = if (account.useAuthlibInjector) "${account.authType.displayName} • Authlib Enabled" else account.authType.displayName,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (account.isSelected) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.CheckCircle, contentDescription = "Selected account", tint = MaterialTheme.colorScheme.primary)
                     }
                     if (state.accounts.size > 1) {
-                        IconButton(onClick = { onRemoveAccount(account.id) }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Remove", tint = MaterialTheme.colorScheme.error)
+                        IconButton(onClick = { pendingRemoveAccountId = account.id }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Remove ${account.username}", tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -167,7 +171,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = offlineUsername,
                         onValueChange = { offlineUsername = it },
-                        label = { Text("Username") },
+                        label = { Text("Offline Username") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -179,6 +183,7 @@ fun SettingsScreen(
                                 offlineUsername = ""
                             }
                         },
+                        enabled = offlineUsername.isNotBlank(),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Add Offline Account") }
@@ -203,7 +208,10 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
-                        onClick = { onSignInElyBy(elyLogin, elyPassword) },
+                        onClick = {
+                            onSignInElyBy(elyLogin, elyPassword)
+                            elyPassword = ""
+                        },
                         enabled = elyLogin.isNotBlank() && elyPassword.isNotBlank() && !state.isBusyAuthOrSkin,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -243,7 +251,6 @@ fun SettingsScreen(
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Theme Color Swatch Trio
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(16.dp).clip(CircleShape).background(palette.background).border(1.dp, palette.outline, CircleShape))
                         Box(Modifier.size(16.dp).clip(CircleShape).background(palette.primary))
@@ -261,7 +268,7 @@ fun SettingsScreen(
             }
         }
 
-        // Smooth UI & Resolution
+        // Smooth UI, Memory & Resolution
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -269,7 +276,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Speed & Display", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,6 +291,14 @@ fun SettingsScreen(
                             onCheckedChange = onToggleReducedAnimations
                         )
                     }
+
+                    Text("Profile Max Heap (-Xmx): ${(heapMb.roundToInt() / 64) * 64} MB (Device safe max: $maxHeapCeiling MB)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Slider(
+                        value = heapMb,
+                        onValueChange = { heapMb = it },
+                        valueRange = 384f..maxHeapCeiling.toFloat()
+                    )
+
                     Text("Game Resolution Scale: ${scalePercent.roundToInt()}%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     Slider(
                         value = scalePercent,
@@ -292,12 +307,15 @@ fun SettingsScreen(
                         steps = 9
                     )
                     Button(
-                        onClick = { onUpdateRenderer(selectedRenderer, scalePercent.roundToInt()) },
-                        enabled = activeInstance != null,
+                        onClick = {
+                            val roundedHeap = ((heapMb.roundToInt() + 32) / 64) * 64
+                            onUpdateRenderer(selectedRenderer, scalePercent.roundToInt(), roundedHeap.coerceIn(384, maxHeapCeiling))
+                        },
+                        enabled = activeInstance != null && !state.isBusyOperation,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Display Settings")
+                        Text("Save Profile Display & Memory")
                     }
                     OutlinedButton(
                         onClick = onOpenControlsEditor,
@@ -310,7 +328,7 @@ fun SettingsScreen(
             }
         }
 
-        // Collapsible Advanced Engine Tools (Keeps main Settings super clean!)
+        // Collapsible Advanced Engine Tools
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -326,48 +344,61 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Advanced Runtime & Renderers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            val jreCount = state.installedJres.size
-                            Text("Java Packs: $jreCount • LWJGL: ${state.lwjglJarCount}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val jreSummary = if (state.installedJres.isEmpty()) "None" else state.installedJres.joinToString { "J${it.majorVersion}" }
+                            Text(
+                                "Java: $jreSummary • LWJGL JARs: ${state.lwjglJarCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Icon(
                             imageVector = if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = "Toggle Advanced"
+                            contentDescription = "Toggle Advanced Runtime Tools"
                         )
                     }
 
                     if (showAdvanced) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onInstallRecommendedJre(21) },
-                                enabled = !state.isDownloadingRuntime,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Java 21") }
-                            OutlinedButton(
-                                onClick = { onInstallRecommendedJre(17) },
-                                enabled = !state.isDownloadingRuntime,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Java 17") }
-                            OutlinedButton(
-                                onClick = { onInstallRecommendedJre(8) },
-                                enabled = !state.isDownloadingRuntime,
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Java 8") }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(25, 21, 17, 8).forEach { major ->
+                                OutlinedButton(
+                                    onClick = { onInstallRecommendedJre(major) },
+                                    enabled = !state.isDownloadingRuntime && !state.isBusyOperation
+                                ) { Text("Java $major") }
+                            }
                         }
+
+                        if (state.installedJres.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                state.installedJres.forEach { jre ->
+                                    Text(
+                                        text = "• Java ${jre.majorVersion} (${jre.fullVersion}, ${jre.osArch})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = { jrePicker.launch("*/*") },
-                            enabled = !state.isDownloadingRuntime,
+                            enabled = !state.isDownloadingRuntime && !state.isBusyOperation,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Import Local JRE (.tar.xz / .zip)") }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { rendererPicker.launch("application/zip") },
+                                enabled = !state.isBusyOperation,
                                 modifier = Modifier.weight(1f)
                             ) { Text("Import Renderer") }
                             OutlinedButton(
                                 onClick = { lwjglPicker.launch("application/zip") },
+                                enabled = !state.isBusyOperation,
                                 modifier = Modifier.weight(1f)
                             ) { Text("Import LWJGL") }
                         }
@@ -386,7 +417,7 @@ fun SettingsScreen(
                                     Text(backend.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (selectedRenderer == backend) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = "Selected Renderer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -394,5 +425,45 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // Honest Compatibility & Support Matrix Note
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Compatibility & Limitations", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Supports Minecraft 1.13–26.3 (Vanilla & Fabric) on Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64). " +
+                            "Versions < 1.13 (LWJGL 2), Forge/NeoForge, and Microsoft OAuth login are not supported in this build. " +
+                            "3D performance and shader support depend on device GPU drivers.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    pendingRemoveAccountId?.let { accId ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveAccountId = null },
+            title = { Text("Remove Account?", fontWeight = FontWeight.Bold) },
+            text = { Text("Remove this account and its stored session from this device?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveAccount(accId)
+                        pendingRemoveAccountId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveAccountId = null }) { Text("Cancel") }
+            }
+        )
     }
 }
