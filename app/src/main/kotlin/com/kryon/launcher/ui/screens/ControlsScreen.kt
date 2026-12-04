@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -184,34 +185,75 @@ fun ControlsScreen(
         // device facts sit *beside* the title rather than stacked under it, so this screen opens
         // with a different silhouette from the library and the store.
         item(key = "header") {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = KryonTokens.GutterMd)
-                    .padding(top = KryonTokens.GutterLg),
-                verticalAlignment = Alignment.Bottom
+                    .padding(top = KryonTokens.GutterLg)
             ) {
-                Text(
-                    text = "Controls",
-                    style = NexusDisplay.Title.copy(fontSize = 28.sp, lineHeight = 30.sp),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f)
-                )
-                Column(horizontalAlignment = Alignment.End) {
-                    state.deviceProfile?.let { profile ->
+                // At 1.5x font scale a 28sp title and the device readout cannot share a row on a
+                // 360dp screen: they overlapped. Below 340dp of effective width the readout drops
+                // to its own line under the title instead of colliding with it.
+                val fitSize = when {
+                    maxWidth < 320.dp -> 22.sp
+                    maxWidth < 340.dp -> 24.sp
+                    else -> 28.sp
+                }
+                val stacked = maxWidth < 340.dp
+                val device = state.deviceProfile
+                val tier = state.optimizationPlan?.tier
+
+                if (stacked) {
+                    Column {
                         Text(
-                            text = "${profile.totalRamMb / 1024} GB · ${profile.cpuCores} cores",
-                            style = NexusDisplay.Meta,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Controls",
+                            style = NexusDisplay.Title.copy(
+                                fontSize = fitSize,
+                                lineHeight = fitSize * 1.07f
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                    }
-                    state.optimizationPlan?.tier?.let { tier ->
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = tier.displayName.uppercase(),
-                            style = NexusDisplay.Marker.copy(letterSpacing = 1.6.sp),
+                            text = buildString {
+                                device?.let { append("${it.totalRamMb / 1024} GB · ${it.cpuCores} cores") }
+                                tier?.let {
+                                    if (isNotEmpty()) append("   ·   ")
+                                    append(it.displayName.uppercase())
+                                }
+                            },
+                            style = NexusDisplay.Meta,
                             color = accent
                         )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = "Controls",
+                            style = NexusDisplay.Title.copy(
+                                fontSize = fitSize,
+                                lineHeight = fitSize * 1.07f
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            device?.let { profile ->
+                                Text(
+                                    text = "${profile.totalRamMb / 1024} GB · ${profile.cpuCores} cores",
+                                    style = NexusDisplay.Meta,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            tier?.let {
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = it.displayName.uppercase(),
+                                    style = NexusDisplay.Marker.copy(letterSpacing = 1.6.sp),
+                                    color = accent
+                                )
+                            }
+                        }
                     }
                 }
             }

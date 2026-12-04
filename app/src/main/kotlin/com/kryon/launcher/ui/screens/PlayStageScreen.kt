@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,6 +100,7 @@ import kotlinx.coroutines.launch
  * There is no telemetry, no frame rate, no ping and no "online" state anywhere on this screen. The
  * only numbers shown are the ones the launcher itself is configured with and passes to the game.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayStageScreen(
     state: KryonUiState,
@@ -440,7 +443,13 @@ fun PlayStageScreen(
                         "${plan.resolutionScalePercent}% resolution scale",
                         "${plan.targetFpsCap} FPS cap"
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(KryonTokens.GutterMd)) {
+                    // FlowRow, not Row: at 320dp with a raised font scale three monospace values
+                    // do not fit on one line, and a Row clips the last one mid-word. FlowRow wraps
+                    // to a second line instead of truncating.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(KryonTokens.GutterMd),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         config.forEach { line ->
                             Text(
                                 text = line,
