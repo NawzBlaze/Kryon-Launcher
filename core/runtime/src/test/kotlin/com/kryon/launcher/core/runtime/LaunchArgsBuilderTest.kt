@@ -482,6 +482,23 @@ class LaunchArgsBuilderTest {
         )
     }
 
+    /**
+     * The classpath value is itself a bare token, so a naive "first token without a dash" search
+     * splits there instead of at the main class. Caught by this suite on CI.
+     */
+    @Test
+    fun `combined argv split skips the classpath value instead of splitting on it`() {
+        val combined = listOf(
+            "-Xmx2048M",
+            "-classpath", "/a.jar:/b.jar",
+            "net.minecraft.client.main.Main",
+            "--version", "1.21.1"
+        )
+        val (jvm, game) = LaunchArgsBuilder.splitCombinedArgv(combined)
+        assertTrue("the classpath value must stay in the JVM half, got $jvm", "/a.jar:/b.jar" in jvm)
+        assertEquals(listOf("--version", "1.21.1"), game)
+    }
+
     @Test
     fun `combined argv split is total for degenerate input`() {
         assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(emptyList()).second)
@@ -489,6 +506,10 @@ class LaunchArgsBuilderTest {
         val flagsOnly = listOf("-Xmx1024M", "-Dfile.encoding=UTF-8")
         assertEquals(flagsOnly, LaunchArgsBuilder.splitCombinedArgv(flagsOnly).first)
         assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(flagsOnly).second)
+        // A trailing classpath flag with no main class must not invent a game half either.
+        val trailingCp = listOf("-cp", "/a.jar")
+        assertEquals(trailingCp, LaunchArgsBuilder.splitCombinedArgv(trailingCp).first)
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(trailingCp).second)
     }
 
 

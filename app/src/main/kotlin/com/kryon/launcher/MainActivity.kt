@@ -200,7 +200,11 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                 KryonHudBottomBar(
                     destinations = KryonNavDestinations,
                     selectedId = selectedDestination,
-                    onSelect = { selectedDestination = it }
+                    onSelect = { selectedDestination = it },
+                    // This setting existed, was persisted, defaulted on for POTATO/LOW devices and
+                    // was described as using "fewer visual effects" - but nothing read it. It now
+                    // governs the only motion in the launcher.
+                    animateSelection = !state.reducedAnimations
                 )
             }
         ) { innerPadding ->

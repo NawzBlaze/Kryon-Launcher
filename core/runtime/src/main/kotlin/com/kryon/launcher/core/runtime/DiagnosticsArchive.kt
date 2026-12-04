@@ -79,7 +79,10 @@ object DiagnosticsArchive {
     fun build(
         zipFile: File,
         sources: List<Source>,
-        extraEntries: Map<String, String> = emptyMap()
+        extraEntries: Map<String, String> = emptyMap(),
+        /** Overridable so tests can exercise the limits with small files. */
+        entryBudgetBytes: Long = Budget.MAX_ENTRY_BYTES,
+        totalBudgetBytes: Long = Budget.MAX_TOTAL_BYTES
     ): Result {
         val written = mutableListOf<WrittenEntry>()
         val skipped = mutableListOf<Skipped>()
@@ -93,22 +96,22 @@ object DiagnosticsArchive {
                     continue
                 }
                 val originalBytes = source.file.length()
-                if (totalBytes >= Budget.MAX_TOTAL_BYTES) {
-                    skipped += Skipped(source.entryName, "archive byte budget reached (${Budget.MAX_TOTAL_BYTES} bytes)")
+                if (totalBytes >= totalBudgetBytes) {
+                    skipped += Skipped(source.entryName, "archive byte budget reached ($totalBudgetBytes bytes)")
                     continue
                 }
                 // A file larger than the entry budget is never read whole. `readText()` would
                 // allocate the entire file and could throw OutOfMemoryError, which `runCatching`
                 // does not catch (it is an Error, not an Exception) - so the export would kill the
                 // launcher it was meant to diagnose. Over-budget files are read as a bounded tail.
-                val overBudget = originalBytes > Budget.MAX_ENTRY_BYTES
+                val overBudget = originalBytes > entryBudgetBytes
                 val effectiveMaxLines = when {
                     overBudget && source.maxLines <= 0 -> Budget.FALLBACK_TAIL_LINES
                     overBudget -> minOf(source.maxLines, Budget.FALLBACK_TAIL_LINES)
                     else -> source.maxLines
                 }
                 val text = if (overBudget) {
-                    readTail(source.file, Budget.MAX_ENTRY_BYTES)
+                    readTail(source.file, entryBudgetBytes)
                 } else {
                     runCatching { source.file.readText() }.getOrNull()
                 }
@@ -118,16 +121,19 @@ object DiagnosticsArchive {
                 }
                 // Explicit Triple: `a to b to c` parses as ((a,b),c), which does not destructure
                 // into three names and does not type-check against the redaction flag.
+                // `overBudget` means the content is ALREADY only a tail (readTail), whether or not
+                // it was fewer than the line cap - a log with no newlines in the oversized region is
+                // still a tail and must be labelled as one, not presented as the complete file.
                 val (body, linesKept, truncated) = when {
                     effectiveMaxLines > 0 -> {
                         val all = text.lines()
                         if (all.size > effectiveMaxLines) {
                             Triple(all.takeLast(effectiveMaxLines).joinToString("\n"), effectiveMaxLines, true)
                         } else {
-                            Triple(text, all.size, false)
+                            Triple(text, all.size, overBudget)
                         }
                     }
-                    else -> Triple(text, text.lines().size, false)
+                    else -> Triple(text, text.lines().size, overBudget)
                 }
                 val content = if (source.redact) LaunchArgsBuilder.redactCrashReport(body) else body
                 val bytes = content.toByteArray()
@@ -148,8 +154,8 @@ object DiagnosticsArchive {
 
             for ((name, body) in extraEntries) {
                 val bytes = body.toByteArray()
-                if (totalBytes + bytes.size > Budget.MAX_TOTAL_BYTES) {
-                    skipped += Skipped(name, "archive byte budget reached (${Budget.MAX_TOTAL_BYTES} bytes)")
+                if (totalBytes + bytes.size > totalBudgetBytes) {
+                    skipped += Skipped(name, "archive byte budget reached ($totalBudgetBytes bytes)")
                     continue
                 }
                 totalBytes += bytes.size.toLong()
@@ -171,8 +177,8 @@ object DiagnosticsArchive {
             val manifest = buildString {
                 appendLine("Kryon Launcher diagnostics archive")
                 appendLine("GeneratedAtMs: ${System.currentTimeMillis()}")
-                appendLine("EntryBudgetBytes: ${Budget.MAX_ENTRY_BYTES}")
-                appendLine("TotalBudgetBytes: ${Budget.MAX_TOTAL_BYTES}")
+                appendLine("EntryBudgetBytes: $entryBudgetBytes")
+                appendLine("TotalBudgetBytes: $totalBudgetBytes")
                 appendLine("TotalWrittenBytes: $totalBytes")
                 appendLine()
                 appendLine("## Included")
@@ -199,10 +205,14 @@ object DiagnosticsArchive {
     }
 
     /** Convenience for tests and for callers that want bytes rather than a File. */
-    fun buildBytes(sources: List<Source>, extraEntries: Map<String, String> = emptyMap()): ByteArray {
+    fun buildBytes(
+        sources: List<Source>,
+        extraEntries: Map<String, String> = emptyMap(),
+        entryBudgetBytes: Long = Budget.MAX_ENTRY_BYTES
+    ): ByteArray {
         val tmp = File.createTempFile("kryon-diag", ".zip")
         return try {
-            build(tmp, sources, extraEntries)
+            build(tmp, sources, extraEntries, entryBudgetBytes)
             tmp.readBytes()
         } finally {
             tmp.delete()

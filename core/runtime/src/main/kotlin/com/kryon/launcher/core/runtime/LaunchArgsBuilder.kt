@@ -473,13 +473,23 @@ object LaunchArgsBuilder {
     fun splitCombinedArgv(combined: List<String>): Pair<List<String>, List<String>> {
         if (combined.isEmpty()) return emptyList<String>() to emptyList()
 
-        // The first bare token (no leading '-') is the main class: every JVM option before it starts
-        // with '-', and every game argument after it starts with "--" or is a value. Classpath
-        // entries are values of -cp/-classpath/--class-path, which are themselves 'flag value' pairs,
-        // so they cannot be mistaken for the main class either.
-        val mainIndex = combined.indexOfFirst { !it.startsWith("-") }
-        if (mainIndex < 0) return combined to emptyList()
-        return combined.take(mainIndex) to combined.drop(mainIndex + 1)
+        // The main class is the first bare token that is not the *value* of a preceding flag.
+        // `-cp`/`-classpath`/`--class-path` take a value, and that value is itself a bare token
+        // (e.g. "/a.jar:/b.jar") - so a naive "first token without a leading dash" search splits at
+        // the classpath instead of at the main class.
+        val valueTakingFlags = setOf("-cp", "-classpath", "--class-path")
+        var index = 0
+        while (index < combined.size) {
+            val token = combined[index]
+            if (token.startsWith("-")) {
+                index += if (token in valueTakingFlags) 2 else 1
+                continue
+            }
+            return combined.take(index) to combined.drop(index + 1)
+        }
+        // No main class at all (flags only, or a trailing flag value): everything is JVM argv and
+        // no game arguments are invented.
+        return combined to emptyList()
     }
 
     /**

@@ -83,6 +83,10 @@ jobs:
           # Flavored app module: the bare testDebugUnitTest aggregate no longer exists there, so the
           # production flavor's task is named explicitly. The three Android library modules have no
           # flavors and keep using testDebugUnitTest.
+          # --continue keeps going after the first failing task. Without it Gradle aborts at the
+          # first failure, so a single broken assertion in one module produced "has src/test
+          # sources but no JUnit results" for every module that had not run yet - a cascade that
+          # looks like a second, unrelated problem.
           ./gradlew \
             :app:testProductionDebugUnitTest \
             testDebugUnitTest \
@@ -91,7 +95,7 @@ jobs:
             :core:instances:test \
             :core:installer:test \
             :core:modplatform:test \
-            --no-daemon --stacktrace > /tmp/unit-tests.log 2>&1
+            --continue --no-daemon --stacktrace > /tmp/unit-tests.log 2>&1
           status=$?
           cat /tmp/unit-tests.log
           echo "unit_test_status=$status" >> "$GITHUB_OUTPUT"

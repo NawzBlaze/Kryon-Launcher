@@ -1,5 +1,8 @@
 package com.kryon.launcher.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -233,7 +238,13 @@ fun KryonHudBottomBar(
     destinations: List<KryonNavDestination>,
     selectedId: String,
     onSelect: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * When false (the "Reduced launcher animations" setting), the selection indicator moves
+     * without animation. On POTATO/LOW devices this setting defaults to true, so the rail is
+     * static there by default.
+     */
+    animateSelection: Boolean = true
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -261,6 +272,25 @@ fun KryonHudBottomBar(
                             contentDescription = destination.label
                         }
                 ) {
+                    // Selection indicator: the one piece of motion in the launcher, and it is the
+                    // thing "Reduced launcher animations" turns off. Without this the switch was
+                    // a no-op that changed a boolean nobody read.
+                    val indicatorAlpha by animateFloatAsState(
+                        targetValue = if (selected) 1f else 0f,
+                        animationSpec = if (animateSelection) {
+                            tween(KryonTokens.MotionStateChangeMs)
+                        } else {
+                            snap()
+                        },
+                        label = "navIndicator"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(2.dp)
+                            .width(if (selected) 18.dp else 6.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(KryonTokens.AccentIceCyan.copy(alpha = indicatorAlpha))
+                    )
                     Icon(
                         imageVector = destination.icon,
                         contentDescription = null,

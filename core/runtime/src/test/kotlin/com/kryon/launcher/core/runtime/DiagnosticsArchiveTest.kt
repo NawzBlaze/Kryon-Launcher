@@ -156,33 +156,79 @@ class DiagnosticsArchiveTest {
     /**
      * A log bigger than the per-entry budget must not be read into memory whole: `readText()` on a
      * multi-hundred-megabyte file throws OutOfMemoryError, which `runCatching` does not catch, so
-     * the export would take the launcher down. The file is read as a bounded tail instead and the
+     * the export would take the launcher down. The file is read as a bounded tail instead, and the
      * manifest says so.
+     *
+     * The budget is injected (a few hundred bytes) rather than exercised at the real 16 MB, so the
+     * test is fast and still covers the exact code path.
      */
     @Test
-    fun `an over-budget log is kept as a bounded tail and reported as a tail`() {
-        // A sparse file: large on disk, cheap to create, never read whole.
-        val big = fileOf("huge.log", "seed line\n")
-        java.io.RandomAccessFile(big, "rw").use { raf ->
-            raf.setLength(DiagnosticsArchive.Budget.MAX_ENTRY_BYTES + 4096L)
-        }
+    fun `an over-budget log is kept as a tail and never presented as complete`() {
+        val lines = (1..400).joinToString("\n") { "line-$it" }
+        val big = fileOf("huge.log", lines)
 
         val zip = File.createTempFile("kryon-budget", ".zip")
         try {
-            val result = DiagnosticsArchive.build(zip, listOf(DiagnosticsArchive.Source("logs/huge.log", big)))
+            val result = DiagnosticsArchive.build(
+                zipFile = zip,
+                sources = listOf(DiagnosticsArchive.Source("logs/huge.log", big)),
+                entryBudgetBytes = 256L
+            )
 
             val entry = result.entries.single { it.entryName == "logs/huge.log" }
             assertTrue(
-                "the entry must be marked truncated, never presented as a complete log",
+                "an over-budget entry must be marked truncated, never presented as a complete log",
                 entry.truncated
             )
             assertTrue(
                 "the entry must stay within the read budget (was ${entry.byteCount} bytes)",
-                entry.byteCount <= DiagnosticsArchive.Budget.MAX_ENTRY_BYTES
+                entry.byteCount <= 256L
+            )
+            assertEquals(
+                "original size must be recorded so the reader can see how much was dropped",
+                big.length(),
+                entry.originalByteCount
             )
         } finally {
             zip.delete()
-            big.delete()
+        }
+    }
+
+    @Test
+    fun `an entry within budget is not marked truncated`() {
+        val small = fileOf("small.log", "alpha\nbeta\ngamma")
+        val zip = File.createTempFile("kryon-nobudget", ".zip")
+        try {
+            val result = DiagnosticsArchive.build(zip, listOf(DiagnosticsArchive.Source("logs/small.log", small)))
+            val entry = result.entries.single { it.entryName == "logs/small.log" }
+            assertFalse("a small file must not be reported as a tail", entry.truncated)
+        } finally {
+            zip.delete()
+        }
+    }
+
+    @Test
+    fun `the total budget stops the archive growing without bound`() {
+        val a = fileOf("a.log", "x".repeat(400))
+        val b = fileOf("b.log", "y".repeat(400))
+        val zip = File.createTempFile("kryon-total", ".zip")
+        try {
+            val result = DiagnosticsArchive.build(
+                zipFile = zip,
+                sources = listOf(
+                    DiagnosticsArchive.Source("logs/a.log", a),
+                    DiagnosticsArchive.Source("logs/b.log", b)
+                ),
+                entryBudgetBytes = 100_000L,
+                totalBudgetBytes = 600L
+            )
+            assertTrue("the first entry must be written", result.entries.any { it.entryName == "logs/a.log" })
+            assertTrue(
+                "the second entry must be skipped once the total budget is spent, skipped=${result.skipped}",
+                result.skipped.any { it.entryName == "logs/b.log" && it.reason.contains("budget") }
+            )
+        } finally {
+            zip.delete()
         }
     }
 
