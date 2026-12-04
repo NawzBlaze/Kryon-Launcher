@@ -123,11 +123,13 @@ fun ModsScreen(
             // from under the search field.
             if (active != null) {
                 NexusEditionLine(
+                    // The compatibility binding, in the order it matters. No instance name: this
+                    // screen is already scoped to the selected instance, and adding a name here
+                    // pushed the version off the end of the line at 320dp.
                     parts = listOf(
-                        "TARGET",
                         "MC ${active.minecraftVersion}",
                         active.modLoader.displayName.uppercase(),
-                        active.name
+                        "${state.instanceMods.size} installed"
                     ),
                     color = accent
                 )
@@ -328,16 +330,15 @@ private fun ModResultRow(
             // Compatibility context on every single row, not just in the header.
             Text(
                 text = buildString {
+                    // Deliberately short: this line sits beside a trailing install glyph on a
+                    // 320dp screen. Author, download count and the compatibility target are the
+                    // three things worth the width; the loader is already pinned in the header.
                     append(project.author)
                     append("  ·  ")
                     append(formatDownloads(project.downloads))
                     if (targetVersion != null) {
-                        append("  ·  ")
-                        append("MC $targetVersion")
-                    }
-                    if (targetLoader != null) {
-                        append(' ')
-                        append(targetLoader.uppercase())
+                        append("  ·  MC ")
+                        append(targetVersion)
                     }
                 },
                 style = NexusDisplay.Meta,
@@ -386,8 +387,9 @@ private fun ModResultRow(
     }
 }
 
+/** Compact download count. Short units because this is read inside a metadata line. */
 private fun formatDownloads(count: Long): String = when {
-    count >= 1_000_000 -> "%.1fM downloads".format(count / 1_000_000.0)
-    count >= 1_000 -> "%.1fK downloads".format(count / 1_000.0)
-    else -> "$count downloads"
+    count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
+    count >= 1_000 -> "%.1fK".format(count / 1_000.0)
+    else -> count.toString()
 }

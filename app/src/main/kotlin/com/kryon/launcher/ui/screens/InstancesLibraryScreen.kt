@@ -57,7 +57,6 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.KronAccent
-import com.kryon.launcher.ui.components.NexusEditionLine
 import com.kryon.launcher.ui.components.NexusFocusUnderlay
 import com.kryon.launcher.ui.components.NexusMark
 import com.kryon.launcher.ui.theme.KryonTokens
@@ -415,12 +414,17 @@ private fun InstanceCover(
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(2.dp))
-        NexusEditionLine(
-            parts = listOfNotNull(
-                instance.modLoader.displayName,
-                instance.loaderVersion.takeIf { it.isNotBlank() }
-            ),
-            color = if (selected) loaderTint else MaterialTheme.colorScheme.onSurfaceVariant
+        // Version only. The loader is already the letterform on the cover, so repeating its name
+        // here wastes the one line available at 320dp and ellipsises the number that matters.
+        Text(
+            // The cover carries the Minecraft version top-right, so the caption only needs the
+            // loader - and the loader build number when there is one.
+            text = instance.modLoader.displayName +
+                (instance.loaderVersion.takeIf { it.isNotBlank() }?.let { "  $it" } ?: ""),
+            style = NexusDisplay.Edition,
+            color = if (selected) loaderTint else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

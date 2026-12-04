@@ -50,13 +50,37 @@ class BlockWorldMathTest {
     }
 
     @Test
-    fun `wave stays inside its documented range`() {
-        // The ridge maths assumes roughly [-1, 1]; amplitude is multiplied by this, so an
-        // out-of-range value would push a ridge off the top of the image.
+    fun `height stays inside its documented range`() {
+        // heightAt is documented as [0, 1] and is multiplied by amplitude, so an out-of-range
+        // value would push a ridge off the top of the image or below the baseline.
         for (i in 0 until 2_000) {
-            val v = BlockWorldMath.wave(i.toFloat() * 0.37f, 0.055f, 1.9f)
-            assertTrue("wave out of range at $i: $v", v >= -1.001f && v <= 1.001f)
+            val v = BlockWorldMath.heightAt(i.toFloat() * 0.37f, 0.055f, 1.9f)
+            assertTrue("height out of range at $i: $v", v >= 0f && v <= 1f)
         }
+    }
+
+    /**
+     * Regression: an earlier implementation used `abs()` of the sine sum, which rectifies the
+     * waveform and turns every zero-crossing into a V. The ridge rendered as a row of spikes
+     * instead of hills. Broad peaks must outnumber sharp reversals.
+     */
+    @Test
+    fun `ridgeline is landforms, not rectified spikes`() {
+        var reversals = 0
+        var prev = BlockWorldMath.heightAt(0f, 0.055f, 1.9f)
+        var prevDelta = 0f
+        for (i in 1 until 360) {
+            val cur = BlockWorldMath.heightAt(i.toFloat(), 0.055f, 1.9f)
+            val delta = cur - prev
+            if (prevDelta != 0f && delta != 0f && (delta > 0f) != (prevDelta > 0f)) {
+                reversals++
+            }
+            if (delta != 0f) prevDelta = delta
+            prev = cur
+        }
+        // A rectified wave reverses at every zero-crossing; over 360 columns at this frequency
+        // that is well over 40. Broad landforms reverse far less often.
+        assertTrue("expected few direction changes, got $reversals", reversals < 40)
     }
 
     @Test

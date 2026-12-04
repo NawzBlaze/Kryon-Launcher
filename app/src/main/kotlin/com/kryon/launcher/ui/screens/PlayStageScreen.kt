@@ -212,17 +212,34 @@ fun PlayStageScreen(
                             .padding(horizontal = KryonTokens.GutterMd)
                     ) {
                         NexusEditionLine(
-                            parts = listOfNotNull(
-                                active?.minecraftVersion?.let { "MC $it" },
-                                active?.modLoader?.displayName?.uppercase(),
-                                active?.loaderVersion?.takeIf { it.isNotBlank() }
-                            ),
+                            // Loader build only when the version line has room; at 1.5x font
+                            // scale the third part is what pushes this off the edge.
+                            parts = buildList {
+                                active?.minecraftVersion?.let { add("MC $it") }
+                                active?.modLoader?.displayName?.let { add(it.uppercase()) }
+                                if (maxWidth >= 380.dp) {
+                                    active?.loaderVersion?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                }
+                            },
                             color = accent
                         )
                         Spacer(Modifier.height(6.dp))
+                        // Responsive display size. A fixed 34sp Title at 1.5x font scale is 51sp,
+                        // and "Survival 1.21" at 51sp Black does not fit 360dp - it ran off the
+                        // edge. The accessible move is to keep the text on screen and shrink the
+                        // type, not to clip the name someone gave their instance.
+                        val fitSize = when {
+                            maxWidth < 340.dp -> 26.sp
+                            maxWidth < 380.dp -> 30.sp
+                            else -> 34.sp
+                        }
+                        val scaledTitle = NexusDisplay.Title.copy(
+                            fontSize = fitSize,
+                            lineHeight = fitSize * 1.06f
+                        )
                         Text(
                             text = active?.name ?: "No instance yet",
-                            style = NexusDisplay.Title,
+                            style = scaledTitle,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -296,25 +313,57 @@ fun PlayStageScreen(
                         }
                     )
                     Spacer(Modifier.height(14.dp))
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = KryonTokens.GutterMd),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = KryonTokens.GutterMd)
                     ) {
-                        NexusPageIndicator(
-                            count = instances.size,
-                            selectedIndex = pagerState.currentPage,
-                            animate = animate
-                        )
-                        Spacer(Modifier.weight(1f))
-                        QuietAction(label = "Manage", onClick = onOpenInstances, enabled = !actionsLocked)
-                        Spacer(Modifier.width(KryonTokens.GutterMd))
-                        QuietAction(
-                            label = "Mods ${state.instanceMods.size}",
-                            onClick = onOpenDiscover,
-                            enabled = !actionsLocked
-                        )
+                        // Both actions share one line with the pager dots only when there is room.
+                        // Below 340dp of effective width they move to their own line rather than
+                        // overprinting each other, which is what happened at 1.5x font scale.
+                        val wide = maxWidth >= 340.dp
+                        if (wide) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                NexusPageIndicator(
+                                    count = instances.size,
+                                    selectedIndex = pagerState.currentPage,
+                                    animate = animate
+                                )
+                                Spacer(Modifier.weight(1f))
+                                QuietAction(
+                                    label = "Manage",
+                                    onClick = onOpenInstances,
+                                    enabled = !actionsLocked
+                                )
+                                Spacer(Modifier.width(KryonTokens.GutterMd))
+                                QuietAction(
+                                    label = "Mods ${state.instanceMods.size}",
+                                    onClick = onOpenDiscover,
+                                    enabled = !actionsLocked
+                                )
+                            }
+                        } else {
+                            Column {
+                                NexusPageIndicator(
+                                    count = instances.size,
+                                    selectedIndex = pagerState.currentPage,
+                                    animate = animate
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(KryonTokens.GutterMd)) {
+                                    QuietAction(
+                                        label = "Manage",
+                                        onClick = onOpenInstances,
+                                        enabled = !actionsLocked
+                                    )
+                                    QuietAction(
+                                        label = "Mods ${state.instanceMods.size}",
+                                        onClick = onOpenDiscover,
+                                        enabled = !actionsLocked
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -327,22 +376,41 @@ fun PlayStageScreen(
             item(key = "preset") {
                 Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "PERFORMANCE",
-                            style = NexusDisplay.Marker,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.weight(1f))
-                        TierSelector(
-                            selected = plan.tier,
-                            enabled = !actionsLocked,
-                            accent = KronAccent,
-                            onSelect = onApplyPreset
-                        )
+                    // Stacks on narrow screens and at large font scale instead of pushing the
+                    // selector off the right edge.
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stack = maxWidth < 360.dp
+                        if (stack) {
+                            Column {
+                                Text(
+                                    text = "PERFORMANCE",
+                                    style = NexusDisplay.Marker,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                TierSelector(
+                                    selected = plan.tier,
+                                    enabled = !actionsLocked,
+                                    accent = KronAccent,
+                                    onSelect = onApplyPreset
+                                )
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "PERFORMANCE",
+                                    style = NexusDisplay.Marker,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.weight(1f))
+                                TierSelector(
+                                    selected = plan.tier,
+                                    enabled = !actionsLocked,
+                                    accent = KronAccent,
+                                    onSelect = onApplyPreset
+                                )
+                            }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -628,14 +696,23 @@ private fun InstanceCarousel(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
-                NexusEditionLine(
-                    parts = listOf(instance.minecraftVersion, instance.modLoader.displayName),
-                    color = if (focused) {
-                        accent
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lift * 0.9f)
-                    }
-                )
+                // Constrained to the tile: at 1.5x font scale this line is wider than a pager page,
+                // and an unconstrained edition line spills over the neighbouring tile.
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    NexusEditionLine(
+                        parts = if (maxWidth >= 200.dp) {
+                            listOf(instance.minecraftVersion, instance.modLoader.displayName)
+                        } else {
+                            listOf(instance.minecraftVersion)
+                        },
+                        color = if (focused) {
+                            accent
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lift * 0.9f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

@@ -1,6 +1,5 @@
 package com.kryon.launcher.ui.art
 
-import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.sin
 
@@ -33,20 +32,32 @@ object BlockWorldMath {
     }
 
     /**
-     * One column of the silhouette before quantisation.
+     * One column of the silhouette before quantisation, normalised to [0, 1].
      *
-     * Two sines at an irrational-ish frequency ratio, so the ridge never visibly repeats across a
-     * phone-width image. Returns a value in roughly [-1, 1].
+     * Three sines at non-harmonic ratios so the ridge never visibly repeats across a phone-width
+     * image, summed and remapped to 0..1 with the lowest one dominating: that gives broad
+     * landforms with smaller detail on top, rather than the uniform ripple you get from equal
+     * weights.
+     *
+     * Deliberately **not** `abs()` of the sum. An earlier version rectified the waveform, which
+     * turns every zero-crossing into a V - the ridge read as a row of spikes rather than as hills.
      */
-    fun wave(x: Float, frequency: Float, phase: Float): Float =
-        sin(x * frequency + phase) * 0.72f +
-            sin(x * frequency * 2.3f + phase * 1.7f) * 0.28f
+    fun heightAt(x: Float, frequency: Float, phase: Float): Float {
+        val broad = sin(x * frequency + phase)
+        val medium = sin(x * frequency * 2.3f + phase * 1.7f)
+        val detail = sin(x * frequency * 5.1f + phase * 0.6f)
+        // Weighted sum is in roughly [-1, 1]; remap to [0, 1].
+        val sum = broad * 0.72f + medium * 0.21f + detail * 0.07f
+        return ((sum + 1f) / 2f).coerceIn(0f, 1f)
+    }
 
     /**
      * The top edge of a ridge at column [x], snapped to a [stepPx] grid.
      *
      * The snap is the entire visual idea: without it the ridge is a smooth curve, and the image
-     * stops looking built out of blocks.
+     * stops looking built out of blocks. The snap is done on the *result*, so neighbouring columns
+     * that land in the same step band draw at exactly the same height - which is what produces the
+     * stair-stepped silhouette.
      */
     fun ridgeTopY(
         x: Float,
@@ -56,7 +67,9 @@ object BlockWorldMath {
         phase: Float,
         stepPx: Float
     ): Float {
-        val rawTop = baseline - abs(wave(x, frequency, phase)) * amplitude
+        val h = heightAt(x, frequency, phase)
+        // Height 1 is the crest, height 0 sits on the baseline.
+        val rawTop = baseline - h * amplitude
         return floor(rawTop / stepPx) * stepPx
     }
 }

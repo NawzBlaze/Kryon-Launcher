@@ -132,7 +132,7 @@ object BlockWorldArt {
             horizon = horizon,
             baseline = horizon.toFloat(),
             amplitude = h * 0.20f,
-            frequency = 0.055f,
+            frequency = 0.032f,
             phase = (seed % 628).toFloat() / 100f,
             color = skyTop.copy(alpha = 1f),
             stepPx = (h * 0.014f).coerceAtLeast(3f)
@@ -144,7 +144,7 @@ object BlockWorldArt {
             horizon = horizon,
             baseline = horizon + h * 0.10f,
             amplitude = h * 0.15f,
-            frequency = 0.085f,
+            frequency = 0.048f,
             phase = ((seed shr 8) % 628).toFloat() / 100f,
             color = lerpColor(skyTop, Color.Black, 0.45f),
             stepPx = (h * 0.02f).coerceAtLeast(4f)

@@ -129,11 +129,14 @@ fun SkinsScreen(
         }
 
         // ── The character stage ──────────────────────────────────────────────────────────────────
+        // 224dp, not a hero-sized 300dp. On an 800dp-tall phone this leaves the saved-skin strip
+        // and the whole "find a skin" block above the fold; at 268dp the import button was the
+        // first thing below it, which buried a core action.
         item(key = "stage") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(268.dp)
+                    .height(224.dp)
             ) {
                 Box(
                     Modifier
@@ -152,7 +155,7 @@ fun SkinsScreen(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(196.dp)
+                        .size(168.dp)
                         .clip(CircleShape)
                         .background(Color.Transparent)
                 ) {
@@ -173,7 +176,7 @@ fun SkinsScreen(
                 SkinFullBodyPreview(
                     localFilePath = activeSkin?.localFilePath,
                     model = activeSkin?.model ?: selectedModel,
-                    height = 196.dp,
+                    height = 168.dp,
                     modifier = Modifier.align(Alignment.Center)
                 )
                 if (state.isBusyAuthOrSkin) {
