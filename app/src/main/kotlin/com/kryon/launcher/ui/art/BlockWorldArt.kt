@@ -130,7 +130,7 @@ object BlockWorldArt {
             paint = paint,
             w = w, h = h,
             horizon = horizon,
-            baseline = horizon,
+            baseline = horizon.toFloat(),
             amplitude = h * 0.20f,
             frequency = 0.055f,
             phase = (seed % 628).toFloat() / 100f,

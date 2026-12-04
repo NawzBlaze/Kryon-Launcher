@@ -387,7 +387,7 @@ private fun ModResultRow(
 }
 
 private fun formatDownloads(count: Long): String = when {
-    count >= 1_000_000 -> "${\"%.1f\".format(count / 1_000_000.0)}M downloads"
-    count >= 1_000 -> "${\"%.1f\".format(count / 1_000.0)}K downloads"
+    count >= 1_000_000 -> "%.1fM downloads".format(count / 1_000_000.0)
+    count >= 1_000 -> "%.1fK downloads".format(count / 1_000.0)
     else -> "$count downloads"
 }
