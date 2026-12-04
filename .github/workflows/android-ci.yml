@@ -184,7 +184,7 @@ jobs:
             psk=$(grep -hoE 'skipped="[0-9]+"' $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
             pairs="${pairs}${pmod}=${pte:-0}/${pfa:-0}/${psk:-0} "
           done
-          echo "::notice title=Unit tests by module (executed/failed/skipped)::${pairs:-no JUnit XML}" 
+          echo "::notice title=Unit tests by module (executed/failed/skipped)::${pairs:-no JUnit XML}"
           errs=$(grep -hE '^e: .*\.kt:[0-9]+:[0-9]+ ' /tmp/unit-tests.log 2>/dev/null | head -8)
           if [ -n "$errs" ]; then
             while IFS= read -r line; do
