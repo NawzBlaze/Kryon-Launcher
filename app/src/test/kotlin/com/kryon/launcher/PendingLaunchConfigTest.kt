@@ -33,7 +33,7 @@ class PendingLaunchConfigTest {
             gameArgs = gameArgs
         )
 
-        val restored = json.decodeFromString<PendingLaunchConfig>(json.encodeToString(config))
+        val restored = json.decodeFromString<PendingLaunchConfig>(json.encodeToString(PendingLaunchConfig.serializer(), config))
 
         assertEquals(gameArgs, restored.gameArgs)
         assertEquals(jvmArgs + mainClass + gameArgs, restored.launchArgs)
@@ -85,7 +85,7 @@ class PendingLaunchConfigTest {
     fun `an empty default config is valid`() {
         // GameActivity falls back to this when the config file is missing or unreadable.
         val restored = json.decodeFromString<PendingLaunchConfig>(
-            json.encodeToString(PendingLaunchConfig())
+            json.encodeToString(PendingLaunchConfig.serializer(), PendingLaunchConfig())
         )
         assertEquals("", restored.instanceId)
         assertTrue(restored.launchArgs.isEmpty())
@@ -114,8 +114,8 @@ class PendingLaunchConfigTest {
         assertTrue(
             "every game argument must follow the main class",
             gameArgs.indices.all { i ->
-                val idx = argv.indexOf(gameArgs[i], classIndex)
-                idx > classIndex
+                val idx = argv.subList(classIndex + 1, argv.size).indexOf(gameArgs[i])
+                idx >= 0
             }
         )
         assertEquals(
@@ -158,7 +158,7 @@ class PendingLaunchConfigTest {
         )
         val config = PendingLaunchConfig(launchArgs = listOf("java", "Main") + gameArgs, gameArgs = gameArgs)
 
-        val encoded = json.encodeToString(config)
+        val encoded = json.encodeToString(PendingLaunchConfig.serializer(), config)
 
         assertEquals(1, Regex("PLACEHOLDER_TOKEN").findAll(encoded).count())
     }
