@@ -275,6 +275,158 @@ class LaunchArgsBuilderTest {
         }
     }
 
+    /**
+     * Regression: the launcher used to synthesise `--add-exports <pkg>/<pkg>=ALL-UNNAMED` from the
+     * main class name. For a class-path launch (Minecraft, Fabric, Forge) there is no module at all,
+     * so Java printed
+     *   WARNING: Unknown module: net.minecraft.client.main specified to --add-exports
+     * on every single launch. The option was never valid and never did anything.
+     */
+    @Test
+    fun `class path main classes never produce a module system option`() {
+        val classPathMainClasses = listOf(
+            // Vanilla 1.21.1
+            "net.minecraft.client.main.Main",
+            // The wrapper the launcher prepends when MioLaunchWrapper.jar is present
+            "mio.Wrapper",
+            // Fabric
+            "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            // NeoForge / Forge bootstrap
+            "cpw.mods.bootstraplauncher.BootstrapLauncher"
+        )
+
+        classPathMainClasses.forEach { mainClass ->
+            val args = androidxFreeBuild(mainClass).jvmArgs
+            val illegal = args.filter { arg ->
+                arg.startsWith("--add-exports") || arg.startsWith("--add-opens") ||
+                    arg.startsWith("--add-modules") || arg.startsWith("--module-path") ||
+                    arg.startsWith("--patch-module")
+            }.filterNot { arg ->
+                // Real JDK-internal exports/opens stay allowed - they name java.* modules only.
+                arg.startsWith("--add-exports=java.") || arg.startsWith("--add-opens=java.")
+            }
+            assertEquals("$mainClass must not yield a module option: $illegal", emptyList<String>(), illegal)
+
+            // The specific malformed shape, in both the single-string and two-argument forms.
+            val pkg = mainClass.substringBeforeLast('.')
+            assertFalse(
+                "$mainClass must not emit <pkg>/<pkg>=ALL-UNNAMED",
+                args.any { it == "$pkg/$pkg=ALL-UNNAMED" }
+            )
+            assertEquals(
+                "no bare --add-exports flag may be emitted",
+                emptyList<String>(),
+                args.filter { it == "--add-exports" }
+            )
+        }
+    }
+
+    /** The JDK exports the launch actually needs must survive the change. */
+    @Test
+    fun `java 21 launch keeps the JDK opens it needs and still targets the main class`() {
+        val spec = androidxFreeBuild("net.minecraft.client.main.Main", javaMajor = 21)
+
+        // The one JDK open that is always required (no cacio jars present in a vanilla install).
+        assertTrue(
+            "java.base/java.net must stay open to the unnamed module",
+            spec.jvmArgs.contains("--add-opens=java.base/java.net=ALL-UNNAMED")
+        )
+        // The main class is still last, after -cp and its value.
+        assertEquals("net.minecraft.client.main.Main", spec.jvmArgs.last())
+        val cpIndex = spec.jvmArgs.indexOf("-cp")
+        assertTrue("a classpath must be present", cpIndex > 0)
+        assertTrue(
+            "-cp must sit before the main class",
+            cpIndex < spec.jvmArgs.lastIndex
+        )
+        assertTrue(spec.jvmArgs.contains("java"))
+        assertEquals(21, spec.requiredJavaMajor)
+    }
+
+    /**
+     * The user-visible failure was a black screen and "Minecraft JVM Exit (6)". OpenJDK's launcher
+     * returns 6 only when LoadJavaVM() fails, i.e. when libjvm.so cannot be loaded - so the heap
+     * budget must never be the thing that makes the VM fail to start, and it must stay inside the
+     * device's safe ceiling.
+     */
+    @Test
+    fun `heap stays within the device budget on a 6 GB phone instead of trusting the instance`() {
+        val sixGbPhonePlan = basePlan().copy(recommendedMaxMemoryMb = 1536)
+        val greedyInstance = baseInstance().copy(
+            settings = baseInstance().settings.copy(maxMemoryMb = 4096)
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = greedyInstance,
+            instanceDir = File("/data/instances/greedy"),
+            account = Account(
+                id = "acc-1",
+                username = "KryonDev",
+                uuid = "00000000-0000-0000-0000-000000000001",
+                authType = AuthType.ELY_BY,
+                accessToken = "super-secret-token",
+                useAuthlibInjector = true
+            ),
+            plan = sixGbPhonePlan,
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = PreparedGameFiles(
+                minecraftVersion = "1.21.1",
+                mainClass = "net.minecraft.client.main.Main",
+                requiredJavaMajor = 21,
+                assetIndexId = "17",
+                assetsDirPath = "/data/assets",
+                clientJarPath = "/data/1.21.1.jar",
+                classpathJars = listOf("/data/1.21.1.jar")
+            )
+        )
+        // The requested 4096 MB is not honoured; the plan's safe 1536 MB wins.
+        assertTrue(
+            "heap must be clamped to the device-safe plan value",
+            spec.jvmArgs.contains("-Xmx1536M")
+        )
+        assertFalse("instance preference must not override the safe ceiling", spec.jvmArgs.contains("-Xmx4096M"))
+        // -Xms never exceeds the heap actually granted.
+        val xms = spec.jvmArgs.first { it.startsWith("-Xms") }
+        assertTrue("Xms must not exceed Xmx", xms.removePrefix("-Xms").removeSuffix("M").toInt() <= 1536)
+    }
+
+    /** Shared builder so each case above exercises the real argument path, not a stub. */
+    private fun androidxFreeBuild(mainClass: String, javaMajor: Int = 21): LaunchSpec =
+        LaunchArgsBuilder.build(
+            instance = baseInstance(),
+            instanceDir = File("/data/instances/vanilla"),
+            account = Account(
+                id = "acc-1",
+                username = "KryonDev",
+                uuid = "00000000-0000-0000-0000-000000000001",
+                authType = AuthType.ELY_BY,
+                accessToken = "super-secret-token",
+                useAuthlibInjector = true
+            ),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = PreparedGameFiles(
+                minecraftVersion = "1.21.1",
+                mainClass = mainClass,
+                // This is what actually drives requiredJavaMajor: LaunchArgsBuilder reads it from
+                // the prepared files first and only falls back to the version metadata.
+                requiredJavaMajor = javaMajor,
+                assetIndexId = "17",
+                assetsDirPath = "/data/assets",
+                clientJarPath = "/data/1.21.1.jar",
+                classpathJars = listOf("/data/1.21.1.jar")
+            ),
+            rendererLibPath = "/data/native_engine/libmobileglues.so",
+            ldLibraryPath = "/data/native_engine:/data/jre/lib"
+        )
+
+    private fun baseInstance() = MinecraftInstance(
+        id = "vanilla-1",
+        name = "Vanilla",
+        minecraftVersion = "1.21.1",
+        modLoader = ModLoader.VANILLA,
+        settings = com.kryon.launcher.core.model.InstanceSettings(maxMemoryMb = 2048)
+    )
+
     private fun basePlan() = OptimizationPlan(
         tier = PerformanceTier.BALANCED,
         suggestedMcVersion = "1.21.1",
