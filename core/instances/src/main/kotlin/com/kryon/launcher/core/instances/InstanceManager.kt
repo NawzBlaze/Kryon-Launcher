@@ -9,6 +9,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 @Serializable
@@ -121,16 +123,35 @@ class InstanceManager(private val instancesRootDir: File) {
             .orEmpty()
     }
 
+    /**
+     * Enables or disables a mod/resource pack by renaming it to/from `*.disabled`.
+     *
+     * The rename target must not already exist. `File.renameTo` on Android/Linux silently
+     * replaces the destination, so toggling `sodium.jar` back on while a stale
+     * `sodium.jar.disabled` was present would overwrite and destroy one of the two files.
+     * Returns false instead of losing data, and the caller reports the conflict.
+     */
     fun toggleResource(instanceId: String, kind: ResourceKind, fileName: String): Boolean {
         val dir = resourceDir(instanceId, kind)
         val file = File(dir, fileName)
-        if (!file.exists()) return false
+        if (!file.isFile) return false
         val targetName = if (fileName.endsWith(DISABLED_SUFFIX)) {
             fileName.removeSuffix(DISABLED_SUFFIX)
         } else {
             fileName + DISABLED_SUFFIX
         }
-        return file.renameTo(File(dir, targetName))
+        if (targetName.isBlank()) return false
+        val target = File(dir, targetName)
+        if (target.exists()) return false
+
+        return runCatching {
+            Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            target.isFile && !file.exists()
+        }.recoverCatching {
+            // Some external-storage mounts reject ATOMIC_MOVE; a plain move still must not clobber.
+            Files.move(file.toPath(), target.toPath())
+            target.isFile && !file.exists()
+        }.getOrDefault(false)
     }
 
     fun loadTrackedRecords(instanceId: String): List<TrackedModRecord> {

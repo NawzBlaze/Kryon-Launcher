@@ -350,4 +350,46 @@ class RuntimeAndArchiveSecurityTest {
         file.writeBytes(bytes)
         return file
     }
+
+    @Test
+    fun `a runtime archive with the wrong digest is rejected before it is unpacked`() {
+        val archive = tempFolder.newFile("jre-part.tar.xz")
+        archive.writeBytes(ByteArray(4096) { (it % 251).toByte() })
+
+        val actual = RuntimePackManager.sha256Hex(archive)
+        assertEquals(64, actual.length)
+
+        // Correct digest: accepted.
+        RuntimePackManager.verifyArchiveDigest(archive, actual)
+        RuntimePackManager.verifyArchiveDigest(archive, actual.uppercase())
+
+        // Wrong digest: must throw, and the message must say it was not installed.
+        var thrown: Throwable? = null
+        try {
+            RuntimePackManager.verifyArchiveDigest(archive, "0".repeat(64))
+        } catch (e: Throwable) {
+            thrown = e
+        }
+        assertNotNull("a digest mismatch must fail the install", thrown)
+        val message = thrown!!.message.orEmpty()
+        assertTrue("message should name the archive: $message", message.contains("jre-part.tar.xz"))
+        assertTrue("message should say it was not installed: $message", message.contains("not installed"))
+
+        // No pinned digest: documented as allowed so an unpinned runtime still installs.
+        RuntimePackManager.verifyArchiveDigest(archive, null)
+        RuntimePackManager.verifyArchiveDigest(archive, "")
+    }
+
+    @Test
+    fun `runtime download size limit is a sane bound above real archives`() {
+        // Real Zalith runtime parts are roughly 60-120 MB; the guard must not reject those.
+        assertTrue(
+            "download limit must allow normal runtime archives",
+            RuntimePackManager.MAX_RUNTIME_ARCHIVE_BYTES >= 512L * 1024 * 1024
+        )
+        assertTrue(
+            "download limit must still bound the download",
+            RuntimePackManager.MAX_RUNTIME_ARCHIVE_BYTES <= 4L * 1024 * 1024 * 1024
+        )
+    }
 }

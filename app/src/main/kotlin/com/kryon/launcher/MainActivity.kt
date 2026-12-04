@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -26,18 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,12 +43,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -66,10 +60,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kryon.launcher.ui.KryonViewModel
-import com.kryon.launcher.ui.components.KryonTopBar
-import com.kryon.launcher.ui.screens.DiscoverScreen
-import com.kryon.launcher.ui.screens.InstancesScreen
-import com.kryon.launcher.ui.screens.SettingsScreen
+import com.kryon.launcher.ui.components.KryonHudBottomBar
+import com.kryon.launcher.ui.components.KryonNavDestinations
+import com.kryon.launcher.ui.screens.ModsScreen
+import com.kryon.launcher.ui.screens.PlayStageScreen
+import com.kryon.launcher.ui.screens.InstancesLibraryScreen
+import com.kryon.launcher.ui.screens.ControlsScreen
 import com.kryon.launcher.ui.screens.SkinsScreen
 import com.kryon.launcher.ui.theme.KryonTheme
 import kotlinx.coroutines.delay
@@ -90,11 +86,21 @@ private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when
     else -> null
 }
 
-private enum class KryonTab(val labelRes: Int, val icon: ImageVector) {
-    PLAY(R.string.tab_play, Icons.Default.PlayArrow),
-    DISCOVER(R.string.tab_mods, Icons.Default.Explore),
-    SKINS(R.string.tab_skins, Icons.Default.Face),
-    SETTINGS(R.string.tab_settings, Icons.Default.Settings)
+/**
+ * Destinations of the Stitch HUD rail.
+ *
+ * The design calls for Play / Instances / Mods / Controls. Kryon has five real screens, so the rail
+ * carries five: Play (launch hub), Instances (profile manager), Mods (Modrinth browser), Controls
+ * (the controls/video settings surface) and Skins. Nothing that existed before lost its entry -
+ * Settings and Skins previously shared one tab; each now has its own, and the controls editor and
+ * runtime import screens stay behind the Controls destination.
+ */
+private object KryonDestinations {
+    const val PLAY = "play"
+    const val INSTANCES = "instances"
+    const val MODS = "mods"
+    const val CONTROLS = "controls"
+    const val SKINS = "skins"
 }
 
 @Composable
@@ -104,7 +110,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val installProgress by viewModel.installProgress.collectAsState()
     val crashReport by viewModel.crashReportText.collectAsState()
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedDestination by rememberSaveable { mutableStateOf(KryonDestinations.PLAY) }
 
     val lifecycleOwner = findLifecycleOwner(context)
     DisposableEffect(lifecycleOwner) {
@@ -135,14 +141,17 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
 
     KryonTheme(preset = state.themePreset) {
         Scaffold(
+            // Zero insets: each screen manages its own top spacing so the Play stage can bleed
+            // behind the status bar while list screens still start below it. The bottom rail
+            // applies navigationBarsPadding itself.
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
+                // The KRYON wordmark and build tag used to live here. They are gone on purpose:
+                // the Play stage carries the product identity, and a permanent 44dp bar of chrome
+                // above it made the stage start below the fold on a 640dp phone. What remains is
+                // the transient status banner, which is real state and must stay reachable from
+                // every destination.
                 Column(modifier = Modifier.statusBarsPadding()) {
-                    KryonTopBar(
-                        activeAccount = state.activeAccount,
-                        activeSkinPath = state.activeSkin?.localFilePath,
-                        performanceTier = state.optimizationPlan?.tier,
-                        onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal }
-                    )
                     state.statusBanner?.let { banner ->
                         val isError = banner.contains("fail", ignoreCase = true) ||
                             banner.contains("error", ignoreCase = true) ||
@@ -150,11 +159,15 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             banner.contains("missing", ignoreCase = true) ||
                             banner.contains("unsupported", ignoreCase = true)
                         Surface(
-                            color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(12.dp),
+                            color = if (isError) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -163,25 +176,32 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 Icon(
                                     Icons.Default.Info,
                                     contentDescription = null,
-                                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = if (isError) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = banner,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = if (isError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
                                     onClick = viewModel::clearStatusBanner,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
                                         contentDescription = "Dismiss message",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -190,49 +210,57 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                 }
             },
             bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    KryonTab.entries.forEachIndexed { index, tab ->
-                        val label = stringResource(tab.labelRes)
-                        NavigationBarItem(
-                            selected = selectedTabIndex == index,
-                            onClick = { selectedTabIndex = index },
-                            icon = { Icon(tab.icon, contentDescription = label) },
-                            label = { Text(label, maxLines = 1) }
-                        )
-                    }
-                }
+                KryonHudBottomBar(
+                    destinations = KryonNavDestinations,
+                    selectedId = selectedDestination,
+                    onSelect = { selectedDestination = it },
+                    // This setting existed, was persisted, defaulted on for POTATO/LOW devices and
+                    // was described as using "fewer visual effects" - but nothing read it. It now
+                    // governs the only motion in the launcher.
+                    animateSelection = !state.reducedAnimations
+                )
             }
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
-                when (KryonTab.entries[selectedTabIndex]) {
-                    KryonTab.PLAY -> InstancesScreen(
+                when (selectedDestination) {
+                    KryonDestinations.PLAY -> PlayStageScreen(
                         state = state,
                         installProgress = installProgress,
                         onSelectInstance = viewModel::selectInstance,
                         onCreateInstance = viewModel::createInstance,
                         onDeleteInstance = viewModel::deleteInstance,
-                        onToggleMod = viewModel::toggleInstalledMod,
                         onApplyPreset = viewModel::applyPerformancePreset,
-                        onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
+                        onOpenDiscover = { selectedDestination = KryonDestinations.MODS },
+                        onOpenInstances = { selectedDestination = KryonDestinations.INSTANCES },
                         onPlayInstance = viewModel::playActiveInstance,
                         onLaunchGameSurface = { spec, jliPath ->
                             viewModel.launchGameSurface(context, spec, jliPath)
                         },
                         onInstallJre = viewModel::installCompleteRuntime,
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
+                        onToggleMod = viewModel::toggleInstalledMod,
                         onBlockedPlay = viewModel::reportLaunchBlocked
                     )
-                    KryonTab.DISCOVER -> DiscoverScreen(
+                    KryonDestinations.INSTANCES -> InstancesLibraryScreen(
+                        state = state,
+                        installProgress = installProgress,
+                        onSelectInstance = viewModel::selectInstance,
+                        onCreateInstance = viewModel::createInstance,
+                        onDeleteInstance = viewModel::deleteInstance,
+                        onUpdateRenderer = { backend, scale, heap ->
+                            viewModel.updateInstanceRenderer(backend, scale, heap)
+                        },
+                        onPlayInstance = viewModel::playActiveInstance,
+                        onOpenControls = { selectedDestination = KryonDestinations.CONTROLS }
+                    )
+                    KryonDestinations.MODS -> ModsScreen(
                         state = state,
                         onQueryChange = viewModel::updateSearchQuery,
                         onSelectKind = viewModel::selectSearchResourceKind,
                         onSearch = viewModel::searchModrinth,
                         onInstallProject = viewModel::installModrinthProject
                     )
-                    KryonTab.SKINS -> SkinsScreen(
+                    KryonDestinations.SKINS -> SkinsScreen(
                         state = state,
                         onFetchOnlineSkin = viewModel::fetchOnlineSkin,
                         onFetchElyBySkin = viewModel::fetchElyBySkin,
@@ -240,7 +268,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onSelectSkin = viewModel::setActiveSkin,
                         onDeleteSkin = viewModel::deleteSkin
                     )
-                    KryonTab.SETTINGS -> SettingsScreen(
+                    KryonDestinations.CONTROLS -> ControlsScreen(
                         state = state,
                         onSelectTheme = viewModel::selectTheme,
                         onToggleReducedAnimations = viewModel::setReducedAnimations,

@@ -5,22 +5,53 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  # Allows validating an arbitrary branch from the Actions tab without opening a PR.
+  workflow_dispatch:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
+      # android-actions/setup-android@v3 asks sdkmanager for the 'tools' package, which Google
+      # stopped serving (android-actions/setup-android#537). That fails the step before any
+      # build runs, so every downstream step was skipped. v4 defaults to 'platform-tools',
+      # and the SDK packages this project actually compiles against are installed explicitly
+      # below so the build does not depend on what the runner image happens to ship.
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Show toolchain versions
+        run: |
+          java -version
+          ./gradlew --version
+
+      - name: Install SDK packages required by :app
+        run: |
+          # compileSdk 35 -> platforms;android-35, plus the build-tools AGP 8.7.3 resolves to.
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager --licenses > /dev/null || true
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
@@ -28,21 +59,411 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      # Kryon has two kinds of test task and BOTH must run:
+      #   * `testDebugUnitTest` only exists in modules with the Android library/application plugin
+      #     (:app, :core:performance, :core:runtime, :core:skins).
+      #   * the Kotlin/JVM modules (:core:model, :core:auth, :core:instances, :core:installer,
+      #     :core:modplatform) expose a plain `test` task instead. `testDebugUnitTest` is not even a
+      #     task name there, so the workflow used to run only the Android half and silently skipped
+      #     every JVM module's tests.
+      # The JVM modules are listed explicitly rather than relying on a bare `test`, because in an
+      # Android module `test` fans out to testReleaseUnitTest as well and would report the same unit
+      # tests twice. The report step below cross-checks this list against every module that has
+      # src/test sources, so a new module cannot be forgotten silently.
+      - name: Unit tests (Android variants + JVM modules)
+        id: unit_tests
+        # Output is captured so the failure can be annotated: Gradle's own log and the HTML/XML
+        # reports are served from storage that is not always reachable, but check annotations are.
+        run: |
+          set +e
+          # Flavored app module: the bare testDebugUnitTest aggregate no longer exists there, so the
+          # production flavor's task is named explicitly. The three Android library modules have no
+          # flavors and keep using testDebugUnitTest.
+          # --continue keeps going after the first failing task. Without it Gradle aborts at the
+          # first failure, so a single broken assertion in one module produced "has src/test
+          # sources but no JUnit results" for every module that had not run yet - a cascade that
+          # looks like a second, unrelated problem.
+          ./gradlew \
+            :app:testProductionDebugUnitTest \
+            testDebugUnitTest \
+            :core:model:test \
+            :core:auth:test \
+            :core:instances:test \
+            :core:installer:test \
+            :core:modplatform:test \
+            --continue --no-daemon --stacktrace > /tmp/unit-tests.log 2>&1
+          status=$?
+          cat /tmp/unit-tests.log
+          echo "unit_test_status=$status" >> "$GITHUB_OUTPUT"
+          exit $status
 
-      - name: Run unit tests
-        run: ./gradlew test --no-daemon
+      # Runs even when the tests fail; it never changes the outcome of the build by itself.
+      - name: Report failing tests
+        if: always()
+        env:
+          UNIT_STATUS: ${{ steps.unit_tests.outputs.unit_test_status }}
+        run: |
+          rm -f /tmp/missing-modules.txt
+          {
+            echo '## Unit test results per module'
+            echo ''
+            echo '| Module | Executed | Failures | Errors | Skipped |'
+            echo '|---|---|---|---|---|'
+            grand=0; gfail=0; gerr=0; gskip=0
+            # Every directory that contains JUnit XML. Gradle writes one directory per test task,
+            # so this also shows which task variant produced the results.
+            for d in $(find . -path '*/test-results/*' -name '*.xml' -printf '%h\n' 2>/dev/null | sort -u); do
+              te=$(grep -hoE 'tests="[0-9]+"'    $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              fa=$(grep -hoE 'failures="[0-9]+"' $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              er=$(grep -hoE 'errors="[0-9]+"'   $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              sk=$(grep -hoE 'skipped="[0-9]+"'  $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+              mod=$(echo "$d" | sed -E 's|^\./||; s|/build/.*||')
+              task=$(echo "$d" | sed -E 's|.*/test-results/||')
+              echo "| \`$mod\` ($task) | ${te:-0} | ${fa:-0} | ${er:-0} | ${sk:-0} |"
+              grand=$((grand+${te:-0})); gfail=$((gfail+${fa:-0}))
+              gerr=$((gerr+${er:-0})); gskip=$((gskip+${sk:-0}))
+            done
+            echo ''
+            echo "**TOTAL executed=$grand failures=$gfail errors=$gerr skipped=$gskip**"
+            echo ''
+            echo "UNIT TEST TOTALS: executed=$grand failures=$gfail errors=$gerr skipped=$gskip"
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+            # Cross-check: every module that ships src/test sources must have produced a report.
+            # This is what catches the original gap (JVM modules never ran) instead of trusting a
+            # green build status.
+            echo ''
+            echo '### Coverage check'
+            missing=0
+            for t in $(find . -path '*/src/test/*' -name '*.kt' -printf '%h\n' 2>/dev/null \
+                       | sed -E 's|/src/test/.*||; s|^\./||' | sort -u); do
+              if find "./$t" -path '*/test-results/*' -name '*.xml' 2>/dev/null | grep -q .; then
+                echo "- \`$t\` reported results"
+              else
+                missing=1
+                echo "- **\`$t\` has tests but produced NO report**"
+                echo "$t" >> /tmp/missing-modules.txt
+              fi
+            done
+            [ "$missing" -eq 0 ] && echo '- All modules with tests produced JUnit results.'
 
-      - name: Upload Debug APK artifact
+            found=$(grep -lE '<(failure|error)' $(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null) 2>/dev/null | head -20)
+            if [ -n "$found" ]; then
+              echo ''
+              echo '### Failures'
+              for f in $found; do
+                echo "#### $f"
+                echo '```'
+                sed -n '/<failure/,/<\/failure>/p' "$f" 2>/dev/null | head -30
+                sed -n '/<error/,/<\/error>/p' "$f" 2>/dev/null | head -20
+                echo '```'
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # A module that ships tests but produced no report is an annotation, not summary text.
+          if [ -s /tmp/missing-modules.txt ]; then
+            while IFS= read -r mod; do
+              echo "::error title=Test module did not run::$mod has src/test sources but no JUnit results"
+            done < /tmp/missing-modules.txt
+          fi
+
+          # Annotations are the channel that is readable from every client, and the step summary is
+          # not returned by the jobs API. Emit the totals unconditionally so a green run still proves
+          # what executed, and emit failures when there are any.
+          # Label each count with its module: the unlabelled pairs emitted earlier were unreadable in
+          # the checks UI. Chunked because an annotation message is capped at ~64 KiB.
+          pairs=""
+          for d in $(find . -path '*/test-results/*' -name '*.xml' -printf '%h\n' 2>/dev/null | sort -u); do
+            pmod=$(echo "$d" | sed -E 's|^\./||; s|/build/.*||')
+            pte=$(grep -hoE 'tests="[0-9]+"' $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+            pfa=$(grep -hoE 'failures="[0-9]+"' $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+            psk=$(grep -hoE 'skipped="[0-9]+"' $d/*.xml 2>/dev/null | sed -E 's/[^0-9]//g' | awk '{s+=$1} END {print s+0}')
+            pairs="${pairs}${pmod}=${pte:-0}/${pfa:-0}/${psk:-0} "
+          done
+          echo "::notice title=Unit tests by module (executed/failed/skipped)::${pairs:-no JUnit XML}"
+          errs=$(grep -hE '^e: .*\.kt:[0-9]+:[0-9]+ ' /tmp/unit-tests.log 2>/dev/null | head -8)
+          if [ -n "$errs" ]; then
+            while IFS= read -r line; do
+              echo "::error title=Kotlin compile error::$(echo "$line" | cut -c1-900)"
+            done <<< "$errs"
+            exit 0
+          fi
+
+          cat > /tmp/failing-tests.awk <<'AWK'
+          /<testcase / {
+            line = $0; name = ""; class = ""
+            if (match(line, /name="[^"]*"/))      { name  = substr(line, RSTART+6,  RLENGTH-7) }
+            if (match(line, /classname="[^"]*"/)) { class = substr(line, RSTART+11, RLENGTH-12) }
+            pending = class "." name
+            if (line ~ /\/>/) { if (line ~ /<(failure|error)/) print pending; pending = "" }
+            next
+          }
+          /<(failure|error)[ >]/ { if (pending != "") { print pending; pending = "" } next }
+          /<\/testcase>/ { pending = "" }
+          AWK
+          files=$(find . -path '*/test-results/*' -name '*.xml' 2>/dev/null | head -40)
+          hit=""
+          if [ -n "$files" ]; then
+            hit=$(grep -lE '<(failure|error)' $files 2>/dev/null | head -5)
+          fi
+          if [ -n "$hit" ]; then
+            names=$(awk -f /tmp/failing-tests.awk $hit 2>/dev/null | head -12 | paste -sd', ' -)
+            echo "::error title=Failing unit tests::${names:-see job summary}"
+          elif [ "${UNIT_STATUS}" != "0" ]; then
+            # Only complain when the task actually failed. A green run can legitimately produce
+            # no fresh XML (Gradle reports the test task UP-TO-DATE from cache), and this step
+            # used to flag that as an error, which put a false failure on a passing run.
+            why=$(grep -hE 'FAILURE:|What went wrong|Execution failed|> Task .*FAILED' /tmp/unit-tests.log 2>/dev/null | head -3 | paste -sd' | ' -)
+            echo "::error title=Unit test task failed without JUnit results::${why:-see job summary}"
+          fi
+
+      # Separate step so a unit-test failure is not reported as a compile failure and vice versa.
+      - name: Compile debug sources
+        run: ./gradlew :app:compileProductionDebugKotlin --no-daemon --stacktrace
+
+      - name: Lint (fails on errors)
+        run: ./gradlew :app:lintProductionDebug --no-daemon --stacktrace
+
+      - name: Build debug APK
+        run: ./gradlew assembleProductionDebug --no-daemon --stacktrace
+
+      # The release variant is minified (R8) and resource-shrunk, which can break in ways debug
+      # does not. It is unsigned here on purpose: this validates that release compiles and R8
+      # succeeds, not that a store-ready artifact was produced.
+      - name: Build minified release APK (unsigned)
+        run: ./gradlew assembleProductionRelease --no-daemon --stacktrace
+
+      # The QA APK is a second, independently installable app: applicationId com.kryon.launcher.qa,
+      # so it lands beside the user's real package and its worlds/game data are untouched.
+      #
+      # It must also be able to *update over its own earlier builds*, which Android only permits
+      # when the signing certificate is identical. That is why this uses a dedicated QA keystore
+      # from Secrets rather than the default debug key: the debug key is regenerated per runner, so
+      # a debug-signed QA APK could never update in place, and it must never be the production key
+      # either. The keystore is decoded to $RUNNER_TEMP and deleted afterwards; it is never written
+      # into the checkout, so it cannot be committed by accident.
+      - name: Write QA signing key
+        id: qa_key
+        env:
+          KRYON_QA_KEYSTORE_BASE64: ${{ secrets.KRYON_QA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "${KRYON_QA_KEYSTORE_BASE64}" ]; then
+            echo "has_qa_key=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=QA APK not signed::KRYON_QA_KEYSTORE_BASE64 is not set. The QA APK will fall back to the debug signing key, so it will install beside the production app but a future QA build may not update over it."
+            exit 0
+          fi
+          key_path="$RUNNER_TEMP/kryon-qa.jks"
+          printf '%s' "${KRYON_QA_KEYSTORE_BASE64}" | base64 -d > "$key_path"
+          echo "KRYON_QA_KEYSTORE_PATH=$key_path" >> "$GITHUB_ENV"
+          echo "has_qa_key=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build QA APKs
+        id: qa_build
+        env:
+          KRYON_QA_KEYSTORE_PASSWORD: ${{ secrets.KRYON_QA_KEYSTORE_PASSWORD }}
+          KRYON_QA_KEY_ALIAS: ${{ secrets.KRYON_QA_KEY_ALIAS }}
+          KRYON_QA_KEY_PASSWORD: ${{ secrets.KRYON_QA_KEY_PASSWORD }}
+        run: |
+          set +e
+          # Both QA flavors: `qa` keeps its established id, `ptrTag` ships the same experiment
+          # under com.kryon.launcher.qa.ptrtag so it installs beside an existing qa build without
+          # anyone having to uninstall (which would erase that install's data).
+          ./gradlew assembleQaDebug assemblePtrTagDebug --no-daemon --stacktrace > /tmp/qa-build.log 2>&1
+          status=$?
+          cat /tmp/qa-build.log
+          echo "qa_build_status=$status" >> "$GITHUB_OUTPUT"
+          exit $status
+
+      # Proof rather than assumption: read the package id, version, and the certificate digest
+      # straight out of the built APK, so the annotation states what the artifact actually is.
+      - name: Verify QA APK identity and signature
+        if: always()
+        run: |
+          # Pointed at ptrTag on purpose: that is the artifact being handed over for the
+          # experiment, so it is the one whose id, signer and merged manifest must be proven.
+          apk=$(find app/build/outputs/apk/ptrTag -name '*.apk' 2>/dev/null | head -1)
+          if [ -z "$apk" ]; then
+            echo "::error title=ptrTag APK missing::no APK found under app/build/outputs/apk/ptrTag"
+            exit 0
+          fi
+          qa_apk=$(find app/build/outputs/apk/qa -name '*.apk' 2>/dev/null | head -1)
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          aapt=$(find "$sdk/build-tools" -name aapt2 2>/dev/null | sort -V | tail -1)
+          badging=$(find "$sdk/build-tools" -name aapt 2>/dev/null | sort -V | tail -1)
+          apksigner=$(find "$sdk/build-tools" -name apksigner 2>/dev/null | sort -V | tail -1)
+
+          # Gate failures accumulate here instead of relying on ::error annotations, which do NOT
+          # fail a step. A wrong package id once shipped on a green run for exactly that reason.
+          gate_failed=0
+
+          pkg="unknown"; label="unknown"; vname="unknown"
+          if [ -n "$badging" ]; then
+            line=$("$badging" dump badging "$apk" 2>/dev/null | head -1)
+            pkg=$(echo "$line" | sed -nE "s/.*package: name='([^']*)'.*/\1/p")
+            vname=$(echo "$line" | sed -nE "s/.*versionName='([^']*)'.*/\1/p")
+            label=$("$badging" dump badging "$apk" 2>/dev/null | sed -nE "s/.*application-label:'([^']*)'.*/\1/p" | head -1)
+          fi
+
+          signer="unsigned"
+          if [ -n "$apksigner" ]; then
+            signer=$("$apksigner" verify --print-certs "$apk" 2>/dev/null | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' | head -1)
+            [ -z "$signer" ] && signer="VERIFY FAILED"
+          fi
+
+          echo "::notice title=QA APK::file=$(basename "$apk") package=$pkg version=$vname label=$label signer-sha256=${signer:0:16}..."
+
+          # Hard gates: the whole point of this artifact is a fixed, non-production id.
+          if [ "$pkg" != "com.kryon.launcher.qa.ptrtag" ]; then
+            echo "::error title=ptrTag package id wrong::expected com.kryon.launcher.qa.ptrtag but the APK declares '$pkg'"
+            gate_failed=1
+          fi
+          # The entire point of this flavor: a distinct id, so Android installs it beside an
+          # existing qa build instead of demanding an uninstall. Read both ids from the APKs.
+          if [ -n "$qa_apk" ]; then
+            qa_pkg=$("${badging:-echo}" dump badging "$qa_apk" 2>/dev/null | sed -nE "s/.*package: name='([^']*)'.*/\1/p" | head -1)
+            if [ -n "$qa_pkg" ] && [ "$qa_pkg" = "$pkg" ]; then
+              echo "::error title=ptrTag collides with qa::both APKs declare package '$pkg'; the ptrTag build could not install alongside the qa app"
+              gate_failed=1
+            else
+              echo "::notice title=Side-by-side install::qa='$qa_pkg' ptrTag='$pkg' (distinct package ids)"
+            fi
+          fi
+          if [ "$signer" = "unsigned" ] || [ "$signer" = "VERIFY FAILED" ]; then
+            echo "::error title=QA APK signature problem::apksigner reported '$signer'"
+            gate_failed=1
+          fi
+
+          # ── Manifest experiment gate ─────────────────────────────────────────────────────────
+          # The QA flavor must carry android:allowNativeHeapPointerTagging="false" IN THE BUILT
+          # APK, not just in a source overlay. Manifest merging is exactly the kind of thing that
+          # silently does nothing, so this reads the merged binary manifest.
+          #
+          # It also asserts the production APK does NOT carry it: a safety downgrade escaping into
+          # the shipping app is the failure this experiment could cause.
+          dump_manifest() {
+            # aapt2 dump xmltree prints attributes as "A: <ns>:name(0x...)="value"".
+            "$aapt" dump xmltree "$1" --file AndroidManifest.xml 2>/dev/null
+          }
+
+          if [ -z "$aapt" ]; then
+            echo "::warning title=manifest check skipped::aapt2 was not found in the SDK build-tools, so the merged-manifest experiment could not be verified"
+          else
+
+          if ! dump_manifest "$apk" | grep -q 'allowNativeHeapPointerTagging'; then
+            echo "::error title=QA manifest missing opt-out::the QA APK does not declare android:allowNativeHeapPointerTagging"
+            gate_failed=1
+          else
+            # Print the surrounding lines so the log records the value in whatever shape this
+            # build-tools version renders a typed boolean.
+            echo "--- allowNativeHeapPointerTagging in the QA manifest ---"
+            dump_manifest "$apk" | grep -A2 'allowNativeHeapPointerTagging' || true
+            echo "-------------------------------------------------------"
+            if dump_manifest "$apk" | grep -A2 'allowNativeHeapPointerTagging' | grep -qE '0x0([^0-9a-fA-F]|$)|="false"|false$'; then
+              echo "::notice title=QA manifest::allowNativeHeapPointerTagging=false is present in the merged manifest"
+            else
+              echo "::error title=QA opt-out wrong value::allowNativeHeapPointerTagging is present but not false"
+              gate_failed=1
+            fi
+          fi
+
+          if [ -n "$qa_apk" ]; then
+            if dump_manifest "$qa_apk" | grep -q 'allowNativeHeapPointerTagging'; then
+              echo "::notice title=qa manifest::opt-out still present in the existing qa flavor"
+            else
+              echo "::error title=qa manifest regressed::the qa APK no longer declares android:allowNativeHeapPointerTagging"
+              gate_failed=1
+            fi
+          fi
+
+          prod_apk=$(find app/build/outputs/apk/production -name '*.apk' 2>/dev/null | head -1)
+          if [ -n "$prod_apk" ]; then
+            if dump_manifest "$prod_apk" | grep -q 'allowNativeHeapPointerTagging'; then
+              echo "::error title=PRODUCTION manifest downgraded::the production APK disables native heap pointer tagging; this experiment must stay QA-only"
+              gate_failed=1
+            else
+              echo "::notice title=Production manifest::pointer tagging left at its platform default, as intended"
+            fi
+          else
+            echo "::warning title=Production APK absent::could not verify that the production manifest is unchanged"
+          fi
+          fi
+
+          # `::error` alone leaves the step green; this is what actually fails the build.
+          if [ "$gate_failed" -ne 0 ]; then
+            echo "::error title=QA artifact gates failed::one or more identity/manifest assertions did not hold"
+            exit 1
+          fi
+          echo "::notice title=QA artifact gates::package id, signature and merged manifest all verified"
+
+      - name: Upload unit test reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: KryonLauncher-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: unit-test-reports
+          path: |
+            **/build/reports/tests/**
+            **/build/test-results/**
+          retention-days: 7
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: '**/build/reports/lint-results*.html'
+          retention-days: 7
+
+      - name: Upload APKs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KryonLauncher-APKs
+          path: |
+            app/build/outputs/apk/production/debug/*.apk
+            app/build/outputs/apk/production/release/*.apk
+          retention-days: 7
+
+      # Kept as its own artifact, not folded into the one above: it is a different application
+      # (different id, different signer) and mixing it with the production APKs invites installing
+      # the wrong file on a phone that already has the real app.
+      - name: Upload QA APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KryonLauncher-QA-APK
+          path: app/build/outputs/apk/qa/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      # The pointer-tagging experiment as its OWN app. Separate artifact because it is a distinct
+      # package: it installs beside both the production app and the existing qa app, and handing
+      # someone the wrong one is how an experiment build ends up overwriting something.
+      - name: Upload ptrTag APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KryonLauncher-QA-ptrtag-APK
+          path: app/build/outputs/apk/ptrTag/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Summarize build outputs
+        if: always()
+        run: |
+          {
+            echo '### APKs'
+            find app/build/outputs/apk -name '*.apk' -printf '%p (%s bytes)\n' 2>/dev/null || echo 'none produced'
+            echo ''
+            echo '### QA APK'
+            echo 'Installs alongside the production app (separate id); does not touch its data.'
+            find app/build/outputs/apk/qa -name '*.apk' -printf '%f (%s bytes)\n' 2>/dev/null || echo 'none produced'
+            echo ''
+            echo '### ptrTag APK (com.kryon.launcher.qa.ptrtag)'
+            echo 'Pointer-tagging experiment as its own app. Installs beside production AND beside an'
+            echo 'existing com.kryon.launcher.qa install; no uninstall of either is required.'
+            find app/build/outputs/apk/ptrTag -name '*.apk' -printf '%f (%s bytes)\n' 2>/dev/null || echo 'none produced'
+          } >> "$GITHUB_STEP_SUMMARY"

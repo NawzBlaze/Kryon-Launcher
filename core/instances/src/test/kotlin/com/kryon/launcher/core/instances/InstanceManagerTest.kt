@@ -32,4 +32,33 @@ class InstanceManagerTest {
         assertEquals("sodium.jar.disabled", afterDisable.first().fileName)
         assertFalse(afterDisable.first().enabled)
     }
+
+    @Test
+    fun `toggling never overwrites an existing file with the other suffix`() {
+        // File.renameTo silently replaces the destination on Linux/Android. If both
+        // "sodium.jar" and a stale "sodium.jar.disabled" exist, toggling used to destroy one of
+        // them and still report success. The conflict must be refused, with both files intact.
+        val manager = InstanceManager(tempFolder.newFolder("instances-2"))
+        val instance = manager.createInstance("Conflict", "1.21.1", ModLoader.FABRIC)
+        val modsDir = manager.resourceDir(instance.id, ResourceKind.MOD)
+
+        val enabled = File(modsDir, "sodium.jar").apply { writeText("enabled-copy") }
+        val disabled = File(modsDir, "sodium.jar.disabled").apply { writeText("disabled-copy") }
+
+        // enabling would overwrite the enabled file; disabling would overwrite the disabled one
+        assertFalse("must not clobber the other copy", manager.toggleResource(instance.id, ResourceKind.MOD, "sodium.jar.disabled"))
+        assertFalse("must not clobber the other copy", manager.toggleResource(instance.id, ResourceKind.MOD, "sodium.jar"))
+
+        assertEquals("enabled-copy", enabled.readText())
+        assertEquals("disabled-copy", disabled.readText())
+
+        // With the conflict gone, the toggle works and really moves the file.
+        disabled.delete()
+        assertTrue(manager.toggleResource(instance.id, ResourceKind.MOD, "sodium.jar"))
+        assertFalse(enabled.exists())
+        assertTrue(File(modsDir, "sodium.jar.disabled").isFile)
+
+        // A missing file is a false, not an exception.
+        assertFalse(manager.toggleResource(instance.id, ResourceKind.MOD, "not-there.jar"))
+    }
 }

@@ -106,6 +106,8 @@ import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.ui.ControlLayoutStore
+import com.kryon.launcher.core.runtime.LaunchEventTimeline
+import com.kryon.launcher.core.runtime.LibraryDiagnostics
 import com.movtery.zalithlauncher.bridge.LoggerBridge
 import com.movtery.zalithlauncher.bridge.NativeLibraryLoader
 import com.movtery.zalithlauncher.bridge.ZLBridge
@@ -139,7 +141,25 @@ data class PendingLaunchConfig(
     /** Separate Android linker search path; this may include JRE lib/server for dlopen only. */
     val runtimeLibraryPath: String = "",
     val relaunchLauncherOnExit: Boolean = false,
+    /**
+     * The exact argv handed to JLI: `jvmArgs + mainClass + gameArgs`, in that order. This is the
+     * only list that starts the VM, so it is the one that stays flat - JLI takes a single argv.
+     */
     val launchArgs: List<String> = emptyList(),
+    /**
+     * The game arguments on their own (`--username ... --uuid ...`), without the JVM flags and
+     * without the main class.
+     *
+     * These used to be recoverable only by re-deriving them, because `launchArgs` concatenated the
+     * JVM flags and the game arguments and the boundary between them was lost. Anything that needs
+     * to reason about the game arguments specifically - redacting credentials positionally, or
+     * checking which fields the game will actually receive - cannot split that list reliably, since
+     * a JVM flag can take a separate value token and a value can look like a game argument.
+     *
+     * Defaults to empty so configs written before this field existed still decode (the reader sets
+     * `ignoreUnknownKeys` and every field has a default).
+     */
+    val gameArgs: List<String> = emptyList(),
     val environment: Map<String, String> = emptyMap(),
     /** Account identity used to re-read the token at launch time; tokens are never written here. */
     val accountId: String = "",
@@ -155,8 +175,41 @@ class GameActivity : ComponentActivity() {
     private var launchStage = "Game activity setup"
     @Volatile
     private var isExiting = false
+
+    /** Exit status produced by `-XX:+ExitOnOutOfMemoryError` (the flags we pass to the game JVM). */
+    private val EXIT_CODE_OUT_OF_MEMORY = 3
     /** Non-secret facts that can stop JLI from starting, written into the crash report. */
     private val processJliBlockers = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+    /**
+     * One id and one timeline per launch. Every stage transition is timestamped and attributed, so
+     * an exit code can be tied to the stage that produced it instead of being compared against a
+     * generic Java-launcher table. This is what distinguishes "libjvm.so never loaded" from "the
+     * running VM exited with 6", which the earlier report could not tell apart.
+     */
+    private val launchId: String = "L" + java.lang.Long.toHexString(System.currentTimeMillis())
+    private val timeline = LaunchEventTimeline(launchId)
+    private val libraryLoadLog = LibraryDiagnostics.LoadLog()
+
+    /** Latest value the native exit hook reported, and where it came from. */
+    @Volatile private var exitHookCode: Int? = null
+    @Volatile private var exitHookWasSignal: Boolean = false
+
+    /** Device facts collected once; the diagnostics ZIP needs them and they never change. */
+    private val glesVersion: String by lazy {
+        runCatching {
+            (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                .deviceConfigurationInfo.glEsVersion
+        }.getOrDefault("")
+    }
+    private val gpuRenderer: String by lazy {
+        runCatching {
+            android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER).orEmpty()
+        }.getOrDefault("")
+    }
+    private var availableRamBytes: Long = 0L
+    private var totalRamBytes: Long = 0L
+    private var effectiveHeapMb: Int = 0
     private var relaunchOnExit = false
     private var hostBridgeLoaded = false
     private var releaseAllInputsAction: (() -> Unit)? = null
@@ -174,6 +227,16 @@ class GameActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        DiagnosticsCollector.libraryLoadLog = libraryLoadLog
+        DiagnosticsCollector.jliReturnCode = null
+        timeline.mark(LaunchEventTimeline.Stage.PREPARING, "GameActivity.onCreate launchId=$launchId")
+        runCatching {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            availableRamBytes = mi.availMem
+            totalRamBytes = mi.totalMem
+        }
 
         val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
         var config = readAndDeleteConfig(configPath)
@@ -194,16 +257,21 @@ class GameActivity : ComponentActivity() {
                 return
             }
             gameSessionToken = token
+            // Substitute in both lists. They are separate fields now, so updating only argv
+            // would leave the token-bearing game argument unreplaced in `gameArgs`.
+            val inject: (String) -> String = { arg ->
+                if (arg == LaunchArgsBuilder.TOKEN_PLACEHOLDER) token else arg
+            }
             config = config.copy(
-                launchArgs = config.launchArgs.map { arg ->
-                    if (arg == LaunchArgsBuilder.TOKEN_PLACEHOLDER) token else arg
-                }
+                launchArgs = config.launchArgs.map(inject),
+                gameArgs = config.gameArgs.map(inject)
             )
         }
         relaunchOnExit = config.relaunchLauncherOnExit
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            timeline.mark(LaunchEventTimeline.Stage.UNCAUGHT_EXCEPTION, "${t.name}: ${e::class.java.simpleName}")
             writeCrashReport(
                 config = config,
                 header = "Android Uncaught Exception on thread ${t.name}",
@@ -215,6 +283,14 @@ class GameActivity : ComponentActivity() {
         if (config.nativeEngineDir.isNotBlank()) {
             NativeLibraryLoader.configureEngineDir(config.nativeEngineDir)
             hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
+            val engineError = NativeLibraryLoader.getLastError()
+            LibraryDiagnostics.REQUIRED_ENGINE_LIBS.forEach { name ->
+                libraryLoadLog.record(
+                    name,
+                    if (hostBridgeLoaded) LibraryDiagnostics.LoadResult.Loaded
+                    else LibraryDiagnostics.LoadResult.Failed(engineError ?: "ensureLoaded() returned false")
+                )
+            }
         }
         android.util.Log.e("KryonGame", "onCreate: hostBridgeLoaded=$hostBridgeLoaded err=${NativeLibraryLoader.getLastError()} jli=${config.libJliPath} args=${config.launchArgs.size}")
 
@@ -232,9 +308,12 @@ class GameActivity : ComponentActivity() {
             }
             ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
                 android.util.Log.e("KryonGame", "sExitListener(early): code=$code isSignal=$isSignal")
+                exitHookCode = code
+                exitHookWasSignal = isSignal
+                timeline.markExit(code, isSignal, origin = "libexithook (early listener)")
                 if (code != 0 || isSignal) {
                     val logTail = runCatching {
-                        if (logFile.isFile) logFile.readLines().takeLast(60).joinToString("\n") else ""
+                        crashLogExcerpt(logFile)
                     }.getOrDefault("")
                     writeCrashReport(config, "Minecraft JVM Exit ($code)", "Early JVM exit code=$code isSignal=$isSignal\n\n$logTail")
                 }
@@ -255,6 +334,9 @@ class GameActivity : ComponentActivity() {
             var editMode by remember { mutableStateOf(false) }
             var showControls by remember { mutableStateOf(true) }
             var showConsole by remember { mutableStateOf(false) }
+            var showDiagnostics by remember { mutableStateOf(false) }
+            var diagnosticsState by remember { mutableStateOf<DiagnosticsUiState>(DiagnosticsUiState.Idle) }
+            var diagnosticsZip by remember { mutableStateOf<java.io.File?>(null) }
             var showChatIme by remember { mutableStateOf(false) }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
@@ -303,7 +385,11 @@ class GameActivity : ComponentActivity() {
                 releaseAllInputsAction = ::releaseAllKeys
                 backAction = {
                     when {
+                        // A second Escape/back must close the dialog instead of re-sending Escape
+                        // to the game while the dialog is already on screen.
+                        showExitConfirm -> showExitConfirm = false
                         showChatIme -> showChatIme = false
+                        showDiagnostics -> showDiagnostics = false
                         showConsole -> showConsole = false
                         editMode -> {
                             ControlLayoutStore.save(filesDir, layoutConfig)
@@ -343,21 +429,37 @@ class GameActivity : ComponentActivity() {
                         )
                         ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
                             appendLog("JVM exit signal received (code=$code, isSignal=$isSignal)")
+                            exitHookCode = code
+                            exitHookWasSignal = isSignal
+                            timeline.markExit(code, isSignal, origin = "libexithook")
                             if (code != 0 || isSignal) {
                                 val note = if (isSignal) {
                                     "Terminated by native signal ($code). Note: raw GPU/C native signals do not produce a Java stack trace; check hs_err.log and latest_kryon.log below."
+                                } else if (code == EXIT_CODE_OUT_OF_MEMORY) {
+                                    // -XX:+ExitOnOutOfMemoryError makes the JVM shut down immediately: it prints
+                                    // only "Terminating due to java.lang.OutOfMemoryError" and writes no stack
+                                    // trace and no hs_err file. Without this mapping the user just sees "Exited (3)".
+                                    "Minecraft ran out of memory (-Xmx is too small for this instance and renderer). " +
+                                        "Lower Render Distance/Simulation Distance or the mod count, close other apps, " +
+                                        "or pick a lower memory preset. Exit code $code is the JVM's out-of-memory shutdown."
                                 } else {
                                     "JVM exited with non-zero code $code."
                                 }
                                 val logTail = runCatching {
-                                    if (logFile.isFile) logFile.readLines().takeLast(60).joinToString("\n") else ""
+                                    crashLogExcerpt(logFile)
                                 }.getOrDefault("")
                                 writeCrashReport(config, "Minecraft JVM Exit ($code)", "$note\n\n$logTail")
                             }
                             runOnUiThread {
                                 jvmExitedCode = code
                                 jvmStatus = if (code == 0 && !isSignal) "Exited cleanly" else "Exited ($code)"
-                                if (code != 0 || isSignal) showConsole = true
+                                if (code != 0 || isSignal) {
+                                    // A crash is exactly when the user needs the export, so surface
+                                    // it instead of leaving them to hunt for a HUD button. Opening
+                                    // it also hides the console panel (see the showConsole && !showDiagnostics
+                                    // guard), so only one centred panel is ever visible.
+                                    showDiagnostics = true
+                                }
                             }
                         }
                     }.onFailure { err ->
@@ -429,6 +531,10 @@ class GameActivity : ComponentActivity() {
 
                                     if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted) {
                                         jvmStarted = true
+                                        timeline.mark(
+                                            LaunchEventTimeline.Stage.SURFACE_READY,
+                                            "surface ${scaled.gameWidth}x${scaled.gameHeight}, starting JVM thread"
+                                        )
                                         android.util.Log.e("KryonGame", "surfaceCreated: starting KryonJvmThread ${scaled.gameWidth}x${scaled.gameHeight}")
                                         thread(name = "KryonJvmThread") {
                                             bootJvmThroughZalithBridge(
@@ -439,8 +545,14 @@ class GameActivity : ComponentActivity() {
                                             ) { exitCode ->
                                                 runOnUiThread {
                                                     jvmExitedCode = exitCode
-                                                    jvmStatus = if (exitCode == 0) "Exited cleanly" else "Exited ($exitCode)"
-                                                    if (exitCode != 0) showConsole = true
+                                                    jvmStatus = when (exitCode) {
+                                                        0 -> "Exited cleanly"
+                                                        EXIT_CODE_OUT_OF_MEMORY -> "Out of memory (JVM exit 3)"
+                                                        else -> "Exited ($exitCode)"
+                                                    }
+                                                    if (exitCode != 0) {
+                                                        showDiagnostics = true
+                                                    }
                                                 }
                                             }
                                         }
@@ -604,6 +716,16 @@ class GameActivity : ComponentActivity() {
                         SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
                             showConsole = !showConsole
                         }
+                        SmallHudPill(
+                            label = "Diagnostics",
+                            bgColor = if (diagnosticsState is DiagnosticsUiState.Ready) Color(0xCC86EFAC)
+                            else Color(0x99131724),
+                            textColor = if (diagnosticsState is DiagnosticsUiState.Ready) Color.Black
+                            else Color(0xFFF1F5F9)
+                        ) {
+                            showDiagnostics = !showDiagnostics
+                            if (showDiagnostics) showConsole = false
+                        }
                         SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
                             releaseAllKeys()
                             showControls = !showControls
@@ -682,8 +804,9 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
-                    // Live Console Drawer
-                    if (showConsole) {
+                    // Live Console Drawer (hidden while the diagnostics panel is open, otherwise
+                    // both sit centred and overlap right when the user needs the export button).
+                    if (showConsole && !showDiagnostics) {
                         Surface(
                             color = Color(0xEE0B0D14),
                             shape = RoundedCornerShape(14.dp),
@@ -715,6 +838,76 @@ class GameActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+
+                    // Diagnostics panel: build and share the ZIP without leaving the game view.
+                    if (showDiagnostics) {
+                        DiagnosticsSharePanel(
+                            state = diagnosticsState,
+                            modifier = Modifier.align(Alignment.Center),
+                            onExport = {
+                                diagnosticsState = DiagnosticsUiState.Working("Collecting logs and library facts...")
+                                DiagnosticsCollector.consoleSnapshot = consoleLines.toList()
+                                val collector = DiagnosticsCollector(
+                                    context = this@GameActivity,
+                                    config = config,
+                                    timeline = timeline,
+                                    jliBlockers = synchronized(processJliBlockers) { processJliBlockers.toList() },
+                                    activeAbi = AbiUtils.activeProcessAbi(),
+                                    rendererId = config.rendererId,
+                                    glesVersion = glesVersion,
+                                    gpuRenderer = gpuRenderer,
+                                    effectiveHeapMb = effectiveHeapMb,
+                                    availableRamBytes = availableRamBytes,
+                                    totalRamBytes = totalRamBytes
+                                )
+                                thread(name = "KryonDiagnosticsExport") {
+                                    val outcome = collector.collect()
+                                    // The export can take seconds on a large log. If the user left
+                                    // while it ran, this Activity is gone and posting state back
+                                    // would leak it (and update a composition that no longer
+                                    // exists). The ZIP itself is still written to filesDir, so it
+                                    // can be rebuilt from the next launch.
+                                    if (isFinishing || isDestroyed) return@thread
+                                    runOnUiThread {
+                                        diagnosticsState = when (outcome) {
+                                            is DiagnosticsCollector.Outcome.Success -> {
+                                                diagnosticsZip = outcome.zipFile
+                                                DiagnosticsUiState.Ready(
+                                                    fileName = outcome.zipFile.name,
+                                                    sizeKb = outcome.zipFile.length() / 1024L,
+                                                    summary = outcome.summary,
+                                                    skipped = outcome.skipped
+                                                )
+                                            }
+                                            is DiagnosticsCollector.Outcome.Failure ->
+                                                DiagnosticsUiState.Failed(outcome.message)
+                                        }
+                                    }
+                                }
+                            },
+                            onShare = {
+                                val zip = diagnosticsZip
+                                if (zip == null) {
+                                    diagnosticsState = DiagnosticsUiState.Failed("Build the ZIP first.")
+                                } else {
+                                    val intent = DiagnosticsShare.intentFor(this@GameActivity, zip)
+                                    if (intent == null) {
+                                        diagnosticsState = DiagnosticsUiState.Failed(
+                                            "Could not hand the ZIP to the share sheet. " +
+                                                "The file may have been deleted; tap Rebuild."
+                                        )
+                                    } else {
+                                        runCatching { startActivity(intent) }.onFailure { err ->
+                                            diagnosticsState = DiagnosticsUiState.Failed(
+                                                "No app accepted the share request: ${err.message}"
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            onDismiss = { showDiagnostics = false }
+                        )
                     }
 
                     // Control Layout Customizer Panel
@@ -1096,6 +1289,23 @@ class GameActivity : ComponentActivity() {
             }
         }
 
+        // A physical Escape key must reach Kryon's own pause/exit dialog, not only the game.
+        // backAction() already forwards one Escape to the game (so the game shows its pause menu)
+        // and then opens the confirm dialog, which is exactly what the on-screen back gesture does.
+        // Without this a keyboard user could not reach the dialog at all, because Escape is mapped
+        // and every mapped key is consumed before onKeyDown/onBackPressed can see it.
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            if (event.repeatCount == 0) {
+                val hadEscape = heldGlfwKeys.contains(GLFW_KEY_ESCAPE)
+                if (hadEscape) {
+                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, '\u0000', event.scanCode, false)
+                    heldGlfwKeys.remove(GLFW_KEY_ESCAPE)
+                }
+                backAction?.invoke()
+                return true
+            }
+        }
+
         val glfwCode = GlfwInputMapper.mapAndroidKeyToGlfw(event.keyCode)
         if (glfwCode != null) {
             when (event.action) {
@@ -1266,6 +1476,10 @@ class GameActivity : ComponentActivity() {
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")
         log("ABI=$activeAbi | Java=${config.javaMajor} | Renderer=${config.rendererId} | POJAV_RENDERER=${config.environment["POJAV_RENDERER"]}")
+        // The heap actually granted is only knowable from the argv that will be handed to JLI.
+        effectiveHeapMb = config.launchArgs.firstOrNull { it.startsWith("-Xmx") }
+            ?.removePrefix("-Xmx")?.removeSuffix("M")?.toIntOrNull() ?: 0
+        timeline.mark(LaunchEventTimeline.Stage.PREPARING, "bootJvm start, effective heap=${effectiveHeapMb}MB")
         log("Paths: engine=${config.nativeEngineDir} | jre=${config.jreRoot} | workDir=${config.workingDir}")
 
         runCatching {
@@ -1293,6 +1507,7 @@ class GameActivity : ComponentActivity() {
             }
 
             launchStage = "Applying process environment"
+            timeline.mark(LaunchEventTimeline.Stage.PREPARING, "applying process environment")
             log("Phase 2/5: Applying process environment variables...")
             config.environment.forEach { (k, v) ->
                 Os.setenv(k, v, true)
@@ -1319,6 +1534,7 @@ class GameActivity : ComponentActivity() {
             }
 
             launchStage = "Checking Java launcher and loading JRE libraries"
+            timeline.mark(LaunchEventTimeline.Stage.JRE_DLOPEN, "prepareJavaLauncher + dlopenJreInOrder")
             log("Phase 3/5: Checking the Java launcher path and preloading JRE libraries...")
             prepareJavaLauncher(config, activeAbi, log)
             dlopenJreInOrder(config.jreRoot, config.libJliPath, activeAbi)
@@ -1330,12 +1546,19 @@ class GameActivity : ComponentActivity() {
                 }
             }
             if (config.rendererLibPath.isNotBlank()) {
-                if (!ZLBridge.dlopen(config.rendererLibPath)) {
+                val rendererLoaded = ZLBridge.dlopen(config.rendererLibPath)
+                libraryLoadLog.recordFromPath(
+                    config.rendererLibPath,
+                    if (rendererLoaded) LibraryDiagnostics.LoadResult.Loaded
+                    else LibraryDiagnostics.LoadResult.Failed("dlopen returned false")
+                )
+                if (!rendererLoaded) {
                     error("Failed to dlopen selected renderer library: ${config.rendererLibPath}")
                 }
             }
 
             launchStage = "Installing JVM exit hook and selecting working directory"
+            timeline.mark(LaunchEventTimeline.Stage.EXIT_HOOK, "install exit method / chdir")
             log("Phase 4/5: Installing exit hook and working directory...")
             ZLBridge.setupExitMethod(applicationContext)
             ZLBridge.initializeGameExitHook()
@@ -1351,16 +1574,22 @@ class GameActivity : ComponentActivity() {
                 .take(20)
                 .joinToString(" ")
             launchStage = "Calling VMLauncher.launchJVM / JLI_Launch"
+            timeline.mark(LaunchEventTimeline.Stage.JVM_CALL_START, "VMLauncher.launchJVM args=${config.launchArgs.size}")
             log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
             android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
 
             val code = VMLauncher.launchJVM(config.launchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
+            // Recorded separately from the exit hook: only the combination tells us whether this
+            // number came from libjli's own return path or from inside the running VM.
+            DiagnosticsCollector.jliReturnCode = code
+            timeline.mark(LaunchEventTimeline.Stage.JLI_RETURNED, "code=$code")
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")
             onFinished(code)
         }.onFailure { err ->
             val stack = err.stackTraceToString()
+            timeline.mark(LaunchEventTimeline.Stage.BOOT_EXCEPTION, "${err::class.java.simpleName}: ${err.message}")
             android.util.Log.e("KryonGame", "Boot exception: ${err.message}", err)
             log("Boot exception: $stack")
             writeCrashReport(config, "JVM Boot Exception", stack)
@@ -1432,7 +1661,13 @@ class GameActivity : ComponentActivity() {
 
     private fun dlopenJreInOrder(jreRootPath: String, libJliPath: String, activeAbi: String) {
         if (libJliPath.isNotBlank()) {
-            if (!ZLBridge.dlopen(libJliPath)) {
+            val ok = ZLBridge.dlopen(libJliPath)
+            libraryLoadLog.recordFromPath(
+                libJliPath,
+                if (ok) LibraryDiagnostics.LoadResult.Loaded
+                else LibraryDiagnostics.LoadResult.Failed("dlopen returned false for $libJliPath")
+            )
+            if (!ok) {
                 error("Failed to dlopen libjli.so at $libJliPath")
             }
         }
@@ -1448,7 +1683,13 @@ class GameActivity : ComponentActivity() {
         val jvmLib = listOf(File(archDir, "server/libjvm.so"), File(archDir, "client/libjvm.so"))
             .firstOrNull { it.isFile }
             ?: error("Missing libjvm.so under ${archDir.absolutePath}")
-        if (!ZLBridge.dlopen(jvmLib.absolutePath)) {
+        val jvmLoaded = ZLBridge.dlopen(jvmLib.absolutePath)
+        libraryLoadLog.recordFromPath(
+            jvmLib.absolutePath,
+            if (jvmLoaded) LibraryDiagnostics.LoadResult.Loaded
+            else LibraryDiagnostics.LoadResult.Failed("dlopen returned false for ${jvmLib.absolutePath}")
+        )
+        if (!jvmLoaded) {
             error("Failed to dlopen libjvm.so at ${jvmLib.absolutePath}")
         }
 
@@ -1487,6 +1728,32 @@ class GameActivity : ComponentActivity() {
             }
     }
 
+    /**
+     * The old report kept only the last 60 lines, which is why the reported exit 6 could not be
+     * diagnosed: the interesting part (what the JVM printed *before* dying) was already gone.
+     *
+     * This keeps the whole file up to 8000 lines and, when the file is larger, says so explicitly
+     * and keeps both the head and the tail - a Java stack trace starts at the throw site near the
+     * end, while the launch preamble at the top identifies the environment.
+     */
+    private fun crashLogExcerpt(logFile: File, maxLines: Int = 8000): String {
+        if (!logFile.isFile) return ""
+        val lines = runCatching { logFile.readLines() }.getOrElse { return "" }
+        if (lines.size <= maxLines) return lines.joinToString("\n")
+        val head = maxLines / 4
+        val tail = maxLines - head
+        return buildString {
+            appendLine("--- log truncated for the inline crash file (${lines.size} lines total) ---")
+            appendLine("--- the full log is in the diagnostics ZIP: Share -> Diagnostics ---")
+            appendLine()
+            appendLine(lines.take(head).joinToString("\n"))
+            appendLine()
+            appendLine("... ${lines.size - maxLines} lines omitted in the middle ...")
+            appendLine()
+            append(lines.takeLast(tail).joinToString("\n"))
+        }
+    }
+
     private fun writeCrashReport(config: PendingLaunchConfig, header: String, body: String) {
         runCatching {
             val crashDir = File(filesDir, "crashes").apply { mkdirs() }
@@ -1498,7 +1765,16 @@ class GameActivity : ComponentActivity() {
                 appendLine("Instance: ${config.instanceName} (${config.instanceId.ifBlank { "preview" }})")
                 appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
+                appendLine("Launch id: $launchId")
                 appendLine("Launch stage: $launchStage")
+                appendLine("Exit hook code: ${exitHookCode ?: "none"} (isSignal=$exitHookWasSignal)")
+                appendLine("VMLauncher.launchJVM returned: ${DiagnosticsCollector.jliReturnCode ?: "did not return"}")
+                runCatching {
+                    val attribution = timeline.attribute(exitHookCode, exitHookWasSignal, DiagnosticsCollector.jliReturnCode)
+                    appendLine("Exit attribution: ${attribution.origin}")
+                    appendLine("Implies LoadJavaVM failure: ${attribution.impliesLoadJavaVmFailure}")
+                    appendLine(timeline.render())
+                }
                 if (processJliBlockers.isNotEmpty()) {
                     appendLine("JLI pre-launch adjustments:")
                     synchronized(processJliBlockers) { processJliBlockers.toList() }.forEach { appendLine("  $it") }

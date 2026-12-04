@@ -48,9 +48,16 @@ object PotatoOptimizer {
         val safeHeapMb = (overrideMaxMemoryMb ?: tierDefaultHeapMb)
             .coerceIn(384, maxSafeForDevice)
 
+        // MobileGlues runs Minecraft's desktop OpenGL on top of the *host* OpenGL ES driver:
+        // upstream documents "host OpenGL ES 3.x (best on 3.2, minimum 3.0)". GL4ES needs GLES 2.0.
+        // Selecting MobileGlues on a GLES < 3.0 device originally surfaced as an opaque driver
+        // crash inside the game. Unknown capability must not be assumed to be 3.x.
+        val glesMajor = device.glesMajor
+        val supportsMobileGlues = glesMajor >= 3
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
             tier == PerformanceTier.LOW && device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            !supportsMobileGlues -> RendererBackend.GL4ES
             modLoader == ModLoader.FABRIC -> RendererBackend.MOBILE_GLUES
             tier == PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
             else -> RendererBackend.GL4ES
@@ -103,6 +110,13 @@ object PotatoOptimizer {
             if (device.gpuVendor == GpuVendor.MALI) {
                 add("Mali GPU detected: ${renderer.displayName} selected; test stability on your driver.")
             }
+            if (!supportsMobileGlues && (modLoader == ModLoader.FABRIC || tier == PerformanceTier.HIGH)) {
+                val detected = device.glesVersion.ifBlank { "unknown" }
+                add(
+                    "GL4ES selected because MobileGlues needs OpenGL ES 3.0 or newer and this device " +
+                        "reported GLES $detected. To enable Sodium or shaders, check for a driver update."
+                )
+            }
         }
 
         return OptimizationPlan(
@@ -118,12 +132,42 @@ object PotatoOptimizer {
         )
     }
 
+    /**
+     * Highest `-Xmx` this device should ever be given.
+     *
+     * `-Xmx` is a reservation ceiling, not an allocation: the JVM reserves address space and only
+     * commits pages as the heap grows, and on a phone most of what it commits is file-backed
+     * (classes, resources) and therefore reclaimable under pressure. That is why the total-RAM
+     * fraction stays the primary signal - a fixed fraction of physical RAM is exactly how much the
+     * VM may ever take from the system, and it can be committed gradually.
+     *
+     * What total RAM alone ignores is the *floor*: on a device that has already handed most of its
+     * memory to other apps, reserving 3.4 GB for the game is a promise that cannot be kept, and the
+     * symptom is the game being killed mid-world rather than a clean refusal. So the ceiling is also
+     * held to a fraction of what Android currently reports as available. The availability term is
+     * deliberately generous (0.95): `availMem` includes reclaimable page cache, it is quantised by
+     * the kernel, and it moves while the user watches the screen. It is a guard rail against wild
+     * over-commitment on a loaded device, not the primary model.
+     *
+     * The ceiling never *raises* what a tier asks for; [buildPlanForTier] still picks the tier heap
+     * and merely clamps it to this value.
+     */
     fun safeDeviceHeapCeilingMb(device: DeviceProfile): Int {
         // Leave room for ART, the launcher, surfaces/EGL buffers, and Android itself.
         val totalRamBudget = (device.totalRamMb * 0.55f).toInt()
         val abiCeiling = if (device.is64Bit) 4096 else 700
+
+        // Guard against an implausible/zeroed availability reading: only apply the headroom rule
+        // when the value is believable, otherwise fall back to the total-RAM model alone. A device
+        // reporting 0 MB available would otherwise be clamped to the floor.
+        val headroomBudget = if (device.availableRamMb > 0) {
+            (device.availableRamMb * 0.95f).toInt()
+        } else {
+            Int.MAX_VALUE
+        }
+
         // Keep a usable minimum; the actual 32-bit cap remains lower than the 64-bit cap.
-        return totalRamBudget.coerceIn(384, abiCeiling)
+        return minOf(totalRamBudget, abiCeiling, headroomBudget).coerceIn(384, abiCeiling)
     }
 
     fun buildJvmArgs(

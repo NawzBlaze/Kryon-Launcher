@@ -195,11 +195,30 @@ object LaunchArgsBuilder {
                 }
             }
 
-            if (!isJava8 && '.' in mainClass) {
-                val pkg = mainClass.substringBeforeLast('.')
-                add("--add-exports")
-                add("$pkg/$pkg=ALL-UNNAMED")
-            }
+            // Deliberately no --add-exports for the main class.
+            //
+            // The previous code derived "module" and "package" from the same dotted string and
+            // emitted `--add-exports <pkg>/<pkg>=ALL-UNNAMED`. That is never a valid option:
+            //   * Minecraft and Fabric/Forge launch from the class path, i.e. from the unnamed
+            //     module. They are not JPMS modules at all, and nothing outside the JDK needs an
+            //     export.
+            //   * even for a real module the option means <module>/<package>, and a module name is
+            //     not a package name.
+            // The launcher therefore handed Java `net.minecraft.client.main/net.minecraft.client.main`
+            // for 1.21.1, and Java answered:
+            //   WARNING: Unknown module: net.minecraft.client.main specified to --add-exports
+            // That warning is cosmetic. Verified against OpenJDK's libjli ParseArguments (java.c):
+            // a long module option is forwarded to the VM with AddLongFormOption() regardless of
+            // whether the module exists, and StartupErrors/WARNING output does not set *pret, so the
+            // launcher keeps going and the VM starts. The same warning shows up in Cassandra,
+            // Quarkus/JBang and Forge logs. It is still noise that points a user at a module system
+            // the launch never uses, and it appeared on every single launch.
+            //
+            // Nothing is lost by dropping it: --add-exports only opens JDK-internal packages to the
+            // unnamed module, and this launcher never needed the JDK-internal packages of the game's
+            // own package. The JDK exports that *are* required (java.desktop/java.awt, sun.awt.*,
+            // java.base/sun.security.action, ...) are still emitted explicitly below.
+
 
             add("-Djava.library.path=$libPathValue")
             add("-Dorg.lwjgl.librarypath=${lwjglNativesDir ?: engineDir ?: libPathValue}")
@@ -393,7 +412,18 @@ object LaunchArgsBuilder {
         return result
     }
 
-    private val SENSITIVE_ARG_NAMES = setOf("--accessToken", "--session", "--clientToken", "--authToken")
+    /**
+     * Arguments whose values identify a person or grant access, and must never leave the device in
+     * a log or a diagnostics archive.
+     *
+     * `--username` and `--uuid` are included because they are personal identifiers: a support
+     * report does not need them to be useful, and the user is being asked to share it publicly.
+     * They are still passed to the game untouched - only their rendering in logs/reports is affected.
+     */
+    private val SENSITIVE_ARG_NAMES = setOf(
+        "--accessToken", "--session", "--clientToken", "--authToken",
+        "--username", "--uuid"
+    )
 
     /**
      * Removes session material from JVM crash logs (hs_err*.log) and launcher crash reports.
@@ -426,6 +456,40 @@ object LaunchArgsBuilder {
             "$1$REDACTED"
         )
         return out
+    }
+
+    /**
+     * Splits a combined JVM+game argv into the two halves the diagnostics report shows separately.
+     *
+     * This used to be done in the app layer as `dropWhile { !it.contains('.') }.drop(1)`, which is
+     * wrong for every real launch: the first argument is already `-javaagent:<path>/MioLibPatcher.jar`
+     * or `-Djava.library.path=/data/...`, both of which contain a dot, so the "split" fired on
+     * argument 0 and the report printed the entire JVM argv - classpath included - under
+     * "Game arguments". The main-class token is the only honest delimiter, and the arguments after
+     * it are exactly the ones Minecraft's own option parser sees.
+     *
+     * @param combined argv as handed to JLI (`LaunchSpec.jvmArgs + LaunchSpec.gameArgs`).
+     */
+    fun splitCombinedArgv(combined: List<String>): Pair<List<String>, List<String>> {
+        if (combined.isEmpty()) return emptyList<String>() to emptyList()
+
+        // The main class is the first bare token that is not the *value* of a preceding flag.
+        // `-cp`/`-classpath`/`--class-path` take a value, and that value is itself a bare token
+        // (e.g. "/a.jar:/b.jar") - so a naive "first token without a leading dash" search splits at
+        // the classpath instead of at the main class.
+        val valueTakingFlags = setOf("-cp", "-classpath", "--class-path")
+        var index = 0
+        while (index < combined.size) {
+            val token = combined[index]
+            if (token.startsWith("-")) {
+                index += if (token in valueTakingFlags) 2 else 1
+                continue
+            }
+            return combined.take(index) to combined.drop(index + 1)
+        }
+        // No main class at all (flags only, or a trailing flag value): everything is JVM argv and
+        // no game arguments are invented.
+        return combined to emptyList()
     }
 
     /**

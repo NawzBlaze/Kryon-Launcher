@@ -146,10 +146,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
         var instances = app.instanceManager.listInstances()
         if (instances.isEmpty()) {
+            // First run: create one ready-to-play instance instead of an empty Play tab.
+            //
+            // This used to default to FABRIC. On a low-end phone the plan also picks the oldest
+            // supported version (POTATO -> 1.16.5), so a brand-new user silently got "Fabric
+            // 1.16.5" with no mods installed and no explanation. Vanilla matches what a new user
+            // expects and is the only loader that is guaranteed installable for every supported
+            // version; the create dialog already offers Fabric/Forge/NeoForge explicitly.
             val starter = app.instanceManager.createInstance(
                 name = "Survival ${basePlan.suggestedMcVersion}",
                 minecraftVersion = basePlan.suggestedMcVersion,
-                modLoader = ModLoader.FABRIC,
+                modLoader = ModLoader.VANILLA,
                 settings = InstanceSettings(
                     maxMemoryMb = basePlan.recommendedMaxMemoryMb,
                     renderer = basePlan.recommendedRenderer,
@@ -163,6 +170,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 starter.minecraftVersion
             )
             instances = listOf(starter)
+            _uiState.update {
+                it.copy(
+                    statusBanner = "Created a starter instance: Vanilla ${basePlan.suggestedMcVersion} " +
+                        "tuned for your device. Create another profile to use Fabric or to pick a different version."
+                )
+            }
         }
 
         var accounts = app.accountRepository.loadAccounts()
@@ -748,7 +761,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
             runtimeLibraryPath = spec.runtimeLibraryPath,
             relaunchLauncherOnExit = lowRamFreeLauncher,
+            // The argv JLI receives is one flat list - that is what JLI takes - and the game
+            // arguments are also carried separately so nothing has to re-split argv later.
             launchArgs = spec.jvmArgs + spec.gameArgs,
+            gameArgs = spec.gameArgs,
             environment = spec.environment,
             accountId = spec.accountId,
             needsSessionToken = spec.needsSessionToken
@@ -784,6 +800,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // Defence in depth: never persist a real token even if a future caller changes the spec.
         val config = rawConfig.copy(
             launchArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.launchArgs)
+                .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg },
+            gameArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.gameArgs)
                 .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg }
         )
         if (LaunchArgsBuilder.containsSensitiveToken(config.launchArgs.joinToString(" "))) {

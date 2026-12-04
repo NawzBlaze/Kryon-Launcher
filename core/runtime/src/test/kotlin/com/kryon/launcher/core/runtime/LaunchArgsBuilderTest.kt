@@ -158,9 +158,17 @@ class LaunchArgsBuilderTest {
         assertTrue(spec.needsSessionToken)
         assertEquals("acc-1", spec.accountId)
 
+        // Identity is redacted too, not just the token: a diagnostics archive is meant to be
+        // shared, and a username/UUID identifies the person even without the session.
         assertEquals(
-            listOf("--username", "Dev", "--accessToken", LaunchArgsBuilder.REDACTED),
-            LaunchArgsBuilder.redactSensitiveArgs(listOf("--username", "Dev", "--accessToken", "abc"))
+            listOf(
+                "--username", LaunchArgsBuilder.REDACTED,
+                "--uuid", LaunchArgsBuilder.REDACTED,
+                "--accessToken", LaunchArgsBuilder.REDACTED
+            ),
+            LaunchArgsBuilder.redactSensitiveArgs(
+                listOf("--username", "Dev", "--uuid", "0000", "--accessToken", "abc")
+            )
         )
         assertEquals(
             listOf("--accessToken=${LaunchArgsBuilder.REDACTED}"),
@@ -275,6 +283,158 @@ class LaunchArgsBuilderTest {
         }
     }
 
+    /**
+     * Regression: the launcher used to synthesise `--add-exports <pkg>/<pkg>=ALL-UNNAMED` from the
+     * main class name. For a class-path launch (Minecraft, Fabric, Forge) there is no module at all,
+     * so Java printed
+     *   WARNING: Unknown module: net.minecraft.client.main specified to --add-exports
+     * on every single launch. The option was never valid and never did anything.
+     */
+    @Test
+    fun `class path main classes never produce a module system option`() {
+        val classPathMainClasses = listOf(
+            // Vanilla 1.21.1
+            "net.minecraft.client.main.Main",
+            // The wrapper the launcher prepends when MioLaunchWrapper.jar is present
+            "mio.Wrapper",
+            // Fabric
+            "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            // NeoForge / Forge bootstrap
+            "cpw.mods.bootstraplauncher.BootstrapLauncher"
+        )
+
+        classPathMainClasses.forEach { mainClass ->
+            val args = androidxFreeBuild(mainClass).jvmArgs
+            val illegal = args.filter { arg ->
+                arg.startsWith("--add-exports") || arg.startsWith("--add-opens") ||
+                    arg.startsWith("--add-modules") || arg.startsWith("--module-path") ||
+                    arg.startsWith("--patch-module")
+            }.filterNot { arg ->
+                // Real JDK-internal exports/opens stay allowed - they name java.* modules only.
+                arg.startsWith("--add-exports=java.") || arg.startsWith("--add-opens=java.")
+            }
+            assertEquals("$mainClass must not yield a module option: $illegal", emptyList<String>(), illegal)
+
+            // The specific malformed shape, in both the single-string and two-argument forms.
+            val pkg = mainClass.substringBeforeLast('.')
+            assertFalse(
+                "$mainClass must not emit <pkg>/<pkg>=ALL-UNNAMED",
+                args.any { it == "$pkg/$pkg=ALL-UNNAMED" }
+            )
+            assertEquals(
+                "no bare --add-exports flag may be emitted",
+                emptyList<String>(),
+                args.filter { it == "--add-exports" }
+            )
+        }
+    }
+
+    /** The JDK exports the launch actually needs must survive the change. */
+    @Test
+    fun `java 21 launch keeps the JDK opens it needs and still targets the main class`() {
+        val spec = androidxFreeBuild("net.minecraft.client.main.Main", javaMajor = 21)
+
+        // The one JDK open that is always required (no cacio jars present in a vanilla install).
+        assertTrue(
+            "java.base/java.net must stay open to the unnamed module",
+            spec.jvmArgs.contains("--add-opens=java.base/java.net=ALL-UNNAMED")
+        )
+        // The main class is still last, after -cp and its value.
+        assertEquals("net.minecraft.client.main.Main", spec.jvmArgs.last())
+        val cpIndex = spec.jvmArgs.indexOf("-cp")
+        assertTrue("a classpath must be present", cpIndex > 0)
+        assertTrue(
+            "-cp must sit before the main class",
+            cpIndex < spec.jvmArgs.lastIndex
+        )
+        assertTrue(spec.jvmArgs.contains("java"))
+        assertEquals(21, spec.requiredJavaMajor)
+    }
+
+    /**
+     * The user-visible failure was a black screen and "Minecraft JVM Exit (6)". OpenJDK's launcher
+     * returns 6 only when LoadJavaVM() fails, i.e. when libjvm.so cannot be loaded - so the heap
+     * budget must never be the thing that makes the VM fail to start, and it must stay inside the
+     * device's safe ceiling.
+     */
+    @Test
+    fun `heap stays within the device budget on a 6 GB phone instead of trusting the instance`() {
+        val sixGbPhonePlan = basePlan().copy(recommendedMaxMemoryMb = 1536)
+        val greedyInstance = baseInstance().copy(
+            settings = baseInstance().settings.copy(maxMemoryMb = 4096)
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = greedyInstance,
+            instanceDir = File("/data/instances/greedy"),
+            account = Account(
+                id = "acc-1",
+                username = "KryonDev",
+                uuid = "00000000-0000-0000-0000-000000000001",
+                authType = AuthType.ELY_BY,
+                accessToken = "super-secret-token",
+                useAuthlibInjector = true
+            ),
+            plan = sixGbPhonePlan,
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = PreparedGameFiles(
+                minecraftVersion = "1.21.1",
+                mainClass = "net.minecraft.client.main.Main",
+                requiredJavaMajor = 21,
+                assetIndexId = "17",
+                assetsDirPath = "/data/assets",
+                clientJarPath = "/data/1.21.1.jar",
+                classpathJars = listOf("/data/1.21.1.jar")
+            )
+        )
+        // The requested 4096 MB is not honoured; the plan's safe 1536 MB wins.
+        assertTrue(
+            "heap must be clamped to the device-safe plan value",
+            spec.jvmArgs.contains("-Xmx1536M")
+        )
+        assertFalse("instance preference must not override the safe ceiling", spec.jvmArgs.contains("-Xmx4096M"))
+        // -Xms never exceeds the heap actually granted.
+        val xms = spec.jvmArgs.first { it.startsWith("-Xms") }
+        assertTrue("Xms must not exceed Xmx", xms.removePrefix("-Xms").removeSuffix("M").toInt() <= 1536)
+    }
+
+    /** Shared builder so each case above exercises the real argument path, not a stub. */
+    private fun androidxFreeBuild(mainClass: String, javaMajor: Int = 21): LaunchSpec =
+        LaunchArgsBuilder.build(
+            instance = baseInstance(),
+            instanceDir = File("/data/instances/vanilla"),
+            account = Account(
+                id = "acc-1",
+                username = "KryonDev",
+                uuid = "00000000-0000-0000-0000-000000000001",
+                authType = AuthType.ELY_BY,
+                accessToken = "super-secret-token",
+                useAuthlibInjector = true
+            ),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = PreparedGameFiles(
+                minecraftVersion = "1.21.1",
+                mainClass = mainClass,
+                // This is what actually drives requiredJavaMajor: LaunchArgsBuilder reads it from
+                // the prepared files first and only falls back to the version metadata.
+                requiredJavaMajor = javaMajor,
+                assetIndexId = "17",
+                assetsDirPath = "/data/assets",
+                clientJarPath = "/data/1.21.1.jar",
+                classpathJars = listOf("/data/1.21.1.jar")
+            ),
+            rendererLibPath = "/data/native_engine/libmobileglues.so",
+            ldLibraryPath = "/data/native_engine:/data/jre/lib"
+        )
+
+    private fun baseInstance() = MinecraftInstance(
+        id = "vanilla-1",
+        name = "Vanilla",
+        minecraftVersion = "1.21.1",
+        modLoader = ModLoader.VANILLA,
+        settings = com.kryon.launcher.core.model.InstanceSettings(maxMemoryMb = 2048)
+    )
+
     private fun basePlan() = OptimizationPlan(
         tier = PerformanceTier.BALANCED,
         suggestedMcVersion = "1.21.1",
@@ -286,4 +446,71 @@ class LaunchArgsBuilderTest {
         jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
         tips = emptyList()
     )
+
+    /**
+     * The diagnostics report shows JVM args and game args in separate sections. Deriving the split
+     * from "first argument containing a dot" was wrong for every real launch: argument 0 is
+     * `-javaagent:/.../MioLibPatcher.jar` or `-Djava.library.path=/data/...`, both of which contain
+     * a dot, so the entire JVM argv (classpath included) appeared under "Game arguments".
+     */
+    @Test
+    fun `combined argv splits at the main class token, not at the first dotted argument`() {
+        val combined = listOf(
+            "-javaagent:/data/app/Kryon/lib/arm64/MioLibPatcher.jar",
+            "-Djava.library.path=/data/user/0/com.kryon.launcher/lib",
+            "-cp",
+            "/data/app/a.jar:/data/app/b.jar",
+            "mio.Wrapper",
+            "--username",
+            "Dev",
+            "--uuid",
+            "abc123",
+            "--version",
+            "1.21.1"
+        )
+
+        val (jvm, game) = LaunchArgsBuilder.splitCombinedArgv(combined)
+
+        assertEquals("first argument must stay in the JVM half", combined[0], jvm.first())
+        assertTrue("classpath flag belongs to the JVM half", "-cp" in jvm)
+        assertTrue("classpath value belongs to the JVM half", "/data/app/a.jar:/data/app/b.jar" in jvm)
+        assertFalse("the wrapper main class is not a game argument", "mio.Wrapper" in game)
+        assertEquals(
+            "game arguments start after the main class",
+            listOf("--username", "Dev", "--uuid", "abc123", "--version", "1.21.1"),
+            game
+        )
+    }
+
+    /**
+     * The classpath value is itself a bare token, so a naive "first token without a dash" search
+     * splits there instead of at the main class. Caught by this suite on CI.
+     */
+    @Test
+    fun `combined argv split skips the classpath value instead of splitting on it`() {
+        val combined = listOf(
+            "-Xmx2048M",
+            "-classpath", "/a.jar:/b.jar",
+            "net.minecraft.client.main.Main",
+            "--version", "1.21.1"
+        )
+        val (jvm, game) = LaunchArgsBuilder.splitCombinedArgv(combined)
+        assertTrue("the classpath value must stay in the JVM half, got $jvm", "/a.jar:/b.jar" in jvm)
+        assertEquals(listOf("--version", "1.21.1"), game)
+    }
+
+    @Test
+    fun `combined argv split is total for degenerate input`() {
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(emptyList()).second)
+        // Flags only, no main class: everything is JVM argv, nothing is invented as game argv.
+        val flagsOnly = listOf("-Xmx1024M", "-Dfile.encoding=UTF-8")
+        assertEquals(flagsOnly, LaunchArgsBuilder.splitCombinedArgv(flagsOnly).first)
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(flagsOnly).second)
+        // A trailing classpath flag with no main class must not invent a game half either.
+        val trailingCp = listOf("-cp", "/a.jar")
+        assertEquals(trailingCp, LaunchArgsBuilder.splitCombinedArgv(trailingCp).first)
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(trailingCp).second)
+    }
+
+
 }

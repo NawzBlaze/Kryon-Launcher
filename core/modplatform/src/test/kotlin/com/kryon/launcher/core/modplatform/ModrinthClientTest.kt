@@ -8,6 +8,8 @@ import com.kryon.launcher.core.model.ModSearchQuery
 import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.ResourceKind
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -300,19 +302,11 @@ class ModrinthClientTest {
     @Test
     fun `download refuses a body larger than the declared artifact size`() {
         val oversized = 8L * 1024 * 1024
-        val fakeClient = object : okhttp3.OkHttpClient() {
-            override fun newCall(request: okhttp3.Request): okhttp3.Call {
-                val response = okhttp3.Response.Builder()
-                    .code(200)
-                    .message("OK")
-                    .body(object : okhttp3.ResponseBody() {
-                        override fun byteStream(): java.io.InputStream =
-                            java.io.ByteArrayInputStream(ByteArray(oversized.toInt()))
-                    })
-                    .build()
-                return okhttp3.Call.withResponse(response)
-            }
-        }
+        // OkHttp 4.12 exposes no subclassing seam here: OkHttpClient.newCall is final, Call has no
+        // withResponse, and ResponseBody is abstract with a final byteStream. Building a real client
+        // and short-circuiting it with an Interceptor exercises the production download path end to
+        // end (execute -> isSuccessful -> body.byteStream -> size guard) without touching the network.
+        val fakeClient = oversizedBody(oversized)
         val client = ModrinthClient(fakeClient)
         val artifact = ModFileArtifact(
             url = "https://cdn.example/mod.jar",
@@ -326,4 +320,25 @@ class ModrinthClientTest {
         assertFalse("the partial file must not be left behind", File(dest, "mod.jar").exists())
         assertFalse("the temp file must be cleaned up", File(dest, "mod.jar.tmp").exists())
     }
+
+
+    /**
+     * A real [okhttp3.OkHttpClient] whose every request is answered locally with [byteCount] bytes
+     * of body, so the size guard in [ModrinthClient.downloadArtifact] can be tested offline.
+     */
+    private fun oversizedBody(byteCount: Long): okhttp3.OkHttpClient =
+        okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                okhttp3.Response.Builder()
+                    .request(request)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        ByteArray(byteCount.toInt()).toResponseBody("application/java-archive".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
 }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class InstalledJre(
@@ -16,11 +17,21 @@ data class InstalledJre(
     val isJdk8Layout: Boolean = false
 )
 
+/**
+ * A Java runtime to download.
+ *
+ * [archiveSha256] is a pinned digest for each entry of [archiveUrls], or null when no digest is
+ * known for that archive. A runtime is executed by the launcher, so an archive that arrives over
+ * plain HTTPS from a mutable branch ref cannot be trusted on transport alone: without a digest a
+ * tampered or truncated download is unpacked and run. When a digest is present it is enforced and
+ * a mismatch is a hard failure; see [RuntimePackManager.verifyArchiveDigest].
+ */
 data class RuntimePackPreset(
     val majorVersion: Int,
     val label: String,
     val abi: String,
-    val archiveUrls: List<String>
+    val archiveUrls: List<String>,
+    val archiveSha256: List<String?> = emptyList()
 )
 
 /** Mirrors the launcher's runtime fallback rules so readiness indicators cannot overstate support. */
@@ -118,8 +129,33 @@ class RuntimePackManager(
                             error("Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}")
                         }
                         val body = response.body?.byteStream() ?: error("Empty JRE stream")
-                        archiveFile.outputStream().use { out -> body.copyTo(out) }
+                        // A runtime archive is hundreds of MB; refuse an obviously wrong or
+                        // unbounded response before it fills the device.
+                        val declaredLength = response.body?.contentLength() ?: -1L
+                        if (declaredLength > MAX_RUNTIME_ARCHIVE_BYTES) {
+                            error(
+                                "Runtime archive for ${preset.label} is ${declaredLength / (1024 * 1024)} MB, " +
+                                    "above the ${MAX_RUNTIME_ARCHIVE_BYTES / (1024 * 1024)} MB limit."
+                            )
+                        }
+                        var total = 0L
+                        archiveFile.outputStream().use { out ->
+                            val buffer = ByteArray(256 * 1024)
+                            while (true) {
+                                val read = body.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                if (total > MAX_RUNTIME_ARCHIVE_BYTES) {
+                                    error("Runtime archive for ${preset.label} exceeded the download size limit.")
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                        }
                     }
+
+                    // Fail before unpacking if the bytes are not the pinned package.
+                    val expectedSha = preset.archiveSha256.getOrNull(index)
+                    verifyArchiveDigest(archiveFile, expectedSha)
 
                     onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
                     archiveFile.inputStream().use { fis ->
@@ -191,6 +227,12 @@ class RuntimePackManager(
         }
     }
 
+    /**
+     * Checks a downloaded runtime archive against its pinned SHA-256.
+     *
+     * Returns normally when [expectedSha256] is null (no digest is pinned for that archive yet),
+     * so the launcher keeps working, but a digest that *is* known is always enforced.
+     */
     internal fun inspectJreDirectory(root: File, activeAbi: String): Result<InstalledJre> = runCatching {
         if (!root.exists()) error("Runtime directory does not exist.")
         val releaseFile = File(root, "release")
@@ -319,6 +361,40 @@ class RuntimePackManager(
         private const val ZALITH_RUNTIMES_BASE =
             "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/2.9/ZalithLauncher/src/main/assets/runtimes"
         private const val USER_AGENT = "KryonLauncher/0.6.0"
+
+        /**
+         * Enforces the pinned SHA-256 for one downloaded archive, if one is known.
+         *
+         * Returns normally when [expectedSha256] is null (no digest is pinned for that archive yet),
+         * so the launcher keeps working, but a digest that *is* known is always enforced.
+         */
+        internal fun verifyArchiveDigest(archive: File, expectedSha256: String?) {
+            if (expectedSha256.isNullOrBlank()) return
+            val actual = sha256Hex(archive)
+            if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                error(
+                    "Runtime archive ${archive.name} failed integrity verification " +
+                        "(expected SHA-256 $expectedSha256, got $actual). The download was corrupted or " +
+                        "tampered with; it was not installed."
+                )
+            }
+        }
+
+        /** Upper bound for one runtime archive part; real parts are ~60-120 MB. */
+        internal fun sha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        internal const val MAX_RUNTIME_ARCHIVE_BYTES = 1024L * 1024L * 1024L
 
         fun resolvePresetMajor(requiredMajor: Int): Int {
             require(requiredMajor <= 25) {
