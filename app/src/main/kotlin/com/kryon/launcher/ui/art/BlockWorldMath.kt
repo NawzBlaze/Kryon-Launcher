@@ -72,4 +72,65 @@ object BlockWorldMath {
         val rawTop = baseline - h * amplitude
         return floor(rawTop / stepPx) * stepPx
     }
+
+    /**
+     * Horizontal position of one block in the distant "sky islands" band, in [0, 1).
+     *
+     * Deterministic in the seed so an instance keeps its own skyline. The golden-ratio step keeps
+     * successive islands from clumping into a single mass, which a plain modulo of the seed does.
+     */
+    fun skyIslandX(index: Int, seed: Int): Float {
+        val n = (seed ushr (index * 4)) and 0xFF
+        val base = (n / 255f)
+        val spread = ((index * 0.61803398875f) % 1f)
+        return ((base * 0.62f) + (spread * 0.38f)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Vertical position of one sky island as a fraction of the sky height, in [0, 1).
+     *
+     * Higher islands sit closer to the horizon; the jitter comes from the seed so the band does not
+     * read as an evenly spaced row of identical blocks.
+     */
+    fun skyIslandY(index: Int, seed: Int): Float {
+        val n = (seed ushr (index * 3 + 1)) and 0x7F
+        val band = 0.10f + 0.20f * index
+        return (band + (n / 127f) * 0.16f).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Size of one sky island in blocks, in [2, 6].
+     *
+     * Small by design. The islands exist to give the sky a sense of scale and depth; a large one
+     * competes with the terrain for attention and makes the composition noisy.
+     */
+    fun skyIslandBlocks(index: Int, seed: Int): Int {
+        val n = (seed ushr (index * 7 + 2)) and 0x03
+        return 2 + n
+    }
+
+    /**
+     * A star sample for the upper sky, in [0, 1). Returns null when this index should not draw.
+     *
+     * Sparse on purpose: a dense field of stars reads as noise at phone size and draws attention
+     * away from the title. Roughly one in six cells draws.
+     */
+    fun starAt(cellX: Int, cellY: Int, seed: Int): Float? {
+        // Hash the cell coordinates with the seed. Integer mixing rather than sine hashing, so the
+        // result does not depend on floating-point precision anywhere.
+        var h = seed
+        h = h xor (cellX * 0x9E3779B1.toInt())
+        h = Integer.rotateLeft(h, 13)
+        h = h xor (cellY * 0x85EBCA77.toInt())
+        h = Integer.rotateLeft(h, 17)
+        h *= 0xC2B2AE3D.toInt()
+        val v = (h ushr 8) and 0xFFFF
+        // Roughly one cell in fourteen draws. The first pass used one in six and the sky read as
+        // static rather than as a night sky - at 360dp the difference between an accent and noise
+        // is a couple of hundred dots.
+        if (v % 14 != 0) return null
+        // Brightness in [0.15, 0.85]. Nothing is pure white: a star that competes with the title
+        // is a speck of dirt on the screen.
+        return 0.15f + ((v % 64) / 64f) * 0.70f
+    }
 }

@@ -67,6 +67,19 @@ def lerp(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
+def height_at(x, frequency, phase):
+    """Mirror of BlockWorldMath.heightAt: weighted three-sine sum, normalised to [0, 1].
+
+    Deliberately not abs()-ed. Rectifying the sum turns every zero-crossing into a V and the
+    ridgeline reads as a comb of spikes rather than as landforms.
+    """
+    broad = math.sin(x * frequency + phase)
+    medium = math.sin(x * frequency * 2.3 + phase * 1.7)
+    detail = math.sin(x * frequency * 5.1 + phase * 0.6)
+    total = broad * 0.72 + medium * 0.21 + detail * 0.07
+    return min(1.0, max(0.0, (total + 1.0) / 2.0))
+
+
 class Canvas:
     def __init__(self, w, h, theme, fs=1.0):
         self.W, self.H = w, h
@@ -135,92 +148,120 @@ class Canvas:
 
     # ── the artwork, same algorithm as BlockWorldMath ────────────────────────────────────────────
     def block_world(self, x0, y0, w, h, seed_phase=1.9, low_end=False):
-        """Quantised two-sine ridges + dithered sky + one horizon glow."""
-        bands = 17 if low_end else 34
-        horizon = int(h * 0.62)
-        surf, bg = self.t["surface"], self.t["background"]
+        """Mirrors BlockWorldArt.render: dithered sky, stars, feathered glow, sky islands,
+        three shaded terrain ranges. Kept in step with the Kotlin by hand; the Kotlin is the
+        source of truth and this exists so layout and colour can be reviewed without a device."""
         t = self.t
-        # A lifted, faintly violet sky at the top easing to the surface tone at the horizon. Going
-        # all the way to `background` made the upper two thirds of the stage look like a dead
-        # margin rather than sky.
+        surf, bg = t["surface"], t["background"]
         dark = sum(bg) < 384
+        # The horizon sits high so the terrain owns the bottom third.
+        horizon = int(h * 0.70)
+        bands = 17 if low_end else 34
+
         if dark:
             sky_top = lerp(surf, t["primary"], 0.18)
             sky_low = lerp(surf, bg, 0.35)
         else:
-            # Light theme: sky stays light and gains a little depth toward the horizon.
-            sky_top = lerp(surf, bg, 0.35)
-            sky_low = surf
+            # Light theme: the sky must get deeper toward the horizon. The page background is
+            # lighter than the surface, so easing toward it produced a featureless wash.
+            sky_top = lerp(surf, bg, 0.30)
+            sky_low = lerp(surf, (0, 0, 0), 0.30)
 
         strip = max(1, horizon // bands)
         for i in range(bands):
             k = i / (bands - 1)
             e = k * k * (3 - 2 * k)
-            col = lerp(sky_top, sky_low, e)
-            self.d.rectangle([x0, y0 + i * strip, x0 + w, y0 + (i + 1) * strip + 1], fill=col)
+            self.d.rectangle([x0, y0 + i * strip, x0 + w, y0 + (i + 1) * strip + 1],
+                             fill=lerp(sky_top, sky_low, e))
+        self.d.rectangle([x0, y0 + bands * strip, x0 + w, y0 + horizon], fill=sky_low)
 
-        # Horizon glow: a subtle additive accent wash. Two bugs are worth recording here.
-        #  1. The first version blended against a black-filled canvas at 0.55, which salted every
-        #     pixel toward black - on a light theme the whole stage came out slate grey.
-        #  2. Scaling the accent by 2.2 and adding it blew the light theme to pure white.
-        # Additive tinting only works when the added value is small relative to the base.
-        glow_h = max(1, int(h * 0.42))
-        glow_img = Image.new("RGB", (w, glow_h), (0, 0, 0))
+        # ── Stars: sparse, quantised, dark theme only ───────────────────────────────────────────
+        if not low_end and dark:
+            cell = max(3, int(h * 0.022))
+            cols, rows = w // cell, max(1, int(horizon * 0.70) // cell)
+            for cx in range(cols):
+                for cy in range(rows):
+                    # Same integer hash as BlockWorldMath.starAt, masked to 32 bits.
+                    hsh = (cx * 0x9E3779B1) & 0xFFFFFFFF
+                    hsh = ((hsh ^ (cy * 0x85EBCA77)) * 0xC2B2AE3D) & 0xFFFFFFFF
+                    v = (hsh >> 8) & 0xFFFF
+                    if v % 14 != 0:
+                        continue
+                    depth = cy / rows
+                    alpha = (0.15 + (v % 64) / 64 * 0.70) * (1 - depth) * 0.40
+                    if alpha <= 0.02:
+                        continue
+                    # Alpha is applied by blending toward the sky behind the point, not by
+                    # drawing pure white and hoping it reads as faint.
+                    star = lerp(sky_low, (255, 255, 255), alpha * 1.6)
+                    self.d.rectangle([x0 + cx * cell, y0 + cy * cell,
+                                      x0 + cx * cell + 1.4, y0 + cy * cell + 1.4],
+                                     fill=star)
+
+        # ── Horizon glow: nested ellipses, feathered ────────────────────────────────────────────
+        glow_img = Image.new("RGB", (w, max(1, int(h * 0.42))), (0, 0, 0))
         gd = ImageDraw.Draw(glow_img)
-        strength = (0.10 if low_end else 0.16) * 0.35   # of full accent, small on purpose
-        gd.ellipse(
-            [-int(w * 0.15), -int(glow_h * 0.60), int(w * 1.15), int(glow_h * 1.25)],
-            fill=tuple(int(c * strength) for c in t["accent"]),
-        )
+        gh = glow_img.height
+        layers = 2 if low_end else 3
+        for i in range(layers):
+            lvl = (i + 1) / layers
+            spread = 0.10 + 0.06 * i
+            strength = (0.10 if not low_end else 0.13) * (1 - lvl * 0.45) * 0.35
+            gd.ellipse([-int(w * spread), int(-gh * (0.4 - 0.1 * i)),
+                        int(w * (1 + spread)), gh],
+                       fill=tuple(int(c * strength) for c in t["accent"]))
+        base = self.img.crop((x0, y0 + horizon - gh, x0 + w, y0 + horizon))
         from PIL import ImageChops
-        base_region = self.img.crop((x0, y0 + horizon - glow_h, x0 + w, y0 + horizon))
-        self.img.paste(
-            ImageChops.add(base_region, glow_img),
-            (x0, y0 + horizon - glow_h),
-        )
+        self.img.paste(ImageChops.add(base, glow_img), (x0, y0 + horizon - gh))
 
-        # two quantised ridges
-        def height_at(x, freq, phase):
-            # Mirrors BlockWorldMath.heightAt: weighted, normalised, NOT rectified.
-            broad = math.sin(x * freq + phase)
-            medium = math.sin(x * freq * 2.3 + phase * 1.7)
-            detail = math.sin(x * freq * 5.1 + phase * 0.6)
-            return min(1.0, max(0.0, (broad * 0.72 + medium * 0.21 + detail * 0.07 + 1.0) / 2.0))
+        # ── Sky islands ─────────────────────────────────────────────────────────────────────────
+        if not low_end:
+            for i in range(4):
+                blocks = 2 + (((seed_phase * 100 + i * 7) % 4).__int__())
+                unit = max(2.0, w * 0.010)
+                bw = unit * blocks
+                bx = x0 + (0.15 + 0.22 * i + (seed_phase * 0.07 * i) % 0.2) * (w - bw)
+                by = y0 + horizon * (0.30 + (0.10 + 0.20 * i) * 0.55)
+                near = i / 3
+                body_alpha = 0.22 + 0.20 * near
+                body = lerp(lerp(surf, t["primary"], 0.10),
+                            (0, 0, 0) if dark else lerp(surf, (0, 0, 0), 0.45), 0.35)
+                self.d.rectangle([bx, by, bx + bw, by + unit * 1.6], fill=body)
+                self.d.rectangle([bx + unit * 0.5, by + unit * 1.6,
+                                  bx + unit * 0.5 + unit * (blocks - 1), by + unit * 2.6], fill=body)
+                self.d.rectangle([bx, by, bx + bw, by + 1], fill=t["accent"])
 
-        def ridge(amp_f, freq, phase, color, step, floor_f):
-            # Fill from the crest down to a floor below it. Peaks therefore rise *into* the sky;
-            # an earlier version filled from the crest down to a baseline that sat above the image
-            # bottom, which produced a comb of spikes hanging under a flat horizon.
-            for x in range(0, w, 1):
-                crest = math.floor((floor_f - height_at(x, freq, phase) * amp_f) / step) * step
-                self.d.rectangle(
-                    [x0 + x, y0 + int(crest), x0 + x + 1, y0 + h], fill=color
-                )
-
-        # Depth direction depends on the theme, exactly as BlockWorldArt does it: darker on a
-        # dark surface, deeper ink on a light one. Darkening toward white on a light theme gave
-        # near-white ridges on a near-white sky and erased the structure.
-        dark = sum(self.t["background"]) < 384
+        # ── Terrain: three shaded ranges ────────────────────────────────────────────────────────
         shade_toward = (0, 0, 0) if dark else surf
-        far = lerp(surf, shade_toward, 0.15 if dark else 0.22)
-        near = lerp(surf, shade_toward, 0.45)
-        ridge(h * 0.30, 0.032, seed_phase, far, max(3, h * 0.012), horizon + h * 0.02)
-        ridge(h * 0.26, 0.048, seed_phase * 1.7, near, max(4, h * 0.018), horizon + h * 0.16)
+        # Derive from the *sky*, never from the surface: on a light theme `shade_toward` is the
+        # surface, so a range derived from the surface and lerped toward it is a no-op and the
+        # terrain ends up exactly the colour of the page.
+        terrain_base = sky_low
+        far = lerp(terrain_base, shade_toward, 0.30 if dark else 0.46)
+        mid = lerp(terrain_base, shade_toward, 0.52 if dark else 0.64)
+        near = lerp(terrain_base, shade_toward, 0.78 if dark else 0.80)
 
-        # A single accent hairline where the near ridge meets the ground plane.
-        seam_y = y0 + int(h * 0.90)
-        self.d.rectangle([x0, seam_y, x0 + w, seam_y + 1],
-                         fill=lerp(near, t["accent"], 0.30))
+        def ridge(amp_f, freq, phase, color, step, floor_f, shade_strength, shade_to):
+            body = lerp(color, shade_to, 0.5 * shade_strength)
+            for x in range(w):
+                crest = math.floor((floor_f - height_at(x, freq, phase) * amp_f) / step) * step
+                split = crest + (floor_f - crest) * 0.45
+                self.d.rectangle([x0 + x, y0 + int(crest), x0 + x + 1, y0 + int(split)], fill=color)
+                self.d.rectangle([x0 + x, y0 + int(split), x0 + x + 1, y0 + h], fill=body)
 
-        # bottom fade into the page background (two stops, as in InstanceStage)
-        fade_h = int(h * 0.55)
-        fade = Image.new("RGB", (w, fade_h), bg)
-        mask = Image.new("L", (w, fade_h), 0)
-        md = ImageDraw.Draw(mask)
-        for yy in range(fade_h):
-            md.line([(0, yy), (w, yy)], fill=int(255 * (yy / fade_h) ** 1.6))
-        base = self.img.crop((x0, y0 + h - fade_h, x0 + w, y0 + h))
-        self.img.paste(Image.composite(fade, base, mask), (x0, y0 + h - fade_h))
+        ridge(h * 0.22, 0.026, seed_phase, lerp(far, sky_low, 0.25 if dark else 0.40),
+              max(3, h * 0.016), horizon, 0.16, far)
+        ridge(h * 0.19, 0.038, seed_phase * 1.4, mid,
+              max(4, h * 0.019), horizon + h * 0.07, 0.22, sky_top)
+        ridge(h * 0.16, 0.052, seed_phase * 2.1, near,
+              max(4, h * 0.024), horizon + h * 0.20, 0.30, shade_toward)
+
+        # Ground plane + one accent seam.
+        self.d.rectangle([x0, y0 + int(h * 0.93), x0 + w, y0 + h],
+                         fill=lerp(near, shade_toward, 0.40 if dark else 0.35))
+        self.d.rectangle([x0, y0 + int(h * 0.93), x0 + w, y0 + int(h * 0.93) + 2],
+                         fill=lerp(near, t["accent"], 0.26))
+
 
     def stage_seam(self, y, alpha=0.22):
         c = lerp(self.t["accent"], self.t["background"], 1 - alpha)

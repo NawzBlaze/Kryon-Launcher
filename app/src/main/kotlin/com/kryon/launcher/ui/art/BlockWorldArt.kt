@@ -62,12 +62,27 @@ object BlockWorldArt {
         val paint = android.graphics.Paint().apply { isAntiAlias = false }
 
         val bands = if (lowEnd) BANDS / 2 else BANDS
-        val horizon = (h * 0.62f).toInt()
+        // The horizon sits high enough that the terrain owns the bottom third. An earlier version
+        // put it at 0.62 and the composition was mostly empty sky above a low bump.
+        val horizon = (h * 0.70f).toInt()
         // On a light theme the sky gets *slightly deeper* toward the horizon rather than fading to
         // the page background, which is lighter than the surface. Fading upward on a light theme
         // made the top of the stage the darkest thing on screen.
-        val skyTopColor = if (darkTheme) skyTop else lerpColor(skyTop, skyBottom, 0.35f)
-        val skyHorizonColor = if (darkTheme) skyBottom else skyTop
+        // On a light theme the sky must get *deeper* toward the horizon, not lighter. The page
+        // background is lighter than the surface, so easing toward it made the sky a featureless
+        // wash and left the terrain with nothing to sit against. The horizon is pushed a little
+        // past the surface tone instead, which gives the ridges something to read against.
+        val skyTopColor = if (darkTheme) skyTop else lerpColor(skyTop, skyBottom, 0.30f)
+        val skyHorizonColor = if (darkTheme) {
+            skyBottom
+        } else {
+            lerpColor(skyTop, Color.Black, 0.30f)
+        }
+
+        // World-space palette, derived once. Everything below is built from these, so the whole
+        // scene stays in one family and the accent never appears as a second competing hue.
+        val shadeToward = if (darkTheme) Color.Black else skyTop
+        val glow = accent.copy(alpha = 1f)
 
         // ── Sky ──────────────────────────────────────────────────────────────────────────────────
         // Strip height is ceil'd so the last band always covers the horizon; a rounding gap here
@@ -91,103 +106,158 @@ object BlockWorldArt {
         paint.color = skyHorizonColor.copy(alpha = 1f).toArgb()
         canvas.drawRect(0f, (bands * strip).toFloat(), w.toFloat(), horizon.toFloat(), paint)
 
+        // ── Stars ────────────────────────────────────────────────────────────────────────────────
+        // Sparse, quantised dots in the upper two-thirds. Drawn as single-pixel rects on the step
+        // grid so they belong to the same block-built language as the terrain. Skipped entirely on
+        // low-end and on a light theme, where dots on a light sky read as dirt.
+        if (!lowEnd && darkTheme) {
+            val cell = (h * 0.022f).coerceAtLeast(3f)
+            val cols = (w / cell).toInt()
+            val rows = (horizon * 0.70f / cell).toInt()
+            for (cx in 0 until cols) {
+                for (cy in 0 until rows) {
+                    val b = BlockWorldMath.starAt(cx, cy, seed) ?: continue
+                    // Fade stars out as they approach the horizon glow, so they do not sit on top
+                    // of the brightest part of the image.
+                    val depth = cy / rows.coerceAtLeast(1).toFloat()
+                    val alpha = (b * (1f - depth) * 0.55f)
+                    if (alpha <= 0.02f) continue
+                    paint.color = Color.White.copy(alpha = alpha).toArgb()
+                    canvas.drawRect(
+                        cx * cell,
+                        cy * cell,
+                        cx * cell + 1.4f,
+                        cy * cell + 1.4f,
+                        paint
+                    )
+                }
+            }
+        }
+
         // ── Horizon glow ─────────────────────────────────────────────────────────────────────────
-        // One soft ellipse, not a shader. At this size an antialiased ellipse costs a single draw
-        // and reads as light behind the terrain.
+        // Three nested ellipses of decreasing alpha rather than one flat oval: the inner one carries
+        // the light, the outer ones feather it into the sky. Still a handful of draw calls, still
+        // no shader or blur - just overdraw concentrated where the eye already is.
         paint.isAntiAlias = true
-        paint.color = accent.copy(alpha = if (lowEnd) 0.16f else 0.22f).toArgb()
-        canvas.drawOval(
-            -w * 0.15f,
-            horizon - h * 0.30f,
-            w * 1.15f,
-            horizon + h * 0.06f,
-            paint
-        )
+        val glowLayers = if (lowEnd) 2 else 3
+        for (i in 0 until glowLayers) {
+            val t = (i + 1) / glowLayers.toFloat()
+            val spread = 0.10f + 0.06f * i
+            paint.color = glow.copy(alpha = (if (lowEnd) 0.13f else 0.10f) * (1f - t * 0.45f)).toArgb()
+            canvas.drawOval(
+                -w * spread,
+                horizon - h * (0.34f - 0.05f * i),
+                w * (1f + spread),
+                horizon + h * 0.03f,
+                paint
+            )
+        }
         paint.isAntiAlias = false
 
-        // ── Floating strata ──────────────────────────────────────────────────────────────────────
-        // A couple of detached blocks above the horizon. They read as "world", and they are the one
-        // detail that makes the image feel authored rather than a gradient with a hill under it.
+        // ── Sky islands ──────────────────────────────────────────────────────────────────────────
+        // Distant block clusters hanging above the horizon. These do more for the "this is a world"
+        // read than the floating strata did, because they are layered at different depths and sizes
+        // instead of being three identical squares in a row.
         if (!lowEnd) {
-            val strataCount = 3
-            for (i in 0 until strataCount) {
-                val n = (seed shr (i * 5)) and 0xFF
-                val bw = (w * 0.055f).toInt().coerceAtLeast(3)
-                val bx = ((n / 255f) * (w - bw)).toInt()
-                val by = (horizon * (0.16f + 0.16f * i)) + (n % 7) * 2f
-                paint.color = skyTop.copy(alpha = 0.55f).toArgb()
+            val islandCount = 4
+            for (i in 0 until islandCount) {
+                val blocks = BlockWorldMath.skyIslandBlocks(i, seed)
+                val unit = (w * 0.010f).coerceAtLeast(2f)
+                val bw = unit * blocks
+                val bx = (BlockWorldMath.skyIslandX(i, seed) * (w - bw)).coerceAtLeast(0f)
+                val by = horizon * (0.30f + BlockWorldMath.skyIslandY(i, seed) * 0.55f)
+                // Depth by index: nearer islands are larger and more opaque.
+                val near = i / (islandCount - 1f)
+                val bodyAlpha = 0.22f + 0.20f * near
+                // A two-block-tall body with a single protruding block under it, so the silhouette
+                // is a small floating island rather than a rectangle.
+                paint.color = lerpColor(skyHorizonColor, shadeToward, 0.35f)
+                    .copy(alpha = bodyAlpha).toArgb()
+                canvas.drawRect(bx, by, bx + bw, by + unit * 1.6f, paint)
+                val stubW = unit * (blocks - 1).coerceAtLeast(1)
                 canvas.drawRect(
-                    bx.toFloat(),
-                    by.toFloat(),
-                    (bx + bw).toFloat(),
-                    (by + bw * 0.75f).toFloat(),
-                    paint
+                    bx + unit * 0.5f, by + unit * 1.6f,
+                    bx + unit * 0.5f + stubW, by + unit * 2.6f, paint
                 )
-                // Rim light on the top edge only - one hairline, not a full glow.
-                paint.color = accent.copy(alpha = 0.45f).toArgb()
-                canvas.drawRect(
-                    bx.toFloat(),
-                    by.toFloat(),
-                    (bx + bw).toFloat(),
-                    by + 1.5f,
-                    paint
-                )
+                // One lit edge on top, in the accent, at low alpha.
+                paint.color = glow.copy(alpha = 0.30f * bodyAlpha * 2f).toArgb()
+                canvas.drawRect(bx, by, bx + bw, by + 1f, paint)
             }
         }
 
         // ── Terrain ──────────────────────────────────────────────────────────────────────────────
-        // Two ranges: a far ridge (sits behind) and a near ridge (reads closer). Each is a column
-        // of quantised steps, which is what gives it the block-built silhouette.
+        // Three ranges at increasing size and darkness. Two read as a paper cut-out; three give the
+        // eye a near/mid/far separation without any more draw calls than before. Each is a column
+        // of quantised steps, which is what makes the silhouette look built rather than drawn.
         //
         // Direction of "away from the sky" depends on the theme. On a dark surface, depth is
         // darker; on a light surface, darkening toward white produced near-white ridges on an
         // already-light sky and the structure disappeared entirely. On light, depth is deeper ink.
-        val shadeToward = if (darkTheme) Color.Black else skyTop
-        val farRidge = if (darkTheme) {
-            lerpColor(skyTop, Color.Black, 0.15f)
-        } else {
-            lerpColor(skyTop, shadeToward, 0.22f)
-        }
-        val nearRidge = if (darkTheme) {
-            lerpColor(skyTop, Color.Black, 0.45f)
-        } else {
-            lerpColor(skyTop, shadeToward, 0.45f)
-        }
+        // On light the ranges are pulled much further from the surface colour than on dark. A light
+        // theme has far less headroom between "surface" and "ink", and the first pass used the same
+        // fractions as the dark theme - the terrain came out almost exactly the colour of the page
+        // and the stage looked empty.
+        // The base each range is derived from must be the *sky*, not the surface. On a light theme
+        // `shadeToward` is the surface colour, so deriving from the surface and lerping toward the
+        // surface is a no-op - which is exactly what happened: the terrain was painted the same
+        // colour as the page and the stage looked empty.
+        val terrainBase = skyHorizonColor
+        val farRidge = lerpColor(terrainBase, shadeToward, if (darkTheme) 0.30f else 0.46f)
+        val midRidge = lerpColor(terrainBase, shadeToward, if (darkTheme) 0.52f else 0.64f)
+        val nearRidge = lerpColor(terrainBase, shadeToward, if (darkTheme) 0.78f else 0.80f)
 
+        // Far range: hazy, low, and slightly desaturated toward the horizon colour.
         drawRidge(
             canvas = canvas,
             paint = paint,
             w = w, h = h,
-            horizon = horizon,
             baseline = horizon.toFloat(),
-            amplitude = h * 0.20f,
-            frequency = 0.032f,
+            amplitude = h * 0.22f,
+            frequency = 0.026f,
             phase = (seed % 628).toFloat() / 100f,
-            color = farRidge,
-            stepPx = (h * 0.014f).coerceAtLeast(3f)
+            color = lerpColor(farRidge, skyHorizonColor, if (darkTheme) 0.25f else 0.40f),
+            stepPx = (h * 0.016f).coerceAtLeast(3f),
+            shadeStrength = 0.16f,
+            shadeToward = farRidge
         )
+        // Mid range: the ridge that carries the composition.
         drawRidge(
             canvas = canvas,
             paint = paint,
             w = w, h = h,
-            horizon = horizon,
-            baseline = horizon + h * 0.10f,
-            amplitude = h * 0.15f,
-            frequency = 0.048f,
+            baseline = horizon + h * 0.07f,
+            amplitude = h * 0.19f,
+            frequency = 0.038f,
             phase = ((seed shr 8) % 628).toFloat() / 100f,
+            color = midRidge,
+            stepPx = (h * 0.019f).coerceAtLeast(4f),
+            shadeStrength = 0.22f,
+            shadeToward = skyTopColor
+        )
+        // Near range: darkest, largest steps, sits into the bottom of the frame.
+        drawRidge(
+            canvas = canvas,
+            paint = paint,
+            w = w, h = h,
+            baseline = horizon + h * 0.20f,
+            amplitude = h * 0.16f,
+            frequency = 0.052f,
+            phase = ((seed shr 16) % 628).toFloat() / 100f,
             color = nearRidge,
-            stepPx = (h * 0.02f).coerceAtLeast(4f)
+            stepPx = (h * 0.024f).coerceAtLeast(4f),
+            shadeStrength = 0.30f,
+            shadeToward = if (darkTheme) Color.Black else skyTop
         )
 
         // Ground plane: solid to the bottom edge so there is never a transparent margin under the
         // terrain when the stage is taller than expected.
-        paint.color = lerpColor(nearRidge, shadeToward, if (darkTheme) 0.35f else 0.30f).toArgb()
-        canvas.drawRect(0f, (h * 0.86f), w.toFloat(), h.toFloat(), paint)
+        paint.color = lerpColor(nearRidge, shadeToward, if (darkTheme) 0.40f else 0.35f).toArgb()
+        canvas.drawRect(0f, (h * 0.93f), w.toFloat(), h.toFloat(), paint)
 
         // Near-ridge rim light: a 2px accent line along the crest of the front ridge only. This is
         // the single "luminous focus detail" in the artwork; there is no bloom pass.
-        paint.color = accent.copy(alpha = 0.30f).toArgb()
-        canvas.drawRect(0f, (h * 0.86f), w.toFloat(), (h * 0.86f) + 2f, paint)
+        paint.color = accent.copy(alpha = 0.26f).toArgb()
+        canvas.drawRect(0f, (h * 0.93f), w.toFloat(), (h * 0.93f) + 2f, paint)
 
         return bmp
     }
@@ -205,15 +275,21 @@ object BlockWorldArt {
         paint: android.graphics.Paint,
         w: Int,
         h: Int,
-        horizon: Int,
         baseline: Float,
         amplitude: Float,
         frequency: Float,
         phase: Float,
         color: Color,
-        stepPx: Float
+        stepPx: Float,
+        /**
+         * How much darker the base of the range is than its crest, in [0, 1]. Zero would be a flat
+         * silhouette; a small value gives the range form. This is the difference between a stack of
+         * paper cut-outs and something that reads as terrain.
+         */
+        shadeStrength: Float,
+        /** Colour the base ramps toward. Chosen per range so depth is consistent. */
+        shadeToward: Color
     ) {
-        paint.color = color.copy(alpha = 1f).toArgb()
         for (x in 0 until w) {
             val fx = x.toFloat()
             // Quantise to the step grid: this is the whole visual idea. The maths lives in
@@ -226,9 +302,18 @@ object BlockWorldArt {
                 phase = phase,
                 stepPx = stepPx
             )
-            canvas.drawRect(fx, top, fx + 1f, baseline, paint)
+            // Two rects per column: the lit crest, then the body ramping toward the shade colour.
+            // Splitting here rather than per-pixel keeps this to fills only.
+            val faceHeight = baseline - top
+            val splitY = top + faceHeight * 0.45f
+            paint.color = color.copy(alpha = 1f).toArgb()
+            canvas.drawRect(fx, top, fx + 1f, splitY, paint)
+            // The body sits halfway down the ramp for this range.
+            paint.color = lerpColor(color, shadeToward, 0.5f * shadeStrength).copy(alpha = 1f).toArgb()
+            canvas.drawRect(fx, splitY, fx + 1f, baseline, paint)
         }
         // Fill below the sampled baseline to the bottom of the image.
+        paint.color = lerpColor(color, shadeToward, 0.55f * shadeStrength).copy(alpha = 1f).toArgb()
         canvas.drawRect(0f, baseline, w.toFloat(), h.toFloat(), paint)
     }
 

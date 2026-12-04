@@ -157,4 +157,72 @@ class BlockWorldMathTest {
             perImageMs < 20.0
         )
     }
+
+    @Test
+    fun `sky islands are deterministic and spread across the band`() {
+        val seeds = listOf(1, 77, -4021, 9001)
+        for (seed in seeds) {
+            val xs = (0 until 4).map { BlockWorldMath.skyIslandX(it, seed) }
+            // Deterministic: the same seed always produces the same skyline.
+            assertEquals(xs, (0 until 4).map { BlockWorldMath.skyIslandX(it, seed) })
+            // In range, and not all clustered in one corner - the golden-ratio step exists to
+            // stop successive islands piling into a single mass.
+            xs.forEach { assertTrue("x in [0,1): $it", it >= 0f && it < 1f) }
+            assertTrue("islands must spread, got $xs", (xs.max() - xs.min()) > 0.15f)
+        }
+    }
+
+    @Test
+    fun `sky island height climbs with index and stays in the sky`() {
+        val seed = 4242
+        val ys = (0 until 4).map { BlockWorldMath.skyIslandY(it, seed) }
+        ys.forEach { assertTrue("y in [0,1): $it", it >= 0f && it < 1f) }
+        // Later indices sit lower in the frame (closer to the horizon).
+        assertTrue("island band must descend, got $ys", ys.zipWithNext().all { (a, b) -> b > a })
+    }
+
+    @Test
+    fun `sky island size stays small enough not to compete with the terrain`() {
+        for (seed in listOf(0, 1, -1, Int.MAX_VALUE, Int.MIN_VALUE)) {
+            for (i in 0 until 4) {
+                val n = BlockWorldMath.skyIslandBlocks(i, seed)
+                assertTrue("block count $n must be in 2..5", n in 2..5)
+            }
+        }
+    }
+
+    @Test
+    fun `star field is sparse`() {
+        // Count how many cells draw across a phone-sized sky. A dense field reads as static at
+        // 360dp, which is what the first pass looked like.
+        var drawn = 0
+        var total = 0
+        for (x in 0 until 40) {
+            for (y in 0 until 20) {
+                total++
+                if (BlockWorldMath.starAt(x, y, 12345) != null) drawn++
+            }
+        }
+        val ratio = drawn.toFloat() / total
+        assertTrue("roughly one in fourteen cells should draw, got $drawn/$total", ratio < 0.15f)
+        assertTrue("the sky must not be empty, got $drawn/$total", ratio > 0.005f)
+    }
+
+    @Test
+    fun `star brightness is bounded and never pure white`() {
+        for (x in 0 until 30) {
+            for (y in 0 until 30) {
+                val b = BlockWorldMath.starAt(x, y, 999) ?: continue
+                assertTrue("brightness in (0,1): $b", b > 0f && b < 1f)
+                assertTrue("no star may be full white: $b", b <= 0.85f)
+            }
+        }
+    }
+
+    @Test
+    fun `star field depends on the seed`() {
+        val a = (0 until 20).map { BlockWorldMath.starAt(it, 3, 111) }
+        val b = (0 until 20).map { BlockWorldMath.starAt(it, 3, 222) }
+        assertTrue("two seeds must not produce identical star fields", a != b)
+    }
 }

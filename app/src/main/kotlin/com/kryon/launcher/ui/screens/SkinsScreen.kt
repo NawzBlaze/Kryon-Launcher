@@ -2,9 +2,11 @@ package com.kryon.launcher.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -57,10 +60,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.skins.OnlineSkinCatalog
 import com.kryon.launcher.core.skins.OnlineSkinItem
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.art.rememberBlockWorldArt
 import com.kryon.launcher.ui.components.KronAccent
 import com.kryon.launcher.ui.components.NexusEditionLine
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
@@ -105,6 +110,10 @@ fun SkinsScreen(
 
     val accent = KronAccent
     val activeSkin = state.activeSkin
+    // Same low-end signal the artwork on Play uses, so both hero surfaces degrade together.
+    val lowEnd = state.optimizationPlan?.tier?.let {
+        it == PerformanceTier.POTATO || it == PerformanceTier.LOW
+    } ?: true
 
     LazyColumn(
         modifier = Modifier
@@ -123,11 +132,31 @@ fun SkinsScreen(
         // and the whole "find a skin" block above the fold; at 268dp the import button was the
         // first thing below it, which buried a core action.
         item(key = "stage") {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(224.dp)
             ) {
+                // The same procedural world as Play, because these are the two hero surfaces and
+                // they should feel like the same product. Distinction comes from treatment, not
+                // from a different picture: here it is dimmed back so the character reads on top,
+                // and a portal ring replaces the terrain seam.
+                val density = LocalDensity.current
+                val artWidthPx = with(density) { maxWidth.roundToPx() }
+                val artHeightPx = with(density) { 224.dp.roundToPx() }
+                // `instanceId` is a cache key, so the character's name is passed through it: the
+                // artwork is deterministic per key, and every skin gets its own world rather than
+                // every character standing in the same landscape.
+                val art = rememberBlockWorldArt(
+                    instanceId = activeSkin?.id ?: "kryon-default-character",
+                    widthPx = artWidthPx,
+                    heightPx = artHeightPx,
+                    accent = accent,
+                    skyTop = MaterialTheme.colorScheme.surface,
+                    skyBottom = MaterialTheme.colorScheme.background,
+                    lowEnd = lowEnd,
+                    darkTheme = !state.themePreset.isLight
+                )
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -140,6 +169,15 @@ fun SkinsScreen(
                             )
                         )
                 )
+                if (art != null) {
+                    Image(
+                        bitmap = art,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.75f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 // A single hairline ring sits behind the figure - the "portal" motif, drawn as an
                 // outlined circle, which costs one draw and no image.
                 Box(
