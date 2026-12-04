@@ -95,16 +95,23 @@ object LaunchDiagnosticsReport {
             sb.appendLine()
         }
         sb.appendLine("## JVM arguments (redacted)")
-        LaunchArgsBuilder.redactSensitiveArgs(input.jvmArgs)
-            .filterNot { it.length > 400 }  // classpaths are enormous and already listed separately
-            .forEach { sb.appendLine("  $it") }
-        // A `-cp <value>` pair is huge and contains every jar path. Summarise it instead of
-        // eliding silently, so it is clear the classpath was seen and how big it was.
-        val cpIndex = input.jvmArgs.indexOfFirst { it == "-cp" || it == "-classpath" || it == "--class-path" }
-        if (cpIndex >= 0 && cpIndex + 1 < input.jvmArgs.size) {
-            val cpValue = input.jvmArgs[cpIndex + 1]
-            val count = cpValue.split(File.pathSeparator.first()).count { it.isNotBlank() }
-            sb.appendLine("  [classpath elided; $count entries, ${cpValue.length} chars]")
+        // The classpath is one argument holding every jar path. Printing it would bloat the report
+        // (hundreds of paths) and leak the user's directory layout, so it is replaced by a summary
+        // *in place* - the index-based skip is deliberate: a length threshold would print short
+        // classpaths verbatim and hide long ones, which is both inconsistent and a leak.
+        val classpathFlags = setOf("-cp", "-classpath", "--class-path")
+        val cpIndex = input.jvmArgs.indexOfFirst { it in classpathFlags }
+        val cpValue = if (cpIndex >= 0 && cpIndex + 1 < input.jvmArgs.size) input.jvmArgs[cpIndex + 1] else null
+
+        LaunchArgsBuilder.redactSensitiveArgs(input.jvmArgs).forEachIndexed { index, arg ->
+            when {
+                index == cpIndex -> sb.appendLine("  $arg")
+                cpValue != null && index == cpIndex + 1 -> {
+                    val count = cpValue.split(File.pathSeparator.first()).count { it.isNotBlank() }
+                    sb.appendLine("  [classpath elided; $count entries, ${cpValue.length} chars]")
+                }
+                else -> sb.appendLine("  $arg")
+            }
         }
         sb.appendLine()
         sb.appendLine("## Game arguments (redacted)")

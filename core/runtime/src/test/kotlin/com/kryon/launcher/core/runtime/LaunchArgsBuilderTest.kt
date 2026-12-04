@@ -158,9 +158,17 @@ class LaunchArgsBuilderTest {
         assertTrue(spec.needsSessionToken)
         assertEquals("acc-1", spec.accountId)
 
+        // Identity is redacted too, not just the token: a diagnostics archive is meant to be
+        // shared, and a username/UUID identifies the person even without the session.
         assertEquals(
-            listOf("--username", "Dev", "--accessToken", LaunchArgsBuilder.REDACTED),
-            LaunchArgsBuilder.redactSensitiveArgs(listOf("--username", "Dev", "--accessToken", "abc"))
+            listOf(
+                "--username", LaunchArgsBuilder.REDACTED,
+                "--uuid", LaunchArgsBuilder.REDACTED,
+                "--accessToken", LaunchArgsBuilder.REDACTED
+            ),
+            LaunchArgsBuilder.redactSensitiveArgs(
+                listOf("--username", "Dev", "--uuid", "0000", "--accessToken", "abc")
+            )
         )
         assertEquals(
             listOf("--accessToken=${LaunchArgsBuilder.REDACTED}"),

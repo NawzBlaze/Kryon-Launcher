@@ -412,7 +412,18 @@ object LaunchArgsBuilder {
         return result
     }
 
-    private val SENSITIVE_ARG_NAMES = setOf("--accessToken", "--session", "--clientToken", "--authToken")
+    /**
+     * Arguments whose values identify a person or grant access, and must never leave the device in
+     * a log or a diagnostics archive.
+     *
+     * `--username` and `--uuid` are included because they are personal identifiers: a support
+     * report does not need them to be useful, and the user is being asked to share it publicly.
+     * They are still passed to the game untouched - only their rendering in logs/reports is affected.
+     */
+    private val SENSITIVE_ARG_NAMES = setOf(
+        "--accessToken", "--session", "--clientToken", "--authToken",
+        "--username", "--uuid"
+    )
 
     /**
      * Removes session material from JVM crash logs (hs_err*.log) and launcher crash reports.

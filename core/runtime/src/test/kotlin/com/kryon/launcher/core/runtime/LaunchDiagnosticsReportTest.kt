@@ -69,8 +69,12 @@ class LaunchDiagnosticsReportTest {
         assertFalse("JWT must be redacted", text.contains("eyJhbGciOiJIUzI1NiJ9"))
         assertFalse("short token must be redacted", text.contains("c2lnbmF0dXJlLXZhbHVl"))
         assertFalse("username must not be exported", text.contains("KryonDev"))
+        assertFalse("uuid must not be exported", text.contains("00000000000000000000000000000001"))
         assertTrue(text.contains("Account username and session token are intentionally not included"))
         assertFalse(LaunchArgsBuilder.containsSensitiveToken(text))
+        // The flags themselves stay visible so the log is still diagnosable; only values go.
+        assertTrue("the --username flag should remain readable", text.contains("--username"))
+        assertTrue(text.contains(LaunchArgsBuilder.REDACTED))
     }
 
     @Test
