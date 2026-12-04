@@ -69,6 +69,14 @@ fun KryonHudTopBar(
     javaMajor: Int?,
     modifier: Modifier = Modifier
 ) {
+    // Same legibility rule as the bottom rail: a fixed dark-surface accent is invisible on the
+    // light presets, where this pill also appears.
+    val accent = KryonTokens.accentFor(
+        darkForm = KryonTokens.AccentIceCyan,
+        lightForm = KryonTokens.AccentIceCyanOnLight,
+        surface = MaterialTheme.colorScheme.surface
+    )
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -121,7 +129,7 @@ fun KryonHudTopBar(
                     Icon(
                         Icons.Default.PlayArrow,
                         contentDescription = null,
-                        tint = KryonTokens.AccentIceCyan,
+                        tint = accent,
                         modifier = Modifier.size(12.dp)
                     )
                     Spacer(Modifier.width(4.dp))
@@ -142,6 +150,12 @@ fun KryonHudTopBar(
 
 @Composable
 private fun BrandMark() {
+    // Decorative hairline: same theme-aware accent, at the same low alpha as before.
+    val accent = KryonTokens.accentFor(
+        darkForm = KryonTokens.AccentIceCyan,
+        lightForm = KryonTokens.AccentIceCyanOnLight,
+        surface = MaterialTheme.colorScheme.surface
+    )
     Surface(
         shape = RoundedCornerShape(KryonTokens.CornerSm),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -149,7 +163,7 @@ private fun BrandMark() {
             .size(32.dp)
             .border(
                 KryonTokens.HairlineDp,
-                KryonTokens.AccentIceCyan.copy(alpha = 0.45f),
+                accent.copy(alpha = 0.45f),
                 RoundedCornerShape(KryonTokens.CornerSm)
             )
     ) {
@@ -246,6 +260,14 @@ fun KryonHudBottomBar(
      */
     animateSelection: Boolean = true
 ) {
+    // The accent must be legible on whatever surface the active preset uses. The fixed dark-surface
+    // accents measured 1.37-1.99:1 on the light presets, which made the active indicator vanish.
+    val accent = KryonTokens.accentFor(
+        darkForm = KryonTokens.AccentIceCyan,
+        lightForm = KryonTokens.AccentIceCyanOnLight,
+        surface = MaterialTheme.colorScheme.surface
+    )
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth()
@@ -289,13 +311,13 @@ fun KryonHudBottomBar(
                             .height(2.dp)
                             .width(if (selected) 18.dp else 6.dp)
                             .clip(RoundedCornerShape(1.dp))
-                            .background(KryonTokens.AccentIceCyan.copy(alpha = indicatorAlpha))
+                            .background(accent.copy(alpha = indicatorAlpha))
                     )
                     Icon(
                         imageVector = destination.icon,
                         contentDescription = null,
                         tint = if (selected) {
-                            KryonTokens.AccentIceCyan
+                            accent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -306,7 +328,7 @@ fun KryonHudBottomBar(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) {
-                            KryonTokens.AccentIceCyan
+                            accent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },

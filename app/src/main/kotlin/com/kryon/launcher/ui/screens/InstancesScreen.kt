@@ -106,6 +106,12 @@ fun InstancesScreen(
         Brush.horizontalGradient(listOf(primary, secondary))
     }
 
+    // Accents are resolved against the active surface: the dark-surface values measured
+    // 1.37-1.99:1 on the light presets, which made status tints unreadable there.
+    val telemIce = KryonTokens.accent(KryonTokens.Accent.ICE)
+    val telemSuccess = KryonTokens.accent(KryonTokens.Accent.SUCCESS)
+    val telemWarning = KryonTokens.accent(KryonTokens.Accent.WARNING)
+
     val requiredJavaForActive = active?.let {
         MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor
     } ?: 21
@@ -306,7 +312,7 @@ fun InstancesScreen(
                     TelemetryCell(
                         label = "Heap",
                         value = "${active.settings.maxMemoryMb} MB",
-                        accent = KryonTokens.AccentIceCyan,
+                        accent = telemIce,
                         modifier = Modifier.weight(1f)
                     )
                     TelemetryCell(
@@ -318,13 +324,13 @@ fun InstancesScreen(
                     TelemetryCell(
                         label = "Scale",
                         value = "${active.settings.resolutionScalePercent}%",
-                        accent = KryonTokens.AccentSuccess,
+                        accent = telemSuccess,
                         modifier = Modifier.weight(1f)
                     )
                     TelemetryCell(
                         label = "FPS cap",
                         value = "${active.settings.targetFpsCap}",
-                        accent = KryonTokens.AccentWarning,
+                        accent = telemWarning,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -443,7 +449,7 @@ fun InstancesScreen(
                                 .border(
                                     width = if (isSelected) KryonTokens.FocusRingDp else KryonTokens.HairlineDp,
                                     color = if (isSelected) {
-                                        KryonTokens.AccentIceCyan
+                                        telemIce
                                     } else {
                                         MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                     },
@@ -499,7 +505,7 @@ fun InstancesScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = FontFamily.Monospace,
                                     color = if (isSelected) {
-                                        KryonTokens.AccentIceCyan
+                                        telemIce
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },

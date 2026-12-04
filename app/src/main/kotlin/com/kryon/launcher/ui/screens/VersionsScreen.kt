@@ -75,6 +75,10 @@ fun VersionsScreen(
     onPlayInstance: () -> Unit,
     onOpenControls: () -> Unit
 ) {
+    // See KryonTokens.accentFor: fixed dark-surface accents are invisible on the light presets.
+    val accentIce = KryonTokens.accent(KryonTokens.Accent.ICE)
+    val accentWarning = KryonTokens.accent(KryonTokens.Accent.WARNING)
+
     var showCreateDialog by remember { mutableStateOf(false) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
@@ -187,7 +191,7 @@ fun VersionsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = KryonTokens.AccentIceCyan
+                            color = accentIce
                         )
                     }
                     Spacer(Modifier.height(4.dp))
@@ -339,6 +343,9 @@ private fun InstanceRow(
     onSelect: () -> Unit,
     onDelete: () -> Unit
 ) {
+    // Own composition scope: the caller's local vals are not in scope here.
+    val accentIce = KryonTokens.accent(KryonTokens.Accent.ICE)
+    val accentWarning = KryonTokens.accent(KryonTokens.Accent.WARNING)
     Surface(
         shape = RoundedCornerShape(KryonTokens.CornerMd),
         color = if (isActive) {
@@ -352,7 +359,7 @@ private fun InstanceRow(
             .border(
                 width = if (isActive) KryonTokens.FocusRingDp else KryonTokens.HairlineDp,
                 color = if (isActive) {
-                    KryonTokens.AccentIceCyan
+                    accentIce
                 } else {
                     MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                 },
@@ -403,7 +410,7 @@ private fun InstanceRow(
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
                     color = if (isActive) {
-                        KryonTokens.AccentIceCyan
+                        accentIce
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -415,7 +422,7 @@ private fun InstanceRow(
                     Text(
                         text = "Java ${instance.requiredJavaMajor()} runtime not installed",
                         style = MaterialTheme.typography.labelSmall,
-                        color = KryonTokens.AccentWarning,
+                        color = accentWarning,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
