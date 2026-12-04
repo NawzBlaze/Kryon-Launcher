@@ -89,6 +89,41 @@ class LaunchEventTimelineTest {
         assertTrue(timeline.jliReturned())
     }
 
+
+    /**
+     * Seen in the wild (FoldCraftLauncher logs): the game itself prints its own exit status while
+     * the embedding bridge's exit hook reports a different number for the same launch. Recording
+     * both verbatim, and labelling the disagreement, is the only way to avoid inventing a cause.
+     */
+    @Test
+    fun `exit hook and JLI return disagreeing is reported as a disagreement`() {
+        val timeline = LaunchEventTimeline("launch-8") { 0L }
+        timeline.mark(LaunchEventTimeline.Stage.JVM_CALL_START)
+        timeline.markExit(6, isSignal = false, origin = "libexithook")
+        timeline.mark(LaunchEventTimeline.Stage.JLI_RETURNED, "code=1")
+
+        val attribution = timeline.attribute(exitCode = 6, isSignal = false, jliReturnCode = 1)
+
+        assertTrue(
+            "a mismatch must be labelled, not resolved silently: ${attribution.origin}",
+            attribution.origin.startsWith("DISAGREEMENT")
+        )
+        assertTrue("both numbers must appear", attribution.origin.contains("6") && attribution.origin.contains("1"))
+        assertFalse(
+            "a disagreement is not evidence of LoadJavaVM failure",
+            attribution.impliesLoadJavaVmFailure
+        )
+    }
+
+    @Test
+    fun `wrapper launches are documented as changing exit attribution`() {
+        val timeline = LaunchEventTimeline("launch-9") { 0L }
+        val note = timeline.wrapperNote(usesMioWrapper = true)
+        assertTrue(note != null && note.contains("mio.Wrapper"))
+        assertTrue(note!!.contains("not a JLI LoadJavaVM failure"))
+        assertEquals(null, timeline.wrapperNote(usesMioWrapper = false))
+    }
+
     @Test
     fun `signal exits are recorded as signals, not codes`() {
         val timeline = LaunchEventTimeline("launch-6") { 0L }

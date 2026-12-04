@@ -47,6 +47,8 @@ object LaunchDiagnosticsReport {
         val jliBlockers: List<String>,
         val timeline: LaunchEventTimeline,
         val attribution: LaunchEventTimeline.Attribution,
+        /** True when MioLaunchWrapper.jar is on the classpath and `mio.Wrapper` is the main class. */
+        val usesMioWrapper: Boolean = false,
         val libraryReport: String,
         val extraNotes: List<String>
     )
@@ -87,6 +89,13 @@ object LaunchDiagnosticsReport {
         sb.appendLine("  isSignal: ${input.attribution.isSignal}")
         sb.appendLine("  attributed origin: ${input.attribution.origin}")
         sb.appendLine("  implies LoadJavaVM() failure: ${input.attribution.impliesLoadJavaVmFailure}")
+        if (input.usesMioWrapper) {
+            sb.appendLine(
+                "  wrapper: launch goes through mio.Wrapper, so the real main class is loaded by " +
+                    "the wrapper; a failure there surfaces as a wrapper-level exit, not a JLI " +
+                    "LoadJavaVM failure."
+            )
+        }
         sb.appendLine()
         sb.appendLine(input.timeline.render())
         if (input.jliBlockers.isNotEmpty()) {

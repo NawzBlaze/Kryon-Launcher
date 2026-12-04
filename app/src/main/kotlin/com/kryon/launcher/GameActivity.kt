@@ -503,6 +503,10 @@ class GameActivity : ComponentActivity() {
 
                                     if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted) {
                                         jvmStarted = true
+                                        timeline.mark(
+                                            LaunchEventTimeline.Stage.SURFACE_READY,
+                                            "surface ${scaled.gameWidth}x${scaled.gameHeight}, starting JVM thread"
+                                        )
                                         android.util.Log.e("KryonGame", "surfaceCreated: starting KryonJvmThread ${scaled.gameWidth}x${scaled.gameHeight}")
                                         thread(name = "KryonJvmThread") {
                                             bootJvmThroughZalithBridge(

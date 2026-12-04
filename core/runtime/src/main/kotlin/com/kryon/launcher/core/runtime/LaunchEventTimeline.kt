@@ -70,6 +70,22 @@ class LaunchEventTimeline(
     fun jliReturned(): Boolean = events.any { it.stage == Stage.JLI_RETURNED }
 
     /**
+     * What a launch through the wrapper does to exit attribution.
+     *
+     * When MioLaunchWrapper.jar is present the launcher prepends it to the classpath and sets the
+     * main class to `mio.Wrapper`, which then loads the real main class. A failure to load or run
+     * the real main class is therefore raised from `mio.Wrapper.main`, and the value the embedding
+     * bridge observes is whatever the wrapper/agent path produced - not necessarily the number
+     * java.c would have returned. This is why attribution is recorded rather than inferred from
+     * the main class name.
+     */
+    internal fun wrapperNote(usesMioWrapper: Boolean): String? =
+        if (usesMioWrapper) {
+            "launch goes through mio.Wrapper: the real main class is loaded by the wrapper, so a " +
+                "failure there surfaces as a wrapper-level exit, not a JLI LoadJavaVM failure"
+        } else null
+
+    /**
      * Attributes an exit code to the stage that produced it, using only recorded evidence.
      *
      * The distinction that matters for the reported bug:
@@ -86,6 +102,13 @@ class LaunchEventTimeline(
         val bootFailed = Stage.BOOT_EXCEPTION in stages
 
         val origin = when {
+            exitHookSeen && lastExitCode == exitCode && returned && jliReturnCode?.let { it != exitCode } == true ->
+                // Observed in the wild: the game prints its own exit status ("OpenJDK exited with
+                // code : 1") while the embedding bridge's hook reports a different number for the
+                // same launch. Recording both, with this label, is the only honest thing to do -
+                // picking one silently is how a wrong root cause gets invented.
+                "DISAGREEMENT: native exit hook reported $exitCode but JLI_Launch returned " +
+                    "$jliReturnCode for the same launch; both values are recorded verbatim"
             exitHookSeen && lastExitCode == exitCode ->
                 "native exit hook (libexithook/libpojavexec) reported this code from the running VM"
             returned && jliReturnCode == exitCode ->

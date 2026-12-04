@@ -119,6 +119,7 @@ class DiagnosticsCollector(
                     jliBlockers = jliBlockers,
                     timeline = timelineSnapshot,
                     attribution = attribution,
+                    usesMioWrapper = config.launchArgs.any { it == "mio.Wrapper" },
                     libraryReport = libraryReport,
                     extraNotes = buildList {
                         add("native PSS: ${memoryInfo.totalPss} KB")
