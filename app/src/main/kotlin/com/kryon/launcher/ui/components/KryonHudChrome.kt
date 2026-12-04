@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -288,6 +289,11 @@ fun KryonHudBottomBar(
                     modifier = Modifier
                         .clip(RoundedCornerShape(KryonTokens.CornerDefault))
                         .clickable { onSelect(destination.id) }
+                        // 22dp icon + 2dp indicator + 2dp gap + a label line only reached ~44dp
+                        // with the old padding, under the 48dp minimum touch target. The floor is
+                        // set explicitly so it holds at any font scale instead of relying on
+                        // whatever the label happens to measure.
+                        .heightIn(min = 48.dp)
                         .padding(horizontal = KryonTokens.GutterSm, vertical = 6.dp)
                         .semantics {
                             this.selected = selected

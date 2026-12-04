@@ -18,6 +18,11 @@ import java.io.File
  * [LaunchDiagnosticsReport]) where they are unit-tested; this class only reads Android state and
  * decides which files to hand over.
  */
+/** Renderer shared-object names, matching RendererPackManager.findRendererLib. */
+private val RENDERER_LIB_NAMES = listOf(
+    "libmobileglues.so", "libMG.so", "libgl4es_114.so", "libgl4es.so"
+)
+
 /** The two halves of one launch argv, named so the report call reads unambiguously. */
 private data class ArgvSplit(val jvmArgs: List<String>, val gameArgs: List<String>)
 
@@ -82,6 +87,18 @@ class DiagnosticsCollector(
                 jliReturnCode = DiagnosticsCollector.jliReturnCode
             )
 
+            // `KRYON_EGL_LIBRARY` is only present when a renderer .so was actually resolved, so
+            // deriving the path from it alone makes the library report say "not set" whenever the
+            // renderer was found by a different route. Fall back to the renderer's own directory so
+            // the report describes the renderer that is really on disk.
+            val effectiveRendererLibPath = config.rendererLibPath.ifBlank {
+                runCatching {
+                    File(config.nativeEngineDir).listFiles()
+                        ?.firstOrNull { it.isFile && it.name in RENDERER_LIB_NAMES }
+                        ?.absolutePath
+                }.getOrNull().orEmpty()
+            }
+
             val libraryLog = libraryLoadLog
             val libraryReport = LibraryDiagnostics.render(
                 LibraryDiagnostics.collect(
@@ -90,7 +107,7 @@ class DiagnosticsCollector(
                     jreArchSubdirs = AbiUtils.jreArchSubdirs(activeAbi),
                     engineDir = config.nativeEngineDir,
                     extraEngineLibs = LibraryDiagnostics.OPTIONAL_ENGINE_LIBS,
-                    rendererLibPath = config.rendererLibPath,
+                    rendererLibPath = effectiveRendererLibPath,
                     activeAbi = activeAbi,
                     loadLog = libraryLog
                 ),
@@ -145,7 +162,7 @@ class DiagnosticsCollector(
                     libraryReport = libraryReport,
                     extraNotes = buildList {
                         add("native PSS: ${memoryInfo.totalPss} KB")
-                        add("renderer library: ${config.rendererLibPath.ifBlank { "not set" }}")
+                        add("renderer library: ${effectiveRendererLibPath.ifBlank { "not set" }}")
                         if (timelineSnapshot.lastExitCode == null) {
                             add("No JVM exit has been reported for this launch yet.")
                         }
