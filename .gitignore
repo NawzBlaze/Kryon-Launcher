@@ -24,3 +24,7 @@ Thumbs.db
 *.log
 # Downloaded design/reference artifacts are inputs, not sources.
 google_drive/
+
+# Python bytecode from docs/design/render_previews.py
+__pycache__/
+*.pyc
