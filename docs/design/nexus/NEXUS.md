@@ -73,6 +73,12 @@ whole list. There are no glowing borders, no gradient cards, no glass.
 `ui/art/BlockWorldArt.kt` draws the stage landscape at runtime. No bundled photograph, no network
 image, no shader, no external asset of any kind.
 
+What it draws, in order: a dithered sky with a soft horizon lift; a sparse star field in the upper
+third (dark themes only, roughly one cell in fourteen); a horizon glow built from nested ellipses
+of decreasing alpha; four sky islands at different depths with one lit accent edge each; and three
+terrain ranges, each shaded from a lit crest into a darker base. The horizon sits at 0.70 so the
+terrain owns the bottom third.
+
 - **Deterministic.** `BlockWorldMath.seedFor` is FNV-1a over the instance id. Not `String.hashCode()`,
   which is not specified to be stable across JVM versions — an instance's landscape must not change
   when the app updates.
@@ -145,6 +151,46 @@ were the profiles used for the low-end render and the `@Preview` variants.
 **regression guards** — they catch an implementation that becomes accidentally quadratic, allocates
 per item, or stops quantising the silhouette. They are not frame-time measurements and this document
 makes no claim about frames per second.
+
+## 7a. The five gaps, closed
+
+| Gap | Was | Now |
+| --- | --- | --- |
+| Long-press to delete | Callback threaded to the tile, never invoked — `clickable` cannot report a long press | `combinedClickable` → confirmation dialog; accessibility label states the gesture |
+| Mod toggle on Play | `ON`/`OFF` label that looked interactive and did nothing | Whole 48dp row is a `toggleable` switch target with `Role.Switch` |
+| `PendingLaunchConfig.gameArgs` | Only recoverable by re-splitting argv, which cannot be done reliably | Its own field; token substitution and redaction cover both lists |
+| `Skipped.reason` | Embedded the absolute path of an app-private file into a shared manifest | Names the source; every reason passes through `redactReason()` |
+| `KryonHudTopBar` | Unreferenced dead code plus two orphaned helpers | Deleted |
+
+## 7b. What "performance" means here
+
+No number in this document is a frame rate. The launcher cannot measure Minecraft's FPS, and this
+environment cannot measure the launcher's own frame pacing without a device.
+
+What is measured, on the CI runner, in `LauncherLayoutBenchmarkTest`:
+
+- Active-instance lookup is linear, not a `find` inside a row lambda.
+- Mod summary is a single pass.
+- Edition-line formatting does not build intermediate collections.
+- One stage of silhouette maths (3 ranges × 360 columns) completes well inside a 16.6ms frame
+  budget. Measured as ~1,080 pure-arithmetic samples; reported as a bound, not a benchmark.
+- The star grid is 1,457 cells at a 344px stage — one background pass per instance, not per frame.
+
+These are regression guards against an implementation becoming accidentally expensive. They are
+not a promise about smoothness on any specific phone, and they do not measure Compose composition
+or GPU work at all.
+
+## 7c. Adaptive behaviour of the artwork
+
+- The bitmap is generated on `Dispatchers.Default`; the gradient draws immediately and the bitmap
+  arrives without blocking a frame.
+- A 4-entry `LruCache` holds decoded stage bitmaps; `darkTheme` is part of the key so a theme
+  switch cannot serve a bitmap drawn for the other one.
+- `POTATO`/`LOW` halves the sky bands, drops the stars and the sky islands, and reduces the glow to
+  two layers. The terrain's three ranges are kept — the silhouette is the identity, and dropping it
+  would leave a gradient.
+- The stage is 46% of available height, clamped to 260..380dp, so it never swallows the Play button
+  on a short screen.
 
 ## 8. References
 
