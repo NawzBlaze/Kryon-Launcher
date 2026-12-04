@@ -137,6 +137,16 @@ object DiagnosticsArchive {
                 }
                 val content = if (source.redact) LaunchArgsBuilder.redactCrashReport(body) else body
                 val bytes = content.toByteArray()
+                // The pre-read guard alone is not enough: it runs before the read, so an entry
+                // that fits at that moment can still push the archive past the cap once its real
+                // size is known. The cap has to be enforced where the bytes are actually counted.
+                if (totalBytes + bytes.size > totalBudgetBytes) {
+                    skipped += Skipped(
+                        source.entryName,
+                        "would exceed the archive budget (${totalBytes + bytes.size} > $totalBudgetBytes bytes)"
+                    )
+                    continue
+                }
                 val safeName = safeEntryName(source.entryName)
                 zip.putNextEntry(ZipEntry(safeName))
                 zip.write(bytes)
