@@ -99,28 +99,12 @@ fun ModsScreen(
         // ── Header ───────────────────────────────────────────────────────────────────────────────
         Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
             Spacer(Modifier.height(KryonTokens.GutterLg))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "DISCOVER", style = NexusDisplay.Marker, color = accent)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Mods",
-                        style = NexusDisplay.Title.copy(fontSize = 30.sp, lineHeight = 32.sp),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-                if (state.isInstallingItem) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = accent
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
 
-            // Pinned compatibility context. This is the screen's anchor and it never scrolls away
-            // from under the search field.
+            // Mods leads with *what it installs into*, not with its own name. The compatibility
+            // binding in monospace over the title is the screen's identity: you are browsing for
+            // one specific instance, and that instance is the first thing you read. The title is
+            // the smaller word here rather than the 30sp display line used elsewhere, so no two
+            // screens open with the same eyebrow-plus-headline shape.
             if (active != null) {
                 NexusEditionLine(
                     // The compatibility binding, in the order it matters. No instance name: this
@@ -133,12 +117,40 @@ fun ModsScreen(
                     ),
                     color = accent
                 )
+                Spacer(Modifier.height(2.dp))
             } else {
                 Text(
                     text = "NO INSTANCE SELECTED — create one in Play before installing",
                     style = NexusDisplay.Marker,
                     color = MaterialTheme.colorScheme.error
                 )
+                Spacer(Modifier.height(2.dp))
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Mods",
+                    style = NexusDisplay.Heading.copy(fontSize = 22.sp, lineHeight = 26.sp),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.width(KryonTokens.GutterSm))
+                // A single hairline following the title carries the "discovery" register without
+                // a second label.
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .padding(top = 3.dp)
+                        .height(1.dp)
+                        .background(accent.copy(alpha = 0.35f))
+                )
+                if (state.isInstallingItem) {
+                    Spacer(Modifier.width(KryonTokens.GutterSm))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = accent
+                    )
+                }
             }
         }
 

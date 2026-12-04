@@ -102,30 +102,37 @@ fun InstancesLibraryScreen(
         contentPadding = PaddingValues(top = KryonTokens.GutterLg, bottom = KryonTokens.GutterXl),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
+        // ── Header ──────────────────────────────────────────────────────────────────────────────
+        // No eyebrow-over-title stack here. The count *is* the headline: "3 INSTANCES" reads as a
+        // shelf label, and the noun is the oversized word rather than a small caps kicker. This is
+        // deliberately a different header shape from Mods, Controls and Skins so the library does
+        // not open the same way as the settings screens.
         item(key = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = KryonTokens.GutterMd),
+                    .padding(start = KryonTokens.GutterMd, end = KryonTokens.GutterMd),
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "LIBRARY",
-                        style = NexusDisplay.Marker,
-                        color = accent
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Instances",
-                        style = NexusDisplay.Title.copy(fontSize = 30.sp, lineHeight = 32.sp),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                Text(
+                    text = if (state.instances.isEmpty()) "" else "${state.instances.size}",
+                    style = NexusDisplay.Title.copy(fontSize = 46.sp, lineHeight = 46.sp),
+                    color = accent
+                )
+                if (state.instances.isNotEmpty()) {
+                    Spacer(Modifier.width(KryonTokens.GutterSm))
                 }
+                Text(
+                    text = "INSTANCES",
+                    style = NexusDisplay.Marker.copy(fontSize = 12.sp, letterSpacing = 1.6.sp),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(bottom = 7.dp)
+                )
+                Spacer(Modifier.weight(1f))
                 Text(
                     text = "NEW",
                     style = NexusDisplay.Marker,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = accent,
                     modifier = Modifier
                         .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(KryonTokens.CornerSm))

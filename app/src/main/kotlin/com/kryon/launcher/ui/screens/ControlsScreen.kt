@@ -179,24 +179,41 @@ fun ControlsScreen(
         contentPadding = PaddingValues(bottom = KryonTokens.GutterXl),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
+        // ── Header ──────────────────────────────────────────────────────────────────────────────
+        // A name on the left, the device grouped as a readout on the right. No eyebrow, and the
+        // device facts sit *beside* the title rather than stacked under it, so this screen opens
+        // with a different silhouette from the library and the store.
         item(key = "header") {
-            Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
-                Spacer(Modifier.height(KryonTokens.GutterLg))
-                Text(text = "SYSTEM", style = NexusDisplay.Marker, color = accent)
-                Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KryonTokens.GutterMd)
+                    .padding(top = KryonTokens.GutterLg),
+                verticalAlignment = Alignment.Bottom
+            ) {
                 Text(
                     text = "Controls",
-                    style = NexusDisplay.Title.copy(fontSize = 30.sp, lineHeight = 32.sp),
-                    color = MaterialTheme.colorScheme.onBackground
+                    style = NexusDisplay.Title.copy(fontSize = 28.sp, lineHeight = 30.sp),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.height(6.dp))
-                NexusEditionLine(
-                    parts = listOfNotNull(
-                        state.deviceProfile?.let { "RAM ${it.totalRamMb / 1024}/${it.cpuCores} cores" },
-                        state.optimizationPlan?.tier?.displayName?.uppercase()
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    state.deviceProfile?.let { profile ->
+                        Text(
+                            text = "${profile.totalRamMb / 1024} GB · ${profile.cpuCores} cores",
+                            style = NexusDisplay.Meta,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    state.optimizationPlan?.tier?.let { tier ->
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = tier.displayName.uppercase(),
+                            style = NexusDisplay.Marker.copy(letterSpacing = 1.6.sp),
+                            color = accent
+                        )
+                    }
+                }
             }
         }
 

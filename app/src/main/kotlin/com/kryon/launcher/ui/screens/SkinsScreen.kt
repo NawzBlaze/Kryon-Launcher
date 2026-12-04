@@ -114,19 +114,9 @@ fun SkinsScreen(
         contentPadding = PaddingValues(bottom = KryonTokens.GutterXl),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        // ── Header ───────────────────────────────────────────────────────────────────────────────
-        item(key = "header") {
-            Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
-                Spacer(Modifier.height(KryonTokens.GutterLg))
-                Text(text = "CHARACTER", style = NexusDisplay.Marker, color = accent)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Skins",
-                    style = NexusDisplay.Title.copy(fontSize = 30.sp, lineHeight = 32.sp),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-        }
+        // No header block. The stage is the first thing on the screen and the character's own name
+        // is the headline underneath it - the screen introduces its subject by showing it. Every
+        // other screen names itself first; this one is the exception, on purpose.
 
         // ── The character stage ──────────────────────────────────────────────────────────────────
         // 224dp, not a hero-sized 300dp. On an 800dp-tall phone this leaves the saved-skin strip

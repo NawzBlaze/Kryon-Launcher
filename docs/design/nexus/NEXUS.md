@@ -35,13 +35,16 @@ It appears in exactly **two** places:
 Two uses, for two different kinds of subject. That is why it reads as identity rather than as a
 component applied everywhere. Every other screen has its own structure:
 
-| Screen | Structure | The idea |
-| --- | --- | --- |
-| **Play** | Stage, title over the foot, two status rows, Play, pager, quiet controls | Featured game |
-| **Instances** | Two-column cover grid, then runtime controls | Library you scan |
-| **Mods** | Pinned compatibility line, search, underline tabs, 64dp result rows | Discover into a known target |
-| **Controls** | Five section tabs with a sliding accent underline | Indexed settings, not a scroll |
-| **Skins** | Character stage, saved strip, one input | The player is the subject |
+| Screen | Header shape | Structure | The idea |
+| --- | --- | --- | --- |
+| **Play** | Title over the artwork's foot | Stage, two status rows, Play, pager, quiet controls | Featured game |
+| **Instances** | Count-as-headline: `3` in 46sp accent beside the word | Two-column cover grid, then runtime controls | Library you scan |
+| **Mods** | Compatibility line *first*, 22sp title and a hairline rule | Search, underline tabs, 64dp result rows | Discover into a known target |
+| **Controls** | Name left, device readout right | Five section tabs with a sliding accent underline | Indexed settings, not a scroll |
+| **Skins** | *No header at all* — the stage leads | Character stage, saved strip, one input | The player is the subject |
+
+No two screens open the same way, and none of them uses an eyebrow label over a fat title.
+That was the specific failure of the previous pass; the fix is structural, not decorative.
 
 ## 3. Typography and colour
 

@@ -362,8 +362,11 @@ def play(theme, fs=1.0, W=360, H=800, low_end=False):
         c.d.text((bx + 4, c.y), lab, font=f,
                  fill=theme["accent"] if sel else theme["onSurfaceVariant"])
     c.y += int(20 * fs)
-    c.d.text((c.pad, c.y), "2048 MB heap   ·   100% resolution   ·   60 FPS cap",
-             font=font(11, fs, mono=True), fill=theme["onSurfaceVariant"])
+    # Three separate values on one row, spaced by a gutter - mirrors the Compose Row.
+    xx = c.pad
+    for line in ("2048 MB heap", "100% res", "60 FPS cap"):
+        c.d.text((xx, c.y), line, font=font(10, fs, mono=True), fill=theme["onSurfaceVariant"])
+        xx += c.d.textlength(line, font=font(10, fs, mono=True)) + 14
     c.y += 20
 
     c.nav(NAV, 0)
@@ -372,14 +375,14 @@ def play(theme, fs=1.0, W=360, H=800, low_end=False):
 
 def instances(theme, fs=1.0, W=360, H=800):
     c = Canvas(W, H, theme, fs)
+    # Count is the headline, noun is the small caps word beside it. No eyebrow.
     c.y = 24
-    c.marker("LIBRARY", color=theme["accent"])
-    c.gap(2)
-    c.title("Instances", size=30)
-    c.y += 2
-    # NEW action, top-right (approximated at the header baseline)
-    f = font(10, fs, bold=True)
-    c.d.text((W - 46, 62), "NEW", font=f, fill=theme["onSurfaceVariant"])
+    c.d.text((c.pad, c.y), "3", font=font(46, fs, bold=True), fill=theme["accent"])
+    nw = c.d.textlength("3", font=font(46, fs, bold=True))
+    c.d.text((c.pad + nw + 8, c.y + 22), "INSTANCES", font=font(12, fs, bold=True),
+             fill=theme["onBackground"])
+    c.d.text((W - 46, c.y + 28), "NEW", font=font(10, fs, bold=True), fill=theme["accent"])
+    c.y += 58
 
     theme_ = theme
 
@@ -464,13 +467,15 @@ def instances(theme, fs=1.0, W=360, H=800):
 
 def mods(theme, fs=1.0, W=360, H=800):
     c = Canvas(W, H, theme, fs)
+    # Compatibility binding first: this screen is about the target instance, not its own name.
     c.y = 24
-    c.marker("DISCOVER", color=theme["accent"])
-    c.gap(2)
-    c.title("Mods", size=30)
-    c.gap(8)
     c.edition(["MC 1.21.1", "FABRIC", "3 installed"], color=theme["accent"])
-    c.gap(12)
+    c.gap(4)
+    c.d.text((c.pad, c.y), "Mods", font=font(22, fs, bold=True), fill=theme["onBackground"])
+    tw = c.d.textlength("Mods", font=font(22, fs, bold=True))
+    c.d.rectangle([c.pad + tw + 10, c.y + 14, W - c.pad, c.y + 15],
+                  fill=lerp(theme["accent"], theme["background"], 0.65))
+    c.y += 34
 
     # search field
     sy = c.y
@@ -533,13 +538,15 @@ def mods(theme, fs=1.0, W=360, H=800):
 
 def controls(theme, fs=1.0, W=360, H=800):
     c = Canvas(W, H, theme, fs)
+    # Title on the left, device grouped as a readout on the right. No eyebrow.
     c.y = 24
-    c.marker("SYSTEM", color=theme["accent"])
-    c.gap(2)
-    c.title("Controls", size=30)
-    c.gap(4)
-    c.edition(["RAM 6144/8 cores", "BALANCED"], color=theme["onSurfaceVariant"])
-    c.gap(14)
+    c.d.text((c.pad, c.y), "Controls", font=font(28, fs, bold=True), fill=theme["onBackground"])
+    c.d.text((W - c.pad - c.d.textlength("6 GB · 8 cores", font=font(11, fs, mono=True)),
+              c.y + 10), "6 GB · 8 cores", font=font(11, fs, mono=True),
+             fill=theme["onSurfaceVariant"])
+    c.d.text((W - c.pad - c.d.textlength("BALANCED", font=font(10, fs, bold=True)),
+              c.y + 24), "BALANCED", font=font(10, fs, bold=True), fill=theme["accent"])
+    c.y += 40
 
     tabs = ["ACCOUNTS", "DISPLAY", "RUNTIME", "APPEARANCE", "ABOUT"]
     c.d.text((c.pad, c.y), tabs[0], font=font(10, fs, bold=True), fill=theme["onBackground"])
@@ -620,14 +627,12 @@ def controls(theme, fs=1.0, W=360, H=800):
 
 def skins(theme, fs=1.0, W=360, H=800):
     c = Canvas(W, H, theme, fs)
-    c.y = 24
-    c.marker("CHARACTER", color=theme["accent"])
-    c.gap(2)
-    c.title("Skins", size=30)
+    # No header block: the stage leads and the character's name is the headline below it.
+    c.y = 12
 
     # character stage
-    stage_y = c.y + 8
-    stage_h = 268
+    stage_y = c.y
+    stage_h = 224
     for yy in range(stage_h):
         colr = lerp(lerp(theme["background"], theme["accent"], 0.10),
                     theme["background"], min(1.0, yy / (stage_h * 0.85)))

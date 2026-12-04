@@ -424,15 +424,27 @@ fun PlayStageScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        // Configuration, stated as configuration. The frame figure is the ceiling
-                        // handed to the game, never a measurement of it.
-                        text = "${plan.recommendedMaxMemoryMb} MB heap   ·   " +
-                            "${plan.resolutionScalePercent}% resolution   ·   " +
-                            "${plan.targetFpsCap} FPS cap",
-                        style = NexusDisplay.Meta,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    // Configuration, stated as configuration. The frame figure is the ceiling
+                    // handed to the game, never a measurement of it.
+                    //
+                    // Stacked rather than run together with separators: three values at 11sp
+                    // monospace plus two 3-space separators is wider than a 320dp screen once the
+                    // font scale goes up, and Compose wraps it into a ragged two-line mess. One
+                    // value per line stays inside the gutter at every size.
+                    val config = listOf(
+                        "${plan.recommendedMaxMemoryMb} MB heap",
+                        "${plan.resolutionScalePercent}% resolution scale",
+                        "${plan.targetFpsCap} FPS cap"
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(KryonTokens.GutterMd)) {
+                        config.forEach { line ->
+                            Text(
+                                text = line,
+                                style = NexusDisplay.Meta,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }
