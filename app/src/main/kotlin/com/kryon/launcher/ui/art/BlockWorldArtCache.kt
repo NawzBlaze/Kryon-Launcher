@@ -3,14 +3,12 @@ package com.kryon.launcher.ui.art
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -21,9 +19,9 @@ import kotlinx.coroutines.withContext
  *
  *  1. Decoding. Generating the bitmap on the composition thread would drop frames on exactly the
  *     phones this launcher targets, and it would happen again on every theme change and every
- *     instance switch. [produceState] runs [BlockWorldArt.render] on [Dispatchers.Default] and hands
- *     back `null` until it is ready, so the stage draws its gradient immediately and the artwork
- *     arrives a moment later.
+ *     instance switch. [rememberBlockWorldArt] runs [BlockWorldArt.render] on [Dispatchers.Default]
+ *     and returns `null` until it is ready, so the stage draws its gradient immediately and the
+ *     artwork arrives a moment later.
  *
  *  2. Re-generation. The cache is keyed by seed, size bucket and accent, and holds a handful of
  *     entries. An instance carousel that pages back and forth does not re-render anything.
@@ -83,15 +81,18 @@ fun rememberBlockWorldArt(
     val cacheKey = remember(seed, widthPx, heightPx, accent, skyTop, skyBottom, lowEnd) {
         "$seed:${widthPx}x${heightPx}:${accent.value}:${skyTop.value}:${skyBottom.value}:$lowEnd"
     }
-    // The producer is a single `value = <call>` assignment. Compose's ProduceState lint check looks
-    // for a direct top-level assignment to `value` in the lambda; nesting it inside if/else (so the
-    // cached and freshly-rendered cases could each assign) was reported as never assigning at all.
-    // All the branching therefore lives in [loadOrRender], which is an ordinary suspend function.
-    val state = produceState<ImageBitmap?>(
-        initialValue = BlockWorldArtCache.get(cacheKey),
-        key1 = cacheKey
-    ) {
-        value = loadOrRender(
+    // Implemented with LaunchedEffect + mutableStateOf rather than produceState.
+    //
+    // Not a style preference: Compose's ProduceState lint check could not see the assignment in any
+    // form this code was written in - nested in if/else, hoisted to a single statement, keyed by a
+    // named key1 - and reported the call as never assigning `value`. The two APIs are equivalent
+    // here (a composition-scoped coroutine writing to observable state), and this form is both
+    // lint-clean and easier to follow, so it is the one used.
+    val artState = remember(cacheKey) {
+        mutableStateOf(BlockWorldArtCache.get(cacheKey))
+    }
+    LaunchedEffect(cacheKey) {
+        artState.value = loadOrRender(
             cacheKey = cacheKey,
             seed = seed,
             widthPx = widthPx,
@@ -102,7 +103,7 @@ fun rememberBlockWorldArt(
             lowEnd = lowEnd
         )
     }
-    return state.value
+    return artState.value
 }
 
 /**
@@ -141,10 +142,3 @@ private suspend fun loadOrRender(
     BlockWorldArtCache.put(cacheKey, image)
     return image
 }
-
-/** Convenience for resolving a dp height to pixels without a BoxWithConstraints. */
-@Composable
-fun Dp.toPxRounded(): Int = with(LocalDensity.current) { this@toPxRounded.roundToPx() }
-
-/** Default stage height for the Play hero, expressed once so previews and tests agree. */
-val HeroArtHeight: Dp = 340.dp
