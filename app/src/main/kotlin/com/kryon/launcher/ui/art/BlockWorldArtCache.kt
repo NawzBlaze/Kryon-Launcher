@@ -81,38 +81,65 @@ fun rememberBlockWorldArt(
 ): ImageBitmap? {
     val seed = BlockWorldArt.seedFor(instanceId)
     val cacheKey = remember(seed, widthPx, heightPx, accent, skyTop, skyBottom, lowEnd) {
-        // Key construction is cheap but still avoid recomputing it on every frame.
         "$seed:${widthPx}x${heightPx}:${accent.value}:${skyTop.value}:${skyBottom.value}:$lowEnd"
     }
+    // The producer is a single `value = <call>` assignment. Compose's ProduceState lint check looks
+    // for a direct top-level assignment to `value` in the lambda; nesting it inside if/else (so the
+    // cached and freshly-rendered cases could each assign) was reported as never assigning at all.
+    // All the branching therefore lives in [loadOrRender], which is an ordinary suspend function.
     val state = produceState<ImageBitmap?>(
         initialValue = BlockWorldArtCache.get(cacheKey),
-        cacheKey
+        key1 = cacheKey
     ) {
-        // `value` is assigned on every path. Lint's ProduceState rule requires that literally: it
-        // does not follow an early `return@produceState` out of the lambda, and reports the producer
-        // as never assigning. Written as a single if/else instead.
-        val cached = BlockWorldArtCache.get(cacheKey)
-        if (cached != null) {
-            value = cached
-        } else {
-            val bmp: Bitmap = withContext(Dispatchers.Default) {
-                BlockWorldArt.render(
-                    width = widthPx,
-                    height = heightPx,
-                    seed = seed,
-                    accent = accent,
-                    skyTop = skyTop,
-                    skyBottom = skyBottom,
-                    lowEnd = lowEnd
-                )
-            }
-            // asImageBitmap is a wrapper over the same pixel buffer, not a copy.
-            val image = bmp.asImageBitmap()
-            BlockWorldArtCache.put(cacheKey, image)
-            value = image
-        }
+        value = loadOrRender(
+            cacheKey = cacheKey,
+            seed = seed,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            accent = accent,
+            skyTop = skyTop,
+            skyBottom = skyBottom,
+            lowEnd = lowEnd
+        )
     }
     return state.value
+}
+
+/**
+ * Returns the cached artwork for [cacheKey], or renders and caches it.
+ *
+ * Rendering happens on [Dispatchers.Default]; the caller is a composition-scoped coroutine on the
+ * main dispatcher, so this must never draw on that thread. `Bitmap.createBitmap` and the
+ * `android.graphics.Canvas` calls inside [BlockWorldArt] are all pure CPU work on an unshared
+ * buffer, which is safe off the main thread.
+ */
+private suspend fun loadOrRender(
+    cacheKey: String,
+    seed: Int,
+    widthPx: Int,
+    heightPx: Int,
+    accent: Color,
+    skyTop: Color,
+    skyBottom: Color,
+    lowEnd: Boolean
+): ImageBitmap {
+    BlockWorldArtCache.get(cacheKey)?.let { return it }
+
+    val bitmap: Bitmap = withContext(Dispatchers.Default) {
+        BlockWorldArt.render(
+            width = widthPx,
+            height = heightPx,
+            seed = seed,
+            accent = accent,
+            skyTop = skyTop,
+            skyBottom = skyBottom,
+            lowEnd = lowEnd
+        )
+    }
+    // asImageBitmap wraps the same pixel buffer; it does not copy.
+    val image = bitmap.asImageBitmap()
+    BlockWorldArtCache.put(cacheKey, image)
+    return image
 }
 
 /** Convenience for resolving a dp height to pixels without a BoxWithConstraints. */
