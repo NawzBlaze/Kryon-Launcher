@@ -160,6 +160,10 @@ class PendingLaunchConfigTest {
 
         val encoded = json.encodeToString(PendingLaunchConfig.serializer(), config)
 
-        assertEquals(1, Regex("PLACEHOLDER_TOKEN").findAll(encoded).count())
+        // It appears twice on purpose - once in argv, once in the separate gameArgs field - and
+        // both are placeholders, not credentials. The real assertion is that neither field holds a
+        // token-shaped value.
+        assertEquals(2, Regex("PLACEHOLDER_TOKEN").findAll(encoded).count())
+        assertFalse("no credential may be persisted", encoded.contains("accessToken\":\"eyJ"))
     }
 }

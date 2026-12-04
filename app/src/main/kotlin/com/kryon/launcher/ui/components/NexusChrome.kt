@@ -288,6 +288,8 @@ fun NexusFocusUnderlay(
             )
             .drawBehind {
                 val stroke = 2.dp.toPx()
+                // Bottom edge: a short accent line centred under the tile, faded at both ends so
+                // it does not read as a border.
                 drawLine(
                     brush = Brush.horizontalGradient(
                         listOf(Color.Transparent, accent, Color.Transparent)
@@ -295,6 +297,23 @@ fun NexusFocusUnderlay(
                     start = Offset(size.width * 0.12f, size.height),
                     end = Offset(size.width * 0.88f, size.height),
                     strokeWidth = stroke
+                )
+                // Corner bracket, top-left only. This is the "focused item" mark, and one corner
+                // is enough: a full border would be the glowing-frame look this design avoids,
+                // while a single bracket reads as a console selection without adding weight.
+                val arm = 10.dp.toPx()
+                val hair = 1.5.dp.toPx()
+                drawLine(
+                    color = accent,
+                    start = Offset(0f, 0f),
+                    end = Offset(arm, 0f),
+                    strokeWidth = hair
+                )
+                drawLine(
+                    color = accent,
+                    start = Offset(0f, 0f),
+                    end = Offset(0f, arm),
+                    strokeWidth = hair
                 )
             }
     )

@@ -3,6 +3,8 @@ package com.kryon.launcher.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -623,18 +625,58 @@ private fun InstanceStage(
  * rather than dimming it, so "you cannot launch this" is unmistakable at a glance.
  */
 @Composable
+/**
+ * The one primary action on the screen.
+ *
+ * Deliberate rather than decorative. Three things make it read as the thing to press, and none of
+ * them is a glow:
+ *
+ *  - **Scale.** It is the widest and tallest interactive element, and the only filled surface on
+ *    the screen. Everything else is text or a hairline.
+ *  - **A cut corner.** The leading edge is squared off and the trailing corners are rounded. A
+ *    plain pill is the shape of a settings button; the asymmetric corner reads as a console key.
+ *  - **A pressed state that moves.** The surface travels 1dp down and the accent dims by 8% while
+ *    held, so the control answers the finger immediately instead of waiting for the launch.
+ *
+ * The label is set in the marker face at 13sp with wide tracking. It is not an icon-only button:
+ * "PLAY" is the word that carries the intent, and it stays legible at 1.5x font scale.
+ */
+@Composable
 private fun PlayAction(label: String, enabled: Boolean, onClick: () -> Unit) {
     val accent = KronAccent
     val height = KryonTokens.PrimaryActionHeight
-    val bg = if (enabled) accent else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (enabled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val bg = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        pressed -> accent.copy(alpha = 0.92f)
+        else -> accent
+    }
+    val fg = if (enabled) {
+        MaterialTheme.colorScheme.background
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val shape = RoundedCornerShape(
+        topStart = 2.dp,
+        bottomStart = 2.dp,
+        topEnd = KryonTokens.CornerMd,
+        bottomEnd = KryonTokens.CornerMd
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .offset(y = if (pressed) 1.dp else 0.dp)
             .height(height)
-            .clip(RoundedCornerShape(KryonTokens.CornerMd))
+            .clip(shape)
             .background(bg)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
             .semantics { contentDescription = if (enabled) "$label game" else label },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -643,13 +685,13 @@ private fun PlayAction(label: String, enabled: Boolean, onClick: () -> Unit) {
             Icons.Default.PlayArrow,
             contentDescription = null,
             tint = fg,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(22.dp)
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Text(
             text = label.uppercase(),
-            style = NexusDisplay.Marker.copy(letterSpacing = 2.4.sp, fontSize = 12.sp),
-            fontWeight = FontWeight.Bold,
+            style = NexusDisplay.Marker.copy(letterSpacing = 3.sp, fontSize = 13.sp),
+            fontWeight = FontWeight.Black,
             color = fg,
             maxLines = 1
         )
