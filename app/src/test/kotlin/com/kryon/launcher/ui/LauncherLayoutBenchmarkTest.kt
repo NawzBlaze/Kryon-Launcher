@@ -85,7 +85,7 @@ class LauncherLayoutBenchmarkTest {
      * each selection change. Pin that it is a single join and not a chain of intermediate lists.
      */
     @Test
-    fun `edition line formatting allocates no intermediate collections` {
+    fun `edition line formatting allocates no intermediate collections`() {
         val values = listOf("Java 21", "Ready", "2048 MB", "GL4ES", "100% · cap 60 FPS")
 
         repeat(500) { values.joinToString(separator = "") { it } }
