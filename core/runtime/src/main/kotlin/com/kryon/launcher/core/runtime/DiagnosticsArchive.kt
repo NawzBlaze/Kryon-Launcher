@@ -45,6 +45,25 @@ object DiagnosticsArchive {
     /** Files that were asked for but could not be included, with the reason. */
     data class Skipped(val entryName: String, val reason: String)
 
+    /**
+     * Byte budget for one archive.
+     *
+     * A game log is the whole point of this feature, so the default is generous - but "no
+     * truncation" cannot mean "no limit": a runaway mod can write hundreds of megabytes, and
+     * `readText()` on that either throws OutOfMemoryError (which `runCatching` does *not* catch,
+     * because it is an Error, not an Exception - so the export would take the launcher down with
+     * it) or produces a ZIP that cannot be shared. These caps are applied to the file *length*
+     * before reading, so the allocation never happens in the first place.
+     */
+    object Budget {
+        /** Largest single file that will be read into memory, compressed into the archive. */
+        const val MAX_ENTRY_BYTES = 16L * 1024L * 1024L
+        /** Largest combined set of entries. */
+        const val MAX_TOTAL_BYTES = 48L * 1024L * 1024L
+        /** When an entry is over budget, keep this many trailing lines instead of all of it. */
+        const val FALLBACK_TAIL_LINES = 20_000
+    }
+
     data class Result(
         val zipFile: File,
         val entries: List<WrittenEntry>,
@@ -64,6 +83,7 @@ object DiagnosticsArchive {
     ): Result {
         val written = mutableListOf<WrittenEntry>()
         val skipped = mutableListOf<Skipped>()
+        var totalBytes = 0L
         zipFile.parentFile?.mkdirs()
 
         ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
@@ -73,7 +93,25 @@ object DiagnosticsArchive {
                     continue
                 }
                 val originalBytes = source.file.length()
-                val text = runCatching { source.file.readText() }.getOrNull()
+                if (totalBytes >= Budget.MAX_TOTAL_BYTES) {
+                    skipped += Skipped(source.entryName, "archive byte budget reached (${Budget.MAX_TOTAL_BYTES} bytes)")
+                    continue
+                }
+                // A file larger than the entry budget is never read whole. `readText()` would
+                // allocate the entire file and could throw OutOfMemoryError, which `runCatching`
+                // does not catch (it is an Error, not an Exception) - so the export would kill the
+                // launcher it was meant to diagnose. Over-budget files are read as a bounded tail.
+                val overBudget = originalBytes > Budget.MAX_ENTRY_BYTES
+                val effectiveMaxLines = when {
+                    overBudget && source.maxLines <= 0 -> Budget.FALLBACK_TAIL_LINES
+                    overBudget -> minOf(source.maxLines, Budget.FALLBACK_TAIL_LINES)
+                    else -> source.maxLines
+                }
+                val text = if (overBudget) {
+                    readTail(source.file, Budget.MAX_ENTRY_BYTES)
+                } else {
+                    runCatching { source.file.readText() }.getOrNull()
+                }
                 if (text == null) {
                     skipped += Skipped(source.entryName, "unreadable (permissions or encoding)")
                     continue
@@ -81,10 +119,10 @@ object DiagnosticsArchive {
                 // Explicit Triple: `a to b to c` parses as ((a,b),c), which does not destructure
                 // into three names and does not type-check against the redaction flag.
                 val (body, linesKept, truncated) = when {
-                    source.maxLines > 0 -> {
+                    effectiveMaxLines > 0 -> {
                         val all = text.lines()
-                        if (all.size > source.maxLines) {
-                            Triple(all.takeLast(source.maxLines).joinToString("\n"), source.maxLines, true)
+                        if (all.size > effectiveMaxLines) {
+                            Triple(all.takeLast(effectiveMaxLines).joinToString("\n"), effectiveMaxLines, true)
                         } else {
                             Triple(text, all.size, false)
                         }
@@ -93,11 +131,13 @@ object DiagnosticsArchive {
                 }
                 val content = if (source.redact) LaunchArgsBuilder.redactCrashReport(body) else body
                 val bytes = content.toByteArray()
-                zip.putNextEntry(ZipEntry(source.entryName))
+                val safeName = safeEntryName(source.entryName)
+                zip.putNextEntry(ZipEntry(safeName))
                 zip.write(bytes)
                 zip.closeEntry()
+                totalBytes += bytes.size.toLong()
                 written += WrittenEntry(
-                    entryName = source.entryName,
+                    entryName = safeName,
                     byteCount = bytes.size.toLong(),
                     originalByteCount = originalBytes,
                     linesKept = linesKept,
@@ -108,11 +148,17 @@ object DiagnosticsArchive {
 
             for ((name, body) in extraEntries) {
                 val bytes = body.toByteArray()
-                zip.putNextEntry(ZipEntry(name))
+                if (totalBytes + bytes.size > Budget.MAX_TOTAL_BYTES) {
+                    skipped += Skipped(name, "archive byte budget reached (${Budget.MAX_TOTAL_BYTES} bytes)")
+                    continue
+                }
+                totalBytes += bytes.size.toLong()
+                val safeName = safeEntryName(name)
+                zip.putNextEntry(ZipEntry(safeName))
                 zip.write(bytes)
                 zip.closeEntry()
                 written += WrittenEntry(
-                    entryName = name,
+                    entryName = safeName,
                     byteCount = bytes.size.toLong(),
                     originalByteCount = bytes.size.toLong(),
                     linesKept = body.lines().size,
@@ -125,13 +171,17 @@ object DiagnosticsArchive {
             val manifest = buildString {
                 appendLine("Kryon Launcher diagnostics archive")
                 appendLine("GeneratedAtMs: ${System.currentTimeMillis()}")
+                appendLine("EntryBudgetBytes: ${Budget.MAX_ENTRY_BYTES}")
+                appendLine("TotalBudgetBytes: ${Budget.MAX_TOTAL_BYTES}")
+                appendLine("TotalWrittenBytes: $totalBytes")
                 appendLine()
                 appendLine("## Included")
                 if (written.isEmpty()) appendLine("(nothing)")
                 written.forEach {
                     appendLine(
-                        "- ${it.entryName}: ${it.byteCount} bytes, ${it.linesKept} lines" +
-                            (if (it.truncated) " (TAIL ONLY)" else "") +
+                        "- ${it.entryName}: ${it.byteCount} bytes of ${it.originalByteCount} on disk, " +
+                            "${it.linesKept} lines" +
+                            (if (it.truncated) " (TAIL ONLY - the file was over the size budget)" else "") +
                             (if (it.redacted) " (tokens redacted)" else "")
                     )
                 }
@@ -157,6 +207,52 @@ object DiagnosticsArchive {
         } finally {
             tmp.delete()
         }
+    }
+
+    /**
+     * Normalises a caller-supplied entry name into a safe relative path.
+     *
+     * Entries here are written, never extracted, so this cannot be used to overwrite a file. It
+     * still matters: a `..` segment or a leading `/` produces an archive that unzip tools either
+     * reject or write outside the extraction directory, and the whole point of the archive is that
+     * somebody else can open it safely. Absolute segments are dropped and `..` segments are
+     * replaced rather than resolved, so the result can only ever be a plain relative path.
+     */
+    internal fun safeEntryName(raw: String): String {
+        val cleaned = raw.replace('\\', '/')
+            .split('/')
+            .filter { it.isNotEmpty() && it != "." }
+            .map { if (it == "..") "up" else it }
+            .joinToString("/")
+        return cleaned.ifEmpty { "unnamed.txt" }
+    }
+
+    /**
+     * Reads at most the last [maxBytes] of [file].
+     *
+     * The first line of the result is dropped unless the read happened to start exactly at a line
+     * boundary, so the excerpt never begins with half a line (or half a UTF-8 sequence). Returns
+     * null when the file cannot be opened or read, which the caller reports as "unreadable".
+     */
+    internal fun readTail(file: File, maxBytes: Long): String? {
+        if (maxBytes <= 0L) return null
+        return runCatching {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val length = raf.length()
+                if (length <= maxBytes) {
+                    val whole = ByteArray(length.toInt())
+                    raf.readFully(whole)
+                    whole.toString(Charsets.UTF_8)
+                } else {
+                    raf.seek(length - maxBytes)
+                    val tailBytes = ByteArray(maxBytes.toInt())
+                    raf.readFully(tailBytes)
+                    val text = tailBytes.toString(Charsets.UTF_8)
+                    val firstNewline = text.indexOf('\n')
+                    if (firstNewline >= 0) text.substring(firstNewline + 1) else text
+                }
+            }
+        }.getOrNull()
     }
 
     /**

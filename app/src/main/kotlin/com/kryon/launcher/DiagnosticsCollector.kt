@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Debug
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.DiagnosticsArchive
+import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchDiagnosticsReport
 import com.kryon.launcher.core.runtime.LaunchEventTimeline
 import com.kryon.launcher.core.runtime.LibraryDiagnostics
@@ -17,6 +18,9 @@ import java.io.File
  * [LaunchDiagnosticsReport]) where they are unit-tested; this class only reads Android state and
  * decides which files to hand over.
  */
+/** The two halves of one launch argv, named so the report call reads unambiguously. */
+private data class ArgvSplit(val jvmArgs: List<String>, val gameArgs: List<String>)
+
 class DiagnosticsCollector(
     private val context: Context,
     private val config: PendingLaunchConfig,
@@ -43,6 +47,20 @@ class DiagnosticsCollector(
     }
 
     fun collect(): Outcome {
+        // Errors are caught on purpose here: an OutOfMemoryError while reading an oversized log
+        // would otherwise escape the export thread and crash the launcher that is trying to
+        // explain a crash. Every failure path must end in an Outcome the UI can display.
+        return try {
+            collectInternal()
+        } catch (error: Throwable) {
+            Outcome.Failure(
+                "Could not build the diagnostics archive: " +
+                    (error.message ?: error::class.java.simpleName)
+            )
+        }
+    }
+
+    private fun collectInternal(): Outcome {
         return runCatching {
             val outDir = File(context.filesDir, "diagnostics").apply { mkdirs() }
             val now = System.currentTimeMillis()
@@ -86,6 +104,12 @@ class DiagnosticsCollector(
             val memoryInfo = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
             val runtime = Runtime.getRuntime()
 
+            // PendingLaunchConfig carries one combined argv. Split it at the main-class token using
+            // the tested helper instead of guessing from the presence of a '.', which the previous
+            // implementation did and which dumped the whole JVM argv under "Game arguments".
+            val split = LaunchArgsBuilder.splitCombinedArgv(config.launchArgs)
+                .let { (jvm, game) -> ArgvSplit(jvm, game) }
+
             val report = LaunchDiagnosticsReport.render(
                 LaunchDiagnosticsReport.Input(
                     launchId = timelineSnapshot.launchId,
@@ -111,10 +135,8 @@ class DiagnosticsCollector(
                     totalRamBytes = totalRamBytes,
                     heapUsedBytes = runtime.totalMemory() - runtime.freeMemory(),
                     heapMaxBytes = runtime.maxMemory(),
-                    jvmArgs = config.launchArgs,
-                    // PendingLaunchConfig keeps one combined argv; the game portion is
-                    // everything after the main class. Reported separately for clarity.
-                    gameArgs = config.launchArgs.dropWhile { !it.contains('.') }.drop(1),
+                    jvmArgs = split.jvmArgs,
+                    gameArgs = split.gameArgs,
                     environment = config.environment,
                     jliBlockers = jliBlockers,
                     timeline = timelineSnapshot,
@@ -183,6 +205,10 @@ class DiagnosticsCollector(
         }.getOrElse { error ->
             Outcome.Failure("Could not build the diagnostics archive: ${error.message ?: error::class.java.simpleName}")
         }
+        // `runCatching` only catches Throwable, and an OutOfMemoryError during a large read would
+        // otherwise propagate out of the export thread and take the process down - the exact
+        // opposite of what a diagnostics feature is for. This is the one place where swallowing an
+        // Error is correct, so it is done deliberately and reported to the user.
     }
 
     /** Newest first, capped so the ZIP stays a reasonable size. */

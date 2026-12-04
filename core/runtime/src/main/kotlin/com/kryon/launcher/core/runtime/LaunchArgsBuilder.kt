@@ -459,6 +459,30 @@ object LaunchArgsBuilder {
     }
 
     /**
+     * Splits a combined JVM+game argv into the two halves the diagnostics report shows separately.
+     *
+     * This used to be done in the app layer as `dropWhile { !it.contains('.') }.drop(1)`, which is
+     * wrong for every real launch: the first argument is already `-javaagent:<path>/MioLibPatcher.jar`
+     * or `-Djava.library.path=/data/...`, both of which contain a dot, so the "split" fired on
+     * argument 0 and the report printed the entire JVM argv - classpath included - under
+     * "Game arguments". The main-class token is the only honest delimiter, and the arguments after
+     * it are exactly the ones Minecraft's own option parser sees.
+     *
+     * @param combined argv as handed to JLI (`LaunchSpec.jvmArgs + LaunchSpec.gameArgs`).
+     */
+    fun splitCombinedArgv(combined: List<String>): Pair<List<String>, List<String>> {
+        if (combined.isEmpty()) return emptyList<String>() to emptyList()
+
+        // The first bare token (no leading '-') is the main class: every JVM option before it starts
+        // with '-', and every game argument after it starts with "--" or is a value. Classpath
+        // entries are values of -cp/-classpath/--class-path, which are themselves 'flag value' pairs,
+        // so they cannot be mistaken for the main class either.
+        val mainIndex = combined.indexOfFirst { !it.startsWith("-") }
+        if (mainIndex < 0) return combined to emptyList()
+        return combined.take(mainIndex) to combined.drop(mainIndex + 1)
+    }
+
+    /**
      * Removes session/access tokens from anything that may be logged, copied or shared.
      * Covers the separate form (`--accessToken <value>`) and the inline form
      * (`--accessToken=<value>`), which JOptSimple-style parsers such as Minecraft's also accept.

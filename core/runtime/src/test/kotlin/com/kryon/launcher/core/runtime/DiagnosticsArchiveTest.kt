@@ -152,4 +152,128 @@ class DiagnosticsArchiveTest {
         val problems = DiagnosticsArchive.secretsPresentIn(dirty)
         assertTrue("an unredacted credential must be detected", problems.isNotEmpty())
     }
+
+    /**
+     * A log bigger than the per-entry budget must not be read into memory whole: `readText()` on a
+     * multi-hundred-megabyte file throws OutOfMemoryError, which `runCatching` does not catch, so
+     * the export would take the launcher down. The file is read as a bounded tail instead and the
+     * manifest says so.
+     */
+    @Test
+    fun `an over-budget log is kept as a bounded tail and reported as a tail`() {
+        // A sparse file: large on disk, cheap to create, never read whole.
+        val big = fileOf("huge.log", "seed line\n")
+        java.io.RandomAccessFile(big, "rw").use { raf ->
+            raf.setLength(DiagnosticsArchive.Budget.MAX_ENTRY_BYTES + 4096L)
+        }
+
+        val zip = File.createTempFile("kryon-budget", ".zip")
+        try {
+            val result = DiagnosticsArchive.build(zip, listOf(DiagnosticsArchive.Source("logs/huge.log", big)))
+
+            val entry = result.entries.single { it.entryName == "logs/huge.log" }
+            assertTrue(
+                "the entry must be marked truncated, never presented as a complete log",
+                entry.truncated
+            )
+            assertTrue(
+                "the entry must stay within the read budget (was ${entry.byteCount} bytes)",
+                entry.byteCount <= DiagnosticsArchive.Budget.MAX_ENTRY_BYTES
+            )
+        } finally {
+            zip.delete()
+            big.delete()
+        }
+    }
+
+    @Test
+    fun `readTail returns the end of the file and never half a first line`() {
+        val many = (1..5000).joinToString("\n") { "line-$it-payload" }
+        val f = fileOf("tail.log", many)
+
+        val tail = DiagnosticsArchive.readTail(f, 4096L)
+        assertTrue("tail must be returned", tail != null)
+        assertTrue("tail must not start mid-line: first line was '${tail!!.lines().first()}'",
+            tail.lines().first().startsWith("line-"))
+        assertTrue("the last line must survive", tail.trimEnd().endsWith("line-5000-payload"))
+        assertTrue("the tail must respect the byte budget", tail.toByteArray().size <= 4096)
+    }
+
+    @Test
+    fun `readTail returns the whole file when it is under budget`() {
+        val content = "alpha\nbeta\ngamma"
+        val f = fileOf("small.log", content)
+        assertEquals(content, DiagnosticsArchive.readTail(f, 1_000_000L))
+    }
+
+    @Test
+    fun `readTail fails closed for a missing file`() {
+        assertTrue("a missing file must not throw, it must return null",
+            DiagnosticsArchive.readTail(File("/nonexistent/kryon/nope.log"), 1024L) == null)
+    }
+
+    @Test
+    fun `the manifest states the budgets and the byte count actually written`() {
+        val f = fileOf("a.log", "one\ntwo\n")
+        val zip = File.createTempFile("kryon-manifest", ".zip")
+        try {
+            DiagnosticsArchive.build(zip, listOf(DiagnosticsArchive.Source("logs/a.log", f)))
+            val manifest = java.util.zip.ZipFile(zip).use { zf ->
+                zf.getInputStream(zf.getEntry("MANIFEST.txt")).bufferedReader().readText()
+            }
+            assertTrue(manifest.contains("EntryBudgetBytes:"))
+            assertTrue(manifest.contains("TotalBudgetBytes:"))
+            assertTrue(manifest.contains("TotalWrittenBytes:"))
+        } finally {
+            zip.delete()
+        }
+    }
+
+
+    /**
+     * A ZIP whose entry names escape the extraction directory is unsafe for whoever opens it.
+     * The launcher only writes entries, but the archive is handed to other apps and to a person
+     * opening it on a desktop, so entry names must be plain relative paths.
+     */
+    @Test
+    fun `entry names cannot escape the extraction directory`() {
+        assertEquals("logs/a.log", DiagnosticsArchive.safeEntryName("logs/a.log"))
+        assertEquals("logs/a.log", DiagnosticsArchive.safeEntryName("/logs/a.log"))
+        assertEquals("up/up/etc/passwd", DiagnosticsArchive.safeEntryName("../../etc/passwd"))
+        assertEquals("up/up/x.txt", DiagnosticsArchive.safeEntryName("..\\..\\x.txt"))
+        assertEquals("a/b.txt", DiagnosticsArchive.safeEntryName("./a/./b.txt"))
+        assertEquals("unnamed.txt", DiagnosticsArchive.safeEntryName(""))
+        assertEquals("unnamed.txt", DiagnosticsArchive.safeEntryName("///"))
+
+        // Whatever the input, the result must never be absolute and must never contain "..".
+        for (raw in listOf("../../x", "/etc/passwd", "a/../../b", "..", ".", "\\\\server\\share")) {
+            val safe = DiagnosticsArchive.safeEntryName(raw)
+            assertFalse("'$raw' produced an absolute path: '$safe'", safe.startsWith("/"))
+            assertFalse("'$raw' kept a parent segment: '$safe'", safe.split('/').any { it == ".." })
+        }
+    }
+
+    @Test
+    fun `an unsafe entry name is normalised inside the built archive`() {
+        val f = fileOf("payload.log", "hello")
+        val zip = File.createTempFile("kryon-traversal", ".zip")
+        try {
+            DiagnosticsArchive.build(zip, listOf(DiagnosticsArchive.Source("../../escape.log", f)))
+            java.util.zip.ZipFile(zip).use { zf ->
+                val names = zf.entries().asSequence().map { it.name }.toList()
+                assertTrue("archive must contain something", names.isNotEmpty())
+                assertTrue(
+                    "no entry may contain a parent segment, found: $names",
+                    names.none { it.split('/').any { seg -> seg == ".." } }
+                )
+                assertTrue(
+                    "no entry may be absolute, found: $names",
+                    names.none { it.startsWith("/") }
+                )
+            }
+        } finally {
+            zip.delete()
+        }
+    }
+
 }

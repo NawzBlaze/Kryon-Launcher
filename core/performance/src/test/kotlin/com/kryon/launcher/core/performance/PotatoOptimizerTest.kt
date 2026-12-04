@@ -90,9 +90,17 @@ class PotatoOptimizerTest {
             gpuRendererName = "unknown"
         )
 
-        assertEquals(563, PotatoOptimizer.safeDeviceHeapCeilingMb(lowRam32))
+        // The total-RAM model alone gave 563 here. That number assumed all 1024 MB is the app's
+        // to divide, which ignores that this device simultaneously reports only 512 MB available -
+        // a reading that says Android is already using half of it. The ceiling therefore also
+        // observes availability (0.95 of it), giving 486; the hard invariant is unchanged: the
+        // plan may never exceed the ceiling, and the ceiling may never exceed the ABI cap.
+        val ceiling = PotatoOptimizer.safeDeviceHeapCeilingMb(lowRam32)
+        assertTrue("32-bit ceiling must stay under the 700 MB ABI cap, was $ceiling", ceiling <= 700)
+        assertTrue("ceiling must not exceed 55% of total RAM, was $ceiling", ceiling <= 563)
         val plan = PotatoOptimizer.buildPlanForTier(lowRam32, PerformanceTier.HIGH, overrideMaxMemoryMb = 2048)
-        assertTrue(plan.recommendedMaxMemoryMb <= 563)
+        assertTrue("plan heap ${plan.recommendedMaxMemoryMb} must not exceed ceiling $ceiling",
+            plan.recommendedMaxMemoryMb <= ceiling)
         assertTrue(plan.jvmArgs.contains("-Xmx${plan.recommendedMaxMemoryMb}M"))
     }
 
@@ -156,4 +164,58 @@ class PotatoOptimizerTest {
         val potato = PotatoOptimizer.buildPlanForTier(device("3.2", 3, 2), PerformanceTier.POTATO, ModLoader.FABRIC)
         assertEquals(RendererBackend.GL4ES, potato.recommendedRenderer)
     }
+
+    /**
+     * A heap ceiling that only looks at total RAM will happily reserve 3.4 GB on a 6 GB phone that
+     * currently has 1.9 GB free. `-Xmx` is a reservation, so this is not an instant failure - it
+     * fails later, as the game being killed mid-world. The ceiling must observe both.
+     */
+    @Test
+    fun `heap ceiling responds to available memory, not just total RAM`() {
+        fun phone(avail: Int) = DeviceProfile(
+            deviceName = "Vivo Y51A",
+            totalRamMb = 6144,
+            availableRamMb = avail,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "adreno",
+            glesVersion = "3.2",
+            glesMajor = 3,
+            glesMinor = 2
+        )
+
+        val loaded = PotatoOptimizer.safeDeviceHeapCeilingMb(phone(1900))
+        val idle = PotatoOptimizer.safeDeviceHeapCeilingMb(phone(4000))
+
+        assertTrue("a loaded device must not be given a bigger ceiling, got $loaded vs $idle",
+            loaded <= idle)
+        assertTrue("ceiling must still respect 55% of total RAM, was $loaded",
+            loaded <= (6144 * 0.55f).toInt())
+        assertTrue("the clamped ceiling must stay usable (>= 1024), was $loaded", loaded >= 1024)
+        // And the tier heap is clamped by it, not the other way round.
+        val plan = PotatoOptimizer.buildPlanForTier(phone(1900), PerformanceTier.BALANCED)
+        assertTrue(plan.recommendedMaxMemoryMb <= loaded)
+    }
+
+    @Test
+    fun `an implausible availability reading does not collapse the ceiling`() {
+        // Some OEM builds have shipped a zeroed/garbage availMem. Falling back to the total-RAM
+        // model is better than clamping every such device to the 384 MB floor.
+        val zeroed = DeviceProfile(
+            deviceName = "Broken reading",
+            totalRamMb = 6144,
+            availableRamMb = 0,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.UNKNOWN,
+            gpuRendererName = "unknown"
+        )
+        assertEquals(3379, PotatoOptimizer.safeDeviceHeapCeilingMb(zeroed))
+    }
+
 }

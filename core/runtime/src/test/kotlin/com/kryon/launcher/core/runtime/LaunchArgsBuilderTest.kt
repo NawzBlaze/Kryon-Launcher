@@ -446,4 +446,50 @@ class LaunchArgsBuilderTest {
         jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
         tips = emptyList()
     )
+
+    /**
+     * The diagnostics report shows JVM args and game args in separate sections. Deriving the split
+     * from "first argument containing a dot" was wrong for every real launch: argument 0 is
+     * `-javaagent:/.../MioLibPatcher.jar` or `-Djava.library.path=/data/...`, both of which contain
+     * a dot, so the entire JVM argv (classpath included) appeared under "Game arguments".
+     */
+    @Test
+    fun `combined argv splits at the main class token, not at the first dotted argument`() {
+        val combined = listOf(
+            "-javaagent:/data/app/Kryon/lib/arm64/MioLibPatcher.jar",
+            "-Djava.library.path=/data/user/0/com.kryon.launcher/lib",
+            "-cp",
+            "/data/app/a.jar:/data/app/b.jar",
+            "mio.Wrapper",
+            "--username",
+            "Dev",
+            "--uuid",
+            "abc123",
+            "--version",
+            "1.21.1"
+        )
+
+        val (jvm, game) = LaunchArgsBuilder.splitCombinedArgv(combined)
+
+        assertEquals("first argument must stay in the JVM half", combined[0], jvm.first())
+        assertTrue("classpath flag belongs to the JVM half", "-cp" in jvm)
+        assertTrue("classpath value belongs to the JVM half", "/data/app/a.jar:/data/app/b.jar" in jvm)
+        assertFalse("the wrapper main class is not a game argument", "mio.Wrapper" in game)
+        assertEquals(
+            "game arguments start after the main class",
+            listOf("--username", "Dev", "--uuid", "abc123", "--version", "1.21.1"),
+            game
+        )
+    }
+
+    @Test
+    fun `combined argv split is total for degenerate input`() {
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(emptyList()).second)
+        // Flags only, no main class: everything is JVM argv, nothing is invented as game argv.
+        val flagsOnly = listOf("-Xmx1024M", "-Dfile.encoding=UTF-8")
+        assertEquals(flagsOnly, LaunchArgsBuilder.splitCombinedArgv(flagsOnly).first)
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.splitCombinedArgv(flagsOnly).second)
+    }
+
+
 }
