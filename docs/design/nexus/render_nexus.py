@@ -143,8 +143,14 @@ class Canvas:
         # A lifted, faintly violet sky at the top easing to the surface tone at the horizon. Going
         # all the way to `background` made the upper two thirds of the stage look like a dead
         # margin rather than sky.
-        sky_top = lerp(surf, t["primary"], 0.18)
-        sky_low = lerp(surf, bg, 0.35)
+        dark = sum(bg) < 384
+        if dark:
+            sky_top = lerp(surf, t["primary"], 0.18)
+            sky_low = lerp(surf, bg, 0.35)
+        else:
+            # Light theme: sky stays light and gains a little depth toward the horizon.
+            sky_top = lerp(surf, bg, 0.35)
+            sky_low = surf
 
         strip = max(1, horizon // bands)
         for i in range(bands):
@@ -153,14 +159,25 @@ class Canvas:
             col = lerp(sky_top, sky_low, e)
             self.d.rectangle([x0, y0 + i * strip, x0 + w, y0 + (i + 1) * strip + 1], fill=col)
 
-        # horizon glow: one soft ellipse in the accent
-        glow = Image.new("RGB", (w, h), (0, 0, 0))
-        gd = ImageDraw.Draw(glow)
+        # Horizon glow: a subtle additive accent wash. Two bugs are worth recording here.
+        #  1. The first version blended against a black-filled canvas at 0.55, which salted every
+        #     pixel toward black - on a light theme the whole stage came out slate grey.
+        #  2. Scaling the accent by 2.2 and adding it blew the light theme to pure white.
+        # Additive tinting only works when the added value is small relative to the base.
+        glow_h = max(1, int(h * 0.42))
+        glow_img = Image.new("RGB", (w, glow_h), (0, 0, 0))
+        gd = ImageDraw.Draw(glow_img)
+        strength = (0.10 if low_end else 0.16) * 0.35   # of full accent, small on purpose
         gd.ellipse(
-            [-int(w * 0.15), horizon - int(h * 0.30), int(w * 1.15), horizon + int(h * 0.06)],
-            fill=tuple(int(c * (0.16 if low_end else 0.22)) for c in t["accent"]),
+            [-int(w * 0.15), -int(glow_h * 0.60), int(w * 1.15), int(glow_h * 1.25)],
+            fill=tuple(int(c * strength) for c in t["accent"]),
         )
-        self.img.paste(Image.blend(self.img.crop((x0, y0, x0 + w, y0 + h)), glow, 0.55), (x0, y0))
+        from PIL import ImageChops
+        base_region = self.img.crop((x0, y0 + horizon - glow_h, x0 + w, y0 + horizon))
+        self.img.paste(
+            ImageChops.add(base_region, glow_img),
+            (x0, y0 + horizon - glow_h),
+        )
 
         # two quantised ridges
         def height_at(x, freq, phase):
@@ -180,17 +197,20 @@ class Canvas:
                     [x0 + x, y0 + int(crest), x0 + x + 1, y0 + h], fill=color
                 )
 
-        # Far ridge: lighter, peaks up to ~30% into the sky, floored near the horizon.
-        ridge(h * 0.30, 0.032, seed_phase, lerp(surf, sky_low, 0.25), max(3, h * 0.012),
-              horizon + h * 0.02)
-        # Near ridge: darker, taller, drawn over the far one.
-        ridge(h * 0.26, 0.048, seed_phase * 1.7, lerp(surf, (0, 0, 0), 0.42), max(4, h * 0.018),
-              horizon + h * 0.16)
+        # Depth direction depends on the theme, exactly as BlockWorldArt does it: darker on a
+        # dark surface, deeper ink on a light one. Darkening toward white on a light theme gave
+        # near-white ridges on a near-white sky and erased the structure.
+        dark = sum(self.t["background"]) < 384
+        shade_toward = (0, 0, 0) if dark else surf
+        far = lerp(surf, shade_toward, 0.15 if dark else 0.22)
+        near = lerp(surf, shade_toward, 0.45)
+        ridge(h * 0.30, 0.032, seed_phase, far, max(3, h * 0.012), horizon + h * 0.02)
+        ridge(h * 0.26, 0.048, seed_phase * 1.7, near, max(4, h * 0.018), horizon + h * 0.16)
 
         # A single accent hairline where the near ridge meets the ground plane.
         seam_y = y0 + int(h * 0.90)
         self.d.rectangle([x0, seam_y, x0 + w, seam_y + 1],
-                         fill=lerp(lerp(surf, (0, 0, 0), 0.42), t["accent"], 0.30))
+                         fill=lerp(near, t["accent"], 0.30))
 
         # bottom fade into the page background (two stops, as in InstanceStage)
         fade_h = int(h * 0.55)

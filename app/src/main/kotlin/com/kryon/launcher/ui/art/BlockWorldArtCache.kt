@@ -75,11 +75,12 @@ fun rememberBlockWorldArt(
     accent: Color,
     skyTop: Color,
     skyBottom: Color,
-    lowEnd: Boolean
+    lowEnd: Boolean,
+    darkTheme: Boolean
 ): ImageBitmap? {
     val seed = BlockWorldArt.seedFor(instanceId)
-    val cacheKey = remember(seed, widthPx, heightPx, accent, skyTop, skyBottom, lowEnd) {
-        "$seed:${widthPx}x${heightPx}:${accent.value}:${skyTop.value}:${skyBottom.value}:$lowEnd"
+    val cacheKey = remember(seed, widthPx, heightPx, accent, skyTop, skyBottom, lowEnd, darkTheme) {
+        "$seed:${widthPx}x${heightPx}:${accent.value}:${skyTop.value}:${skyBottom.value}:$lowEnd:$darkTheme"
     }
     // Implemented with LaunchedEffect + mutableStateOf rather than produceState.
     //
@@ -100,7 +101,8 @@ fun rememberBlockWorldArt(
             accent = accent,
             skyTop = skyTop,
             skyBottom = skyBottom,
-            lowEnd = lowEnd
+            lowEnd = lowEnd,
+            darkTheme = darkTheme
         )
     }
     return artState.value
@@ -122,7 +124,8 @@ private suspend fun loadOrRender(
     accent: Color,
     skyTop: Color,
     skyBottom: Color,
-    lowEnd: Boolean
+    lowEnd: Boolean,
+    darkTheme: Boolean
 ): ImageBitmap {
     BlockWorldArtCache.get(cacheKey)?.let { return it }
 
@@ -134,7 +137,8 @@ private suspend fun loadOrRender(
             accent = accent,
             skyTop = skyTop,
             skyBottom = skyBottom,
-            lowEnd = lowEnd
+            lowEnd = lowEnd,
+            darkTheme = darkTheme
         )
     }
     // asImageBitmap wraps the same pixel buffer; it does not copy.

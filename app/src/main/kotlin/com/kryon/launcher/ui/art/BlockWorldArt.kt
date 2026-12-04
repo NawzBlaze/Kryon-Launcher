@@ -32,11 +32,18 @@ object BlockWorldArt {
     /**
      * Renders the landscape at [width] x [height] device pixels.
      *
+     * The dark/light distinction is not cosmetic. On a dark theme the ridges must be *darker* than
+     * the sky, and they are built by darkening [skyTop] toward black. On a light theme that
+     * produces near-white ridges on an already-light sky - the first version did exactly this and
+     * the light render came back looking like a snowfield with no readable structure. On a light
+     * surface the ridges are built by darkening toward the ink colour instead.
+     *
      * @param seed stable per-instance seed; see [seedFor]
      * @param accent hue of the horizon glow and the rim light
-     * @param skyTop top of the vertical gradient
-     * @param skyBottom horizon colour, where the glow sits
+     * @param skyTop ink colour of the surface the stage sits on
+     * @param skyBottom page background the stage fades into
      * @param lowEnd when true, halves the band count and skips the floating strata entirely
+     * @param darkTheme true when the surface the stage sits on is dark
      */
     fun render(
         width: Int,
@@ -45,7 +52,8 @@ object BlockWorldArt {
         accent: Color,
         skyTop: Color,
         skyBottom: Color,
-        lowEnd: Boolean
+        lowEnd: Boolean,
+        darkTheme: Boolean
     ): Bitmap {
         val w = width.coerceIn(1, 2048)
         val h = height.coerceIn(1, 2048)
@@ -55,6 +63,11 @@ object BlockWorldArt {
 
         val bands = if (lowEnd) BANDS / 2 else BANDS
         val horizon = (h * 0.62f).toInt()
+        // On a light theme the sky gets *slightly deeper* toward the horizon rather than fading to
+        // the page background, which is lighter than the surface. Fading upward on a light theme
+        // made the top of the stage the darkest thing on screen.
+        val skyTopColor = if (darkTheme) skyTop else lerpColor(skyTop, skyBottom, 0.35f)
+        val skyHorizonColor = if (darkTheme) skyBottom else skyTop
 
         // ── Sky ──────────────────────────────────────────────────────────────────────────────────
         // Strip height is ceil'd so the last band always covers the horizon; a rounding gap here
@@ -65,7 +78,7 @@ object BlockWorldArt {
             // Ease the interpolation toward the horizon so the glow sits in the lower third rather
             // than being spread evenly over the whole sky.
             val e = t * t * (3f - 2f * t)
-            paint.color = lerpColor(skyTop, skyBottom, e).copy(alpha = 1f).toArgb()
+            paint.color = lerpColor(skyTopColor, skyHorizonColor, e).copy(alpha = 1f).toArgb()
             canvas.drawRect(
                 0f,
                 (i * strip).toFloat(),
@@ -75,7 +88,7 @@ object BlockWorldArt {
             )
         }
         // Guarantee full coverage to the horizon.
-        paint.color = skyBottom.copy(alpha = 1f).toArgb()
+        paint.color = skyHorizonColor.copy(alpha = 1f).toArgb()
         canvas.drawRect(0f, (bands * strip).toFloat(), w.toFloat(), horizon.toFloat(), paint)
 
         // ── Horizon glow ─────────────────────────────────────────────────────────────────────────
@@ -123,8 +136,24 @@ object BlockWorldArt {
         }
 
         // ── Terrain ──────────────────────────────────────────────────────────────────────────────
-        // Two ranges: a far ridge (darker, sits behind) and a near ridge (darker still). Each is a
-        // column of quantised steps, which is what gives it the block-built silhouette.
+        // Two ranges: a far ridge (sits behind) and a near ridge (reads closer). Each is a column
+        // of quantised steps, which is what gives it the block-built silhouette.
+        //
+        // Direction of "away from the sky" depends on the theme. On a dark surface, depth is
+        // darker; on a light surface, darkening toward white produced near-white ridges on an
+        // already-light sky and the structure disappeared entirely. On light, depth is deeper ink.
+        val shadeToward = if (darkTheme) Color.Black else skyTop
+        val farRidge = if (darkTheme) {
+            lerpColor(skyTop, Color.Black, 0.15f)
+        } else {
+            lerpColor(skyTop, shadeToward, 0.22f)
+        }
+        val nearRidge = if (darkTheme) {
+            lerpColor(skyTop, Color.Black, 0.45f)
+        } else {
+            lerpColor(skyTop, shadeToward, 0.45f)
+        }
+
         drawRidge(
             canvas = canvas,
             paint = paint,
@@ -134,7 +163,7 @@ object BlockWorldArt {
             amplitude = h * 0.20f,
             frequency = 0.032f,
             phase = (seed % 628).toFloat() / 100f,
-            color = skyTop.copy(alpha = 1f),
+            color = farRidge,
             stepPx = (h * 0.014f).coerceAtLeast(3f)
         )
         drawRidge(
@@ -146,13 +175,13 @@ object BlockWorldArt {
             amplitude = h * 0.15f,
             frequency = 0.048f,
             phase = ((seed shr 8) % 628).toFloat() / 100f,
-            color = lerpColor(skyTop, Color.Black, 0.45f),
+            color = nearRidge,
             stepPx = (h * 0.02f).coerceAtLeast(4f)
         )
 
         // Ground plane: solid to the bottom edge so there is never a transparent margin under the
         // terrain when the stage is taller than expected.
-        paint.color = lerpColor(skyTop, Color.Black, 0.62f).toArgb()
+        paint.color = lerpColor(nearRidge, shadeToward, if (darkTheme) 0.35f else 0.30f).toArgb()
         canvas.drawRect(0f, (h * 0.86f), w.toFloat(), h.toFloat(), paint)
 
         // Near-ridge rim light: a 2px accent line along the crest of the front ridge only. This is

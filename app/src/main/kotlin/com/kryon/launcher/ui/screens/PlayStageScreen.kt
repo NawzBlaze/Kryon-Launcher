@@ -187,7 +187,11 @@ fun PlayStageScreen(
                         accent = accent,
                         skyTop = MaterialTheme.colorScheme.surface,
                         skyBottom = MaterialTheme.colorScheme.background,
-                        lowEnd = lowEnd
+                        lowEnd = lowEnd,
+                        // Passed explicitly so the generator can pick a depth direction: on a
+                        // light theme, darkening toward black produced near-white ridges on a
+                        // near-white sky.
+                        darkTheme = state.themePreset.isLight.not()
                     )
                 }
 
