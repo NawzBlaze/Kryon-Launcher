@@ -38,7 +38,14 @@ internal object NativeCrashCapture {
      * tombstone so a later clean exit does not erase the crash we are trying to explain.
      */
     fun capture(context: Context, targetProcess: String): Captured? {
+        // ApplicationExitInfo itself is API 30+, and merely naming it in a minSdk-26 file is a
+        // compile error rather than a runtime one. The read therefore lives behind this guard; the
+        // guard is the only thing keeping the reference legal, so it must stay ahead of the call.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return captureApi30(context, targetProcess)
+    }
+
+    private fun captureApi30(context: Context, targetProcess: String): Captured? {
         return runCatching {
             val manager = context.getSystemService(ApplicationExitInfo::class.java) ?: return null
             // Cap the scan: the buffer can hold dozens of entries and each read is a binder call.
@@ -83,19 +90,36 @@ internal object NativeCrashCapture {
         return buffer.toByteArray()
     }
 
-    /** `ApplicationExitInfo.REASON_*` has no public name helper before API 34. */
+    /*
+     * ApplicationExitInfo.REASON_* are themselves API 30+ constants, so they cannot be named in a
+     * helper that any caller may reach. The documented values are stable; they are written out to
+     * keep this function usable without an API guard. Source: ApplicationExitInfo.
+     */
+    private const val REASON_EXIT_SELF = 1
+    private const val REASON_SIGNALED = 2
+    private const val REASON_LOW_MEMORY = 3
+    private const val REASON_CRASH = 4
+    private const val REASON_CRASH_NATIVE = 5
+    private const val REASON_ANR = 6
+    private const val REASON_INITIALIZATION_FAILURE = 7
+    private const val REASON_PERMISSION_CHANGE = 8
+    private const val REASON_EXCESSIVE_RESOURCE_USAGE = 9
+    private const val REASON_USER_REQUESTED = 10
+    private const val REASON_OTHER = 13
+
+    /** Human-readable name for a raw `ApplicationExitInfo` reason value. */
     fun describeReason(reason: Int): String = when (reason) {
-        ApplicationExitInfo.REASON_EXIT_SELF -> "exited itself"
-        ApplicationExitInfo.REASON_SIGNALED -> "killed by a signal"
-        ApplicationExitInfo.REASON_LOW_MEMORY -> "killed by low memory"
-        ApplicationExitInfo.REASON_CRASH -> "crashed (Java)"
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> "crashed (native)"
-        ApplicationExitInfo.REASON_ANR -> "stopped responding (ANR)"
-        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "failed to start"
-        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permissions changed"
-        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "killed for excessive resource use"
-        ApplicationExitInfo.REASON_USER_REQUESTED -> "closed by the user"
-        ApplicationExitInfo.REASON_OTHER -> "other"
+        REASON_EXIT_SELF -> "exited itself"
+        REASON_SIGNALED -> "killed by a signal"
+        REASON_LOW_MEMORY -> "killed by low memory"
+        REASON_CRASH -> "crashed (Java)"
+        REASON_CRASH_NATIVE -> "crashed (native)"
+        REASON_ANR -> "stopped responding (ANR)"
+        REASON_INITIALIZATION_FAILURE -> "failed to start"
+        REASON_PERMISSION_CHANGE -> "permissions changed"
+        REASON_EXCESSIVE_RESOURCE_USAGE -> "killed for excessive resource use"
+        REASON_USER_REQUESTED -> "closed by the user"
+        REASON_OTHER -> "other"
         else -> "reason code $reason"
     }
 
