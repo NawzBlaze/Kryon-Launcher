@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -339,7 +340,7 @@ fun PlayStageScreen(
                         TierSelector(
                             selected = plan.tier,
                             enabled = !actionsLocked,
-                            accent = KryonAccent,
+                            accent = KronAccent,
                             onSelect = onApplyPreset
                         )
                     }
@@ -582,7 +583,6 @@ private fun InstanceCarousel(
         state = pagerState,
         contentPadding = PaddingValues(horizontal = KryonTokens.GutterMd),
         pageSpacing = KryonTokens.GutterSm,
-        beyondBoundsPageCount = 1,
         userScrollEnabled = !actionsLocked
     ) { page ->
         val instance = instances.getOrNull(page) ?: return@HorizontalPager
@@ -609,8 +609,8 @@ private fun InstanceCarousel(
                     .clickable(enabled = !actionsLocked) { onPageSelected(page) }
                     .padding(horizontal = KryonTokens.GutterMd, vertical = 12.dp)
                     .semantics {
-                        this.role = Role.Tab
-                        this.selected = focused
+                        role = Role.Tab
+                        selected = focused
                         contentDescription =
                             "${instance.name}, Minecraft ${instance.minecraftVersion}, " +
                                 instance.modLoader.displayName + if (focused) ", selected" else ""
