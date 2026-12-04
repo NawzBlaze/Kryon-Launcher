@@ -617,15 +617,6 @@ private fun InstanceStage(
 // ── Primary action ──────────────────────────────────────────────────────────────────────────────
 
 /**
- * The Play button.
- *
- * Filled with the accent rather than the theme's primary so the one action that starts a game is
- * the same colour in all five themes, and so it is visibly *not* a Material button. The label is
- * uppercase and tracked; the play glyph sits to its left. Disabled state removes the fill entirely
- * rather than dimming it, so "you cannot launch this" is unmistakable at a glance.
- */
-@Composable
-/**
  * The one primary action on the screen.
  *
  * Deliberate rather than decorative. Three things make it read as the thing to press, and none of
