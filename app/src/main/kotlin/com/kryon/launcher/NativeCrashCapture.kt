@@ -66,9 +66,10 @@ internal object NativeCrashCapture {
             // readNBytes() is API 33+, and minSdk here is 26, so the bounded read is done by hand.
             // The cap matters: the trace stream is a binder pipe and an unbounded read of a large
             // tombstone is an easy way to fail an export with an OOM.
-            val bytes = runCatching { withTombstone.traceInputStream }.getOrNull()?.use { stream ->
+            // orEmpty() is a collection extension; a ByteArray? needs an explicit fallback.
+            val bytes: ByteArray = runCatching { withTombstone.traceInputStream }.getOrNull()?.use { stream ->
                 readBounded(stream, MAX_TOMBSTONE_BYTES)
-            }.orEmpty()
+            } ?: ByteArray(0)
 
             val text = bytes.toString(Charsets.UTF_8)
             Captured(
