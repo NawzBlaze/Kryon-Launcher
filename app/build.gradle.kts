@@ -114,14 +114,18 @@ android {
         // separate app: it installs alongside, and neither app can see or overwrite the other's
         // data.
         //
-        // applicationIdSuffix, not applicationId: AGP appends the suffix to the id inherited from
-        // the qa flavor (com.kryon.launcher.qa), so the result is exactly the id named below. Using
-        // applicationId here would set it absolutely and then append the suffix, producing
-        // com.kryon.launcher.qa.ptrtag.ptrtag -- which would still build, still install, and still
-        // be the wrong package. QaManifestExperimentTest pins the resolved id so that cannot ship.
+        // The id is declared absolutely, not derived with an applicationIdSuffix.
+        //
+        // The first attempt here used `applicationIdSuffix = ".ptrtag"` and assumed it would be
+        // appended to the qa flavor's id. It was not: with a single flavor dimension, flavors are
+        // alternatives rather than layers, so the ptrTag variant never includes the qa flavor at
+        // all. It inherited defaultConfig's com.kryon.launcher and built
+        // com.kryon.launcher.ptrtag -- an id that installs fine and is not the one on the label.
+        // CI read the real id out of the APK and caught it. Declaring the id outright removes the
+        // guesswork, and QaManifestExperimentTest pins this literal so it cannot drift.
         create("ptrTag") {
             dimension = "channel"
-            applicationIdSuffix = ".ptrtag"
+            applicationId = "com.kryon.launcher.qa.ptrtag"
             buildConfigField("String", "NATIVE_HEAP_POINTER_TAGGING", "\"false\"")
             versionNameSuffix = "-ptrtag"
         }

@@ -134,28 +134,82 @@ class QaManifestExperimentTest {
         assertTrue("compileSdk 35 expected", gradle.contains("compileSdk = 35"))
     }
     @Test
-    fun `the ptrTag flavor resolves to its own package id and cannot collide with the qa app`() {
-        // The resolved id is what matters, and it is not written anywhere as a literal: AGP takes
-        // the qa flavor's applicationId and appends the suffix. So this reconstructs it the same
-        // way AGP does and pins the result. A suffix typo ("ptrtag" vs "ptrTag", or a doubled
-        // suffix from using applicationId instead of applicationIdSuffix) builds and installs
-        // perfectly well and is still the wrong package -- which is exactly why it is asserted.
+    fun `each flavor declares its package id absolutely so AGP has nothing to infer`() {
+        // The first attempt used applicationIdSuffix on ptrTag and assumed it appended to the qa
+        // flavor's id. It did not: flavors in one dimension are alternatives, not layers, so the
+        // variant inherited defaultConfig's id and shipped com.kryon.launcher.ptrtag. CI read that
+        // back out of the built APK. An absolute id per flavor removes the inference, and this test
+        // pins all three literals.
         val gradle = File(moduleRoot, "build.gradle.kts").readText()
-        val qaId = Regex("""applicationId\s*=\s*"([^"]+)"""").findAll(gradle)
-            .map { it.groupValues[1] }
-            .firstOrNull { it == "com.kryon.launcher.qa" }
-        assertEquals("the qa flavor must still declare com.kryon.launcher.qa", "com.kryon.launcher.qa", qaId)
+        val flavors = flavorBodies(gradle)
 
-        val ptrTagBlock = gradle.substringAfter("""create("ptrTag")""").substringBefore("}")
-        val suffix = Regex("""applicationIdSuffix\s*=\s*"([^"]+)"""").find(ptrTagBlock)?.groupValues?.get(1)
-        assertEquals("ptrTag must declare exactly one applicationIdSuffix", ".ptrtag", suffix)
-        // An absolute applicationId in this block would be applied *and then* suffixed.
-        assertFalse(
-            "ptrTag must use applicationIdSuffix, not applicationId, or the suffix is appended twice",
-            Regex("""applicationId\s*=""").containsMatchIn(ptrTagBlock)
+        assertEquals(
+            "production package id changed",
+            "com.kryon.launcher",
+            flavors["production"].let { idOf(it) }
         )
-        assertEquals("com.kryon.launcher.qa.ptrtag", qaId + suffix)
+        assertEquals(
+            "qa package id changed",
+            "com.kryon.launcher.qa",
+            flavors["qa"].let { idOf(it) }
+        )
+        assertEquals(
+            "ptrTag package id changed",
+            "com.kryon.launcher.qa.ptrtag",
+            flavors["ptrTag"].let { idOf(it) }
+        )
+
+        // A suffix stacked on an absolute id changes the id at assemble time, which is the exact
+        // class of bug this test exists for.
+        flavors.forEach { (name, body) ->
+            assertFalse(
+                "$name must not use applicationIdSuffix; the ids are absolute",
+                body.contains("applicationIdSuffix")
+            )
+        }
     }
+
+    /**
+     * Splits the productFlavors block into flavor name -> body by brace depth.
+     *
+     * A substring-before("}") split is not good enough: the flavor bodies contain no closing brace
+     * today, but the one that precedes them (closing `applicationId`) sits inside the block and
+     * would truncate it, silently reading the wrong text. Counting braces is the only version that
+     * keeps working when a flavor gains a nested block such as a resValue or a testOptions.
+     */
+    private fun flavorBodies(gradle: String): Map<String, String> {
+        val block = gradle.substringAfter("productFlavors {").substringBefore("\n    flavorDimensions")
+        val out = LinkedHashMap<String, String>()
+        var i = 0
+        while (i < block.length) {
+            val create = block.indexOf("create(", i)
+            if (create < 0) break
+            val nameStart = block.indexOf('"', create)
+            val nameEnd = block.indexOf('"', nameStart + 1)
+            if (nameStart < 0 || nameEnd < 0) break
+            val name = block.substring(nameStart + 1, nameEnd)
+            val open = block.indexOf('{', nameEnd)
+            if (open < 0) break
+            var depth = 0
+            var j = open
+            while (j < block.length) {
+                when (block[j]) {
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) break
+                    }
+                }
+                j++
+            }
+            out[name] = block.substring(open + 1, j)
+            i = j
+        }
+        return out
+    }
+
+    private fun idOf(flavorBody: String): String? =
+        Regex("""applicationId\s*=\s*"([^"]+)"""").find(flavorBody)?.groupValues?.get(1)
 
     @Test
     fun `both QA overlays declare the same opt-out so the experiment cannot drift`() {
