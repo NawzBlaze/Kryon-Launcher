@@ -322,4 +322,34 @@ class DiagnosticsArchiveTest {
         }
     }
 
+
+    /**
+     * The archive is shared off-device, so redaction is the privacy boundary. These are the shapes
+     * a real Minecraft launch line takes: JLI args inline and separate, a session-bearing system
+     * property, and a bare JWT that lost its flag on the way into a stack trace.
+     */
+    @Test
+    fun `every credential shape in a real launch line is redacted`() {
+        val line = "Phase 5/5: args --username Steve --accessToken eyJhbGciOiJF.eyJzdWIiOiIx.SflKxwRJSMeKKF2 " +
+            "--clientToken=eyJraWQiOiJh.eyJ4NXQiOiJN.Zm9vYmFyYmF6 --uuid 069a79f4 -Dkryon.sessionToken=abcdef1234567890"
+        val redacted = LaunchArgsBuilder.redactCrashReport(line)
+
+        // Nothing that identifies the account survives.
+        listOf("eyJhbGciOiJF", "SflKxwRJSMeKKF2", "eyJraWQiOiJh", "Zm9vYmFyYmF6",
+               "abcdef1234567890", "Steve", "069a79f4").forEach { secret ->
+            assertFalse("credential '$secret' leaked into the report: $redacted", redacted.contains(secret))
+        }
+        // The shape of the command is still readable, which is what makes the report useful.
+        assertTrue("the flag itself must remain visible", redacted.contains("--accessToken"))
+        assertTrue("the flag itself must remain visible", redacted.contains("--username"))
+        assertTrue("redaction marker must be present", redacted.contains(LaunchArgsBuilder.REDACTED))
+    }
+
+    @Test
+    fun `a bare JWT with no flag in front of it is still redacted`() {
+        val leaked = "header eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4 loaded"
+        val redacted = LaunchArgsBuilder.redactCrashReport(leaked)
+        assertFalse("a JWT-shaped token must not survive without its flag", redacted.contains("SflKxwRJSMeKKF2QT4"))
+    }
+
 }

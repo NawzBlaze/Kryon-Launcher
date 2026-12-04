@@ -841,6 +841,12 @@ class GameActivity : ComponentActivity() {
                                 )
                                 thread(name = "KryonDiagnosticsExport") {
                                     val outcome = collector.collect()
+                                    // The export can take seconds on a large log. If the user left
+                                    // while it ran, this Activity is gone and posting state back
+                                    // would leak it (and update a composition that no longer
+                                    // exists). The ZIP itself is still written to filesDir, so it
+                                    // can be rebuilt from the next launch.
+                                    if (isFinishing || isDestroyed) return@thread
                                     runOnUiThread {
                                         diagnosticsState = when (outcome) {
                                             is DiagnosticsCollector.Outcome.Success -> {

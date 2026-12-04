@@ -152,8 +152,15 @@ fun DiagnosticsSharePanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // While an export runs the action is disabled: a second tap would start a second
+                // writer on the same filename, and the two would race inside the ZIP.
                 HudAction(
-                    label = if (state is DiagnosticsUiState.Ready) "Rebuild" else "Build ZIP",
+                    label = when (state) {
+                        is DiagnosticsUiState.Ready -> "Rebuild"
+                        is DiagnosticsUiState.Working -> "Building..."
+                        else -> "Build ZIP"
+                    },
+                    enabled = state !is DiagnosticsUiState.Working,
                     onClick = onExport
                 )
                 if (state is DiagnosticsUiState.Ready) {
@@ -169,17 +176,27 @@ fun DiagnosticsSharePanel(
 private fun HudAction(
     label: String,
     highlight: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        color = if (highlight) Color(0xCCB794F6) else Color(0x99131724),
+        enabled = enabled,
+        color = when {
+            !enabled -> Color(0x55131724)
+            highlight -> Color(0xCCB794F6)
+            else -> Color(0x99131724)
+        },
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.border(1.dp, Color(0x5564748B), RoundedCornerShape(8.dp))
     ) {
         Text(
             text = label,
-            color = if (highlight) Color.Black else Color(0xFFF1F5F9),
+            color = when {
+                !enabled -> Color(0x99F1F5F9)
+                highlight -> Color.Black
+                else -> Color(0xFFF1F5F9)
+            },
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
