@@ -88,26 +88,29 @@ fun rememberBlockWorldArt(
         initialValue = BlockWorldArtCache.get(cacheKey),
         cacheKey
     ) {
+        // `value` is assigned on every path. Lint's ProduceState rule requires that literally: it
+        // does not follow an early `return@produceState` out of the lambda, and reports the producer
+        // as never assigning. Written as a single if/else instead.
         val cached = BlockWorldArtCache.get(cacheKey)
         if (cached != null) {
             value = cached
-            return@produceState
+        } else {
+            val bmp: Bitmap = withContext(Dispatchers.Default) {
+                BlockWorldArt.render(
+                    width = widthPx,
+                    height = heightPx,
+                    seed = seed,
+                    accent = accent,
+                    skyTop = skyTop,
+                    skyBottom = skyBottom,
+                    lowEnd = lowEnd
+                )
+            }
+            // asImageBitmap is a wrapper over the same pixel buffer, not a copy.
+            val image = bmp.asImageBitmap()
+            BlockWorldArtCache.put(cacheKey, image)
+            value = image
         }
-        val bmp: Bitmap = withContext(Dispatchers.Default) {
-            BlockWorldArt.render(
-                width = widthPx,
-                height = heightPx,
-                seed = seed,
-                accent = accent,
-                skyTop = skyTop,
-                skyBottom = skyBottom,
-                lowEnd = lowEnd
-            )
-        }
-        // asImageBitmap is a wrapper, not a copy.
-        val image = bmp.asImageBitmap()
-        BlockWorldArtCache.put(cacheKey, image)
-        value = image
     }
     return state.value
 }
