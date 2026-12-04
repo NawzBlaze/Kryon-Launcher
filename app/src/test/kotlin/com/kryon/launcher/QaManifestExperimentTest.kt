@@ -146,21 +146,22 @@ class QaManifestExperimentTest {
         assertEquals(
             "production package id changed",
             "com.kryon.launcher",
-            flavors["production"].let { idOf(it) }
+            idOf(flavors["production"].orEmpty())
         )
         assertEquals(
             "qa package id changed",
             "com.kryon.launcher.qa",
-            flavors["qa"].let { idOf(it) }
+            idOf(flavors["qa"].orEmpty())
         )
         assertEquals(
             "ptrTag package id changed",
             "com.kryon.launcher.qa.ptrtag",
-            flavors["ptrTag"].let { idOf(it) }
+            idOf(flavors["ptrTag"].orEmpty())
         )
 
         // A suffix stacked on an absolute id changes the id at assemble time, which is the exact
         // class of bug this test exists for.
+        assertEquals("all three flavors must be present", 3, flavors.size)
         flavors.forEach { (name, body) ->
             assertFalse(
                 "$name must not use applicationIdSuffix; the ids are absolute",
@@ -208,8 +209,9 @@ class QaManifestExperimentTest {
         return out
     }
 
-    private fun idOf(flavorBody: String): String? =
+    private fun idOf(flavorBody: String): String =
         Regex("""applicationId\s*=\s*"([^"]+)"""").find(flavorBody)?.groupValues?.get(1)
+            ?: error("no applicationId found in flavor body")
 
     @Test
     fun `both QA overlays declare the same opt-out so the experiment cannot drift`() {
