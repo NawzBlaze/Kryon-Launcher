@@ -1,0 +1,755 @@
+package com.kryon.launcher.ui.screens
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kryon.launcher.core.installer.InstallProgress
+import com.kryon.launcher.core.model.MinecraftInstance
+import com.kryon.launcher.core.model.ModLoader
+import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
+import com.kryon.launcher.core.runtime.LaunchSpec
+import com.kryon.launcher.core.model.MinecraftVersion
+import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.art.rememberBlockWorldArt
+import com.kryon.launcher.ui.components.KronAccent
+import com.kryon.launcher.ui.components.NexusEditionLine
+import com.kryon.launcher.ui.components.NexusFocusUnderlay
+import com.kryon.launcher.ui.components.NexusPageIndicator
+import com.kryon.launcher.ui.components.NexusStatusRow
+import com.kryon.launcher.ui.theme.KryonTokens
+import com.kryon.launcher.ui.theme.NexusDisplay
+import kotlinx.coroutines.launch
+
+/**
+ * PLAY - the console home screen.
+ *
+ * Structure, top to bottom:
+ *
+ *   1. A full-bleed art stage that bleeds under the status bar and is the visual identity of the
+ *      selected instance. It is the only large artwork in the app.
+ *   2. The game title at display scale, overlapping the foot of the stage so the art and the type
+ *      are one object rather than a picture with a caption underneath.
+ *   3. The edition line (version · loader) and two real status rows - runtime and engine - because
+ *      those are the only two things that decide whether Play will succeed.
+ *   4. One Play action, full width, at a fixed 52dp.
+ *   5. A swipeable selector that pages between instances. Swiping selects; it does not launch.
+ *      Below it, a compact manage affordance.
+ *
+ * There is no telemetry, no frame rate, no ping and no "online" state anywhere on this screen. The
+ * only numbers shown are the ones the launcher itself is configured with and passes to the game.
+ */
+@Composable
+fun PlayStageScreen(
+    state: KryonUiState,
+    installProgress: InstallProgress?,
+    onSelectInstance: (String) -> Unit,
+    onCreateInstance: (String, String, ModLoader) -> Unit,
+    onDeleteInstance: (String) -> Unit,
+    onApplyPreset: (PerformanceTier) -> Unit,
+    onOpenDiscover: () -> Unit,
+    onOpenInstances: () -> Unit,
+    onPlayInstance: () -> Unit,
+    onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
+    onInstallJre: (Int) -> Unit,
+    onDismissLaunchPreview: () -> Unit,
+    onBlockedPlay: () -> Unit = {}
+) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+
+    val active = state.activeInstance
+    val plan = state.optimizationPlan
+    val actionsLocked = state.isBusyOperation || installProgress != null
+
+    val requiredJava = remember(active?.minecraftVersion) {
+        active?.let { MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor } ?: 21
+    }
+    val hasMatchingJava = state.installedJres.any { jre ->
+        JavaRuntimeCompatibility.isMajorCompatible(jre.majorVersion, requiredJava)
+    }
+
+    val instances = state.instances
+    val selectedIndex = instances.indexOfFirst { it.id == active?.id }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(
+        initialPage = selectedIndex,
+        pageCount = { instances.size.coerceAtLeast(1) }
+    )
+    val scope = rememberCoroutineScope()
+    val animate = !state.reducedAnimations
+
+    // Keep the pager and the view model in step in both directions. `scrollToPage` on the branch
+    // where the user swiped avoids fighting the pager mid-fling.
+    LaunchedEffect(selectedIndex, instances.size) {
+        if (instances.isNotEmpty() && pagerState.currentPage != selectedIndex) {
+            pagerState.scrollToPage(selectedIndex)
+        }
+    }
+    LaunchedEffect(pagerState.currentPage, instances.size) {
+        if (instances.isNotEmpty()) {
+            instances.getOrNull(pagerState.currentPage)?.let { candidate ->
+                if (candidate.id != active?.id) onSelectInstance(candidate.id)
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(bottom = KryonTokens.GutterXl),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
+        // The stage is the only thing in the app allowed under the status bar. Everything after it
+        // is inset, so the title and Play are never behind the clock.
+
+        // ── The stage ────────────────────────────────────────────────────────────────────────────
+        item(key = "stage") {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stageHeight = when {
+                    // Shorter phones get a shorter stage so Play stays above the fold at 640dp
+                    // tall, which is the Vivo Y51A class.
+                    maxHeight < 620.dp -> 268.dp
+                    maxHeight < 720.dp -> 310.dp
+                    else -> 344.dp
+                }
+                val stageWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    maxWidth.roundToPx()
+                }
+                val stageHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    stageHeight.roundToPx()
+                }
+                val lowEnd = state.optimizationPlan?.tier.let {
+                    it == PerformanceTier.POTATO || it == PerformanceTier.LOW
+                }
+                val accent = KronAccent
+                val art: ImageBitmap? = active?.let { inst ->
+                    rememberBlockWorldArt(
+                        instanceId = inst.id,
+                        widthPx = stageWidthPx,
+                        heightPx = stageHeightPx,
+                        accent = accent,
+                        skyTop = MaterialTheme.colorScheme.surface,
+                        skyBottom = MaterialTheme.colorScheme.background,
+                        lowEnd = lowEnd
+                    )
+                }
+
+                Column {
+                    InstanceStage(
+                        instance = instances.getOrNull(pagerState.currentPage) ?: active,
+                        art = art,
+                        accent = accent,
+                        height = stageHeight,
+                        onDelete = if (instances.size > 1) {
+                            { pendingDeleteId = active?.id }
+                        } else null,
+                        deleteEnabled = !actionsLocked
+                    )
+
+                    // Title block, pulled up over the foot of the art so type and image are one
+                    // object. The negative offset is what makes this read as a console splash
+                    // instead of an image with a heading below it.
+                    Column(
+                        modifier = Modifier
+                            .offset(y = (-34).dp)
+                            .padding(horizontal = KryonTokens.GutterMd)
+                    ) {
+                        NexusEditionLine(
+                            parts = listOfNotNull(
+                                active?.minecraftVersion?.let { "MC $it" },
+                                active?.modLoader?.displayName?.uppercase(),
+                                active?.loaderVersion?.takeIf { it.isNotBlank() }
+                            ),
+                            color = accent
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = active?.name ?: "No instance yet",
+                            style = NexusDisplay.Title,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(14.dp))
+
+                        if (active != null) {
+                            NexusStatusRow(
+                                label = "RUNTIME",
+                                value = if (hasMatchingJava) "Java $requiredJava" else "Java $requiredJava needed",
+                                ok = hasMatchingJava
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            NexusStatusRow(
+                                label = "ENGINE",
+                                value = if (state.isEngineReady) "Ready" else "Setup needed",
+                                ok = state.isEngineReady
+                            )
+                        } else {
+                            Text(
+                                text = "Create an instance to choose a Minecraft version and loader.",
+                                style = NexusDisplay.Body,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Spacer(Modifier.height(18.dp))
+
+                        if (installProgress != null) {
+                            InstallBar(installProgress)
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        PlayAction(
+                            label = when {
+                                installProgress != null -> "Preparing"
+                                active == null -> "Create instance"
+                                else -> "Play"
+                            },
+                            enabled = !actionsLocked,
+                            onClick = {
+                                if (active == null) showCreateDialog = true else onPlayInstance()
+                            }
+                        )
+
+                        // The one honest caveat, only when it is actually true.
+                        if (active != null && !hasMatchingJava) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Java $requiredJava is required. Install it in Controls before launching.",
+                                style = NexusDisplay.Meta,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Instance selector ────────────────────────────────────────────────────────────────────
+        if (instances.isNotEmpty()) {
+            item(key = "selector") {
+                Column(modifier = Modifier.offset(y = (-18).dp)) {
+                    InstanceCarousel(
+                        instances = instances,
+                        pagerState = pagerState,
+                        accent = KronAccent,
+                        actionsLocked = actionsLocked,
+                        onPageSelected = { index ->
+                            instances.getOrNull(index)?.let { onSelectInstance(it.id) }
+                        }
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = KryonTokens.GutterMd),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NexusPageIndicator(
+                            count = instances.size,
+                            selectedIndex = pagerState.currentPage,
+                            animate = animate
+                        )
+                        Spacer(Modifier.weight(1f))
+                        QuietAction(label = "Manage", onClick = onOpenInstances, enabled = !actionsLocked)
+                        Spacer(Modifier.width(KryonTokens.GutterMd))
+                        QuietAction(
+                            label = "Mods ${state.instanceMods.size}",
+                            onClick = onOpenDiscover,
+                            enabled = !actionsLocked
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── Performance ──────────────────────────────────────────────────────────────────────────
+        // Demoted below the fold and reduced to a quiet inline control. It is a rarely-changed
+        // setting; on the previous pass it competed with Play for attention.
+        if (plan != null && active != null) {
+            item(key = "preset") {
+                Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PERFORMANCE",
+                            style = NexusDisplay.Marker,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TierSelector(
+                            selected = plan.tier,
+                            enabled = !actionsLocked,
+                            accent = KryonAccent,
+                            onSelect = onApplyPreset
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        // Configuration, stated as configuration. The frame figure is the ceiling
+                        // handed to the game, never a measurement of it.
+                        text = "${plan.recommendedMaxMemoryMb} MB heap   ·   " +
+                            "${plan.resolutionScalePercent}% resolution   ·   " +
+                            "${plan.targetFpsCap} FPS cap",
+                        style = NexusDisplay.Meta,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // ── Mods on this instance ────────────────────────────────────────────────────────────────
+        if (state.instanceMods.isNotEmpty()) {
+            item(key = "modsHeader") {
+                Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
+                    Spacer(Modifier.height(22.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "MODS ON THIS INSTANCE",
+                            style = NexusDisplay.Marker,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.weight(1f))
+                        QuietAction(label = "Browse", onClick = onOpenDiscover, enabled = !actionsLocked)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+            itemsIndexed(state.instanceMods, key = { _, m -> m.fileName }) { index, mod ->
+                ModRow(
+                    title = mod.title,
+                    enabled = mod.enabled,
+                    showDivider = index != 0
+                )
+            }
+        }
+    }
+
+    if (showCreateDialog) {
+        CreateInstanceDialog(
+            availableVersions = state.availableMcVersions,
+            suggestedVersion = plan?.suggestedMcVersion ?: "1.21.1",
+            onDismiss = { showCreateDialog = false },
+            onCreate = { name, version, loader ->
+                onCreateInstance(name, version, loader)
+                showCreateDialog = false
+            }
+        )
+    }
+
+    pendingDeleteId?.let { delId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteId = null },
+            title = { Text("Delete instance?", fontWeight = FontWeight.Bold) },
+            text = { Text("This permanently deletes all mods, configs and worlds inside this instance.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteInstance(delId)
+                        pendingDeleteId = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    state.launchPreviewSpec?.let { spec ->
+        LaunchChecklistDialog(
+            state = state,
+            spec = spec,
+            active = active,
+            onDismissLaunchPreview = onDismissLaunchPreview,
+            onLaunchGameSurface = onLaunchGameSurface,
+            onInstallJre = onInstallJre,
+            onBlockedPlay = onBlockedPlay
+        )
+    }
+}
+
+// ── Stage ────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Edge-to-edge art with a bottom fade into the page background.
+ *
+ * The fade is a two-stop vertical gradient drawn over the bitmap - a single composited rect, no
+ * blur and no shader. It exists so the title underneath can sit on the artwork's lower edge without
+ * a hard seam, which is the one place this design overlaps image and text.
+ */
+@Composable
+private fun InstanceStage(
+    instance: MinecraftInstance?,
+    art: ImageBitmap?,
+    accent: Color,
+    height: androidx.compose.ui.unit.Dp,
+    onDelete: (() -> Unit)?,
+    deleteEnabled: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+    ) {
+        // Base gradient: always drawn, so the stage is complete before the bitmap arrives and stays
+        // complete if generation ever fails.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.surface,
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                )
+        )
+        if (art != null) {
+            androidx.compose.foundation.Image(
+                bitmap = art,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+        }
+        // Fade to the page background. Two stops, one draw.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.45f to Color.Transparent,
+                        0.88f to MaterialTheme.colorScheme.background.copy(alpha = 0.75f),
+                        1f to MaterialTheme.colorScheme.background
+                    )
+                )
+        )
+        // A single hairline seam along the bottom edge of the stage: the "console panel" edge.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(accent.copy(alpha = 0.22f))
+        )
+        if (onDelete != null) {
+            IconButton(
+                onClick = onDelete,
+                enabled = deleteEnabled,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(KryonTokens.GutterSm)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.35f))
+            ) {
+                Icon(
+                    Icons.Default.DeleteOutline,
+                    contentDescription = "Delete ${instance?.name ?: "instance"}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+    }
+}
+
+// ── Primary action ──────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The Play button.
+ *
+ * Filled with the accent rather than the theme's primary so the one action that starts a game is
+ * the same colour in all five themes, and so it is visibly *not* a Material button. The label is
+ * uppercase and tracked; the play glyph sits to its left. Disabled state removes the fill entirely
+ * rather than dimming it, so "you cannot launch this" is unmistakable at a glance.
+ */
+@Composable
+private fun PlayAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val accent = KronAccent
+    val height = KryonTokens.PrimaryActionHeight
+    val bg = if (enabled) accent else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (enabled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(KryonTokens.CornerMd))
+            .background(bg)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (enabled) "$label game" else label },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Default.PlayArrow,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label.uppercase(),
+            style = NexusDisplay.Marker.copy(letterSpacing = 2.4.sp, fontSize = 12.sp),
+            fontWeight = FontWeight.Bold,
+            color = fg,
+            maxLines = 1
+        )
+    }
+}
+
+// ── Selector ────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Horizontal pager over the instances.
+ *
+ * Paging (not a free-scrolling row) because a console selector snaps: one item is always focused,
+ * and there is never a half-item ambiguity about what Play will launch. Each page shows the name,
+ * the edition, and a focused/unfocused treatment - a thin accent rule under the focused tile and
+ * nothing at all under the others.
+ */
+@Composable
+private fun InstanceCarousel(
+    instances: List<MinecraftInstance>,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    accent: Color,
+    actionsLocked: Boolean,
+    onPageSelected: (Int) -> Unit
+) {
+    HorizontalPager(
+        state = pagerState,
+        contentPadding = PaddingValues(horizontal = KryonTokens.GutterMd),
+        pageSpacing = KryonTokens.GutterSm,
+        beyondBoundsPageCount = 1,
+        userScrollEnabled = !actionsLocked
+    ) { page ->
+        val instance = instances.getOrNull(page) ?: return@HorizontalPager
+        val focused = pagerState.currentPage == page
+        val lift by animateFloatAsState(
+            targetValue = if (focused) 1f else 0.55f,
+            animationSpec = tween(KryonTokens.MotionStateChangeMs),
+            label = "tile-$page"
+        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (focused) {
+                NexusFocusUnderlay(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(72.dp),
+                    accent = accent
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp)
+                    .clip(RoundedCornerShape(KryonTokens.CornerMd))
+                    .clickable(enabled = !actionsLocked) { onPageSelected(page) }
+                    .padding(horizontal = KryonTokens.GutterMd, vertical = 12.dp)
+                    .semantics {
+                        this.role = Role.Tab
+                        this.selected = focused
+                        contentDescription =
+                            "${instance.name}, Minecraft ${instance.minecraftVersion}, " +
+                                instance.modLoader.displayName + if (focused) ", selected" else ""
+                    }
+            ) {
+                Text(
+                    text = instance.name,
+                    style = NexusDisplay.Heading,
+                    color = if (focused) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lift)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                NexusEditionLine(
+                    parts = listOf(instance.minecraftVersion, instance.modLoader.displayName),
+                    color = if (focused) {
+                        accent
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lift * 0.9f)
+                    }
+                )
+            }
+        }
+    }
+}
+
+// ── Small parts ─────────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun QuietAction(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Text(
+        text = label.uppercase(),
+        style = NexusDisplay.Marker,
+        color = if (enabled) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+        },
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(KryonTokens.CornerSm))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 14.dp),
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun TierSelector(
+    selected: PerformanceTier,
+    enabled: Boolean,
+    accent: Color,
+    onSelect: (PerformanceTier) -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        PerformanceTier.entries.forEach { tier ->
+            val isSel = tier == selected
+            val label = when (tier) {
+                PerformanceTier.POTATO -> "MIN"
+                PerformanceTier.LOW -> "LOW"
+                PerformanceTier.BALANCED -> "BAL"
+                PerformanceTier.HIGH -> "HIGH"
+            }
+            Text(
+                text = label,
+                style = NexusDisplay.Marker.copy(letterSpacing = 0.8.sp),
+                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                color = if (isSel) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(enabled = enabled) { onSelect(tier) }
+                    .padding(horizontal = 9.dp, vertical = 8.dp)
+                    .semantics {
+                        role = Role.RadioButton
+                        contentDescription = "${tier.displayName} performance preset"
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun InstallBar(progress: InstallProgress) {
+    Column {
+        Text(
+            text = "${progress.stage.uppercase()}  ${progress.completed}/${progress.total}",
+            style = NexusDisplay.Marker,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
+        val fraction = if (progress.total > 0) {
+            (progress.completed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .clip(CircleShape),
+            color = KronAccent
+        )
+    }
+}
+
+@Composable
+private fun ModRow(title: String, enabled: Boolean, showDivider: Boolean) {
+    Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
+        if (showDivider) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = NexusDisplay.Body,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (enabled) "ON" else "OFF",
+                style = NexusDisplay.Marker,
+                color = if (enabled) KronAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 10.dp)
+            )
+        }
+    }
+}

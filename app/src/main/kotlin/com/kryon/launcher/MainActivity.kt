@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -58,16 +59,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.ui.KryonViewModel
 import com.kryon.launcher.ui.components.KryonHudBottomBar
-import com.kryon.launcher.ui.components.KryonHudTopBar
 import com.kryon.launcher.ui.components.KryonNavDestinations
-import com.kryon.launcher.ui.screens.DiscoverScreen
-import com.kryon.launcher.ui.screens.InstancesScreen
-import com.kryon.launcher.ui.screens.SettingsScreen
+import com.kryon.launcher.ui.screens.ModsScreen
+import com.kryon.launcher.ui.screens.PlayStageScreen
+import com.kryon.launcher.ui.screens.InstancesLibraryScreen
+import com.kryon.launcher.ui.screens.ControlsScreen
 import com.kryon.launcher.ui.screens.SkinsScreen
-import com.kryon.launcher.ui.screens.VersionsScreen
 import com.kryon.launcher.ui.theme.KryonTheme
 import kotlinx.coroutines.delay
 
@@ -142,14 +141,17 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
 
     KryonTheme(preset = state.themePreset) {
         Scaffold(
+            // Zero insets: each screen manages its own top spacing so the Play stage can bleed
+            // behind the status bar while list screens still start below it. The bottom rail
+            // applies navigationBarsPadding itself.
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
+                // The KRYON wordmark and build tag used to live here. They are gone on purpose:
+                // the Play stage carries the product identity, and a permanent 44dp bar of chrome
+                // above it made the stage start below the fold on a 640dp phone. What remains is
+                // the transient status banner, which is real state and must stay reachable from
+                // every destination.
                 Column(modifier = Modifier.statusBarsPadding()) {
-                    KryonHudTopBar(
-                        activeAccount = state.activeAccount,
-                        allocatedHeapMb = state.activeInstance?.settings?.maxMemoryMb,
-                        javaMajor = state.activeInstance
-                            ?.let { MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor }
-                    )
                     state.statusBanner?.let { banner ->
                         val isError = banner.contains("fail", ignoreCase = true) ||
                             banner.contains("error", ignoreCase = true) ||
@@ -157,11 +159,15 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             banner.contains("missing", ignoreCase = true) ||
                             banner.contains("unsupported", ignoreCase = true)
                         Surface(
-                            color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(12.dp),
+                            color = if (isError) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -170,25 +176,32 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 Icon(
                                     Icons.Default.Info,
                                     contentDescription = null,
-                                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = if (isError) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = banner,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = if (isError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
                                     onClick = viewModel::clearStatusBanner,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
                                         contentDescription = "Dismiss message",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -210,15 +223,15 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
                 when (selectedDestination) {
-                    KryonDestinations.PLAY -> InstancesScreen(
+                    KryonDestinations.PLAY -> PlayStageScreen(
                         state = state,
                         installProgress = installProgress,
                         onSelectInstance = viewModel::selectInstance,
                         onCreateInstance = viewModel::createInstance,
                         onDeleteInstance = viewModel::deleteInstance,
-                        onToggleMod = viewModel::toggleInstalledMod,
                         onApplyPreset = viewModel::applyPerformancePreset,
                         onOpenDiscover = { selectedDestination = KryonDestinations.MODS },
+                        onOpenInstances = { selectedDestination = KryonDestinations.INSTANCES },
                         onPlayInstance = viewModel::playActiveInstance,
                         onLaunchGameSurface = { spec, jliPath ->
                             viewModel.launchGameSurface(context, spec, jliPath)
@@ -227,7 +240,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
                         onBlockedPlay = viewModel::reportLaunchBlocked
                     )
-                    KryonDestinations.INSTANCES -> VersionsScreen(
+                    KryonDestinations.INSTANCES -> InstancesLibraryScreen(
                         state = state,
                         installProgress = installProgress,
                         onSelectInstance = viewModel::selectInstance,
@@ -239,7 +252,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onPlayInstance = viewModel::playActiveInstance,
                         onOpenControls = { selectedDestination = KryonDestinations.CONTROLS }
                     )
-                    KryonDestinations.MODS -> DiscoverScreen(
+                    KryonDestinations.MODS -> ModsScreen(
                         state = state,
                         onQueryChange = viewModel::updateSearchQuery,
                         onSelectKind = viewModel::selectSearchResourceKind,
@@ -254,7 +267,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onSelectSkin = viewModel::setActiveSkin,
                         onDeleteSkin = viewModel::deleteSkin
                     )
-                    KryonDestinations.CONTROLS -> SettingsScreen(
+                    KryonDestinations.CONTROLS -> ControlsScreen(
                         state = state,
                         onSelectTheme = viewModel::selectTheme,
                         onToggleReducedAnimations = viewModel::setReducedAnimations,

@@ -40,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +54,7 @@ import com.kryon.launcher.BuildConfig
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.ui.theme.KryonTokens
+import com.kryon.launcher.ui.theme.NexusDisplay
 
 /**
  * The slim floating utility bar from the Stitch "Home & Play Hub" / "Instances" / "Mods" screens:
@@ -242,11 +245,20 @@ val KryonNavDestinations: List<KryonNavDestination> = listOf(
 )
 
 /**
- * Bottom navigation styled as the Stitch HUD rail (obsidian trough, cyan active label).
+ * Bottom navigation, rebuilt for the NEXUS pass.
  *
- * Five destinations are rendered because the launcher has five real screens. The Stitch mock shows
- * four (Play/Instances/Mods/Controls); Skins is added so the existing skin library is not buried,
- * and every previous destination keeps a direct, one-tap entry.
+ * The rail is now the console "system bar": a hairline top seam, the destination glyphs, and a
+ * single accent focus bracket that slides under the selected destination. Labels stay visible at
+ * all sizes because on a 320dp phone the glyphs alone are not distinguishable.
+ *
+ * What changed from the previous pass and why:
+ *  - The trough tint is gone. A filled bar under the glyphs made every destination look active; the
+ *    bar now only changes when the *selection* changes.
+ *  - The focus indicator is a bracket (a short rule with two end ticks) rather than a fading dot.
+ *    It is one accent mark, and at a glance it says "this one is focused" in the same visual
+ *    language as the stage seam and the cover underlines elsewhere in the app.
+ *  - Motion is a single width/alpha tween on that bracket. Reduced motion snaps it instead, which
+ *    is what the setting has always claimed to do.
  */
 @Composable
 fun KryonHudBottomBar(
@@ -255,9 +267,8 @@ fun KryonHudBottomBar(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     /**
-     * When false (the "Reduced launcher animations" setting), the selection indicator moves
-     * without animation. On POTATO/LOW devices this setting defaults to true, so the rail is
-     * static there by default.
+     * When false (the "Reduced launcher animations" setting), the focus bracket moves without
+     * animation. On POTATO/LOW devices this setting defaults to true, so the rail is static there.
      */
     animateSelection: Boolean = true
 ) {
@@ -273,74 +284,84 @@ fun KryonHudBottomBar(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = KryonTokens.GutterSm, vertical = KryonTokens.GutterXs),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            destinations.forEach { destination ->
-                val selected = destination.id == selectedId
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(KryonTokens.CornerDefault))
-                        .clickable { onSelect(destination.id) }
-                        // 22dp icon + 2dp indicator + 2dp gap + a label line only reached ~44dp
-                        // with the old padding, under the 48dp minimum touch target. The floor is
-                        // set explicitly so it holds at any font scale instead of relying on
-                        // whatever the label happens to measure.
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = KryonTokens.GutterSm, vertical = 6.dp)
-                        .semantics {
-                            this.selected = selected
-                            contentDescription = destination.label
-                        }
-                ) {
-                    // Selection indicator: the one piece of motion in the launcher, and it is the
-                    // thing "Reduced launcher animations" turns off. Without this the switch was
-                    // a no-op that changed a boolean nobody read.
-                    val indicatorAlpha by animateFloatAsState(
-                        targetValue = if (selected) 1f else 0f,
-                        animationSpec = if (animateSelection) {
-                            tween(KryonTokens.MotionStateChangeMs)
-                        } else {
-                            snap()
-                        },
-                        label = "navIndicator"
-                    )
-                    Box(
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            // Top seam: one hairline, the same device used at the foot of every stage.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.30f))
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KryonTokens.GutterXs, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                destinations.forEach { destination ->
+                    val selected = destination.id == selectedId
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier
-                            .height(2.dp)
-                            .width(if (selected) 18.dp else 6.dp)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(accent.copy(alpha = indicatorAlpha))
-                    )
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null,
-                        tint = if (selected) {
-                            accent
+                            .weight(1f)
+                            .clip(RoundedCornerShape(KryonTokens.CornerSm))
+                            .clickable { onSelect(destination.id) }
+                            // Explicit floor so the touch target holds at any font scale rather
+                            // than depending on what the label happens to measure.
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = 2.dp, vertical = 6.dp)
+                            .semantics {
+                                this.selected = selected
+                                role = Role.Tab
+                                contentDescription = destination.label
+                            }
+                    ) {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = null,
+                            tint = if (selected) {
+                                accent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Text(
+                            text = destination.label.uppercase(),
+                            style = NexusDisplay.Marker.copy(letterSpacing = 0.7.sp, fontSize = 9.sp),
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                accent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        // Focus bracket. Width and alpha are the only animated properties.
+                        val focus by animateFloatAsState(
+                            targetValue = if (selected) 1f else 0f,
+                            animationSpec = if (animateSelection) {
+                                tween(KryonTokens.MotionStateChangeMs)
+                            } else {
+                                snap()
+                            },
+                            label = "navFocus"
+                        )
+                        if (focus > 0.01f) {
+                            Box(
+                                Modifier
+                                    .width(16.dp * focus)
+                                    .height(2.dp)
+                                    .background(accent.copy(alpha = focus))
+                            )
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = destination.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) {
-                            accent
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                            // Reserve the same height so the label never shifts when focus moves.
+                            Spacer(Modifier.height(2.dp))
+                        }
+                    }
                 }
             }
         }

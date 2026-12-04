@@ -227,3 +227,70 @@ fun KryonTheme(
         content = content
     )
 }
+
+
+/**
+ * KRYON NEXUS display scale.
+ *
+ * The launcher's own screens use this instead of [KryonTypography]'s Material slots. A console home
+ * screen is not a dashboard: the title of the thing you are about to play is the largest object on
+ * the screen by a wide margin, and everything that supports it drops away sharply. That is a scale
+ * problem, not a colour problem - the previous pass kept Material's 26sp headline and hand-built
+ * hierarchy out of hairlines, which is why it read as a settings panel no matter how the colours
+ * were tuned.
+ *
+ * These are used directly (`NexusDisplay.Title`) rather than through MaterialTheme slots so a screen
+ * cannot silently inherit a Material default and drift back toward a dashboard.
+ *
+ * Deliberately six styles. Every additional size weakens the contrast between the two that matter.
+ */
+object NexusDisplay {
+    /** Game/instance title on the Play stage. Kerned tight so long names still fit at 320dp. */
+    val Title = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Black,
+        fontSize = 34.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-1.4).sp
+    )
+    /** The short line that names the version and loader under a title. */
+    val Edition = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.6.sp
+    )
+    /** Section heading on library/discovery screens. */
+    val Heading = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.5).sp
+    )
+    /** Wide, small, uppercase. Used sparingly - it is the launcher's "console chrome" voice. */
+    val Marker = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.sp,
+        lineHeight = 13.sp,
+        letterSpacing = 1.5.sp
+    )
+    /** Primary body copy. */
+    val Body = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
+        letterSpacing = 0.05.sp
+    )
+    /** Metadata under a title; monospace keeps version strings optically aligned in a column. */
+    val Meta = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Normal,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.2.sp
+    )
+}

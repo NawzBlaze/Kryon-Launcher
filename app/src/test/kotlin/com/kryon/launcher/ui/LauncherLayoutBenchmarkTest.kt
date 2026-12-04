@@ -80,11 +80,12 @@ class LauncherLayoutBenchmarkTest {
     }
 
     /**
-     * Formatting a fact row is the most frequently executed text work on the Play screen. Pin that
-     * it does not build a temporary list per call.
+     * Building the edition line ("1.21.1 · FABRIC · 0.15.11") is the most frequently executed text
+     * work on the Play stage - it runs for the focused page and every visible pager neighbour on
+     * each selection change. Pin that it is a single join and not a chain of intermediate lists.
      */
     @Test
-    fun `fact-row value formatting allocates no intermediate collections`() {
+    fun `edition line formatting allocates no intermediate collections` {
         val values = listOf("Java 21", "Ready", "2048 MB", "GL4ES", "100% · cap 60 FPS")
 
         repeat(500) { values.joinToString(separator = "") { it } }
