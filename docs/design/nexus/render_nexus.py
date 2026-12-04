@@ -416,11 +416,17 @@ def play(theme, fs=1.0, W=360, H=800, low_end=False):
                  fill=theme["accent"] if sel else theme["onSurfaceVariant"])
     c.y += int(20 * fs)
     # Three separate values on one row, spaced by a gutter - mirrors the Compose Row.
+    # FlowRow: wrap to a second line rather than clipping the last value.
     xx = c.pad
+    row_y = c.y
     for line in ("2048 MB heap", "100% res", "60 FPS cap"):
-        c.d.text((xx, c.y), line, font=font(10, fs, mono=True), fill=theme["onSurfaceVariant"])
-        xx += c.d.textlength(line, font=font(10, fs, mono=True)) + 14
-    c.y += 24
+        wdt = c.d.textlength(line, font=font(10, fs, mono=True))
+        if xx + wdt > W - c.pad:
+            xx = c.pad
+            row_y += 14
+        c.d.text((xx, row_y), line, font=font(10, fs, mono=True), fill=theme["onSurfaceVariant"])
+        xx += wdt + 14
+    c.y = row_y + 24
 
     # Empty-mods state: states the situation and offers the one action that changes it.
     c.d.text((c.pad, c.y), "NO MODS INSTALLED", font=font(10, fs, bold=True),
@@ -606,13 +612,22 @@ def controls(theme, fs=1.0, W=360, H=800):
     c = Canvas(W, H, theme, fs)
     # Title on the left, device grouped as a readout on the right. No eyebrow.
     c.y = 24
-    c.d.text((c.pad, c.y), "Controls", font=font(28, fs, bold=True), fill=theme["onBackground"])
-    c.d.text((W - c.pad - c.d.textlength("6 GB · 8 cores", font=font(11, fs, mono=True)),
-              c.y + 10), "6 GB · 8 cores", font=font(11, fs, mono=True),
-             fill=theme["onSurfaceVariant"])
-    c.d.text((W - c.pad - c.d.textlength("BALANCED", font=font(10, fs, bold=True)),
-              c.y + 24), "BALANCED", font=font(10, fs, bold=True), fill=theme["accent"])
-    c.y += 40
+    # Below 340dp of effective width the readout drops below the title instead of colliding.
+    eff = W / fs
+    title_sz = 22 if eff < 320 else (24 if eff < 340 else 28)
+    c.d.text((c.pad, c.y), "Controls", font=font(title_sz, fs, bold=True), fill=theme["onBackground"])
+    if eff < 340:
+        c.y += title_sz + 10
+        c.d.text((c.pad, c.y), "6 GB · 8 cores   ·   BALANCED", font=font(11, fs, mono=True),
+                 fill=theme["accent"])
+        c.y += 18
+    else:
+        c.d.text((W - c.pad - c.d.textlength("6 GB · 8 cores", font=font(11, fs, mono=True)),
+                  c.y + 10), "6 GB · 8 cores", font=font(11, fs, mono=True),
+                 fill=theme["onSurfaceVariant"])
+        c.d.text((W - c.pad - c.d.textlength("BALANCED", font=font(10, fs, bold=True)),
+                  c.y + 24), "BALANCED", font=font(10, fs, bold=True), fill=theme["accent"])
+        c.y += 40
 
     tabs = ["ACCOUNTS", "DISPLAY", "RUNTIME", "APPEARANCE", "ABOUT"]
     c.d.text((c.pad, c.y), tabs[0], font=font(10, fs, bold=True), fill=theme["onBackground"])

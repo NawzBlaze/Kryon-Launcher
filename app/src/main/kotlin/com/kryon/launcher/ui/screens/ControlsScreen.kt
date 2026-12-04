@@ -911,7 +911,10 @@ private fun ActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            // heightIn, not height. A fixed 46dp clips the label vertically once the font scale
+            // rises - the text stays on one line but gets cut top and bottom. The row grows to fit
+            // instead, keeping 46dp as the floor for the touch target.
+            .heightIn(min = 46.dp)
             .clip(RoundedCornerShape(KryonTokens.CornerSm))
             .background(
                 when {
@@ -921,7 +924,7 @@ private fun ActionRow(
                 }
             )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
