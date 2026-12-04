@@ -431,7 +431,13 @@ class GameActivity : ComponentActivity() {
                             runOnUiThread {
                                 jvmExitedCode = code
                                 jvmStatus = if (code == 0 && !isSignal) "Exited cleanly" else "Exited ($code)"
-                                if (code != 0 || isSignal) showConsole = true
+                                if (code != 0 || isSignal) {
+                                    // A crash is exactly when the user needs the export, so surface
+                                    // it instead of leaving them to hunt for a HUD button. Opening
+                                    // it also hides the console panel (see the showConsole && !showDiagnostics
+                                    // guard), so only one centred panel is ever visible.
+                                    showDiagnostics = true
+                                }
                             }
                         }
                     }.onFailure { err ->
@@ -522,7 +528,9 @@ class GameActivity : ComponentActivity() {
                                                         EXIT_CODE_OUT_OF_MEMORY -> "Out of memory (JVM exit 3)"
                                                         else -> "Exited ($exitCode)"
                                                     }
-                                                    if (exitCode != 0) showConsole = true
+                                                    if (exitCode != 0) {
+                                                        showDiagnostics = true
+                                                    }
                                                 }
                                             }
                                         }
@@ -694,6 +702,7 @@ class GameActivity : ComponentActivity() {
                             else Color(0xFFF1F5F9)
                         ) {
                             showDiagnostics = !showDiagnostics
+                            if (showDiagnostics) showConsole = false
                         }
                         SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
                             releaseAllKeys()
@@ -773,8 +782,9 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
-                    // Live Console Drawer
-                    if (showConsole) {
+                    // Live Console Drawer (hidden while the diagnostics panel is open, otherwise
+                    // both sit centred and overlap right when the user needs the export button).
+                    if (showConsole && !showDiagnostics) {
                         Surface(
                             color = Color(0xEE0B0D14),
                             shape = RoundedCornerShape(14.dp),
