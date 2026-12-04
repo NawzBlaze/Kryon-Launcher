@@ -261,7 +261,7 @@ jobs:
           echo "KRYON_QA_KEYSTORE_PATH=$key_path" >> "$GITHUB_ENV"
           echo "has_qa_key=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build QA APK
+      - name: Build QA APKs
         id: qa_build
         env:
           KRYON_QA_KEYSTORE_PASSWORD: ${{ secrets.KRYON_QA_KEYSTORE_PASSWORD }}
@@ -269,7 +269,10 @@ jobs:
           KRYON_QA_KEY_PASSWORD: ${{ secrets.KRYON_QA_KEY_PASSWORD }}
         run: |
           set +e
-          ./gradlew assembleQaDebug --no-daemon --stacktrace > /tmp/qa-build.log 2>&1
+          # Both QA flavors: `qa` keeps its established id, `ptrTag` ships the same experiment
+          # under com.kryon.launcher.qa.ptrtag so it installs beside an existing qa build without
+          # anyone having to uninstall (which would erase that install's data).
+          ./gradlew assembleQaDebug assemblePtrTagDebug --no-daemon --stacktrace > /tmp/qa-build.log 2>&1
           status=$?
           cat /tmp/qa-build.log
           echo "qa_build_status=$status" >> "$GITHUB_OUTPUT"
@@ -280,11 +283,14 @@ jobs:
       - name: Verify QA APK identity and signature
         if: always()
         run: |
-          apk=$(find app/build/outputs/apk/qa -name '*.apk' 2>/dev/null | head -1)
+          # Pointed at ptrTag on purpose: that is the artifact being handed over for the
+          # experiment, so it is the one whose id, signer and merged manifest must be proven.
+          apk=$(find app/build/outputs/apk/ptrTag -name '*.apk' 2>/dev/null | head -1)
           if [ -z "$apk" ]; then
-            echo "::error title=QA APK missing::no APK found under app/build/outputs/apk/qa"
+            echo "::error title=ptrTag APK missing::no APK found under app/build/outputs/apk/ptrTag"
             exit 0
           fi
+          qa_apk=$(find app/build/outputs/apk/qa -name '*.apk' 2>/dev/null | head -1)
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
           aapt=$(find "$sdk/build-tools" -name aapt2 2>/dev/null | sort -V | tail -1)
           badging=$(find "$sdk/build-tools" -name aapt 2>/dev/null | sort -V | tail -1)
@@ -307,8 +313,18 @@ jobs:
           echo "::notice title=QA APK::file=$(basename "$apk") package=$pkg version=$vname label=$label signer-sha256=${signer:0:16}..."
 
           # Hard gates: the whole point of this artifact is a fixed, non-production id.
-          if [ "$pkg" != "com.kryon.launcher.qa" ]; then
-            echo "::error title=QA package id wrong::expected com.kryon.launcher.qa but the APK declares '$pkg'"
+          if [ "$pkg" != "com.kryon.launcher.qa.ptrtag" ]; then
+            echo "::error title=ptrTag package id wrong::expected com.kryon.launcher.qa.ptrtag but the APK declares '$pkg'"
+          fi
+          # The entire point of this flavor: a distinct id, so Android installs it beside an
+          # existing qa build instead of demanding an uninstall. Read both ids from the APKs.
+          if [ -n "$qa_apk" ]; then
+            qa_pkg=$("${badging:-echo}" dump badging "$qa_apk" 2>/dev/null | sed -nE "s/.*package: name='([^']*)'.*/\1/p" | head -1)
+            if [ -n "$qa_pkg" ] && [ "$qa_pkg" = "$pkg" ]; then
+              echo "::error title=ptrTag collides with qa::both APKs declare package '$pkg'; the ptrTag build could not install alongside the qa app"
+            else
+              echo "::notice title=Side-by-side install::qa='$qa_pkg' ptrTag='$pkg' (distinct package ids)"
+            fi
           fi
           if [ "$signer" = "unsigned" ] || [ "$signer" = "VERIFY FAILED" ]; then
             echo "::error title=QA APK signature problem::apksigner reported '$signer'"
@@ -342,6 +358,14 @@ jobs:
               echo "::notice title=QA manifest::allowNativeHeapPointerTagging=false is present in the merged manifest"
             else
               echo "::error title=QA opt-out wrong value::allowNativeHeapPointerTagging is present but not false"
+            fi
+          fi
+
+          if [ -n "$qa_apk" ]; then
+            if dump_manifest "$qa_apk" | grep -q 'allowNativeHeapPointerTagging'; then
+              echo "::notice title=qa manifest::opt-out still present in the existing qa flavor"
+            else
+              echo "::error title=qa manifest regressed::the qa APK no longer declares android:allowNativeHeapPointerTagging"
             fi
           fi
 
@@ -397,6 +421,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # The pointer-tagging experiment as its OWN app. Separate artifact because it is a distinct
+      # package: it installs beside both the production app and the existing qa app, and handing
+      # someone the wrong one is how an experiment build ends up overwriting something.
+      - name: Upload ptrTag APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KryonLauncher-QA-ptrtag-APK
+          path: app/build/outputs/apk/ptrTag/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Summarize build outputs
         if: always()
         run: |
@@ -407,4 +443,9 @@ jobs:
             echo '### QA APK'
             echo 'Installs alongside the production app (separate id); does not touch its data.'
             find app/build/outputs/apk/qa -name '*.apk' -printf '%f (%s bytes)\n' 2>/dev/null || echo 'none produced'
+            echo ''
+            echo '### ptrTag APK (com.kryon.launcher.qa.ptrtag)'
+            echo 'Pointer-tagging experiment as its own app. Installs beside production AND beside an'
+            echo 'existing com.kryon.launcher.qa install; no uninstall of either is required.'
+            find app/build/outputs/apk/ptrTag -name '*.apk' -printf '%f (%s bytes)\n' 2>/dev/null || echo 'none produced'
           } >> "$GITHUB_STEP_SUMMARY"

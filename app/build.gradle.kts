@@ -100,10 +100,30 @@ android {
             // Must agree with app/src/qa/AndroidManifest.xml. QaManifestExperimentTest and the CI
             // aapt2 check both fail the build if these two drift apart.
             buildConfigField("String", "NATIVE_HEAP_POINTER_TAGGING", "\"false\"")
-            // The ���qa" source set overrides strings.xml so the icon reads "Kryon QA" on the home
+            // The "qa" source set overrides strings.xml so the icon reads "Kryon QA" on the home
             // screen; otherwise two identical "Kryon Launcher" labels would be indistinguishable
             // from the real app the user is trying not to disturb.
             versionNameSuffix = "-qa"
+        }
+        // Same experiment, different package id.
+        //
+        // The pointer-tagging build is signed with an ephemeral per-runner key, so it can never
+        // update over an existing com.kryon.launcher.qa install. Rather than ask anyone to
+        // uninstall (which would delete their instances, settings and downloaded runtimes), this
+        // flavor ships the identical opt-out under its own application id. Android treats it as a
+        // separate app: it installs alongside, and neither app can see or overwrite the other's
+        // data.
+        //
+        // applicationIdSuffix, not applicationId: AGP appends the suffix to the id inherited from
+        // the qa flavor (com.kryon.launcher.qa), so the result is exactly the id named below. Using
+        // applicationId here would set it absolutely and then append the suffix, producing
+        // com.kryon.launcher.qa.ptrtag.ptrtag -- which would still build, still install, and still
+        // be the wrong package. QaManifestExperimentTest pins the resolved id so that cannot ship.
+        create("ptrTag") {
+            dimension = "channel"
+            applicationIdSuffix = ".ptrtag"
+            buildConfigField("String", "NATIVE_HEAP_POINTER_TAGGING", "\"false\"")
+            versionNameSuffix = "-ptrtag"
         }
     }
 

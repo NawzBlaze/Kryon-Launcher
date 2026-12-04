@@ -38,6 +38,7 @@ class QaManifestExperimentTest {
 
     private val mainManifest: File = File(moduleRoot, "src/main/AndroidManifest.xml")
     private val qaManifest: File = File(moduleRoot, "src/qa/AndroidManifest.xml")
+    private val ptrTagManifest: File = File(moduleRoot, "src/ptrTag/AndroidManifest.xml")
 
     private data class AppAttributes(val attributes: Map<String, String>)
 
@@ -131,5 +132,65 @@ class QaManifestExperimentTest {
         val gradle = File(moduleRoot, "build.gradle.kts").readText()
         assertTrue("targetSdk 35 expected", gradle.contains("targetSdk = 35"))
         assertTrue("compileSdk 35 expected", gradle.contains("compileSdk = 35"))
+    }
+    @Test
+    fun `the ptrTag flavor resolves to its own package id and cannot collide with the qa app`() {
+        // The resolved id is what matters, and it is not written anywhere as a literal: AGP takes
+        // the qa flavor's applicationId and appends the suffix. So this reconstructs it the same
+        // way AGP does and pins the result. A suffix typo ("ptrtag" vs "ptrTag", or a doubled
+        // suffix from using applicationId instead of applicationIdSuffix) builds and installs
+        // perfectly well and is still the wrong package -- which is exactly why it is asserted.
+        val gradle = File(moduleRoot, "build.gradle.kts").readText()
+        val qaId = Regex("""applicationId\s*=\s*"([^"]+)"""").findAll(gradle)
+            .map { it.groupValues[1] }
+            .firstOrNull { it == "com.kryon.launcher.qa" }
+        assertEquals("the qa flavor must still declare com.kryon.launcher.qa", "com.kryon.launcher.qa", qaId)
+
+        val ptrTagBlock = gradle.substringAfter("""create("ptrTag")""").substringBefore("}")
+        val suffix = Regex("""applicationIdSuffix\s*=\s*"([^"]+)"""").find(ptrTagBlock)?.groupValues?.get(1)
+        assertEquals("ptrTag must declare exactly one applicationIdSuffix", ".ptrtag", suffix)
+        // An absolute applicationId in this block would be applied *and then* suffixed.
+        assertFalse(
+            "ptrTag must use applicationIdSuffix, not applicationId, or the suffix is appended twice",
+            Regex("""applicationId\s*=""").containsMatchIn(ptrTagBlock)
+        )
+        assertEquals("com.kryon.launcher.qa.ptrtag", qaId + suffix)
+    }
+
+    @Test
+    fun `both QA overlays declare the same opt-out so the experiment cannot drift`() {
+        // The overlays are intentionally duplicated because AGP source sets do not inherit across
+        // flavors. This is the guard that keeps the duplicate honest.
+        val qa = readApplicationAttributes(qaManifest).attributes
+        val ptrTag = readApplicationAttributes(ptrTagManifest).attributes
+        assertEquals(
+            "the ptrTag overlay must declare the same opt-out as qa",
+            qa["allowNativeHeapPointerTagging"],
+            ptrTag["allowNativeHeapPointerTagging"]
+        )
+        assertEquals("false", ptrTag["allowNativeHeapPointerTagging"])
+    }
+
+    @Test
+    fun `neither the production manifest nor the main source set disables tagging`() {
+        val main = readApplicationAttributes(mainManifest).attributes
+        assertFalse(
+            "the production manifest must never declare the opt-out",
+            main.containsKey("allowNativeHeapPointerTagging")
+        )
+    }
+
+    @Test
+    fun `each QA flavor carries the disabling BuildConfig value and its own version suffix`() {
+        val gradle = File(moduleRoot, "build.gradle.kts").readText()
+        val ptrTagBlock = gradle.substringAfter("""create("ptrTag")""").substringBefore("}")
+        assertTrue(
+            "ptrTag must report tagging as disabled, matching its manifest",
+            ptrTagBlock.contains("""buildConfigField("String", "NATIVE_HEAP_POINTER_TAGGING", "\"false\"")""")
+        )
+        assertTrue(
+            "ptrTag needs its own versionNameSuffix so three builds are distinguishable",
+            ptrTagBlock.contains("""versionNameSuffix = "-ptrtag"""")
+        )
     }
 }

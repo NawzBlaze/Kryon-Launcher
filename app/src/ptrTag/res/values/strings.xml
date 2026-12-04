@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        ptrTag flavor only. Three of these can be installed at once (production, qa, ptrTag), so the
+        label has to say which is which at a glance. An experiment build that looks identical to
+        two other apps on the home screen is one mis-tap away from a pointless report.
+    -->
+    <string name="app_name">Kryon QA ptrtag</string>
+</resources>

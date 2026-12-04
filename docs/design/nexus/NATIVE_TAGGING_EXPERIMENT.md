@@ -226,14 +226,52 @@ blamed the platform for the launcher's own JRE. Regression test added.
 
 ---
 
-## 6. What to do with the QA build
+## 6. The ptrTag build: a second package, not a second APK
+
+The `qa` build is signed with an ephemeral per-runner key, so it cannot update over an existing
+`com.kryon.launcher.qa` install. The obvious workaround — uninstall the old one first — is not
+acceptable: it deletes that install's instance list, settings and downloaded runtimes.
+
+So the experiment also ships as its own application:
+
+| | `qa` | `ptrTag` |
+| --- | --- | --- |
+| Package id | `com.kryon.launcher.qa` | **`com.kryon.launcher.qa.ptrtag`** |
+| Label | Kryon QA | Kryon QA ptrtag |
+| `allowNativeHeapPointerTagging` | `false` | `false` |
+| Installs over existing `qa`? | only if the key matches | **n/a — different app** |
+| Installs beside production? | yes | **yes** |
+| Data | its own | its own, and its own fresh downloads |
+
+The id is produced by `applicationIdSuffix = ".ptrtag"` applied to the `qa` flavor's
+`com.kryon.launcher.qa`. That detail is load-bearing: setting `applicationId` absolutely in this
+block would apply *and then* suffix it, yielding `com.kryon.launcher.qa.ptrtag.ptrtag` — a build
+that compiles, installs and is still the wrong package. A unit test reconstructs the resolved id the
+same way AGP does and pins it.
+
+### What "separate app" costs
+
+Because Android gives this app its own data directory, it **starts empty**. It does not share the
+production or `qa` app's storage, so it will need:
+
+- the Java runtime downloaded again,
+- the native engine pack downloaded again,
+- the renderer pack downloaded again,
+- and the instance re-created (instances live in the app's private files).
+
+That is a few hundred MB over the network per install, and it is the price of not touching the
+existing app. Nothing already on the device is read, modified or deleted.
+
+---
+
+## 7. Reading the result
 
 Install it, launch the same instance, and report one of three outcomes: **no crash**, **same crash**,
 or **different crash**. Each maps to a different conclusion in §2.
 
-The QA build is `com.kryon.launcher.qa`, signed with a per-runner QA key. It installs beside the
-production app and does not touch its data. It **cannot update over a previous QA install** if that
-was signed with a different key — see the PR for the current signing situation.
+Use **`com.kryon.launcher.qa.ptrtag`**. It installs beside both existing apps, requires no uninstall,
+and cannot disturb either. `com.kryon.launcher.qa` remains available but has the signing limitation
+described in §6, which is the reason the ptrTag package exists.
 
 Do not treat a clean run as a fix. It would mean tagging was implicated, and the next step is
 identifying which library, not shipping the opt-out.
