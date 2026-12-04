@@ -166,13 +166,13 @@ fun PlayStageScreen(
         // ── The stage ────────────────────────────────────────────────────────────────────────────
         item(key = "stage") {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val stageHeight = when {
-                    // Shorter phones get a shorter stage so Play stays above the fold at 640dp
-                    // tall, which is the Vivo Y51A class.
-                    maxHeight < 620.dp -> 268.dp
-                    maxHeight < 720.dp -> 310.dp
-                    else -> 344.dp
-                }
+                // The stage takes a share of the screen rather than a fixed height. Fixed heights
+                // left a dead band between the configuration row and the nav on a 640dp phone -
+                // the stage was sized for a taller screen and the rest of the content is short.
+                // Clamped so it never eats the Play button on a short screen or overwhelms a tall
+                // one.
+                val stageHeight = (maxHeight * 0.46f)
+                    .coerceIn(260.dp, 380.dp)
                 val stageWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) {
                     maxWidth.roundToPx()
                 }
@@ -478,6 +478,35 @@ fun PlayStageScreen(
                     toggleEnabled = !actionsLocked,
                     onToggle = { onToggleMod(mod.fileName) }
                 )
+            }
+        } else {
+            // With no mods the screen used to end in a large empty band. Stating the situation
+            // and offering the one action that changes it is better use of the space than
+            // nothing, and it is true: there are no mods, and they are installable.
+            item(key = "noMods") {
+                Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
+                    Spacer(Modifier.height(20.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "NO MODS INSTALLED",
+                            style = NexusDisplay.Marker,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.weight(1f))
+                        QuietAction(
+                            label = "Browse",
+                            onClick = onOpenDiscover,
+                            enabled = !actionsLocked
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Mods, shaders and resource packs install into this instance. " +
+                            "The game reads them the next time it starts.",
+                        style = NexusDisplay.Meta,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

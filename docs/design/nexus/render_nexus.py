@@ -267,21 +267,34 @@ class Canvas:
         c = lerp(self.t["accent"], self.t["background"], 1 - alpha)
         self.d.rectangle([0, y, self.W, y + 1], fill=c)
 
-    def play_action(self, label="PLAY", enabled=True, x0=None, x1=None):
-        x0 = x0 if x0 is not None else self.pad
-        x1 = x1 if x1 is not None else self.W - self.pad
-        h = 52
-        bg = self.t["accent"] if enabled else self.t["surfaceVariant"]
-        fg = self.t["background"] if enabled else self.t["onSurfaceVariant"]
-        self.d.rounded_rectangle([x0, self.y, x1, self.y + h], radius=12, fill=bg)
-        f = font(12, self.fs, bold=True)
-        # play glyph
-        cy = self.y + h // 2
-        gx = (x0 + x1) // 2 - 46
-        self.d.polygon([(gx, cy - 6), (gx, cy + 6), (gx + 11, cy)], fill=fg)
-        tw = sum(self.d.textlength(ch, font=f) + 2.4 for ch in label)
-        self.d.text(((x0 + x1) / 2 - tw / 2 + 8, cy - int(6 * self.fs)), label, font=f, fill=fg)
-        self.y += h
+    def play_action(self, label="PLAY", enabled=True, x0=None, x1=None, pressed=False):
+        """Mirrors PlayAction: asymmetric corners, 22px glyph, 13sp Black label, pressed offset."""
+        t = self.t
+        x0 = self.pad if x0 is None else x0
+        x1 = (self.W - self.pad) if x1 is None else x1
+        y = self.y + (1 if pressed else 0)
+        h = 54
+        accent = t["accent"] if enabled else t["surfaceVariant"]
+        fg = t["background"] if enabled else t["onSurfaceVariant"]
+        if pressed:
+            accent = lerp(t["accent"], t["background"], 0.08)
+        # Squared leading edge, rounded trailing corners: a console key, not a pill.
+        self.d.rounded_rectangle([x0, y, x1, y + h], radius=12, fill=accent,
+                                 corners=(False, True, True, False))
+        # Play glyph: a triangle.
+        cx = (x0 + x1) / 2
+        gx = cx - 34
+        self.d.polygon([(gx, y + h / 2 - 9), (gx, y + h / 2 + 9), (gx + 15, y + h / 2)], fill=fg)
+        f = font(13, self.fs, bold=True)
+        tw = self.d.textlength(label.upper(), font=f)
+        tracking = 3 * self.fs
+        total = tw + tracking * (len(label) - 1)
+        tx = cx - total / 2 + 22
+        for ch in label.upper():
+            self.d.text((tx, y + h / 2 - 8), ch, font=f, fill=fg)
+            tx += self.d.textlength(ch, font=f) + tracking
+        self.y = y + h
+
 
     def nav(self, items, selected):
         bar_h = 66
@@ -315,9 +328,8 @@ NAV = ["Play", "Instances", "Mods", "Controls", "Skins"]
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
 def play(theme, fs=1.0, W=360, H=800, low_end=False):
     c = Canvas(W, H, theme, fs)
-    stage_h = 310 if H < 720 else 344
-    if H < 620:
-        stage_h = 224
+    # Proportional to screen height, clamped the same way the Kotlin does it.
+    stage_h = int(max(260, min(380, H * 0.46)))
     c.block_world(0, 0, W, stage_h, seed_phase=1.9, low_end=low_end)
 
     # title block pulled up over the foot of the art (-34dp), exactly as PlayStageScreen does
@@ -408,7 +420,20 @@ def play(theme, fs=1.0, W=360, H=800, low_end=False):
     for line in ("2048 MB heap", "100% res", "60 FPS cap"):
         c.d.text((xx, c.y), line, font=font(10, fs, mono=True), fill=theme["onSurfaceVariant"])
         xx += c.d.textlength(line, font=font(10, fs, mono=True)) + 14
-    c.y += 20
+    c.y += 24
+
+    # Empty-mods state: states the situation and offers the one action that changes it.
+    c.d.text((c.pad, c.y), "NO MODS INSTALLED", font=font(10, fs, bold=True),
+             fill=theme["onSurfaceVariant"])
+    browse = "BROWSE"
+    c.d.text((W - c.pad - c.d.textlength(browse, font=font(10, fs, bold=True)), c.y),
+             browse, font=font(10, fs, bold=True), fill=theme["accent"])
+    c.y += 16
+    c.d.text((c.pad, c.y), "Mods, shaders and resource packs install", font=font(11, fs),
+             fill=theme["onSurfaceVariant"])
+    c.d.text((c.pad, c.y + 15), "into this instance.", font=font(11, fs),
+             fill=theme["onSurfaceVariant"])
+    c.y += 40
 
     c.nav(NAV, 0)
     return c.img

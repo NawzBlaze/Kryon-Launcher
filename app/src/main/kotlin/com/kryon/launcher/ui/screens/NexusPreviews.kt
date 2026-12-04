@@ -349,4 +349,70 @@ private fun SkinsPreview() {
             onDeleteSkin = noopString
         )
     }
+
+    // ── States added with the gap fixes ──────────────────────────────────────────────────────────
+
+    @Preview(
+        name = "Instances three covers",
+        widthDp = 360,
+        heightDp = 800,
+        showBackground = true
+    )
+    @Composable
+    private fun InstancesWithDeletableCovers() {
+        // With more than one instance every cover accepts a long press, and the accessibility
+        // label says so - a screen reader has no long press and would otherwise never learn the
+        // gesture exists. With exactly one instance the gesture is withheld, since deleting it
+        // would leave the launcher with nothing to launch.
+        PreviewFrame {
+            InstancesLibraryScreen(
+                state = previewState(),
+                installProgress = null,
+                onSelectInstance = noopString,
+                onCreateInstance = noopInstanceCreate,
+                onDeleteInstance = noopString,
+                onUpdateRenderer = { _, _, _ -> },
+                onPlayInstance = {},
+                onOpenControls = {}
+            )
+        }
+    }
+
+    @Preview(name = "Play with mods", widthDp = 360, heightDp = 800, showBackground = true)
+    @Composable
+    private fun PlayWithMods() {
+        // The mod rows are toggleable; this is the state where they are visible.
+        PreviewFrame {
+            PlayStageScreen(
+                state = previewState(),
+                installProgress = null,
+                onSelectInstance = noopString,
+                onCreateInstance = noopInstanceCreate,
+                onDeleteInstance = noopString,
+                onApplyPreset = {},
+                onOpenDiscover = {},
+                onOpenInstances = {},
+                onPlayInstance = {},
+                onLaunchGameSurface = { _, _ -> },
+                onInstallJre = {},
+                onDismissLaunchPreview = {},
+                onToggleMod = {}
+            )
+        }
+    }
+
+    @Preview(name = "Skins dark stage", widthDp = 360, heightDp = 800, showBackground = true)
+    @Composable
+    private fun SkinsStage() {
+        PreviewFrame {
+            SkinsScreen(
+                state = previewState(),
+                onFetchOnlineSkin = { _, _ -> },
+                onFetchElyBySkin = {},
+                onImportLocalSkin = { _, _, _ -> },
+                onSelectSkin = noopString,
+                onDeleteSkin = noopString
+            )
+        }
+    }
 }
