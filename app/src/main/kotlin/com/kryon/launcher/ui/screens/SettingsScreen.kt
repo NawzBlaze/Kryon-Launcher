@@ -52,11 +52,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
+import com.kryon.launcher.ui.components.KryonScreenHeader
+import com.kryon.launcher.ui.components.KryonSectionLabel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.theme.toColorScheme
@@ -117,36 +118,19 @@ fun SettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Screen title — the Stitch "Controls & Video" screen. Every section that used to live in
-        // Settings is still on this screen, in the same order: Accounts, Memory/Display/Controls,
-        // Advanced Runtime & Renderers, Compatibility.
+        // Screen title. The eyebrow carries the "where am I" signal, so the five bottom-rail
+        // destinations all share one header shape and the page below is pure content.
         item(key = "screen_title") {
-            Column {
-                Text(
-                    text = "Controls & Settings",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Accounts, memory, renderers and the in-game touch HUD",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            KryonScreenHeader(
+                title = "Controls & Settings",
+                eyebrow = "Launcher",
+                supporting = "Accounts, memory, renderers and the in-game touch HUD."
+            )
         }
 
         // Accounts Section
         item(key = "accounts_header") {
-            Text(
-                text = "Accounts",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            KryonSectionLabel(text = "Accounts")
         }
 
         items(state.accounts, key = { it.id }) { account ->
@@ -198,7 +182,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Add Player Account", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    KryonSectionLabel(text = "Add an account")
                     OutlinedTextField(
                         value = offlineUsername,
                         onValueChange = { offlineUsername = it },
@@ -307,7 +291,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    KryonSectionLabel(text = "Memory, display & controls")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -376,7 +360,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Advanced Runtime & Renderers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            KryonSectionLabel(text = "Runtime & renderers")
                             val jreSummary = if (state.installedJres.isEmpty()) "None" else state.installedJres.joinToString { "J${it.majorVersion}" }
                             Text(
                                 "Java: $jreSummary • LWJGL JARs: ${state.lwjglJarCount}",
@@ -465,7 +449,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Compatibility & Limitations", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    KryonSectionLabel(text = "Compatibility")
                     Text(
                         text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64); device/runtime combinations are not broadly verified. " +
                             "Minecraft versions below 1.13 (LWJGL 2), Forge/NeoForge, and Microsoft OAuth are not supported. " +

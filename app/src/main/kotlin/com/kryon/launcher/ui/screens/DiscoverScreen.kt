@@ -46,8 +46,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kryon.launcher.core.model.ModProject
 import com.kryon.launcher.core.model.ResourceKind
+import com.kryon.launcher.ui.components.KryonScreenHeader
 import com.kryon.launcher.ui.KryonUiState
-import com.kryon.launcher.ui.theme.KryonTokens
 
 @Composable
 fun DiscoverScreen(
@@ -70,26 +70,20 @@ fun DiscoverScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // Header — Stitch "Mods & Modpacks" puts the title above a target line naming the instance
-        // the install will land in, so an install is never a guess about which instance changes.
-        Text(
-            text = "Mods & Modpacks",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = if (active != null) {
-                "Target: ${active.name} · ${active.minecraftVersion} · ${active.modLoader.displayName}"
+        KryonScreenHeader(
+            title = "Mods",
+            eyebrow = active?.let { "For ${it.name}" },
+            supporting = if (active != null) {
+                "${active.minecraftVersion} · ${active.modLoader.displayName}. Every result is " +
+                    "filtered to this version and loader before it can be installed."
             } else {
-                "No instance selected — create one in Instances before installing"
+                "No instance selected. Create one in Play before installing."
             },
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active != null) KryonTokens.AccentAmethyst else MaterialTheme.colorScheme.error,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            supportingColor = if (active != null) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.error
+            }
         )
 
         Spacer(Modifier.height(10.dp))

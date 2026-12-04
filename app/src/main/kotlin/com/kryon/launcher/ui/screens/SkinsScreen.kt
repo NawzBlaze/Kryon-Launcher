@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -47,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kryon.launcher.core.model.SkinModel
+import com.kryon.launcher.ui.components.KryonScreenHeader
+import com.kryon.launcher.ui.components.KryonSectionLabel
 import com.kryon.launcher.core.skins.OnlineSkinCatalog
 import com.kryon.launcher.core.skins.OnlineSkinItem
 import com.kryon.launcher.ui.KryonUiState
@@ -90,26 +90,25 @@ fun SkinsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Active Character Showcase
-        item {
+        item(key = "header") {
+            KryonScreenHeader(
+                title = "Skins",
+                eyebrow = "Your character",
+                supporting = "The active skin is used the next time Minecraft launches. " +
+                    "Online skins are browsed from the web and only saved when you set them."
+            )
+        }
+
+        // Active Character Showcase. The gradient fill, the 22dp radius and the tinted border are
+        // gone: the 148dp render is the only thing on this screen that needs to be big, so it is
+        // the thing that is emphasised, on a plain surface.
+        item(key = "active_skin") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                        RoundedCornerShape(22.dp)
-                    )
-                    .padding(18.dp)
+                    .clip(RoundedCornerShape(KryonTokens.CornerLg))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                    .padding(KryonTokens.GutterMd)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -125,18 +124,12 @@ fun SkinsScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = state.activeAccount?.authType?.displayName ?: "Offline",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = state.activeAccount?.authType?.displayName ?: "Offline",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
                             text = state.activeSkin?.name ?: "Default Character",
                             style = MaterialTheme.typography.titleMedium,
@@ -158,11 +151,7 @@ fun SkinsScreen(
         // Web-Streamed Online Skins Gallery (Zero storage until user taps Setup!)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Online Skins Gallery",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                KryonSectionLabel(text = "Online gallery")
                 Text(
                     text = "Streamed live from web — tap any skin, then tap Setup Skin to apply.",
                     style = MaterialTheme.typography.bodySmall,

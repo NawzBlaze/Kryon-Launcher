@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
@@ -95,50 +94,28 @@ fun VersionsScreen(
         verticalArrangement = Arrangement.spacedBy(KryonTokens.GutterSm)
     ) {
         item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Instances",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                Button(
-                    onClick = { showCreateDialog = true },
-                    enabled = !actionsLocked,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = KryonTokens.GutterMd, vertical = 8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+            KryonScreenHeader(
+                title = "Instances",
+                eyebrow = "Manage",
+                supporting = "Each instance is its own game directory, mods, worlds and memory setting.",
+                trailing = {
+                    KryonTextAction(
+                        label = "New",
+                        enabled = !actionsLocked,
+                        onClick = { showCreateDialog = true }
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("New Instance", fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
-            }
+            )
         }
 
         if (state.instances.isEmpty()) {
             item(key = "empty") {
-                Panel {
-                    Text(
-                        text = "No instances yet",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Create an instance to pick a Minecraft version and modloader. " +
-                            "A vanilla 1.21.1 instance is created the first time you launch Kryon.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "No instances yet. Create one to pick a Minecraft version and " +
+                        "modloader; a vanilla instance is created the first time you launch Kryon.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

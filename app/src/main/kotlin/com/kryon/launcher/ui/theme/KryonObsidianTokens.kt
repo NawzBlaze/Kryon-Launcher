@@ -91,6 +91,14 @@ object KryonTokens {
     /** Thickness of the active-focus ring. */
     val FocusRingDp = 2.dp
 
+    /**
+     * Fixed height of the single primary action on a screen.
+     *
+     * Fixed rather than padding-derived so the touch target never shrinks or grows with font scale,
+     * and so the Play button is the same size on every screen that uses it.
+     */
+    val PrimaryActionHeight = 52.dp
+
     // --- Motion (design system: state-change 100ms, surface-enter 220ms) ---
     const val MotionStateChangeMs = 100
     const val MotionSurfaceEnterMs = 220
