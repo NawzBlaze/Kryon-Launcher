@@ -214,7 +214,9 @@ fun PlayStageScreen(
                     // BoxWithConstraints receiver is unambiguously in scope, and passed down as a
                     // plain value. Nested scopes shadow `maxWidth` and it resolved against the
                     // wrong receiver three composables deep.
-                    val stageWidth = maxWidth
+                    // `this@BoxWithConstraints` because there is an intervening ColumnScope
+                    // receiver here; a bare `maxWidth` does not resolve through it.
+                    val stageWidth = this@BoxWithConstraints.maxWidth
                     Column(
                         modifier = Modifier
                             .offset(y = (-34).dp)
