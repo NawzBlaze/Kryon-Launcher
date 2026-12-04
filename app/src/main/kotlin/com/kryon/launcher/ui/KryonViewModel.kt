@@ -761,7 +761,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
             runtimeLibraryPath = spec.runtimeLibraryPath,
             relaunchLauncherOnExit = lowRamFreeLauncher,
+            // The argv JLI receives is one flat list - that is what JLI takes - and the game
+            // arguments are also carried separately so nothing has to re-split argv later.
             launchArgs = spec.jvmArgs + spec.gameArgs,
+            gameArgs = spec.gameArgs,
             environment = spec.environment,
             accountId = spec.accountId,
             needsSessionToken = spec.needsSessionToken
@@ -797,6 +800,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // Defence in depth: never persist a real token even if a future caller changes the spec.
         val config = rawConfig.copy(
             launchArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.launchArgs)
+                .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg },
+            gameArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.gameArgs)
                 .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg }
         )
         if (LaunchArgsBuilder.containsSensitiveToken(config.launchArgs.joinToString(" "))) {

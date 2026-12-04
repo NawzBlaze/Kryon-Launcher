@@ -1,7 +1,9 @@
 package com.kryon.launcher.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -316,6 +318,7 @@ fun InstancesLibraryScreen(
  * accent hairline under the cover, a lifted cover surface and full-strength type for the name - so
  * it survives both a dark theme and a high-contrast accessibility setting.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InstanceCover(
     instance: com.kryon.launcher.core.model.MinecraftInstance,
@@ -338,13 +341,28 @@ private fun InstanceCover(
                 .fillMaxWidth()
                 .height(112.dp)
                 .clip(RoundedCornerShape(KryonTokens.CornerMd))
-                .clickable(enabled = enabled, onClick = onSelect)
+                // Long press is threaded through to a confirmation dialog, never an immediate
+                // delete. `clickable` cannot report a long press at all, which is why the
+                // documented gesture did nothing.
+                .combinedClickable(
+                    enabled = enabled,
+                    onLongClick = onLongPressDelete,
+                    onClick = onSelect
+                )
                 .semantics {
                     role = Role.Tab
                     this.selected = selected
-                    contentDescription =
-                        "${instance.name}, Minecraft ${instance.minecraftVersion}, " +
-                            instance.modLoader.displayName + if (selected) ", selected" else ""
+                    contentDescription = buildString {
+                        append(instance.name)
+                        append(", Minecraft ")
+                        append(instance.minecraftVersion)
+                        append(", ")
+                        append(instance.modLoader.displayName)
+                        if (selected) append(", selected")
+                        // Screen readers have no long press. Say the action exists, since the
+                        // gesture is otherwise undiscoverable without sighted trial and error.
+                        if (onLongPressDelete != null) append(". Long press to delete")
+                    }
                 }
         ) {
             // Cover field: a two-stop gradient in the loader's hue. Cheap, and it gives every

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -109,6 +110,7 @@ fun PlayStageScreen(
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
     onInstallJre: (Int) -> Unit,
     onDismissLaunchPreview: () -> Unit,
+    onToggleMod: (String) -> Unit = {},
     onBlockedPlay: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -470,7 +472,9 @@ fun PlayStageScreen(
                 ModRow(
                     title = mod.title,
                     enabled = mod.enabled,
-                    showDivider = index != 0
+                    showDivider = index != 0,
+                    toggleEnabled = !actionsLocked,
+                    onToggle = { onToggleMod(mod.fileName) }
                 )
             }
         }
@@ -819,8 +823,21 @@ private fun InstallBar(progress: InstallProgress) {
     }
 }
 
+/**
+ * One installed mod, with a working enable/disable switch.
+ *
+ * The whole row is the target, not just the ON/OFF word: toggling a mod is a routine action and a
+ * 20dp glyph is not a fair hit area. The row is 48dp tall and the label carries the state for
+ * screen readers, so the state is not expressed by colour alone.
+ */
 @Composable
-private fun ModRow(title: String, enabled: Boolean, showDivider: Boolean) {
+private fun ModRow(
+    title: String,
+    enabled: Boolean,
+    showDivider: Boolean,
+    toggleEnabled: Boolean,
+    onToggle: () -> Unit
+) {
     Column(modifier = Modifier.padding(horizontal = KryonTokens.GutterMd)) {
         if (showDivider) {
             Box(
@@ -833,13 +850,23 @@ private fun ModRow(title: String, enabled: Boolean, showDivider: Boolean) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp),
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = enabled,
+                    enabled = toggleEnabled,
+                    role = Role.Switch,
+                    onValueChange = { onToggle() }
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = title,
                 style = NexusDisplay.Body,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)

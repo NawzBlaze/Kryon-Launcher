@@ -141,7 +141,25 @@ data class PendingLaunchConfig(
     /** Separate Android linker search path; this may include JRE lib/server for dlopen only. */
     val runtimeLibraryPath: String = "",
     val relaunchLauncherOnExit: Boolean = false,
+    /**
+     * The exact argv handed to JLI: `jvmArgs + mainClass + gameArgs`, in that order. This is the
+     * only list that starts the VM, so it is the one that stays flat - JLI takes a single argv.
+     */
     val launchArgs: List<String> = emptyList(),
+    /**
+     * The game arguments on their own (`--username ... --uuid ...`), without the JVM flags and
+     * without the main class.
+     *
+     * These used to be recoverable only by re-deriving them, because `launchArgs` concatenated the
+     * JVM flags and the game arguments and the boundary between them was lost. Anything that needs
+     * to reason about the game arguments specifically - redacting credentials positionally, or
+     * checking which fields the game will actually receive - cannot split that list reliably, since
+     * a JVM flag can take a separate value token and a value can look like a game argument.
+     *
+     * Defaults to empty so configs written before this field existed still decode (the reader sets
+     * `ignoreUnknownKeys` and every field has a default).
+     */
+    val gameArgs: List<String> = emptyList(),
     val environment: Map<String, String> = emptyMap(),
     /** Account identity used to re-read the token at launch time; tokens are never written here. */
     val accountId: String = "",
@@ -239,10 +257,14 @@ class GameActivity : ComponentActivity() {
                 return
             }
             gameSessionToken = token
+            // Substitute in both lists. They are separate fields now, so updating only argv
+            // would leave the token-bearing game argument unreplaced in `gameArgs`.
+            val inject: (String) -> String = { arg ->
+                if (arg == LaunchArgsBuilder.TOKEN_PLACEHOLDER) token else arg
+            }
             config = config.copy(
-                launchArgs = config.launchArgs.map { arg ->
-                    if (arg == LaunchArgsBuilder.TOKEN_PLACEHOLDER) token else arg
-                }
+                launchArgs = config.launchArgs.map(inject),
+                gameArgs = config.gameArgs.map(inject)
             )
         }
         relaunchOnExit = config.relaunchLauncherOnExit

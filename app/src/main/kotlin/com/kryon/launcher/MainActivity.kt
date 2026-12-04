@@ -238,6 +238,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         },
                         onInstallJre = viewModel::installCompleteRuntime,
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
+                        onToggleMod = viewModel::toggleInstalledMod,
                         onBlockedPlay = viewModel::reportLaunchBlocked
                     )
                     KryonDestinations.INSTANCES -> InstancesLibraryScreen(

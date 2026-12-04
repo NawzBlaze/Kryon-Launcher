@@ -4,11 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
@@ -45,189 +39,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kryon.launcher.BuildConfig
-import com.kryon.launcher.R
-import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.ui.theme.KryonTokens
 import com.kryon.launcher.ui.theme.NexusDisplay
 
-/**
- * The slim floating utility bar from the Stitch "Home & Play Hub" / "Instances" / "Mods" screens:
- * Kryon emblem, "Kryon" wordmark with the build tag, then the active player and runtime status.
- *
- * Everything shown here is real: the build tag comes from [BuildConfig.VERSION_NAME], the player
- * from the selected account, and the right-hand chip from the launcher's own JVM flags
- * ("2400 MB allocated" is the `-Xmx` we pass today, not a measured value).
- */
-@Composable
-fun KryonHudTopBar(
-    activeAccount: Account?,
-    /** `-Xmx` in MB actually passed to the game JVM, or null when no plan exists yet. */
-    allocatedHeapMb: Int?,
-    /** Java major required by the selected instance, or null when unknown. */
-    javaMajor: Int?,
-    modifier: Modifier = Modifier
-) {
-    // Same legibility rule as the bottom rail: a fixed dark-surface accent is invisible on the
-    // light presets, where this pill also appears.
-    val accent = KryonTokens.accentFor(
-        darkForm = KryonTokens.AccentIceCyan,
-        lightForm = KryonTokens.AccentIceCyanOnLight,
-        surface = MaterialTheme.colorScheme.surface
-    )
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = KryonTokens.GutterMd, vertical = KryonTokens.GutterSm),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        BrandMark()
-
-        Spacer(Modifier.width(KryonTokens.GutterSm))
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "KRYON",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
-                maxLines = 1
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(KryonTokens.CornerSm))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-                maxLines = 1
-            )
-        }
-
-        Spacer(Modifier.weight(1f))
-
-        // Telemetry pill: the Java runtime the selected instance needs and the heap we will give it.
-        val telemetry = buildList {
-            javaMajor?.let { add("Java $it") }
-            allocatedHeapMb?.let { add("${it} MB") }
-        }.joinToString(" · ")
-        if (telemetry.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier.padding(end = KryonTokens.GutterSm)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = telemetry,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        PlayerBadge(activeAccount)
-    }
-}
-
-@Composable
-private fun BrandMark() {
-    // Decorative hairline: same theme-aware accent, at the same low alpha as before.
-    val accent = KryonTokens.accentFor(
-        darkForm = KryonTokens.AccentIceCyan,
-        lightForm = KryonTokens.AccentIceCyanOnLight,
-        surface = MaterialTheme.colorScheme.surface
-    )
-    Surface(
-        shape = RoundedCornerShape(KryonTokens.CornerSm),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier
-            .size(32.dp)
-            .border(
-                KryonTokens.HairlineDp,
-                accent.copy(alpha = 0.45f),
-                RoundedCornerShape(KryonTokens.CornerSm)
-            )
-    ) {
-        // The bundled emblem is already the finished crystal mark; Image (not Icon) so no
-        // tint is applied and no vector tint machinery is needed.
-        Image(
-            painter = painterResource(id = R.drawable.kryon_brand_logo),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-    }
-}
 
 /**
  * Player avatar with a presence dot. The dot reflects real state only: filled when an account is
  * selected, muted when nobody is signed in. No fabricated "online" controller/session status.
  */
-@Composable
-private fun PlayerBadge(account: Account?) {
-    val label = account?.username?.takeIf { it.isNotBlank() }
-    val initials = label?.take(2)?.uppercase() ?: "—"
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .semantics {
-                contentDescription = label?.let { "Player: $it" } ?: "No player account selected"
-            }
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = if (label != null) {
-                KryonTokens.AccentAmethyst.copy(alpha = 0.25f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            modifier = Modifier.size(32.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = initials,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
-        }
-        if (label != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(KryonTokens.AccentSuccess)
-                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-            )
-        }
-    }
-}
 
 /** One destination in the bottom HUD rail. */
 data class KryonNavDestination(

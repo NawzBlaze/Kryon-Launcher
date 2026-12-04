@@ -46,6 +46,31 @@ object DiagnosticsArchive {
     data class Skipped(val entryName: String, val reason: String)
 
     /**
+     * Removes anything path-shaped from a human-readable reason string.
+     *
+     * Skipped reasons end up in `MANIFEST.txt`, which the user is asked to share. An absolute path
+     * discloses the device's app-private directory layout and, in an instance path, the name the
+     * user gave their instance. Every reason is passed through this before it is declared, so a
+     * new reason cannot reintroduce a leak by accident.
+     *
+     * Deliberately conservative: it does not try to be clever about what "counts" as a path. A
+     * token containing a path separator is replaced, which keeps the surrounding sentence readable.
+     */
+    /**
+     * Builds a [Skipped] with its reason already scrubbed, so no call site has to remember to.
+     */
+    private fun skippedEntry(entryName: String, reason: String): Skipped =
+        Skipped(entryName, redactReason(reason))
+
+    fun redactReason(reason: String): String {
+        if (reason.isBlank()) return reason
+        return reason.split(' ').joinToString(" ") { token ->
+            if (token.contains('/') || token.contains('\\')) "<path>" else token
+        }
+    }
+
+
+    /**
      * Byte budget for one archive.
      *
      * A game log is the whole point of this feature, so the default is generous - but "no
@@ -92,12 +117,15 @@ object DiagnosticsArchive {
         ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
             for (source in sources) {
                 if (!source.file.isFile) {
-                    skipped += Skipped(source.entryName, "not present: ${source.file.absolutePath}")
+                    // The source's declared name, never the absolute path. The path embeds the
+                    // app-private layout and the instance directory name, and it is meaningless to
+                    // whoever receives the archive - it will never exist on their machine.
+                    skipped += skippedEntry(source.entryName, "not present (looked for ${source.entryName})")
                     continue
                 }
                 val originalBytes = source.file.length()
                 if (totalBytes >= totalBudgetBytes) {
-                    skipped += Skipped(source.entryName, "archive byte budget reached ($totalBudgetBytes bytes)")
+                    skipped += skippedEntry(source.entryName, "archive byte budget reached ($totalBudgetBytes bytes)")
                     continue
                 }
                 // A file larger than the entry budget is never read whole. `readText()` would
@@ -116,7 +144,7 @@ object DiagnosticsArchive {
                     runCatching { source.file.readText() }.getOrNull()
                 }
                 if (text == null) {
-                    skipped += Skipped(source.entryName, "unreadable (permissions or encoding)")
+                    skipped += skippedEntry(source.entryName, "unreadable (permissions or encoding)")
                     continue
                 }
                 // Explicit Triple: `a to b to c` parses as ((a,b),c), which does not destructure
@@ -141,7 +169,7 @@ object DiagnosticsArchive {
                 // that fits at that moment can still push the archive past the cap once its real
                 // size is known. The cap has to be enforced where the bytes are actually counted.
                 if (totalBytes + bytes.size > totalBudgetBytes) {
-                    skipped += Skipped(
+                    skipped += skippedEntry(
                         source.entryName,
                         "would exceed the archive budget (${totalBytes + bytes.size} > $totalBudgetBytes bytes)"
                     )
@@ -165,7 +193,7 @@ object DiagnosticsArchive {
             for ((name, body) in extraEntries) {
                 val bytes = body.toByteArray()
                 if (totalBytes + bytes.size > totalBudgetBytes) {
-                    skipped += Skipped(name, "archive byte budget reached ($totalBudgetBytes bytes)")
+                    skipped += skippedEntry(name, "archive byte budget reached ($totalBudgetBytes bytes)")
                     continue
                 }
                 totalBytes += bytes.size.toLong()

@@ -352,4 +352,57 @@ class DiagnosticsArchiveTest {
         assertFalse("a JWT-shaped token must not survive without its flag", redacted.contains("SflKxwRJSMeKKF2QT4"))
     }
 
+    // ── Skipped reasons must not disclose absolute paths ─────────────────────────────────────────
+
+    @Test
+    fun `a missing source is reported without its absolute path`() {
+        val missing = File(temp.root, "does-not-exist.log")
+        val archive = File(temp.root, "diagnostics.zip")
+        DiagnosticsArchive.build(
+            archive,
+            listOf(DiagnosticsArchive.Source("latest.log", missing))
+        )
+
+        val manifest = ZipFile(archive).use { zip ->
+            val entry = zip.getEntry("MANIFEST.txt")
+            zip.getInputStream(entry).bufferedReader().readText()
+        }
+
+        assertTrue("the missing entry must still be named", manifest.contains("latest.log"))
+        assertFalse(
+            "the absolute path of an app-private file must not reach a shared archive",
+            manifest.contains(temp.root.absolutePath)
+        )
+        assertFalse(
+            "no path separator may survive in a skip reason",
+            Regex("not present[^\\n]*/").containsMatchIn(manifest)
+        )
+    }
+
+    @Test
+    fun `redactReason removes path-shaped tokens and keeps the sentence readable`() {
+        val reason = "not present: /data/user/0/com.kryon.launcher/files/instances/Survival/logs/latest.log"
+        val redacted = DiagnosticsArchive.redactReason(reason)
+
+        assertFalse("no absolute path may survive", redacted.contains("/data/user"))
+        assertFalse("no instance directory name may survive", redacted.contains("Survival"))
+        assertTrue("the reason must still be legible", redacted.startsWith("not present:"))
+        assertTrue("the placeholder must be present", redacted.contains("<path>"))
+    }
+
+    @Test
+    fun `redactReason leaves an ordinary sentence untouched`() {
+        val reason = "archive byte budget reached (52428800 bytes)"
+        assertEquals(reason, DiagnosticsArchive.redactReason(reason))
+    }
+
+    @Test
+    fun `a reason carrying a relative path is also scrubbed`() {
+        // Not every path is absolute. A reason that embeds "instances/Survival/..." leaks the same
+        // name the user chose for their instance.
+        val redacted = DiagnosticsArchive.redactReason("unreadable: instances/Survival/options.txt")
+        assertFalse(redacted.contains("Survival"))
+        assertTrue(redacted.contains("<path>"))
+    }
+
 }
