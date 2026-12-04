@@ -210,6 +210,11 @@ fun PlayStageScreen(
                     // Title block, pulled up over the foot of the art so type and image are one
                     // object. The negative offset is what makes this read as a console splash
                     // instead of an image with a heading below it.
+                    // The width that decides type size, captured here where the
+                    // BoxWithConstraints receiver is unambiguously in scope, and passed down as a
+                    // plain value. Nested scopes shadow `maxWidth` and it resolved against the
+                    // wrong receiver three composables deep.
+                    val stageWidth = maxWidth
                     Column(
                         modifier = Modifier
                             .offset(y = (-34).dp)
@@ -221,7 +226,7 @@ fun PlayStageScreen(
                             parts = buildList {
                                 active?.minecraftVersion?.let { add("MC $it") }
                                 active?.modLoader?.displayName?.let { add(it.uppercase()) }
-                                if (maxWidth >= 380.dp) {
+                                if (stageWidth >= 380.dp) {
                                     active?.loaderVersion?.takeIf { it.isNotBlank() }?.let { add(it) }
                                 }
                             },
@@ -233,8 +238,8 @@ fun PlayStageScreen(
                         // edge. The accessible move is to keep the text on screen and shrink the
                         // type, not to clip the name someone gave their instance.
                         val fitSize = when {
-                            maxWidth < 340.dp -> 26.sp
-                            maxWidth < 380.dp -> 30.sp
+                            stageWidth < 340.dp -> 26.sp
+                            stageWidth < 380.dp -> 30.sp
                             else -> 34.sp
                         }
                         val scaledTitle = NexusDisplay.Title.copy(
