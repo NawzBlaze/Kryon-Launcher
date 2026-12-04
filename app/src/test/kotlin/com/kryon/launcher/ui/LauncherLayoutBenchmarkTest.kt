@@ -73,7 +73,7 @@ class LauncherLayoutBenchmarkTest {
                 val disabled = mods.size - enabled
                 // The label actually rendered: one string, no intermediate collections.
                 val label = "$enabled enabled, $disabled disabled"
-                check(label.isNotEmpty())
+                assertTrue(label.isNotEmpty())
             }
         }
         assertTrue("mod summary took ${nanos / 1_000_000} ms for 2,000 iterations", nanos < 500_000_000)
@@ -92,7 +92,7 @@ class LauncherLayoutBenchmarkTest {
 
         val nanos = measureNanoTime {
             repeat(5_000) {
-                values.forEach { v -> check(v.isNotBlank()) }
+                values.forEach { v -> assertTrue(v.isNotBlank()) }
             }
         }
         assertTrue("fact rows took ${nanos / 1_000_000} ms for 5,000 iterations", nanos < 250_000_000)

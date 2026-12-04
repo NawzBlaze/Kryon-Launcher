@@ -121,7 +121,7 @@ class BlockWorldMathTest {
                     stepPx = 5f
                 )
             }
-            check(sum.isFinite())
+            assertTrue(sum.isFinite())
         }
 
         repeat(50) { sampleOneImage() } // warm the JIT
