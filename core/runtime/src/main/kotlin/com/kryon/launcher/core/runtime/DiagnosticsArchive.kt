@@ -78,17 +78,18 @@ object DiagnosticsArchive {
                     skipped += Skipped(source.entryName, "unreadable (permissions or encoding)")
                     continue
                 }
+                // Explicit Triple: `a to b to c` parses as ((a,b),c), which does not destructure
+                // into three names and does not type-check against the redaction flag.
                 val (body, linesKept, truncated) = when {
                     source.maxLines > 0 -> {
                         val all = text.lines()
                         if (all.size > source.maxLines) {
-                            val tail = all.takeLast(source.maxLines)
-                            tail.joinToString("\n") to source.maxLines to true
+                            Triple(all.takeLast(source.maxLines).joinToString("\n"), source.maxLines, true)
                         } else {
-                            text to all.size to false
+                            Triple(text, all.size, false)
                         }
                     }
-                    else -> text to text.lines().size to false
+                    else -> Triple(text, text.lines().size, false)
                 }
                 val content = if (source.redact) LaunchArgsBuilder.redactCrashReport(body) else body
                 val bytes = content.toByteArray()

@@ -162,22 +162,23 @@ class DiagnosticsCollector(
 
             val warnings = DiagnosticsArchive.secretsPresentIn(zipFile)
             if (warnings.isNotEmpty()) {
-                // Refuse to produce a shareable artifact that still leaks.
+                // Refuse to produce a shareable artifact that still leaks. Expressed as an
+                // expression (not a `return` out of the runCatching lambda) so the control flow
+                // stays local and exception-safe.
                 zipFile.delete()
-                return Outcome.Failure(
+                Outcome.Failure(
                     "Export aborted: the archive still contained credential-shaped data (${warnings.first()}). " +
                         "Nothing was written outside the app."
                 )
-            }
-
-            val summary = buildList {
-                result.entries.forEach { entry ->
-                    add("${entry.entryName}: ${entry.linesKept} lines${if (entry.truncated) " (tail)" else ""}")
+            } else {
+                val summary = buildList {
+                    result.entries.forEach { entry ->
+                        add("${entry.entryName}: ${entry.linesKept} lines${if (entry.truncated) " (tail)" else ""}")
+                    }
                 }
+                val skipped = result.skipped.map { "${it.entryName} — ${it.reason}" }
+                Outcome.Success(zipFile, summary, skipped, warnings)
             }
-            val skipped = result.skipped.map { "${it.entryName} — ${it.reason}" }
-
-            Outcome.Success(zipFile, summary, skipped, warnings)
         }.getOrElse { error ->
             Outcome.Failure("Could not build the diagnostics archive: ${error.message ?: error::class.java.simpleName}")
         }

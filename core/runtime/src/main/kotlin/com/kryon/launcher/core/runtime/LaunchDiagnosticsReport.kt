@@ -31,7 +31,7 @@ object LaunchDiagnosticsReport {
         val instanceId: String,
         val minecraftVersion: String,
         val javaMajor: Int,
-        val jreRelease: AbiUtils.JreReleaseInfo?,
+        val jreRelease: JreReleaseInfo?,
         val rendererId: String,
         val glesVersion: String,
         val gpuRenderer: String,
