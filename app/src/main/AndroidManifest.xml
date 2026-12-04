@@ -30,5 +30,18 @@
             android:process=":game"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.KryonLauncher" />
+
+        <!-- Diagnostics export. FileProvider only, no READ/WRITE_EXTERNAL_STORAGE permission is
+             declared: the ZIP is produced inside the app's own files dir and shared as a
+             content:// URI with a per-intent grant. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

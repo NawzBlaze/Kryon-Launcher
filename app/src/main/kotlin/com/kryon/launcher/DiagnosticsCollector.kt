@@ -1,0 +1,218 @@
+package com.kryon.launcher
+
+import android.content.Context
+import android.os.Build
+import android.os.Debug
+import com.kryon.launcher.core.runtime.AbiUtils
+import com.kryon.launcher.core.runtime.DiagnosticsArchive
+import com.kryon.launcher.core.runtime.LaunchDiagnosticsReport
+import com.kryon.launcher.core.runtime.LaunchEventTimeline
+import com.kryon.launcher.core.runtime.LibraryDiagnostics
+import java.io.File
+
+/**
+ * Gathers everything the diagnostic ZIP contains.
+ *
+ * All the redaction and formatting rules live in core:runtime ([DiagnosticsArchive],
+ * [LaunchDiagnosticsReport]) where they are unit-tested; this class only reads Android state and
+ * decides which files to hand over.
+ */
+class DiagnosticsCollector(
+    private val context: Context,
+    private val config: PendingLaunchConfig,
+    private val timeline: LaunchEventTimeline,
+    private val jliBlockers: List<String>,
+    private val activeAbi: String,
+    private val rendererId: String,
+    private val glesVersion: String,
+    private val gpuRenderer: String,
+    private val effectiveHeapMb: Int,
+    private val availableRamBytes: Long,
+    private val totalRamBytes: Long
+) {
+
+    sealed interface Outcome {
+        data class Success(
+            val zipFile: File,
+            val summary: List<String>,
+            val skipped: List<String>,
+            val warnings: List<String>
+        ) : Outcome
+
+        data class Failure(val message: String) : Outcome
+    }
+
+    fun collect(): Outcome {
+        return runCatching {
+            val outDir = File(context.filesDir, "diagnostics").apply { mkdirs() }
+            val now = System.currentTimeMillis()
+            val zipFile = File(
+                outDir,
+                DiagnosticsArchive.archiveFileName(context.packageName, BuildConfig.VERSION_NAME, now)
+            )
+
+            // Keep the directory from growing forever: the newest 5 archives are enough.
+            outDir.listFiles { f -> f.isFile && f.name.endsWith(".zip") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(4)
+                ?.forEach { it.delete() }
+
+            val timelineSnapshot = timeline
+            val attribution = timelineSnapshot.attribute(
+                exitCode = timelineSnapshot.lastExitCode,
+                isSignal = timelineSnapshot.lastExitWasSignal,
+                jliReturnCode = DiagnosticsCollector.jliReturnCode
+            )
+
+            val libraryLog = libraryLoadLog
+            val libraryReport = LibraryDiagnostics.render(
+                LibraryDiagnostics.collect(
+                    jreRoot = config.jreRoot,
+                    libJliPath = config.libJliPath,
+                    jreArchSubdirs = AbiUtils.jreArchSubdirs(activeAbi),
+                    engineDir = config.nativeEngineDir,
+                    extraEngineLibs = LibraryDiagnostics.OPTIONAL_ENGINE_LIBS,
+                    rendererLibPath = config.rendererLibPath,
+                    activeAbi = activeAbi,
+                    loadLog = libraryLog
+                ),
+                activeAbi
+            )
+
+            val jreRelease = if (config.jreRoot.isNotBlank()) {
+                AbiUtils.parseReleaseFile(File(config.jreRoot, "release"))
+            } else null
+
+            val memoryInfo = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+            val runtime = Runtime.getRuntime()
+
+            val report = LaunchDiagnosticsReport.render(
+                LaunchDiagnosticsReport.Input(
+                    launchId = timelineSnapshot.launchId,
+                    generatedAtMs = now,
+                    packageName = context.packageName,
+                    appVersionName = BuildConfig.VERSION_NAME,
+                    appVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                    androidApi = Build.VERSION.SDK_INT,
+                    targetSdk = context.applicationInfo.targetSdkVersion,
+                    deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                    activeAbi = activeAbi,
+                    instanceName = config.instanceName,
+                    instanceId = config.instanceId,
+                    minecraftVersion = config.minecraftVersion,
+                    javaMajor = config.javaMajor,
+                    jreRelease = jreRelease,
+                    rendererId = rendererId,
+                    glesVersion = glesVersion,
+                    gpuRenderer = gpuRenderer,
+                    maxHeapMb = effectiveHeapMb,
+                    xmxArg = config.launchArgs.firstOrNull { it.startsWith("-Xmx") },
+                    availableRamBytes = availableRamBytes,
+                    totalRamBytes = totalRamBytes,
+                    heapUsedBytes = runtime.totalMemory() - runtime.freeMemory(),
+                    heapMaxBytes = runtime.maxMemory(),
+                    jvmArgs = config.launchArgs,
+                    // PendingLaunchConfig keeps one combined argv; the game portion is
+                    // everything after the main class. Reported separately for clarity.
+                    gameArgs = config.launchArgs.dropWhile { !it.contains('.') }.drop(1),
+                    environment = config.environment,
+                    jliBlockers = jliBlockers,
+                    timeline = timelineSnapshot,
+                    attribution = attribution,
+                    libraryReport = libraryReport,
+                    extraNotes = buildList {
+                        add("native PSS: ${memoryInfo.totalPss} KB")
+                        add("renderer library: ${config.rendererLibPath.ifBlank { "not set" }}")
+                        if (timelineSnapshot.lastExitCode == null) {
+                            add("No JVM exit has been reported for this launch yet.")
+                        }
+                    }
+                )
+            )
+
+            val sources = mutableListOf<DiagnosticsArchive.Source>()
+            // The full game log. This is the file that was truncated to 60 lines before.
+            if (config.workingDir.isNotBlank()) {
+                val gameLog = File(config.workingDir, "latest_kryon.log")
+                sources += DiagnosticsArchive.Source("logs/latest_kryon.log", gameLog, redact = true)
+            }
+            sources += DiagnosticsArchive.Source(
+                "logs/latest_kryon_filesdir.log",
+                File(context.filesDir, "latest_kryon.log"),
+                redact = true
+            )
+            crashFiles().forEachIndexed { index, f ->
+                sources += DiagnosticsArchive.Source("crashes/${index}-${f.name}", f, redact = true)
+            }
+            hsErrFiles().forEach { f ->
+                sources += DiagnosticsArchive.Source("jvm/${f.name}", f, redact = true)
+            }
+
+            val result = DiagnosticsArchive.build(
+                zipFile = zipFile,
+                sources = sources,
+                extraEntries = mutableMapOf("REPORT.txt" to report).apply {
+                    // The live console buffer is the only place the launcher's own stage messages
+                    // are kept; include it so the report and the log agree.
+                    if (consoleSnapshot.isNotEmpty()) {
+                        put("logs/launcher_console.txt", consoleSnapshot.joinToString("\n"))
+                    }
+                }
+            )
+
+            val warnings = DiagnosticsArchive.secretsPresentIn(zipFile)
+            if (warnings.isNotEmpty()) {
+                // Refuse to produce a shareable artifact that still leaks.
+                zipFile.delete()
+                return Outcome.Failure(
+                    "Export aborted: the archive still contained credential-shaped data (${warnings.first()}). " +
+                        "Nothing was written outside the app."
+                )
+            }
+
+            val summary = buildList {
+                result.entries.forEach { entry ->
+                    add("${entry.entryName}: ${entry.linesKept} lines${if (entry.truncated) " (tail)" else ""}")
+                }
+            }
+            val skipped = result.skipped.map { "${it.entryName} — ${it.reason}" }
+
+            Outcome.Success(zipFile, summary, skipped, warnings)
+        }.getOrElse { error ->
+            Outcome.Failure("Could not build the diagnostics archive: ${error.message ?: error::class.java.simpleName}")
+        }
+    }
+
+    /** Newest first, capped so the ZIP stays a reasonable size. */
+    private fun crashFiles(): List<File> {
+        val dir = File(context.filesDir, "crashes")
+        return dir.listFiles { f -> f.isFile && f.name.endsWith(".txt") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.take(5)
+            .orEmpty()
+    }
+
+    /** JVM fatal-error logs land in -XX:ErrorFile (= <instanceDir>/hs_err.log) or hs_err_pid*.log. */
+    private fun hsErrFiles(): List<File> {
+        val dir = File(config.workingDir.ifBlank { context.filesDir.absolutePath })
+        val direct = File(dir, "hs_err.log")
+        val extra = dir.listFiles { f ->
+            f.isFile && f.name.startsWith("hs_err") && (f.name.endsWith(".log") || f.name.endsWith(".txt"))
+        }?.sortedByDescending { it.lastModified() }?.take(2).orEmpty()
+        return (listOf(direct) + extra).distinctBy { it.absolutePath }.filter { it.isFile }
+    }
+
+    companion object {
+        /** Filled by GameActivity as native libraries load; null when nothing was recorded. */
+        @Volatile
+        var libraryLoadLog: LibraryDiagnostics.LoadLog? = null
+
+        /** Filled by GameActivity; the launcher's stage messages that never reach a file. */
+        @Volatile
+        var consoleSnapshot: List<String> = emptyList()
+
+        /** The value VMLauncher.launchJVM returned, when it returned at all. */
+        @Volatile
+        var jliReturnCode: Int? = null
+    }
+}

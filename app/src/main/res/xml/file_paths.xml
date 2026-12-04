@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the diagnostics directory is exposed, via FileProvider, so a ZIP can be handed to the
+  system share sheet. No broad storage permission is requested anywhere in the app; the
+  androidx FileProvider reads the file as the app and grants a one-shot URI to the chosen target.
+-->
+<paths>
+    <files-path name="diagnostics" path="diagnostics/" />
+    <cache-path name="diagnostics-cache" path="diagnostics/" />
+</paths>
