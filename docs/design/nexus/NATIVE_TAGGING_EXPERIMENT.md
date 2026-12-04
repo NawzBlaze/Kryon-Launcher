@@ -174,6 +174,40 @@ What has changed so the *next* ZIP is decisive:
 The report already carried the ordered launch timeline, which is what distinguishes a signal death
 from a JLI return value.
 
+### 4a. The gap the Drive search exposed
+
+Searching for an uploaded archive turned up a real defect rather than a missing file: **the archive
+named the signal but never named the library.** "Terminated by native signal (6)" is true and
+useless — it does not say whether the abort came from the renderer, the engine, or the platform, and
+those are three different investigations.
+
+`NativeFaultDigest` now closes that. Android records the exit of every process it starts, including
+children, and on API 30+ it keeps the raw tombstone bytes. `NativeCrashCapture` reads the record for
+the **`:game` process specifically** and the digest extracts:
+
+- the signal and Bionic's abort message, verbatim;
+- the **first frame that belongs to a library this launcher manages** — the renderer, the engine, or
+  the bundled JRE — as opposed to bionic's `abort()` frame that sits in front of it;
+- the distinct libraries in delivery order, so a stack that recurses through one `.so` does not hide
+  what changed.
+
+Three deliberate constraints, each of which is a test:
+
+1. **Only basenames are kept.** Tombstone frames carry absolute paths including
+   `/files/instances/<instance>/…`, and an instance name is user data. Paths are used to classify a
+   frame and then dropped; a test asserts that neither the instance name nor any `/data/` prefix can
+   reach the result.
+2. **No attribution without evidence.** If every frame is a platform library the digest says the
+   dump "does not identify a library" rather than blaming one. Being wrong here is worse than being
+   silent, because it sends the next investigation somewhere it will not find the bug.
+3. **An absent capture is stated as absent.** A release build may not expose the tombstone at all.
+   The report then says the buffer was not readable — *not* "no crash", which is the reading a blank
+   section would invite.
+
+One classification order bug was found and fixed while testing: `/apex/` was matched before `/jre`,
+so a runtime-pack library under an apex-like path was labelled "system" and the digest would have
+blamed the platform for the launcher's own JRE. Regression test added.
+
 ---
 
 ## 5. Confirmed vs hypothesis
@@ -186,6 +220,8 @@ from a JLI return value.
 | The crash is caused by Bionic pointer tagging | **Hypothesis** — the experiment tests it |
 | Disabling tagging will stop the crash | **Unknown** — that is what the QA build measures |
 | Any specific native library is incompatible | **Not investigated** — binaries could not be downloaded |
+| A diagnostics archive has been inspected | **No.** No archive exists in CI artifacts or in Drive; only a Stitch UI export was found |
+| The next archive can name the faulting library | **Implemented and unit-tested; not yet exercised on a device** |
 | Gameplay or FPS is fixed | **No claim.** No gameplay has been verified at all |
 
 ---

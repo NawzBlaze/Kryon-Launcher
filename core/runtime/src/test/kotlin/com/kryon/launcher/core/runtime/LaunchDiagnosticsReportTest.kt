@@ -199,4 +199,33 @@ class LaunchDiagnosticsReportTest {
             values.toSet().size
         )
     }
+    @Test
+    fun `a captured native fault names the library in the report`() {
+        val digest = NativeFaultDigest.parse(
+            "signal 6 (SIGABRT)\n" +
+                "    #00 pc 0000000000051a4c  /apex/com.android.runtime/lib64/bionic/libc.so (abort+164)\n" +
+                "    #01 pc 00000000000f4a6c  /data/user/0/p/files/native_engine/libpojavexec.so\n"
+        )
+        val rendered = LaunchDiagnosticsReport.render(
+            input().copy(
+                nativeFault = LaunchDiagnosticsReport.NativeFaultSection(
+                    digest = digest,
+                    captured = true,
+                    summary = "process exit: crashed (native) (reason=5, status=6)"
+                )
+            )
+        )
+        assertTrue("the faulting library must appear", rendered.contains("libpojavexec.so"))
+        assertTrue("the signal must appear", rendered.contains("SIGABRT"))
+        assertTrue("the exit reason must appear", rendered.contains("reason=5"))
+    }
+
+    @Test
+    fun `an unreadable exit buffer is not rendered as a clean run`() {
+        val rendered = LaunchDiagnosticsReport.render(input())
+        assertTrue(
+            "a null capture must explain itself, not stay silent",
+            rendered.contains("No native crash dump was available")
+        )
+    }
 }

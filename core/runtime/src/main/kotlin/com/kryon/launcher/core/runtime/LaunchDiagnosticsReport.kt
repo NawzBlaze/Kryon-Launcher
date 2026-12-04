@@ -61,7 +61,29 @@ object LaunchDiagnosticsReport {
          * so it is greppable and cannot be forgotten.
          */
         val nativeHeapPointerTagging: PointerTaggingState = PointerTaggingState.Unknown,
+        /**
+         * Native crash digest from Android's per-package exit buffer, when one could be read.
+         *
+         * Separate from the signal recorded by libexithook: that says *that* the process died on a
+         * signal, this says *where* — which library was executing. Null means the buffer was not
+         * readable, which on a release build is the normal case and must not be reported as
+         * "there was no crash".
+         */
+        val nativeFault: NativeFaultSection? = null,
         val extraNotes: List<String>
+    )
+
+    /**
+     * What Android's exit buffer said about the process, plus the parsed digest.
+     *
+     * [summary] is kept as plain text from the caller so core stays free of the
+     * `ApplicationExitInfo` constants (they are Android-only; this module is unit-tested on the JVM).
+     */
+    data class NativeFaultSection(
+        val digest: NativeFaultDigest.Result?,
+        /** True when a tombstone/exit record was actually read, as opposed to never obtained. */
+        val captured: Boolean,
+        val summary: String
     )
 
     /** What the running APK declares for `android:allowNativeHeapPointerTagging`. */
@@ -167,6 +189,12 @@ object LaunchDiagnosticsReport {
         if (input.nativeHeapPointerTagging == PointerTaggingState.Disabled) {
             sb.appendLine("  NOTE: tagging off removes a detection mechanism; it does not fix a native")
             sb.appendLine("  memory-safety bug. A SIGABRT that survives this build is not caused by tagging.")
+        }
+        sb.appendLine()
+        sb.appendLine("## Native crash digest")
+        sb.appendLine(NativeFaultDigest.render(input.nativeFault?.digest, input.nativeFault?.captured ?: false).trimEnd())
+        if (input.nativeFault != null) {
+            sb.appendLine("  " + input.nativeFault.summary)
         }
         sb.appendLine()
         if (input.extraNotes.isNotEmpty()) {

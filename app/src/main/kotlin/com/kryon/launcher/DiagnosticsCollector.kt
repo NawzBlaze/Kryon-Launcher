@@ -19,6 +19,13 @@ import java.io.File
  * decides which files to hand over.
  */
 /** Renderer shared-object names, matching RendererPackManager.findRendererLib. */
+/**
+ * The game runs in its own process (`android:process=":game"`), and Android tracks exit reasons
+ * per process name. Without the suffix the lookup would read the launcher's own exits and quietly
+ * answer the wrong question.
+ */
+private const val GAME_PROCESS_SUFFIX = ":game"
+
 private val RENDERER_LIB_NAMES = listOf(
     "libmobileglues.so", "libMG.so", "libgl4es_114.so", "libgl4es.so"
 )
@@ -127,6 +134,10 @@ class DiagnosticsCollector(
             val split = LaunchArgsBuilder.splitCombinedArgv(config.launchArgs)
                 .let { (jvm, game) -> ArgvSplit(jvm, game) }
 
+            // Best effort: on a release build Android may withhold the tombstone, so this is
+            // allowed to return null and must not be confused with "the process did not crash".
+            val nativeFault = NativeCrashCapture.capture(context, context.packageName + GAME_PROCESS_SUFFIX)
+
             val report = LaunchDiagnosticsReport.render(
                 LaunchDiagnosticsReport.Input(
                     launchId = timelineSnapshot.launchId,
@@ -161,6 +172,13 @@ class DiagnosticsCollector(
                     usesMioWrapper = config.launchArgs.any { it == "mio.Wrapper" },
                     libraryReport = libraryReport,
                     nativeHeapPointerTagging = NativeHeapTagging.state(context),
+                    nativeFault = nativeFault?.let { captured ->
+                        LaunchDiagnosticsReport.NativeFaultSection(
+                            digest = captured.digest,
+                            captured = captured.tombstone != null,
+                            summary = NativeCrashCapture.describe(captured)
+                        )
+                    },
                     extraNotes = buildList {
                         add("native PSS: ${memoryInfo.totalPss} KB")
                         add(NativeHeapTagging.describe(context))
