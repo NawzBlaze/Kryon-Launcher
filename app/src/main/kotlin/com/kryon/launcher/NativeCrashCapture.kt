@@ -1,5 +1,6 @@
 package com.kryon.launcher
 
+import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
@@ -47,9 +48,13 @@ internal object NativeCrashCapture {
 
     private fun captureApi30(context: Context, targetProcess: String): Captured? {
         return runCatching {
-            val manager = context.getSystemService(ApplicationExitInfo::class.java) ?: return null
-            // Cap the scan: the buffer can hold dozens of entries and each read is a binder call.
-            val entries = manager.getHistoricalProcessExitReasons(null, 0, 12)
+            // The exit buffer belongs to ActivityManager; ApplicationExitInfo is only the record
+            // type it returns. Asking the record type for the buffer does not compile.
+            val manager = context.getSystemService(ActivityManager::class.java) ?: return null
+            // Scoped to this package, and capped: the buffer can hold dozens of entries and each
+            // read is a binder call.
+            val entries = manager
+                .getHistoricalProcessExitReasons(context.packageName, 0, 12)
                 ?.filter { it.processName == targetProcess }
                 .orEmpty()
             if (entries.isEmpty()) return null
