@@ -101,7 +101,7 @@ object BlockWorldArt {
                 val n = (seed shr (i * 5)) and 0xFF
                 val bw = (w * 0.055f).toInt().coerceAtLeast(3)
                 val bx = ((n / 255f) * (w - bw)).toInt()
-                val by = (horizon * (0.16f + 0.16f * i)) + (n % 7) * 2
+                val by = (horizon * (0.16f + 0.16f * i)) + (n % 7) * 2f
                 paint.color = skyTop.copy(alpha = 0.55f).toArgb()
                 canvas.drawRect(
                     bx.toFloat(),
@@ -133,7 +133,7 @@ object BlockWorldArt {
             baseline = horizon,
             amplitude = h * 0.20f,
             frequency = 0.055f,
-            phase = (seed % 628) / 100f,
+            phase = (seed % 628).toFloat() / 100f,
             color = skyTop.copy(alpha = 1f),
             stepPx = (h * 0.014f).coerceAtLeast(3f)
         )
@@ -145,7 +145,7 @@ object BlockWorldArt {
             baseline = horizon + h * 0.10f,
             amplitude = h * 0.15f,
             frequency = 0.085f,
-            phase = ((seed shr 8) % 628) / 100f,
+            phase = ((seed shr 8) % 628).toFloat() / 100f,
             color = lerpColor(skyTop, Color.Black, 0.45f),
             stepPx = (h * 0.02f).coerceAtLeast(4f)
         )

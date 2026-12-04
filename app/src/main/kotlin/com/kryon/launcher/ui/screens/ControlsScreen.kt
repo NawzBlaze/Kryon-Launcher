@@ -589,7 +589,14 @@ private suspend fun androidx.compose.foundation.lazy.LazyListState.scrollToSecti
     }
 }
 
-@Composable
+/**
+ * One section heading as a lazy item.
+ *
+ * This is a plain `LazyListScope` extension, not a `@Composable`: annotating it composable made the
+ * compiler treat every sibling `item {}` call at the call site as a composable invocation, which
+ * produced six "composable invocations can only happen from the context of a @Composable function"
+ * errors rather than one error here.
+ */
 private fun androidx.compose.foundation.lazy.LazyListScope.sectionHeader(
     key: String,
     label: String,
