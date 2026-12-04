@@ -39,14 +39,11 @@ internal object NativeCrashCapture {
      * tombstone so a later clean exit does not erase the crash we are trying to explain.
      */
     fun capture(context: Context, targetProcess: String): Captured? {
-        // ApplicationExitInfo itself is API 30+, and merely naming it in a minSdk-26 file is a
-        // compile error rather than a runtime one. The read therefore lives behind this guard; the
-        // guard is the only thing keeping the reference legal, so it must stay ahead of the call.
+        // ApplicationExitInfo and the exit-buffer call are both API 30+.
+        // The guard stays in this method on purpose. Lint's NewApi check understands an
+        // SDK_INT test in the same body; it does not follow the guard across a function call, so
+        // splitting the body out makes the platform calls look unguarded and fails the build.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return captureApi30(context, targetProcess)
-    }
-
-    private fun captureApi30(context: Context, targetProcess: String): Captured? {
         return runCatching {
             // The exit buffer belongs to ActivityManager; ApplicationExitInfo is only the record
             // type it returns. Asking the record type for the buffer does not compile.
