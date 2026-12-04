@@ -1,6 +1,8 @@
 package com.kryon.launcher.core.runtime
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -122,5 +124,79 @@ class LaunchDiagnosticsReportTest {
         val base = input()
         val text = LaunchDiagnosticsReport.render(base.copy(jreRelease = null))
         assertTrue(text.contains("JRE release: release file not readable"))
+    }
+
+    // ── Native heap pointer tagging ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun `the report states the pointer tagging state explicitly`() {
+        val rendered = LaunchDiagnosticsReport.render(
+            input().copy(
+                nativeHeapPointerTagging =
+                    LaunchDiagnosticsReport.PointerTaggingState.Disabled
+            )
+        )
+        assertTrue(
+            "the report must name the attribute so a reader can search for it",
+            rendered.contains("allowNativeHeapPointerTagging")
+        )
+        assertTrue(
+            "the report must say it was disabled by this build",
+            rendered.contains("DISABLED")
+        )
+    }
+
+    @Test
+    fun `a disabled opt-out carries an explicit caveat`() {
+        // The single most dangerous misreading of this report is "tagging off, so it is fixed".
+        // The caveat must be in the artifact the user shares, not only in our documentation.
+        val rendered = LaunchDiagnosticsReport.render(
+            input().copy(
+                nativeHeapPointerTagging =
+                    LaunchDiagnosticsReport.PointerTaggingState.Disabled
+            )
+        )
+        assertTrue(
+            "a disabled opt-out must not be presented as a fix",
+            rendered.contains("does not fix a native", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun `the platform default state does not claim tagging was disabled`() {
+        val rendered = LaunchDiagnosticsReport.render(
+            input().copy(
+                nativeHeapPointerTagging =
+                    LaunchDiagnosticsReport.PointerTaggingState.PlatformDefault
+            )
+        )
+        assertTrue(rendered.contains("platform default"))
+        assertFalse(
+            "a build that did not change the attribute must not report it as disabled",
+            rendered.contains("DISABLED by this build")
+        )
+    }
+
+    @Test
+    fun `an unknown state says so rather than guessing`() {
+        val rendered = LaunchDiagnosticsReport.render(
+            input().copy(
+                nativeHeapPointerTagging = LaunchDiagnosticsReport.PointerTaggingState.Unknown
+            )
+        )
+        assertTrue(
+            "an unreadable value must be reported as unknown, never as a value",
+            rendered.contains("unknown")
+        )
+    }
+
+    @Test
+    fun `every tagging state has a distinct report value`() {
+        val values = LaunchDiagnosticsReport.PointerTaggingState.entries.map { it.reportValue }
+        assertEquals(
+            "two states rendering identically would make reports ambiguous",
+            values.size,
+            values.toSet().size
+        )
     }
 }

@@ -314,6 +314,49 @@ jobs:
             echo "::error title=QA APK signature problem::apksigner reported '$signer'"
           fi
 
+          # ── Manifest experiment gate ─────────────────────────────────────────────────────────
+          # The QA flavor must carry android:allowNativeHeapPointerTagging="false" IN THE BUILT
+          # APK, not just in a source overlay. Manifest merging is exactly the kind of thing that
+          # silently does nothing, so this reads the merged binary manifest.
+          #
+          # It also asserts the production APK does NOT carry it: a safety downgrade escaping into
+          # the shipping app is the failure this experiment could cause.
+          dump_manifest() {
+            # aapt2 dump xmltree prints attributes as "A: <ns>:name(0x...)="value"".
+            "$aapt" dump xmltree "$1" --file AndroidManifest.xml 2>/dev/null
+          }
+
+          if [ -z "$aapt" ]; then
+            echo "::warning title=manifest check skipped::aapt2 was not found in the SDK build-tools, so the merged-manifest experiment could not be verified"
+          else
+
+          if ! dump_manifest "$apk" | grep -q 'allowNativeHeapPointerTagging'; then
+            echo "::error title=QA manifest missing opt-out::the QA APK does not declare android:allowNativeHeapPointerTagging"
+          else
+            # Print the surrounding lines so the log records the value in whatever shape this
+            # build-tools version renders a typed boolean.
+            echo "--- allowNativeHeapPointerTagging in the QA manifest ---"
+            dump_manifest "$apk" | grep -A2 'allowNativeHeapPointerTagging' || true
+            echo "-------------------------------------------------------"
+            if dump_manifest "$apk" | grep -A2 'allowNativeHeapPointerTagging' | grep -qE '0x0([^0-9a-fA-F]|$)|="false"|false$'; then
+              echo "::notice title=QA manifest::allowNativeHeapPointerTagging=false is present in the merged manifest"
+            else
+              echo "::error title=QA opt-out wrong value::allowNativeHeapPointerTagging is present but not false"
+            fi
+          fi
+
+          prod_apk=$(find app/build/outputs/apk/production -name '*.apk' 2>/dev/null | head -1)
+          if [ -n "$prod_apk" ]; then
+            if dump_manifest "$prod_apk" | grep -q 'allowNativeHeapPointerTagging'; then
+              echo "::error title=PRODUCTION manifest downgraded::the production APK disables native heap pointer tagging; this experiment must stay QA-only"
+            else
+              echo "::notice title=Production manifest::pointer tagging left at its platform default, as intended"
+            fi
+          else
+            echo "::warning title=Production APK absent::could not verify that the production manifest is unchanged"
+          fi
+          fi
+
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4

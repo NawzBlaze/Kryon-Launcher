@@ -89,10 +89,17 @@ android {
         create("production") {
             dimension = "channel"
             applicationId = "com.kryon.launcher"
+            // Reported in the diagnostics ZIP so a report states which side of the pointer-tagging
+            // experiment it came from. Production keeps the platform default; the attribute is
+            // deliberately absent from the production manifest (see app/src/qa/AndroidManifest.xml).
+            buildConfigField("String", "NATIVE_HEAP_POINTER_TAGGING", "\"default\"")
         }
         create("qa") {
             dimension = "channel"
             applicationId = "com.kryon.launcher.qa"
+            // Must agree with app/src/qa/AndroidManifest.xml. QaManifestExperimentTest and the CI
+            // aapt2 check both fail the build if these two drift apart.
+            buildConfigField("String", "NATIVE_HEAP_POINTER_TAGGING", "\"false\"")
             // The ���qa" source set overrides strings.xml so the icon reads "Kryon QA" on the home
             // screen; otherwise two identical "Kryon Launcher" labels would be indistinguishable
             // from the real app the user is trying not to disturb.

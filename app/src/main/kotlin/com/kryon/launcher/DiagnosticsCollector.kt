@@ -160,8 +160,14 @@ class DiagnosticsCollector(
                     attribution = attribution,
                     usesMioWrapper = config.launchArgs.any { it == "mio.Wrapper" },
                     libraryReport = libraryReport,
+                    nativeHeapPointerTagging = NativeHeapTagging.state(context),
                     extraNotes = buildList {
                         add("native PSS: ${memoryInfo.totalPss} KB")
+                        add(NativeHeapTagging.describe(context))
+                        // The game runs in a separate :game process. The attribute is declared on
+                        // <application>, so it is inherited by that process too — stated here so a
+                        // reader does not have to assume it.
+                        add("pointer-tagging attribute scope: application-level, inherited by the :game process")
                         add("renderer library: ${effectiveRendererLibPath.ifBlank { "not set" }}")
                         if (timelineSnapshot.lastExitCode == null) {
                             add("No JVM exit has been reported for this launch yet.")

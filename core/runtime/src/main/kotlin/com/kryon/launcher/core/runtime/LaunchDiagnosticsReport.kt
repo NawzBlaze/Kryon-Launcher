@@ -50,8 +50,34 @@ object LaunchDiagnosticsReport {
         /** True when MioLaunchWrapper.jar is on the classpath and `mio.Wrapper` is the main class. */
         val usesMioWrapper: Boolean = false,
         val libraryReport: String,
+        /**
+         * Whether this build declares `android:allowNativeHeapPointerTagging="false"`, and the
+         * source it was read from.
+         *
+         * This matters because a native SIGABRT on arm64 can come from Bionic's top-byte-ignore
+         * pointer tagging rather than from Java. Without knowing whether the running APK disabled
+         * tagging, the same log is ambiguous: a crash that persists with tagging off is a different
+         * bug from one that only appears with tagging on. Recorded as a field, not a free-text note,
+         * so it is greppable and cannot be forgotten.
+         */
+        val nativeHeapPointerTagging: PointerTaggingState = PointerTaggingState.Unknown,
         val extraNotes: List<String>
     )
+
+    /** What the running APK declares for `android:allowNativeHeapPointerTagging`. */
+    enum class PointerTaggingState(val reportValue: String) {
+        /** The attribute is absent: the platform default applies (tagging on, API 30+). */
+        PlatformDefault("platform default (enabled on API 30+, ignored below)"),
+
+        /** `false`: Bionic pointer tagging is disabled for every process of this app. */
+        Disabled("DISABLED by this build (android:allowNativeHeapPointerTagging=false)"),
+
+        /** `true`: explicitly enabled. */
+        Enabled("explicitly enabled"),
+
+        /** Could not be determined; say so rather than implying a value. */
+        Unknown("unknown — could not read the merged manifest")
+    }
 
     fun render(input: Input): String {
         val sb = StringBuilder()
@@ -135,6 +161,13 @@ object LaunchDiagnosticsReport {
         }
         sb.appendLine()
         sb.appendLine("## " + input.libraryReport.trimStart())
+        sb.appendLine()
+        sb.appendLine("## Native heap pointer tagging")
+        sb.appendLine("  allowNativeHeapPointerTagging: ${input.nativeHeapPointerTagging.reportValue}")
+        if (input.nativeHeapPointerTagging == PointerTaggingState.Disabled) {
+            sb.appendLine("  NOTE: tagging off removes a detection mechanism; it does not fix a native")
+            sb.appendLine("  memory-safety bug. A SIGABRT that survives this build is not caused by tagging.")
+        }
         sb.appendLine()
         if (input.extraNotes.isNotEmpty()) {
             sb.appendLine("## Notes")

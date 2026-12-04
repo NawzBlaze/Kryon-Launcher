@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    QA-only manifest overlay.
+
+    This file is merged only into the `qa` product flavor. The production flavor does not see it,
+    so `com.kryon.launcher` keeps stock Android behaviour and full pointer-tagging hardening.
+
+    WHY THIS EXISTS — read before changing it
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    A Vivo device on Android 13 (API 33, arm64-v8a) produced this sequence during a launch:
+
+        Exit hook code: 6 (isSignal=true)
+        VMLauncher.launchJVM returned: did not return
+        ... MioPatcher loaded, i.e. Java code had already run ...
+        last visible line: "Pointer tag for ... was truncated"
+
+    `isSignal=true` means the exit hook observed a *signal death*, not a value returned from
+    `System.exit()`. That already rules out the old "Java exited with code 6" reading. The pointer
+    tag message narrows it further: Android's Bionic heap is built with top-byte-ignore (TBI)
+    pointer tagging (arm64 `MTE`-style tagging, API 30+). A native library or JIT-generated code
+    path that mishandles a tagged pointer can raise SIGABRT/SIGSEGV. `android:allowNativeHeapPointerTagging`
+    is the single switch that turns that tagging off for the process.
+
+    WHAT THIS IS AND IS NOT
+    ~~~~~~~~~~~~~~~~~~~~~~~
+    It is a *controlled compatibility experiment*: if tagging is implicated, the crash should stop
+    or move. That is a diagnostic result, not a fix.
+
+    It is explicitly NOT a fix for a native memory-safety bug. Turning tagging off removes a
+    hardware-assisted detection mechanism. If a library genuinely dangles a pointer or truncates a
+    tag, the corruption still happens — it just stops being caught. For that reason:
+
+      * This attribute is applied ONLY to the qa flavor.
+      * The production manifest is deliberately unchanged.
+      * It must not be promoted to production without evidence that the tagging itself is the
+        incompatible part (rather than the tagging *detecting* a pre-existing bug).
+
+    SCOPE — this attribute lives on <application>, so it is a process-wide default applied at
+    process creation by the zygote/app_process loader. It cannot be scoped to a single library, and
+    it cannot be applied later at runtime: by the time any Kotlin runs, the process has already been
+    created with its tagging decision. That is why it is a manifest attribute and not a call.
+
+    NOTE ON THE :game PROCESS: GameActivity runs in `:game`, a separate process with its own
+    android:process attribute. `allowNativeHeapPointerTagging` on <application> is inherited by
+    every process the app starts, including `:game`, so one declaration covers both. If that ever
+    stops being true, the attribute must also be set on the <activity android:process=":game">.
+-->
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        tools:targetApi="q" — allowNativeHeapPointerTagging was added in API 29 and minSdk here is
+        26. On API < 29 the attribute is simply ignored by the platform: pointer tagging did not
+        exist before 30 in practice, so there is nothing to disable and no behaviour change. The
+        annotation exists so lint does not read this as an unconditional API-29 requirement on a
+        minSdk-26 app.
+    -->
+    <application
+        android:allowNativeHeapPointerTagging="false"
+        tools:targetApi="q" />
+
+</manifest>
