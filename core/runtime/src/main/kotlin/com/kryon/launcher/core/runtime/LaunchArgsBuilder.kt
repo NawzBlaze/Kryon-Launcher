@@ -6,6 +6,7 @@ import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.OptimizationPlan
+import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
 import java.io.File
 import java.util.TimeZone
@@ -284,6 +285,16 @@ object LaunchArgsBuilder {
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")
+                    if (plan.tier == PerformanceTier.POTATO) {
+                        // Verified against gl4es USAGE.md (LIBGL_SHRINK): "2: only textures
+                        // which one size > 512 are / 2". Vanilla block textures are 16 px, so
+                        // gameplay looks unchanged while big atlases (menu panorama, resource
+                        // packs, skin previews) consume ~4x less GPU memory and bandwidth -
+                        // measurable relief on 1-2 GB devices.
+                        // LIBGL_FB is deliberately NOT set: its documented semantics are
+                        // x11-specific and there is no verified benefit on the Android/EGL path.
+                        put("LIBGL_SHRINK", "2")
+                    }
                 }
                 RendererBackend.MOBILE_GLUES -> {
                     put("POJAV_RENDERER", "opengles3_mobileglues")
