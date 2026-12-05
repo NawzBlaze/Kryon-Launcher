@@ -463,6 +463,49 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             return@withLock
                         }
                         preparedFiles = fabricRes.getOrThrow()
+
+                        if (!instance.settings.potatoBoostApplied) {
+                            val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
+                            if (recommended.isNotEmpty()) {
+                                _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium...)...", 0, recommended.size)
+                                val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+                                val existing = buildExistingMap(instance.id)
+                                val outcome = modCoordinator.installBatch(
+                                    targets = recommended.map { it.modrinthSlug to it.displayName },
+                                    minecraftVersion = instance.minecraftVersion,
+                                    modLoader = instance.modLoader,
+                                    resourceKind = ResourceKind.MOD,
+                                    destinationDir = destDir,
+                                    existingByProjectOrSlug = existing
+                                )
+                                outcome.installed.forEach { item ->
+                                    app.instanceManager.saveTrackedRecord(
+                                        instance.id,
+                                        TrackedModRecord(
+                                            projectId = item.projectId,
+                                            slug = item.slug,
+                                            fileName = item.fileName,
+                                            title = item.title,
+                                            versionNumber = item.versionNumber,
+                                            kind = ResourceKind.MOD
+                                        )
+                                    )
+                                }
+                                val tunedScale = minOf(instance.settings.resolutionScalePercent, plan.resolutionScalePercent)
+                                val boostedInstance = instance.copy(
+                                    settings = instance.settings.copy(
+                                        potatoBoostApplied = outcome.failed.isEmpty(),
+                                        resolutionScalePercent = tunedScale
+                                    )
+                                )
+                                app.instanceManager.saveInstance(boostedInstance)
+                                PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                                    app.instanceManager.instanceDir(instance.id),
+                                    plan.tier,
+                                    instance.minecraftVersion
+                                )
+                            }
+                        }
                     }
 
                     val authlibPath = if (account.useAuthlibInjector) {
@@ -478,13 +521,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         File(app.filesDir, "runtimes/authlib-injector.jar").absolutePath
                     }
 
-                    val spec = buildSpecForInstance(instance, account, plan, authlibPath, preparedFiles)
+                    val activeInstance = app.instanceManager.listInstances().find { it.id == instance.id } ?: instance
+                    val activePlan = planForInstance(state.deviceProfile ?: DeviceProfile(), plan.tier, activeInstance)
+                    val spec = buildSpecForInstance(activeInstance, account, activePlan, authlibPath, preparedFiles)
                     val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
                     val engineDiag = app.rendererPackManager.diagnoseEngine()
                     val lwjglReady = app.rendererPackManager.isLwjglVersionReady(spec.lwjglVersion)
 
                     _uiState.update {
                         it.copy(
+                            instances = app.instanceManager.listInstances(),
+                            instanceMods = app.instanceManager.listResources(activeInstance.id, ResourceKind.MOD),
+                            installedSlugs = app.instanceManager.loadTrackedRecords(activeInstance.id)
+                                .map { r -> r.slug }.filter { s -> s.isNotBlank() }.toSet(),
                             installedJres = app.runtimePackManager.listInstalledJres(),
                             rendererStatuses = app.rendererPackManager.listRendererStatuses(),
                             lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars(spec.lwjglVersion).size,

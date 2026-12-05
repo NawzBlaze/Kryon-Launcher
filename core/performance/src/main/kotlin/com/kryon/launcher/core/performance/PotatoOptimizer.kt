@@ -16,7 +16,7 @@ object PotatoOptimizer {
     ): OptimizationPlan {
         val tier = when {
             !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
-            device.totalRamMb <= 3600 || device.cpuCores <= 4 -> PerformanceTier.LOW
+            device.totalRamMb <= 3600 || device.cpuCores <= 4 || device.availableRamMb <= 1500 -> PerformanceTier.LOW
             device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
         }
@@ -58,8 +58,8 @@ object PotatoOptimizer {
 
         val resolutionScale = when (tier) {
             PerformanceTier.POTATO -> 50
-            PerformanceTier.LOW -> 75
-            PerformanceTier.BALANCED -> 100
+            PerformanceTier.LOW -> 55
+            PerformanceTier.BALANCED -> 65
             PerformanceTier.HIGH -> 100
         }
 
