@@ -22,6 +22,9 @@ object DeviceProfiler {
         val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val is64Bit = Process.is64Bit()
         val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: if (is64Bit) "arm64-v8a" else "armeabi-v7a"
+        // Android (Go edition) certification is a stronger potato signal than the RAM number:
+        // Go hardware ships trimmed system services and survives with less free memory.
+        val isLowRamDevice = activityManager.isLowRamDevice
 
         val socHint = buildString {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -46,17 +49,28 @@ object DeviceProfiler {
             primaryAbi = primaryAbi,
             androidApiLevel = Build.VERSION.SDK_INT,
             gpuVendor = gpuVendor,
-            gpuRendererName = socHint.ifBlank { primaryAbi }
+            gpuRendererName = socHint.ifBlank { primaryAbi },
+            isLowRamDevice = isLowRamDevice
         )
     }
+
+    // Qualcomm reference boards: "msm8953", "sdm660", "sm6150", "sm8150"... The bare "sm"
+    // substring used previously matches far too many unrelated board strings, so it is replaced
+    // with a word-boundary-anchored pattern for the sm4xx-sm9xx Snapdragon families.
+    private val SNAPDRAGON_BOARD = Regex("\\bsm[4-9]\\d{2}")
 
     internal fun detectGpuVendor(hint: String): GpuVendor {
         val normalized = hint.lowercase()
         return when {
-            "qcom" in normalized || "qualcomm" in normalized || "adreno" in normalized || "sm" in normalized -> GpuVendor.ADRENO
-            "mt" in normalized || "exynos" in normalized || "mali" in normalized || "kirin" in normalized || "unisoc" in normalized -> GpuVendor.MALI
-            "powervr" in normalized || "ge8" in normalized || "img" in normalized -> GpuVendor.POWERVR
+            // Samsung Xclipse first: its SoC ids ("s5e9925") also carry Exynos tokens below.
             "xclipse" in normalized || "s5e99" in normalized -> GpuVendor.XCLIPSE
+            "adreno" in normalized || "qcom" in normalized || "qualcomm" in normalized ||
+                "snapdragon" in normalized || "msm" in normalized || "sdm" in normalized ||
+                SNAPDRAGON_BOARD.containsMatchIn(normalized) -> GpuVendor.ADRENO
+            "powervr" in normalized || "ge8" in normalized || "img" in normalized || "rogue" in normalized -> GpuVendor.POWERVR
+            "mali" in normalized || "exynos" in normalized || "universal" in normalized || "kirin" in normalized ||
+                "mediatek" in normalized || "mt6" in normalized || "mt8" in normalized ||
+                "unisoc" in normalized || "ums" in normalized || "spreadtrum" in normalized -> GpuVendor.MALI
             else -> GpuVendor.UNKNOWN
         }
     }
