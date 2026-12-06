@@ -39,6 +39,12 @@ class FabricInstallerOfflineCacheTest {
         .addInterceptor { _ -> throw IOException("Simulated network failure") }
         .build()
 
+    /** Fixed dummy jar bytes + their real SHA-1 so downloadWithSha1 skips them when offline. */
+    private val dummyJarBytes = ByteArray(64) { it.toByte() }
+    private val dummySha1 = java.security.MessageDigest.getInstance("SHA-1")
+        .digest(dummyJarBytes)
+        .joinToString("") { "%02x".format(it) }
+
     private val loaderListJson = """
         [
           {
@@ -58,7 +64,7 @@ class FabricInstallerOfflineCacheTest {
             {
               "name": "net.fabricmc:fabric-loader:0.16.10",
               "url": "https://maven.fabricmc.net/",
-              "checksums": { "sha1": "aabbccdd00112233", "sha-512": "longhash" }
+              "checksums": { "sha1": "$dummySha1", "sha-512": "longhash" }
             },
             {
               "name": "org.ow2.asm:asm:9.7",
@@ -96,11 +102,11 @@ class FabricInstallerOfflineCacheTest {
         val librariesDir = File(root, "libraries").apply { mkdirs() }
         File(librariesDir, "net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar").apply {
             parentFile?.mkdirs()
-            writeBytes(ByteArray(64))
+            writeBytes(dummyJarBytes)
         }
         File(librariesDir, "org/ow2/asm/asm/9.7/asm-9.7.jar").apply {
             parentFile?.mkdirs()
-            writeBytes(ByteArray(64))
+            writeBytes(dummyJarBytes)
         }
 
         val result = fabricInstaller.installFabric(vanillaFiles)
@@ -154,7 +160,7 @@ class FabricInstallerOfflineCacheTest {
         val loaderLib = parsed.libraries[0]
         assertEquals("net.fabricmc:fabric-loader:0.16.10", loaderLib.name)
         assertNotNull("checksums should be parsed when present", loaderLib.checksums)
-        assertEquals("aabbccdd00112233", loaderLib.checksums?.sha1)
+        assertEquals(dummySha1, loaderLib.checksums?.sha1)
 
         val asmLib = parsed.libraries[1]
         assertEquals("org.ow2.asm:asm:9.7", asmLib.name)
