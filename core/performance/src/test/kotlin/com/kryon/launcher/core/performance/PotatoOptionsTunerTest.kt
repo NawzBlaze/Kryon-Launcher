@@ -64,8 +64,6 @@ class PotatoOptionsTunerTest {
         assertFalse(content.contains("maxFps:45"))
     }
 
-    // --- New tests for the Phase 2 options.txt pass ---
-
     @Test
     fun `Balanced tier now sets prioritizeChunkUpdates to prevent exploration stutter`() {
         // The #1 Phase 2 fix for 4GB phones: BALANCED was missing prioritizeChunkUpdates=0,
@@ -130,5 +128,77 @@ class PotatoOptionsTunerTest {
         assertFalse(content.contains("prioritizeChunkUpdates:"))
         assertFalse(content.contains("showCape:"))
         assertFalse(content.contains("attackIndicator:"))
+    }
+
+    // --- Phase 3 autoJump tests ---
+
+    @Test
+    fun `autoJump writes autoJump true to options_txt for 1_21_1 when requested`() {
+        val dir = tempFolder.newFolder("autojump-1.21.1")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        assertTrue("autoJump:true must be written when autoJump=true on 1.21.1", content.contains("autoJump:true"))
+    }
+
+    @Test
+    fun `autoJump is not written when autoJump is false`() {
+        val dir = tempFolder.newFolder("no-autojump")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            autoJump = false
+        )
+        val content = File(dir, "options.txt").readText()
+        assertFalse("autoJump key must not be written when autoJump=false", content.contains("autoJump:"))
+    }
+
+    @Test
+    fun `autoJump is not written for pre-1_11 versions even when requested`() {
+        // autoJump was added in MC 1.11 (16w32a). 1.10.2 must not get the key.
+        val dir = tempFolder.newFolder("autojump-1.10.2")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.POTATO,
+            "1.10.2",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        assertFalse("autoJump must not be written for MC < 1.11 even when requested", content.contains("autoJump:"))
+    }
+
+    @Test
+    fun `autoJump works for year-based 26_3`() {
+        val dir = tempFolder.newFolder("autojump-26.3")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.HIGH,
+            "26.3",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        assertTrue("autoJump:true must be written for 26.3 when requested", content.contains("autoJump:true"))
+    }
+
+    @Test
+    fun `autoJump preserves other tuned keys when written`() {
+        val dir = tempFolder.newFolder("autojump-with-others")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        // autoJump should coexist with all the normal Balanced tuning keys.
+        assertTrue(content.contains("autoJump:true"))
+        assertTrue(content.contains("renderDistance:6"))
+        assertTrue(content.contains("prioritizeChunkUpdates:0"))
+        assertTrue(content.contains("maxFps:60"))
     }
 }
