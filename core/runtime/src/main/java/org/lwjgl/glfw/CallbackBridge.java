@@ -237,7 +237,7 @@ public final class CallbackBridge {
     @Keep @CriticalNative private static native boolean nativeSendChar(char codepoint);
     @Keep @CriticalNative private static native boolean nativeSendCharMods(char codepoint, int mods);
     @Keep @CriticalNative private static native void nativeSendKey(int key, int scancode, int action, int mods);
-    @Keep @CriticalNative private static native boolean nativeSendCursorPos(float x, float y);
+    @Keep @CriticalNative private static native void nativeSendCursorPos(float x, float y);
     @Keep @CriticalNative private static native void nativeSendMouseButton(int button, int action, int mods);
     @Keep @CriticalNative public static native void nativeResetInputState();
     @Keep @CriticalNative public static native void nativeSendScroll(double xoffset, double yoffset);

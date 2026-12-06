@@ -91,8 +91,7 @@ data class OptimizationPlan(
  * - CATPPUCCIN_MOCHA displayName changed from "Obsidian Violet" to "Catppuccin Mocha"
  *   so users who know the popular Catppuccin palette can find it by name. "Obsidian Violet"
  *   was an invented label that matched no external reference.
- * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte" —
- *   a clean light palette should carry the name people search for.
+ * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte".
  * - AMOLED_POTATO displayName changed from "AMOLED Potato Black" to "AMOLED Black" —
  *   the word "Potato" in a theme name was confusing (it is a performance tier, not a
  *   visual style) and the doubled "Black" was redundant.
