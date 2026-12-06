@@ -180,13 +180,13 @@ jobs:
             exit 1
           fi
           RELEASE_ID=$(jq -r '.id' /tmp/release.json)
-          echo "Release $TAG created (id $RELEASE_ID); uploading $APK as KryonLauncher-$TAG.apk ..."
+          echo "Release $TAG created (id $RELEASE_ID); uploading $APK as Kryon-$TAG.apk ..."
           code=$(curl -s -o /tmp/asset.json -w '%{http_code}' \
             -X POST \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
             --data-binary "@$APK" \
-            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=KryonLauncher-$TAG.apk")
+            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=Kryon-$TAG.apk")
           if [ "$code" != "201" ]; then
             echo "::error::APK upload failed (HTTP $code)."
             cat /tmp/asset.json

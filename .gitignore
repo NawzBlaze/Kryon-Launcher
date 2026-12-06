@@ -16,6 +16,7 @@ captures/
 *.dex
 *.jks
 *.keystore
+!app/debug.keystore
 keystore.properties
 
 # OS & Logs

@@ -36,4 +36,4 @@ The complete v0.6.0 "Critical Performance & Controls" release: 22 commits — 14
 Forge/NeoForge/Quilt loaders, modpack import, Microsoft OAuth, the skin editor and full i18n extraction.
 
 ---
-**Install APK:** download `KryonLauncher-v0.6.0.apk` — the CI debug build (applicationId `com.kryon.launcher.debug`, debug-signed, so it installs *alongside* release-signed builds instead of upgrading them). Store-grade signed release builds follow once the release keystore is configured. The runtime and renderer engine is downloaded inside the app on first launch.
+**Install APK:** download `Kryon-v0.6.0.apk` — the CI debug build (applicationId `com.kryon.launcher.debug`, signed with the shared debug keystore so future updates install without conflicts). Store-grade signed release builds follow once the release keystore is configured. The runtime and renderer engine is downloaded inside the app on first launch.
