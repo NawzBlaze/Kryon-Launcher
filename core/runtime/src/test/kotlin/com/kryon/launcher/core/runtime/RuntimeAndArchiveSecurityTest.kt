@@ -18,6 +18,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -109,7 +110,7 @@ class RuntimeAndArchiveSecurityTest {
         val tarBytes = buildTarBytes(
             listOf(
                 Triple("bin/java", "launcher".toByteArray(), 0b111_101_101),
-                Triple("conf/release", "metadata".toByteArray(), 0b110_100_100)
+                Triple("conf/release", "metadata"toByteArray(), 0b110_100_100)
             )
         )
         ArchiveSecurity.extractTarXzSafe(ByteArrayInputStream(tarBytes), dest)
@@ -145,6 +146,12 @@ class RuntimeAndArchiveSecurityTest {
         val java = File(root, "bin/java").apply { parentFile?.mkdirs() }
         writeFakeElf(java, machine = 183)
         assumePosixPermissions(java)
+        // Pin the exact mode instead of relying on the runner's umask (002 on some
+        // Linux boxes, 022 on GitHub runners) so the 0644 assertion is deterministic.
+        Files.setPosixFilePermissions(
+            java.toPath(),
+            PosixFilePermissions.fromString("rw-r--r--")
+        )
         java.setExecutable(false, false)
         val mounts = "tmpfs / tmpfs rw,nosuid,nodev,noexec,relatime 0 0\n"
 
