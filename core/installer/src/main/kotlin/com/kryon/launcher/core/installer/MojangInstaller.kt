@@ -29,13 +29,53 @@ class MojangInstaller(
     private val librariesDir: File get() = File(gameDataRoot, "libraries")
     private val assetsDir: File get() = File(gameDataRoot, "assets")
 
+    /**
+     * Fetches the Mojang version manifest, falling back to the on-disk cache when the
+     * network is unreachable.
+     *
+     * Behaviour:
+     * 1. Try to download the live manifest from [MANIFEST_V2_URL].
+     * 2. On success, atomically rewrite the cache file at `<root>/version_manifest_v2.json`
+     *    and return the parsed manifest.
+     * 3. On any network failure (IOException, HTTP error, timeout), fall back to the
+     *    previously written cache file. This lets a device that has already downloaded
+     *    Minecraft files launch the game offline — the cache is at most one session
+     *    stale because it is rewritten on every successful fetch.
+     * 4. If neither network nor cache is available, fail with a clear, actionable
+     *    message so the caller can surface "connect to the internet at least once".
+     *
+     * Before this change, every launch path that called [installVanilla] required
+     * network access even when the version JSON, client JAR, libraries and assets
+     * were all already present and SHA-1 verified on disk. That broke the user's
+     * "play offline after first setup" requirement.
+     */
     suspend fun fetchVersionManifest(): Result<VersionManifestV2> = withContext(Dispatchers.IO) {
         runCatching {
             val cacheFile = File(gameDataRoot, "version_manifest_v2.json")
-            val body = downloadText(MANIFEST_V2_URL)
-            writeAtomicText(cacheFile, body)
+            val body = try {
+                val networkBody = downloadText(MANIFEST_V2_URL)
+                writeAtomicText(cacheFile, networkBody)
+                networkBody
+            } catch (networkError: Exception) {
+                readCachedManifestBody(cacheFile)
+                    ?: throw IOException(
+                        "Network unavailable and no cached version manifest found. " +
+                            "Connect to the internet at least once to download Minecraft files.",
+                        networkError
+                    )
+            }
             json.decodeFromString<VersionManifestV2>(body)
         }
+    }
+
+    /**
+     * Reads the cached manifest body from [cacheFile], returning null when the file is
+     * missing, empty, or unreadable. Internal so the offline-fallback path is unit-testable
+     * without a live network round-trip.
+     */
+    internal fun readCachedManifestBody(cacheFile: File): String? {
+        if (!cacheFile.isFile || cacheFile.length() == 0L) return null
+        return runCatching { cacheFile.readText() }.getOrNull()
     }
 
     suspend fun installVanilla(
