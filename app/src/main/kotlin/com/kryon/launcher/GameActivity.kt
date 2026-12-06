@@ -172,6 +172,9 @@ class GameActivity : ComponentActivity() {
     private val heldGlfwKeys = mutableSetOf<Int>()
     /** Held in memory only for the launch call; never written to disk or logs. */
     private var gameSessionToken: String? = null
+    /** Non-null once the JVM log shows an OpenAL/sound-engine failure; surfaced in HUD + crash reports. */
+    @Volatile
+    private var audioFailureHint: String? = null
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -267,6 +270,7 @@ class GameActivity : ComponentActivity() {
             var selectedSlot by remember { mutableIntStateOf(0) }
             var firstFrameRendered by remember { mutableStateOf(false) }
             var jvmExitedCode by remember { mutableStateOf<Int?>(null) }
+            var audioIssue by remember { mutableStateOf<String?>(null) }
             var jvmStatus by remember {
                 mutableStateOf(
                     when {
@@ -289,6 +293,25 @@ class GameActivity : ComponentActivity() {
                     }
                     consoleLines.add(line)
                 }
+            }
+
+            fun detectAudioIssue(line: String) {
+                if (audioFailureHint != null) return
+                val normalized = line.lowercase()
+                val hint = when {
+                    "unsatisfiedlinkerror" in normalized && "openal" in normalized ->
+                        "OpenAL library failed to load; game audio is unavailable."
+                    "al lib" in normalized && ("error" in normalized || "failed" in normalized) ->
+                        "OpenAL reported a device error; game audio may be silent."
+                    "failed to open" in normalized && ("audio" in normalized || "sound" in normalized || "device" in normalized || "openal" in normalized) ->
+                        "Minecraft could not open an audio device; game audio may be silent."
+                    "sound engine" in normalized && ("error" in normalized || "fail" in normalized || "shut down" in normalized || "stopped" in normalized) ->
+                        "Minecraft's sound engine failed; game audio may be silent."
+                    else -> null
+                } ?: return
+                audioFailureHint = hint
+                appendLog("[Kryon Audio] $hint If the game stays silent, check media volume; if it persists, share latest_kryon.log.")
+                runOnUiThread { audioIssue = hint }
             }
 
             fun releaseAllKeys() {
@@ -343,6 +366,7 @@ class GameActivity : ComponentActivity() {
                             text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
                                 android.util.Log.e("KryonJvmLog", line.take(800))
                                 appendLog(line)
+                                detectAudioIssue(line)
                             }
                         }
                         CallbackBridge.setGraphicOutputListener(
@@ -584,10 +608,13 @@ class GameActivity : ComponentActivity() {
                         }
                         BedrockSquareIconBtn(
                             icon = Icons.Default.ChatBubbleOutline,
-                            contentDescription = "Open Chat Keyboard",
+                            contentDescription = "Keyboard",
                             alpha = layoutConfig.opacity
                         ) {
-                            if (hostBridgeLoaded && !showChatIme) {
+                            // In-world, T opens chat. In menus (server address, sign editing,
+                            // world names) a stray T would be typed into the focused GUI field,
+                            // so there we only toggle the Android IME overlay.
+                            if (hostBridgeLoaded && !showChatIme && CallbackBridge.isGrabbing) {
                                 CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
                                 CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
                             }
@@ -648,20 +675,37 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
-                    // Compact Status Chip Top-Left
-                    Surface(
-                        color = Color(0x990B0D14),
-                        shape = RoundedCornerShape(10.dp),
+                    // Compact Status Chip Top-Left (+ audio warning chip when detected)
+                    Column(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(top = 8.dp, start = 8.dp)
+                            .padding(top = 8.dp, start = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = if (firstFrameRendered) "${config.instanceName} • Active" else jvmStatus,
-                            color = Color(0xFFE2E8F0),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+                        Surface(
+                            color = Color(0x990B0D14),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = if (firstFrameRendered) "${config.instanceName} • Active" else jvmStatus,
+                                color = Color(0xFFE2E8F0),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        audioIssue?.let { hint ->
+                            Surface(
+                                color = Color(0x997C2D12),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = "Audio: $hint",
+                                    color = Color(0xFFFED7AA),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Android Soft Keyboard Chat Input Overlay
@@ -1671,6 +1715,7 @@ class GameActivity : ComponentActivity() {
                 appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
                 appendLine("Launch stage: $launchStage")
+                audioFailureHint?.let { appendLine("Audio diagnostics: $it") }
                 if (processJliBlockers.isNotEmpty()) {
                     appendLine("JLI pre-launch adjustments:")
                     synchronized(processJliBlockers) { processJliBlockers.toList() }.forEach { appendLine("  $it") }
