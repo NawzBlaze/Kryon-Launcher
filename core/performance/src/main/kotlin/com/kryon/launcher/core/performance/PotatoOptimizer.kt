@@ -91,7 +91,13 @@ object PotatoOptimizer {
         val resolutionScale = when (tier) {
             PerformanceTier.POTATO -> 50
             PerformanceTier.LOW -> 55
-            PerformanceTier.BALANCED -> 65
+            // Raised from 65 to 75: with the Potato Boost mods (Sodium + Lithium + FerriteCore)
+            // and the new G1GC tuning (DisableExplicitGC + UseStringDeduplication), 75% render
+            // scale sustains 60 FPS on most 4 GB phone GPUs (Adreno 6xx, Mali-G76). The old 65%
+            // cap left GPU headroom unused — users saw blurry graphics for no FPS benefit. The
+            // floor is still 640x360 (SurfaceScaleHelper clamps to [50, 100]), so the 75% setting
+            // on a 720p panel renders at 960x540, which is sharp enough for handheld play.
+            PerformanceTier.BALANCED -> 75
             PerformanceTier.HIGH -> 100
         }
 

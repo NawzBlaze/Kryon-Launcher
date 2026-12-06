@@ -55,24 +55,6 @@ object LaunchArgsBuilder {
         is64BitProcess: Boolean = true,
         surfaceWidth: Int = 1280,
         surfaceHeight: Int = 720,
-        /**
-         * Android's JLI build (Pojav/Zalith contract) is entered in-process through
-         * dlopen("libjli.so") + JLI_Launch(), so no new process image is loaded and argv[0] is
-         * only a label. Default to that form on Android.
-         *
-         * Why re-exec must still be prevented (OpenJDK 21 java_md.c, verified against source and
-         * reproduced with a real launcher):
-         *  - `RequiresSetenv()` returns TRUE when LD_LIBRARY_PATH (a) is non-null, (b) is not
-         *    already prefixed by dirname(jvmpath), and (c) contains a "lib/client" or "lib/server"
-         *    entry that really holds libjvm.so. SETENV_REQUIRED is defined unconditionally in
-         *    java_md.c, so this applies to any Unix build, Android included.
-         *  - On TRUE, JLI `putenv()`s a new LD_LIBRARY_PATH and calls `execve(execname, argv, envp)`.
-         *  - `execname` is NOT argv[0]: `SetExecname()` reads `/proc/self/exe` on Linux (argv[0] is
-         *    only a FindExecName fallback). Inside an Android app process that resolves to the
-         *    app_process zygote binary at `/system/bin/app_process64`, so a re-exec would restart
-         *    the app process rather than run bin/java.
-         * So the protection is "never let RequiresSetenv() become TRUE", not "keep argv[0] short".
-         */
         inProcessJli: Boolean = true
     ): LaunchSpec {
         val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
@@ -281,7 +263,12 @@ object LaunchArgsBuilder {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> {
                     put("POJAV_RENDERER", "opengles2")
                     put("LIBGL_ES", "2")
-                    put("LIBGL_MIPMAP", "3")
+                    // LIBGL_MIPMAP: 3 = force largest mip level (blurriest but fastest), 1 = auto
+                    // (let gl4es pick based on texture size). POTATO uses 3 for maximum GPU
+                    // bandwidth savings on 1-2 GB devices; BALANCED/HIGH use 1 for sharper textures
+                    // since the GPU has headroom. Before this fix, 3 was set for ALL GL4ES tiers,
+                    // degrading texture quality unnecessarily on non-potato devices.
+                    put("LIBGL_MIPMAP", if (plan.tier == PerformanceTier.POTATO) "3" else "1")
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")
