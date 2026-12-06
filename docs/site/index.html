@@ -4,16 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kryon Launcher — Minecraft Java Edition on Android</title>
-  <meta name="description" content="Open-source Minecraft Java Edition launcher for Android. Built for 2 GB potato phones to 8+ GB flagships with MCPE-parity touch controls and offline play." />
+  <meta name="description" content="Open-source Minecraft Java Edition launcher for Android. Built for 2 GB potato phones to 8+ GB flagships with Bedrock-grade touch controls and offline play." />
   <meta property="og:title" content="Kryon Launcher — Minecraft Java Edition on Android" />
-  <meta property="og:description" content="Console-grade Minecraft Java Edition launcher for Android." />
+  <meta property="og:description" content="Console-grade Minecraft Java Edition launcher for Android with Bedrock-parity touch controls and 4-tier hardware optimization." />
   <meta property="og:image" content="assets/kryon-logo.png" />
   <meta name="theme-color" content="#0A0E12" />
   <link rel="icon" type="image/png" href="assets/kryon-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Blinker:wght@600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <div class="ambient-glow" aria-hidden="true"></div>
@@ -27,9 +27,9 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary">
-        <a href="#tiers">Performance</a>
         <a href="#controls">Controls</a>
-        <a href="#install">Install</a>
+        <a href="#tiers">Performance</a>
+        <a href="#architecture">Architecture</a>
         <a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
 
@@ -40,14 +40,14 @@
   </header>
 
   <main id="top">
-    <!-- Centered Editorial Hero + Landscape Phone Hardware Frame -->
+    <!-- Hero + Landscape Phone Hardware Frame -->
     <section class="hero">
       <div class="container">
         <div class="hero-header">
           <p class="hero-kicker mono">MINECRAFT JAVA EDITION · ANDROID 8.0+</p>
           <h1>Java Edition, tuned for<br />every Android phone.</h1>
           <p class="hero-sub">
-            From 2 GB Android Go devices to 8 GB flagships — Kryon profiles your hardware, tunes the JVM &amp; renderer, and gives you authentic MCPE touch controls.
+            From 2 GB Android Go devices to 8+ GB flagships — Kryon profiles your hardware, tunes the JVM &amp; renderer, and delivers true Bedrock-grade touch controls.
           </p>
           <div class="hero-actions">
             <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="btn-primary" id="hero-download-btn">
@@ -60,12 +60,10 @@
           </div>
         </div>
 
-        <!-- Realistic Landscape Phone Bezel -->
         <div class="device-wrap">
           <div class="phone-bezel">
             <div class="phone-camera" aria-hidden="true"></div>
             <div class="phone-screen">
-              <!-- Stylized Voxel World Backdrop -->
               <div class="voxel-world" aria-hidden="true">
                 <div class="voxel-stars"></div>
                 <div class="voxel-mountains-far"></div>
@@ -73,7 +71,6 @@
                 <div class="voxel-scrim"></div>
               </div>
 
-              <!-- Launcher Top Utility Bar inside Phone -->
               <div class="app-topbar">
                 <div class="app-brand">
                   <img src="assets/kryon-logo.png" alt="" width="24" height="24" />
@@ -94,7 +91,6 @@
                 </div>
               </div>
 
-              <!-- Hero Instance Stage inside Phone -->
               <div class="app-stage">
                 <div class="app-instance-info">
                   <div class="app-pills mono">
@@ -102,7 +98,7 @@
                     <span class="pill-violet" id="mockup-renderer-badge">MobileGlues</span>
                     <span class="pill-dark" id="mockup-gc">G1GC · StringDedup</span>
                   </div>
-                  <h2 class="app-instance-title">Minecraft 1.21.1</h2>
+                  <h2 class="app-instance-title" id="mockup-title">Minecraft 1.21.1</h2>
                   <p class="app-hw mono" id="mockup-hw-line">4 GB Device (arm64-v8a) · 1536 MB heap · 75% scale · 60 FPS</p>
 
                   <div class="app-play-row">
@@ -117,7 +113,6 @@
                   </div>
                 </div>
 
-                <!-- Interactive Tier Dock inside Phone -->
                 <div class="app-dock" role="tablist" aria-label="Switch Optimization Tier">
                   <button type="button" class="dock-item" data-tier="POTATO" role="tab" aria-selected="false">
                     <span class="dock-name">Potato</span>
@@ -143,12 +138,51 @@
       </div>
     </section>
 
-    <!-- Single Clean Hardware Optimization Table -->
+    <!-- Flagship Touch Controls Section -->
+    <section id="controls" class="section">
+      <div class="container controls-layout">
+        <div class="controls-lead">
+          <p class="section-eyebrow mono">BEDROCK-PARITY INPUT ENGINE</p>
+          <h2>Touch controls that feel native — built for PvP, building &amp; survival.</h2>
+          <p>
+            Most mobile Java launchers feel like awkward desktop ports. Kryon's custom input bridge is engineered from the ground up to match Minecraft Pocket Edition muscle memory — with zero input lag and full layout freedom.
+          </p>
+          <div class="controls-highlights mono">
+            <span>360° Analog Stick</span>
+            <span>15%–100% Opacity</span>
+            <span>Swipeable Hotbar</span>
+            <span>Gamepad Ready</span>
+          </div>
+        </div>
+
+        <div class="controls-features">
+          <div class="ctrl-item">
+            <h3>Floating &amp; Fixed Analog Joystick</h3>
+            <p>True 360-degree analog movement with configurable 5%–50% deadzone and native double-tap forward to sprint.</p>
+          </div>
+          <div class="ctrl-item">
+            <h3>Live In-Game Layout &amp; Opacity Editor</h3>
+            <p>Drag any cluster anywhere on screen, scale buttons from 70% to 140%, and dial opacity down to 15% for an unobstructed view.</p>
+          </div>
+          <div class="ctrl-item">
+            <h3>Swipeable 9-Slot Hotbar + Quick Drop</h3>
+            <p>Tap or swipe horizontally across the hotbar to switch items mid-fight, with one-tap F5 camera, Chat IME, Inventory, and Drop (<code>Q</code>).</p>
+          </div>
+          <div class="ctrl-item">
+            <h3>Hold, Toggle &amp; Left-Handed Modes</h3>
+            <p>Independent Hold or Toggle modes for Sneak and Sprint, Auto-Jump, Invert-Y, Look Sensitivity, and instant Left-Handed flip.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hardware Optimization Table -->
     <section id="tiers" class="section">
       <div class="container">
         <div class="section-intro">
-          <h2>Automatic hardware profiling</h2>
-          <p>Kryon inspects live free RAM, Android Go status, CPU cores, and ABI before every launch so weak devices don't get killed by Android's Low-Memory-Killer.</p>
+          <p class="section-eyebrow mono">4-TIER HARDWARE PROFILER</p>
+          <h2>Automatic tuning for every chipset</h2>
+          <p>Kryon inspects live free RAM, Android Go status, CPU cores, and ABI before every launch so weak devices stay fast and never get killed by Android's Low-Memory-Killer.</p>
         </div>
 
         <div class="spec-table-wrap">
@@ -202,50 +236,18 @@
       </div>
     </section>
 
-    <!-- Bento Showcase: MCPE Controls + Engineering -->
-    <section id="controls" class="section">
+    <!-- Architecture Row -->
+    <section id="architecture" class="section">
       <div class="container">
         <div class="bento-grid">
-          <!-- Large Bento: Interactive Controls Preview -->
-          <div class="bento-card bento-wide">
-            <div class="bento-head">
-              <div>
-                <h2>MCPE-parity touch controls</h2>
-                <p>Floating or fixed analog joystick, double-tap sprint, swipeable 9-slot hotbar, quick Drop (<code>Q</code>), and live 15%–100% button opacity.</p>
-              </div>
-              <div class="opacity-control">
-                <label for="opacity-slider" class="mono">Opacity <strong id="opacity-readout">78%</strong></label>
-                <input type="range" id="opacity-slider" min="15" max="100" value="78" />
-              </div>
-            </div>
-
-            <div class="game-viewport">
-              <div class="hud-top" id="hud-preview-top" style="opacity: 0.78;">
-                <span>F5</span><span>Chat</span><span>Menu</span><span>Drop</span>
-              </div>
-              <div class="crosshair" aria-hidden="true">+</div>
-              <div class="hud-bottom" id="hud-preview-bottom" style="opacity: 0.78;">
-                <div class="v-stick"><div class="v-nub"></div></div>
-                <div class="v-hotbar mono">
-                  <span class="on">1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>···</span>
-                </div>
-                <div class="v-pad">
-                  <span>Sprint</span><span>Jump</span><span>Mine</span><span>Use</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <div class="bento-card">
             <h3>Offline after first setup</h3>
             <p>Mojang manifests and Fabric loader profiles cache locally with SHA-1 library verification — play anywhere without Wi-Fi.</p>
           </div>
-
           <div class="bento-card">
             <h3>Isolated <code>:game</code> process</h3>
             <p>Minecraft's JVM runs in a dedicated Android process with clean teardown, crash-log token redaction, and Keystore AES-256-GCM auth.</p>
           </div>
-
           <div class="bento-card">
             <h3>Modrinth + Potato Boost</h3>
             <p>Browse Modrinth mods directly or install Sodium, Lithium, and FerriteCore in one tap for instant frame-time stability.</p>
@@ -290,6 +292,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

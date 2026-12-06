@@ -1,6 +1,7 @@
 (() => {
   const TIERS = {
     POTATO: {
+      title: "Minecraft 1.16.5",
       sub: "Potato Tier · Java Edition",
       mcBadge: "1.16.5 · Fabric",
       renderer: "GL4ES",
@@ -11,6 +12,7 @@
       gc: "SerialGC · C1-Only JIT"
     },
     LOW: {
+      title: "Minecraft 1.20.1",
       sub: "Low Tier · Java Edition",
       mcBadge: "1.20.1 · Fabric",
       renderer: "GL4ES",
@@ -21,6 +23,7 @@
       gc: "SerialGC · Tenuring 15"
     },
     BALANCED: {
+      title: "Minecraft 1.21.1",
       sub: "Balanced Tier · Java Edition",
       mcBadge: "1.21.1 · Fabric",
       renderer: "MobileGlues",
@@ -31,6 +34,7 @@
       gc: "G1GC · StringDedup"
     },
     HIGH: {
+      title: "Minecraft 1.21.4",
       sub: "High Tier · Java Edition",
       mcBadge: "1.21.4 · Fabric",
       renderer: "MobileGlues",
@@ -51,6 +55,7 @@
       b.classList.toggle("active", active);
       b.setAttribute("aria-selected", String(active));
     });
+    document.getElementById("mockup-title").textContent = t.title;
     document.getElementById("mockup-tier-sub").textContent = t.sub;
     document.getElementById("mockup-mc-badge").textContent = t.mcBadge;
     document.getElementById("mockup-renderer-badge").textContent = t.renderer;
@@ -61,20 +66,6 @@
     document.getElementById("mockup-gc").textContent = t.gc;
   };
   dockItems.forEach((btn) => btn.addEventListener("click", () => setTier(btn.dataset.tier)));
-
-  const opacitySlider = document.getElementById("opacity-slider");
-  const opacityReadout = document.getElementById("opacity-readout");
-  const hudTop = document.getElementById("hud-preview-top");
-  const hudBottom = document.getElementById("hud-preview-bottom");
-  if (opacitySlider && opacityReadout && hudTop && hudBottom) {
-    opacitySlider.addEventListener("input", () => {
-      const val = Number(opacitySlider.value);
-      opacityReadout.textContent = `${val}%`;
-      const alpha = (val / 100).toFixed(2);
-      hudTop.style.opacity = alpha;
-      hudBottom.style.opacity = alpha;
-    });
-  }
 
   fetch("https://api.github.com/repos/NawzBlaze/Kryon-Launcher/releases/latest", {
     headers: { Accept: "application/vnd.github+json" }
