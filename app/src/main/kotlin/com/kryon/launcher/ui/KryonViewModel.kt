@@ -146,8 +146,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
         var instances = app.instanceManager.listInstances()
         if (instances.isEmpty()) {
+            // First-run default instance: pass a blank name so InstanceManager defaults it to
+            // "Minecraft <version>". Earlier builds hard-coded "Survival <version>" here, which
+            // was misleading (the instance is not a Survival world, it is the game itself) and
+            // gave the launcher an unprofessional first impression. A first-run rename wizard
+            // is planned for a later commit; for now the neutral default is the correct floor.
             val starter = app.instanceManager.createInstance(
-                name = "Survival ${basePlan.suggestedMcVersion}",
+                name = "",
                 minecraftVersion = basePlan.suggestedMcVersion,
                 modLoader = ModLoader.FABRIC,
                 settings = InstanceSettings(
@@ -467,7 +472,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (!instance.settings.potatoBoostApplied) {
                             val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
                             if (recommended.isNotEmpty()) {
-                                _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium...)...", 0, recommended.size)
+                                _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
                                 val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
                                 val existing = buildExistingMap(instance.id)
                                 val outcome = modCoordinator.installBatch(
