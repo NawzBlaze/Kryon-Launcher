@@ -212,8 +212,14 @@ class SkinRepository(
          * the caller, so dots are preserved.
          */
         fun sanitizeFileName(raw: String): String {
-            return raw.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            // Trim first so whitespace-only input falls through to the "skin" fallback
+            // (otherwise it survives replacement as "___" and never hits ifEmpty).
+            // Collapse remaining multi-dot runs after the edge trim so parent-reference
+            // sequences left mid-string (".._.._windows") cannot survive either.
+            return raw.trim()
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 .trim('.')
+                .replace(Regex("\\.{2,}"), "_")
                 .ifEmpty { "skin" }
         }
 
