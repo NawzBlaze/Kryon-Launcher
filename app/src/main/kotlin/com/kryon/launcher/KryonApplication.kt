@@ -55,6 +55,55 @@ class KryonApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         // Keep :game process memory footprint minimal—all repositories initialize lazily on demand.
+        // The :game process installs its own handler in GameActivity (with launch-config context);
+        // the launcher process previously had none, so a Compose/ViewModel exception closed the
+        // app silently with no report to debug.
+        if (!isGameProcess()) {
+            installLauncherCrashHandler()
+        }
+    }
+
+    /**
+     * Writes every uncaught launcher-process exception into filesDir/crashes/ so the existing
+     * checkLastGameCrash() flow surfaces it in the crash dialog on next start. The handler
+     * itself must never throw, and always chains to the previous handler so the system
+     * crash dialog / process death behavior stays intact.
+     */
+    private fun installLauncherCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val stamp = System.currentTimeMillis()
+                val report = buildString {
+                    appendLine("=== Kryon Launcher Crash Report (launcher process) ===")
+                    appendLine("TimestampMs: $stamp")
+                    appendLine(
+                        "Device: ${Build.MANUFACTURER} ${Build.MODEL} " +
+                            "(Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})"
+                    )
+                    appendLine("Thread: ${thread.name}")
+                    appendLine("Exception: ${throwable.javaClass.name}: ${throwable.message}")
+                    appendLine()
+                    appendLine(throwable.stackTraceToString())
+                    var cause = throwable.cause
+                    while (cause != null && cause !== throwable) {
+                        appendLine()
+                        appendLine("Caused by: ${cause.javaClass.name}: ${cause.message}")
+                        appendLine(cause.stackTraceToString())
+                        cause = cause.cause
+                    }
+                }
+                val crashDir = File(filesDir, "crashes").apply { mkdirs() }
+                File(crashDir, "launcher_$stamp.txt").writeText(report)
+                // Cap stored launcher reports at 10 files so a recurring crash cannot fill storage.
+                crashDir.listFiles()
+                    ?.filter { it.name.startsWith("launcher_") && it.isFile }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.drop(10)
+                    ?.forEach { stale -> runCatching { stale.delete() } }
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
     }
 
     fun isGameProcess(): Boolean {
