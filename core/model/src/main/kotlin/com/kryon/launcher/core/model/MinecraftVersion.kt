@@ -75,7 +75,9 @@ data class MinecraftVersion(
         get() = major >= 26 || (major == 1 && minor >= 18) || (isSnapshot && snapshotYear != null)
 
     override fun compareTo(other: MinecraftVersion): Int {
-        // Year-based 26.x releases are newer than all 1.x releases.
+        // Unified (year, month, *) scale so traditional 1.x releases, year-based 26.x
+        // releases, and YYwWWa snapshots all interleave chronologically instead of
+        // snapshots sorting above every 1.x release (the pre-fix bug).
         val thisKey = effectiveComparisonTriple()
         val otherKey = other.effectiveComparisonTriple()
         for (i in 0..2) {
@@ -113,17 +115,100 @@ data class MinecraftVersion(
         return aNum.compareTo(bNum)
     }
 
+    /**
+     * Comparison key on a unified (year, month-like, sub) scale.
+     *
+     * - Snapshots: (snapshotFullYear, approximateMonth, 0) where approximateMonth is derived
+     *   from the week number so week 1 -> Jan, week 13 -> Apr, week 26 -> Jul, week 39 -> Oct,
+     *   week 52 -> Dec.
+     * - Year-based 26.x releases: (2000 + major, minor, patch) — already on the right scale.
+     * - Traditional 1.x.y releases: (releaseYear, releaseMonth, patch) from a release-date
+     *   lookup table, so 1.21.4 (Dec 2024) sorts above 23w45a (Nov 2023) instead of below it.
+     *
+     * Before this fix, traditional versions returned (major=1, minor, patch), so every
+     * snapshot (first component >= 2013) sorted above every 1.x release (first component = 1).
+     * That meant `13w01a` (January 2013) sorted above `1.21.4` (December 2024), breaking
+     * every "is this version newer?" check that mixed snapshots and releases.
+     */
     private fun effectiveComparisonTriple(): IntArray {
-        // One linear key so 1.x.y < 26.x and year-based snapshots sit inside their own year rather
-        // than sorting as if the year were "2" or "23".
         snapshotFullYear?.let { year ->
-            return intArrayOf(year, snapshotWeek ?: 0, 0)
+            val week = snapshotWeek ?: 0
+            val approxMonth = if (week <= 0) 1 else ((week - 1) * 12 / 52) + 1
+            return intArrayOf(year, approxMonth, 0)
         }
         if (isYearBased) {
             return intArrayOf(2000 + major, minor, patch)
         }
-        // Traditional 1.x.y sorts below every year-based release/snapshot.
-        return intArrayOf(major, minor, patch)
+        val epochMonth = traditionalReleaseEpochMonth
+        return intArrayOf(epochMonth / 100, epochMonth % 100, patch)
+    }
+
+    /**
+     * Release month as YYYYMM for traditional 1.x.y versions, sourced from Mojang's release
+     * history. Used as the first two components of [effectiveComparisonTriple] so snapshots
+     * and releases interleave chronologically. Unknown/future patches fall back to the
+     * minor version's launch month.
+     */
+    private val traditionalReleaseEpochMonth: Int
+        get() {
+            val baseVersion = raw.substringBefore('-').substringBefore('+')
+            return when (baseVersion) {
+                "1.13" -> 201807
+                "1.13.1" -> 201808
+                "1.13.2" -> 201810
+                "1.14" -> 201904
+                "1.14.1" -> 201905
+                "1.14.2" -> 201905
+                "1.14.3" -> 201906
+                "1.14.4" -> 201907
+                "1.15" -> 201912
+                "1.15.1" -> 201912
+                "1.15.2" -> 202001
+                "1.16" -> 202006
+                "1.16.1" -> 202006
+                "1.16.2" -> 202008
+                "1.16.3" -> 202009
+                "1.16.4" -> 202010
+                "1.16.5" -> 202101
+                "1.17" -> 202106
+                "1.17.1" -> 202107
+                "1.18" -> 202111
+                "1.18.1" -> 202112
+                "1.18.2" -> 202202
+                "1.19" -> 202206
+                "1.19.1" -> 202207
+                "1.19.2" -> 202208
+                "1.19.3" -> 202212
+                "1.19.4" -> 202303
+                "1.20" -> 202306
+                "1.20.1" -> 202306
+                "1.20.2" -> 202309
+                "1.20.3" -> 202312
+                "1.20.4" -> 202312
+                "1.20.5" -> 202404
+                "1.20.6" -> 202404
+                "1.21" -> 202406
+                "1.21.1" -> 202408
+                "1.21.2" -> 202409
+                "1.21.3" -> 202410
+                "1.21.4" -> 202412
+                else -> estimatedReleaseEpochMonth()
+            }
+        }
+
+    private fun estimatedReleaseEpochMonth(): Int = when {
+        major == 1 && minor <= 12 -> 201709
+        major == 1 && minor == 13 -> 201807
+        major == 1 && minor == 14 -> 201904
+        major == 1 && minor == 15 -> 201912
+        major == 1 && minor == 16 -> 202006
+        major == 1 && minor == 17 -> 202106
+        major == 1 && minor == 18 -> 202111
+        major == 1 && minor == 19 -> 202206
+        major == 1 && minor == 20 -> 202306
+        major == 1 && minor == 21 -> 202406
+        major == 1 && minor >= 22 -> 202506
+        else -> 201709
     }
 
     companion object {
