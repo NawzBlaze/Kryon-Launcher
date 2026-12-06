@@ -69,6 +69,7 @@ import com.kryon.launcher.ui.KryonViewModel
 import com.kryon.launcher.ui.components.KryonTopBar
 import com.kryon.launcher.ui.screens.DiscoverScreen
 import com.kryon.launcher.ui.screens.InstancesScreen
+import com.kryon.launcher.ui.screens.OnboardingScreen
 import com.kryon.launcher.ui.screens.SettingsScreen
 import com.kryon.launcher.ui.screens.SkinsScreen
 import com.kryon.launcher.ui.theme.KryonTheme
@@ -134,6 +135,22 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     }
 
     KryonTheme(preset = state.themePreset) {
+        // Phase 4: show the onboarding wizard on first run instead of the main UI.
+        // The wizard collects instance name, Minecraft version, and performance tier from
+        // the user, then calls completeOnboarding() to create the first instance.
+        if (state.needsOnboarding) {
+            OnboardingScreen(
+                deviceProfile = state.deviceProfile,
+                optimizationPlan = state.optimizationPlan,
+                availableMcVersions = state.availableMcVersions,
+                onComplete = { name, version, tier ->
+                    viewModel.completeOnboarding(name, version, tier)
+                },
+                onSkip = viewModel::skipOnboarding
+            )
+            return@KryonTheme
+        }
+
         Scaffold(
             topBar = {
                 Column(modifier = Modifier.statusBarsPadding()) {
@@ -259,7 +276,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             }
         }
 
-        // Crash Dialog — retains crash files until user explicitly clears them
         crashReport?.let { report ->
             AlertDialog(
                 onDismissRequest = {},

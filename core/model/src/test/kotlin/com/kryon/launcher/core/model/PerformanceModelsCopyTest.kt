@@ -1,0 +1,122 @@
+package com.kryon.launcher.core.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Phase 4 copy-cleanup regression tests.
+ *
+ * Locks in the professional display names and summaries for [PerformanceTier] and
+ * [ThemePreset] so the confusing pre-Phase-4 labels ("Minimal", "Higher game settings",
+ * "Obsidian Violet", "AMOLED Potato Black") cannot silently return.
+ */
+class PerformanceModelsCopyTest {
+
+    // --- PerformanceTier ---
+
+    @Test
+    fun `Potato tier display name is Potato not Minimal`() {
+        // The enum is POTATO; calling the displayed label "Minimal" mixed metaphors and
+        // confused users who saw "Potato" elsewhere (e.g. AMOLED theme). The display name
+        // must now match the enum concept.
+        assertEquals("Potato", PerformanceTier.POTATO.displayName)
+    }
+
+    @Test
+    fun `High tier summary does not use the ungrammatical Higher`() {
+        // "Higher game settings" was ungrammatical as a tier adjective.
+        val summary = PerformanceTier.HIGH.summary
+        assertTrue(
+            "High tier summary must use 'High' not 'Higher': $summary",
+            summary.startsWith("High ")
+        )
+        assertFalse(
+            "High tier summary must not contain 'Higher': $summary",
+            summary.contains("Higher")
+        )
+    }
+
+    @Test
+    fun `all tier summaries are non-empty and professional`() {
+        PerformanceTier.entries.forEach { tier ->
+            assertTrue(
+                "${tier.name} summary must be non-empty",
+                tier.summary.isNotBlank()
+            )
+            assertTrue(
+                "${tier.name} summary must not contain lowercase 'potato' as an adjective: ${tier.summary}",
+                !tier.summary.lowercase().startsWith("potato ")
+            )
+        }
+    }
+
+    @Test
+    fun `tier display names are distinct`() {
+        val names = PerformanceTier.entries.map { it.displayName }
+        assertEquals(
+            "Tier display names must be unique",
+            names.distinct().size,
+            names.size
+        )
+    }
+
+    // --- ThemePreset ---
+
+    @Test
+    fun `Catppuccin Mocha theme uses its real name not Obsidian Violet`() {
+        assertEquals("Catppuccin Mocha", ThemePreset.CATPPUCCIN_MOCHA.displayName)
+    }
+
+    @Test
+    fun `Catppuccin Latte theme uses its real name not Daylight Crisp`() {
+        assertEquals("Catppuccin Latte", ThemePreset.CATPPUCCIN_LATTE.displayName)
+    }
+
+    @Test
+    fun `AMOLED theme display name does not contain the word Potato`() {
+        // "AMOLED Potato Black" mixed a performance tier into a theme name and doubled
+        // "Black". The display name must be clean.
+        val name = ThemePreset.AMOLED_POTATO.displayName
+        assertFalse(
+            "AMOLED theme must not contain 'Potato' in its display name: $name",
+            name.contains("Potato", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun `theme display names are distinct`() {
+        val names = ThemePreset.entries.map { it.displayName }
+        assertEquals(
+            "Theme display names must be unique",
+            names.distinct().size,
+            names.size
+        )
+    }
+
+    @Test
+    fun `exactly one theme is light`() {
+        val lightThemes = ThemePreset.entries.filter { it.isLight }
+        assertEquals(
+            "Exactly one theme must be marked light (Catppuccin Latte)",
+            1,
+            lightThemes.size
+        )
+        assertEquals(ThemePreset.CATPPUCCIN_LATTE, lightThemes.first())
+    }
+
+    @Test
+    fun `all theme descriptions are non-empty professional sentences`() {
+        ThemePreset.entries.forEach { theme ->
+            assertTrue(
+                "${theme.name} description must be non-empty",
+                theme.description.isNotBlank()
+            )
+            assertTrue(
+                "${theme.name} description should be a sentence (length > 20): ${theme.description}",
+                theme.description.length > 20
+            )
+        }
+    }
+}

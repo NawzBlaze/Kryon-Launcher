@@ -11,12 +11,27 @@ enum class GpuVendor(val displayName: String) {
     UNKNOWN("Mobile GPU")
 }
 
+/**
+ * Performance tier selected for the device.
+ *
+ * The [displayName] is shown in the UI (instance cards, tier picker, top-bar subtitle);
+ * the [summary] is shown as helper text under the tier name. Both must read as complete,
+ * professional English phrases — not code identifiers.
+ *
+ * Phase 4 copy cleanup:
+ * - POTATO displayName changed from "Minimal" to "Potato" so the enum name and the
+ *   displayed label agree. Calling the lowest tier "Minimal" while the enum is POTATO
+ *   and the AMOLED theme is "Potato Black" mixed metaphors and confused users.
+ * - HIGH summary changed from "Higher memory and graphics settings" to "High memory and
+ *   graphics settings" — "Higher" is ungrammatical as a tier adjective.
+ * - All summaries now start with a consistent verb-free noun phrase.
+ */
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
-    POTATO("Minimal", "Lower memory use and render scale; GL4ES with a 45 FPS ceiling"),
-    LOW("Low", "Reduced render scale, SerialGC, and a 60 FPS ceiling"),
-    BALANCED("Balanced", "Standard render scale, G1GC, and a 60 FPS ceiling"),
-    HIGH("High", "Higher memory and graphics settings with MobileGlues; 120 FPS ceiling")
+    POTATO("Potato", "Lowest memory and render scale; GL4ES renderer; 45 FPS ceiling"),
+    LOW("Low", "Reduced render scale; SerialGC; 60 FPS ceiling"),
+    BALANCED("Balanced", "Standard render scale; G1GC; 60 FPS ceiling"),
+    HIGH("High", "High memory and graphics settings; MobileGlues; 120 FPS ceiling")
 }
 
 @Serializable
@@ -66,13 +81,30 @@ data class OptimizationPlan(
     val tips: List<String>
 )
 
+/**
+ * Theme presets selectable from Settings.
+ *
+ * The enum [name] is the persistence key (stored in SharedPreferences); the [displayName]
+ * and [description] are UI-only and can be freely edited without a migration.
+ *
+ * Phase 4 copy cleanup:
+ * - CATPPUCCIN_MOCHA displayName changed from "Obsidian Violet" to "Catppuccin Mocha"
+ *   so users who know the popular Catppuccin palette can find it by name. "Obsidian Violet"
+ *   was an invented label that matched no external reference.
+ * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte".
+ * - AMOLED_POTATO displayName changed from "AMOLED Potato Black" to "AMOLED Black" —
+ *   the word "Potato" in a theme name was confusing (it is a performance tier, not a
+ *   visual style) and the doubled "Black" was redundant.
+ * - ROSE_PINE and FLUENT_DARK display names already matched their enum; unchanged.
+ * - All descriptions rewritten as single, professional sentences.
+ */
 @Serializable
 enum class ThemePreset(val displayName: String, val description: String, val isLight: Boolean = false) {
-    CATPPUCCIN_MOCHA("Obsidian Violet", "Kryon signature dark gaming palette"),
-    CATPPUCCIN_LATTE("Daylight Crisp", "Clean light palette for bright outdoors", isLight = true),
-    ROSE_PINE("Rosé Pine", "Minimalist dark rose & pine palette"),
-    FLUENT_DARK("Fluent Dark", "Clean neutral dark"),
-    AMOLED_POTATO("AMOLED Potato Black", "Pure black + zero blur for max battery & speed")
+    CATPPUCCIN_MOCHA("Catppuccin Mocha", "Kryon signature dark palette with warm accents"),
+    CATPPUCCIN_LATTE("Catppuccin Latte", "Clean light palette for bright environments", isLight = true),
+    ROSE_PINE("Rosé Pine", "Minimalist dark rose and pine palette"),
+    FLUENT_DARK("Fluent Dark", "Neutral dark palette inspired by Microsoft Fluent"),
+    AMOLED_POTATO("AMOLED Black", "Pure black background for maximum battery savings on OLED screens")
 }
 
 /**
