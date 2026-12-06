@@ -62,12 +62,16 @@ fun KryonTopBar(
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    // Phase 4: professional subtitle copy. The old strings ("Minimal game
+                    // settings", "Higher game settings", etc.) were inconsistent and
+                    // "Higher" was ungrammatical. Now uses the tier's displayName + a
+                    // clean noun phrase so the top bar reads as a finished product.
                     Text(
                         text = when (performanceTier) {
-                            PerformanceTier.POTATO -> "Minimal game settings"
-                            PerformanceTier.LOW -> "Low game settings"
-                            PerformanceTier.BALANCED -> "Balanced game settings"
-                            PerformanceTier.HIGH -> "Higher game settings"
+                            PerformanceTier.POTATO -> "Potato tier · Minecraft Java Edition"
+                            PerformanceTier.LOW -> "Low tier · Minecraft Java Edition"
+                            PerformanceTier.BALANCED -> "Balanced tier · Minecraft Java Edition"
+                            PerformanceTier.HIGH -> "High tier · Minecraft Java Edition"
                             null -> "Minecraft Java Edition"
                         },
                         style = MaterialTheme.typography.labelSmall,

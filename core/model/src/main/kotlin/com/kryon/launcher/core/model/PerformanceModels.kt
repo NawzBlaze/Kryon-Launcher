@@ -11,12 +11,27 @@ enum class GpuVendor(val displayName: String) {
     UNKNOWN("Mobile GPU")
 }
 
+/**
+ * Performance tier selected for the device.
+ *
+ * The [displayName] is shown in the UI (instance cards, tier picker, top-bar subtitle);
+ * the [summary] is shown as helper text under the tier name. Both must read as complete,
+ * professional English phrases — not code identifiers.
+ *
+ * Phase 4 copy cleanup:
+ * - POTATO displayName changed from "Minimal" to "Potato" so the enum name and the
+ *   displayed label agree. Calling the lowest tier "Minimal" while the enum is POTATO
+ *   and the AMOLED theme is "Potato Black" mixed metaphors and confused users.
+ * - HIGH summary changed from "Higher memory and graphics settings" to "High memory and
+ *   graphics settings" — "Higher" is ungrammatical as a tier adjective.
+ * - All summaries now start with a consistent verb-free noun phrase.
+ */
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
-    POTATO("Minimal", "Lower memory use and render scale; GL4ES with a 45 FPS ceiling"),
-    LOW("Low", "Reduced render scale, SerialGC, and a 60 FPS ceiling"),
-    BALANCED("Balanced", "Standard render scale, G1GC, and a 60 FPS ceiling"),
-    HIGH("High", "Higher memory and graphics settings with MobileGlues; 120 FPS ceiling")
+    POTATO("Potato", "Lowest memory and render scale; GL4ES renderer; 45 FPS ceiling"),
+    LOW("Low", "Reduced render scale; SerialGC; 60 FPS ceiling"),
+    BALANCED("Balanced", "Standard render scale; G1GC; 60 FPS ceiling"),
+    HIGH("High", "High memory and graphics settings; MobileGlues; 120 FPS ceiling")
 }
 
 @Serializable
@@ -66,15 +81,72 @@ data class OptimizationPlan(
     val tips: List<String>
 )
 
+/**
+ * Theme presets selectable from Settings.
+ *
+ * The enum [name] is the persistence key (stored in SharedPreferences); the [displayName]
+ * and [description] are UI-only and can be freely edited without a migration.
+ *
+ * Phase 4 copy cleanup:
+ * - CATPPUCCIN_MOCHA displayName changed from "Obsidian Violet" to "Catppuccin Mocha"
+ *   so users who know the popular Catppuccin palette can find it by name. "Obsidian Violet"
+ *   was an invented label that matched no external reference.
+ * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte".
+ * - AMOLED_POTATO displayName changed from "AMOLED Potato Black" to "AMOLED Black" —
+ *   the word "Potato" in a theme name was confusing (it is a performance tier, not a
+ *   visual style) and the doubled "Black" was redundant.
+ * - ROSE_PINE and FLUENT_DARK display names already matched their enum; unchanged.
+ * - All descriptions rewritten as single, professional sentences.
+ */
 @Serializable
 enum class ThemePreset(val displayName: String, val description: String, val isLight: Boolean = false) {
-    CATPPUCCIN_MOCHA("Obsidian Violet", "Kryon signature dark gaming palette"),
-    CATPPUCCIN_LATTE("Daylight Crisp", "Clean light palette for bright outdoors", isLight = true),
-    ROSE_PINE("Rosé Pine", "Minimalist dark rose & pine palette"),
-    FLUENT_DARK("Fluent Dark", "Clean neutral dark"),
-    AMOLED_POTATO("AMOLED Potato Black", "Pure black + zero blur for max battery & speed")
+    CATPPUCCIN_MOCHA("Catppuccin Mocha", "Kryon signature dark palette with warm accents"),
+    CATPPUCCIN_LATTE("Catppuccin Latte", "Clean light palette for bright environments", isLight = true),
+    ROSE_PINE("Rosé Pine", "Minimalist dark rose and pine palette"),
+    FLUENT_DARK("Fluent Dark", "Neutral dark palette inspired by Microsoft Fluent"),
+    AMOLED_POTATO("AMOLED Black", "Pure black background for maximum battery savings on OLED screens")
 }
 
+/**
+ * How a toggleable action (sneak / sprint) responds to input.
+ *
+ * - [HOLD]: the action is active only while the button is pressed (classic PC behaviour).
+ * - [TOGGLE]: each tap flips the state on/off (MCPE-style, easier on small screens).
+ * - [DOUBLE_TAP_FORWARD]: only valid for sprint; double-tapping the forward joystick/trigger
+ *   activates sprint, matching vanilla Minecraft's double-tap-W mechanic.
+ */
+@Serializable
+enum class ToggleMode {
+    HOLD,
+    TOGGLE,
+    DOUBLE_TAP_FORWARD
+}
+
+/**
+ * Full user-configurable touch control layout, persisted to `controls_layout.json`.
+ *
+ * Phase 3 (MCPE-parity) additions over the original config:
+ * - [lookSensitivity]: multiplier applied to raw drag deltas in grabbed camera mode.
+ *   Before this field existed, the look handler used raw `dx * (gameW/viewW)` with no
+ *   multiplier, so sensitivity was fixed at 1.0x and users could not tune it.
+ * - [invertY]: flips the vertical look axis for inverted-flight players.
+ * - [joystickDeadzone]: the fraction of the pad radius below which input is ignored.
+ *   Previously hard-coded to 0.25f in BedrockJoystickPad.updateFromPos.
+ * - [dynamicJoystick]: when true, the joystick origin follows the first touch point in
+ *   the left half of the screen (MCPE "floating joystick" behaviour) instead of being
+ *   fixed at the configured offset.
+ * - [autoJump]: MCPE-style auto-jump when the player walks into a 1-block obstacle.
+ *   Sent to the game via the `autoJump` options.txt key by PotatoMinecraftOptionsTuner.
+ * - [sneakMode] / [sprintMode]: per-action HOLD vs TOGGLE vs DOUBLE_TAP_FORWARD.
+ *   Before this, sneak and sprint were toggle-only with no alternative.
+ * - [hotbarOffsetX]: horizontal hotbar offset (was only vertical, hotbarOffsetY).
+ * - [profileName]: optional label for the saved layout (for the upcoming profile preset
+ *   save/load feature; defaults to "Default" so existing configs upgrade cleanly).
+ *
+ * Every new field carries a safe default that matches the pre-Phase-3 behaviour, so the
+ * `ControlLayoutStore.load` JSON decoder upgrades existing `controls_layout.json` files
+ * transparently with no migration step.
+ */
 @Serializable
 data class ControlLayoutConfig(
     val useJoystick: Boolean = true,
@@ -85,5 +157,24 @@ data class ControlLayoutConfig(
     val joystickOffsetY: Float = 0f,
     val actionsOffsetX: Float = 0f,
     val actionsOffsetY: Float = 0f,
-    val hotbarOffsetY: Float = 0f
+    val hotbarOffsetY: Float = 0f,
+    // --- Phase 3 MCPE-parity fields (safe defaults match pre-Phase-3 behaviour) ---
+    /** Multiplier for look-drag deltas in grabbed camera mode. 1.0 = raw delta. */
+    val lookSensitivity: Float = 1.0f,
+    /** When true, vertical look is inverted (pull down = look up). */
+    val invertY: Boolean = false,
+    /** Fraction of the joystick radius below which input is ignored (0.0 - 0.5). */
+    val joystickDeadzone: Float = 0.25f,
+    /** When true, the joystick origin follows the first touch in the left half (MCPE floating). */
+    val dynamicJoystick: Boolean = false,
+    /** MCPE-style auto-jump on 1-block obstacles (written to options.txt as autoJump:true). */
+    val autoJump: Boolean = false,
+    /** How the sneak button behaves: hold, toggle, or double-tap-forward (sprint only). */
+    val sneakMode: ToggleMode = ToggleMode.TOGGLE,
+    /** How the sprint button behaves: hold, toggle, or double-tap-forward. */
+    val sprintMode: ToggleMode = ToggleMode.TOGGLE,
+    /** Horizontal hotbar offset in pixels (was only vertical before Phase 3). */
+    val hotbarOffsetX: Float = 0f,
+    /** Optional label for the saved layout, used by the profile preset save/load feature. */
+    val profileName: String = "Default"
 )

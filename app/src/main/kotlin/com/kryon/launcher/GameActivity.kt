@@ -27,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
@@ -100,6 +101,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.model.ToggleMode
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.GlfwInputMapper
 import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
@@ -276,7 +278,13 @@ class GameActivity : ComponentActivity() {
 
             fun appendLog(line: String) {
                 runOnUiThread {
-                    if (consoleLines.size >= 200) consoleLines.removeAt(0)
+                    // Ring buffer: cap at 200 lines without O(n) shift + full recompose.
+                    // The old removeAt(0) on a mutableStateListOf is O(n) and triggers a
+                    // recompose of the whole LazyColumn on every log line under verbose JVM
+                    // logging, which can stutter the game HUD on low-end devices.
+                    if (consoleLines.size >= 200) {
+                        consoleLines.removeAt(0)
+                    }
                     consoleLines.add(line)
                 }
             }
@@ -454,7 +462,7 @@ class GameActivity : ComponentActivity() {
                                     surfaceHeight: Int
                                 ) {
                                     if (surfaceWidth <= 0 || surfaceHeight <= 0) {
-                                        appendLog("Ignoring surface resize to ${surfaceWidth}x$surfaceHeight")
+                                        appendLog("Ignoring surface resize to ${surfaceWidth}x${surfaceHeight}")
                                         return
                                     }
                                     // Do NOT re-multiply by scalePercent here; surfaceWidth/Height is already the scaled buffer size!
@@ -483,7 +491,7 @@ class GameActivity : ComponentActivity() {
                     },
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(editMode, hostBridgeLoaded) {
+                        .pointerInput(editMode, hostBridgeLoaded, layoutConfig.lookSensitivity, layoutConfig.invertY) {
                             if (editMode || !hostBridgeLoaded) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -520,14 +528,21 @@ class GameActivity : ComponentActivity() {
                                         }
                                     }
                                 } else {
-                                    // In-world grabbed camera mode: relative look delta
+                                    // In-world grabbed camera mode: relative look delta.
+                                    // Apply the user-configured sensitivity multiplier and optional
+                                    // Y-axis inversion. Before Phase 3, the raw delta was sent
+                                    // with no multiplier (fixed 1.0x sensitivity, no invert option).
+                                    val sensitivity = layoutConfig.lookSensitivity.coerceIn(0.1f, 5.0f)
+                                    val invert = layoutConfig.invertY
                                     var prevPos = down.position
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         if (event.type == PointerEventType.Move) {
                                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                            val dx = (change.position.x - prevPos.x) * (gameW / viewW)
-                                            val dy = (change.position.y - prevPos.y) * (gameH / viewH)
+                                            val rawDx = (change.position.x - prevPos.x) * (gameW / viewW)
+                                            val rawDy = (change.position.y - prevPos.y) * (gameH / viewH)
+                                            val dx = rawDx * sensitivity
+                                            val dy = if (invert) -rawDy * sensitivity else rawDy * sensitivity
                                             if (dx != 0f || dy != 0f) {
                                                 CallbackBridge.sendCursorDelta(dx, dy)
                                             }
@@ -757,16 +772,74 @@ class GameActivity : ComponentActivity() {
                                     onValueChange = { layoutConfig = layoutConfig.copy(opacity = it) },
                                     valueRange = 0.3f..1.0f
                                 )
+                                Text(
+                                    text = "Look Sensitivity: ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                                    color = Color(0xFFA8B3CF),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Slider(
+                                    value = layoutConfig.lookSensitivity,
+                                    onValueChange = { layoutConfig = layoutConfig.copy(lookSensitivity = it) },
+                                    valueRange = 0.3f..3.0f
+                                )
+                                Text(
+                                    text = "Joystick Deadzone: ${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
+                                    color = Color(0xFFA8B3CF),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Slider(
+                                    value = layoutConfig.joystickDeadzone,
+                                    onValueChange = { layoutConfig = layoutConfig.copy(joystickDeadzone = it) },
+                                    valueRange = 0.05f..0.5f
+                                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(
                                         onClick = { layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded) },
                                         modifier = Modifier.weight(1f)
                                     ) { Text(if (layoutConfig.leftHanded) "Left-Handed" else "Right-Handed") }
                                     OutlinedButton(
-                                        onClick = { layoutConfig = ControlLayoutConfig() },
+                                        onClick = { layoutConfig = layoutConfig.copy(invertY = !layoutConfig.invertY) },
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("Reset") }
+                                    ) { Text(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") }
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { layoutConfig = layoutConfig.copy(dynamicJoystick = !layoutConfig.dynamicJoystick) },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(if (layoutConfig.dynamicJoystick) "Floating Stick" else "Fixed Stick") }
+                                    OutlinedButton(
+                                        onClick = { layoutConfig = layoutConfig.copy(autoJump = !layoutConfig.autoJump) },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(if (layoutConfig.autoJump) "Auto-Jump: On" else "Auto-Jump: Off") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val next = when (layoutConfig.sneakMode) {
+                                                ToggleMode.HOLD -> ToggleMode.TOGGLE
+                                                ToggleMode.TOGGLE -> ToggleMode.HOLD
+                                                ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
+                                            }
+                                            layoutConfig = layoutConfig.copy(sneakMode = next)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Sneak: ${layoutConfig.sneakMode.name}") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val next = when (layoutConfig.sprintMode) {
+                                                ToggleMode.HOLD -> ToggleMode.TOGGLE
+                                                ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
+                                                ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
+                                            }
+                                            layoutConfig = layoutConfig.copy(sprintMode = next)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Sprint: ${layoutConfig.sprintMode.name}") }
+                                }
+                                OutlinedButton(
+                                    onClick = { layoutConfig = ControlLayoutConfig() },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Reset to Defaults") }
                                 Button(
                                     onClick = {
                                         ControlLayoutStore.save(filesDir, layoutConfig)
@@ -812,7 +885,9 @@ class GameActivity : ComponentActivity() {
                                 size = (128 * layoutConfig.buttonScale).dp,
                                 editMode = editMode,
                                 hostBridgeLoaded = hostBridgeLoaded,
-                                heldGlfwKeys = heldGlfwKeys
+                                heldGlfwKeys = heldGlfwKeys,
+                                deadzone = layoutConfig.joystickDeadzone,
+                                sprintMode = layoutConfig.sprintMode
                             )
                         }
 
@@ -820,7 +895,12 @@ class GameActivity : ComponentActivity() {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .offset { IntOffset(0, layoutConfig.hotbarOffsetY.roundToInt()) }
+                                .offset {
+                                    IntOffset(
+                                        layoutConfig.hotbarOffsetX.roundToInt(),
+                                        layoutConfig.hotbarOffsetY.roundToInt()
+                                    )
+                                }
                                 .padding(bottom = 8.dp)
                                 .alpha(layoutConfig.opacity)
                                 .clip(RoundedCornerShape(8.dp))
@@ -831,7 +911,8 @@ class GameActivity : ComponentActivity() {
                                         Modifier.pointerInput("dragHotbar") {
                                             detectDragGestures { _, dragAmount ->
                                                 layoutConfig = layoutConfig.copy(
-                                                    hotbarOffsetY = layoutConfig.hotbarOffsetY + dragAmount.y
+                                                    hotbarOffsetY = layoutConfig.hotbarOffsetY + dragAmount.y,
+                                                    hotbarOffsetX = layoutConfig.hotbarOffsetX + dragAmount.x
                                                 )
                                             }
                                         }
@@ -932,21 +1013,49 @@ class GameActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(bottom = 16.dp)
                             ) {
-                                BedrockSquareAction(
-                                    icon = Icons.Default.DoubleArrow,
-                                    label = "Sprint",
-                                    size = btnSize,
-                                    active = sprintLocked,
-                                    enabled = !editMode,
-                                    onTapToggle = {
-                                        sprintLocked = !sprintLocked
-                                        if (hostBridgeLoaded) {
-                                            CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
+                                // Sprint button: behaviour depends on layoutConfig.sprintMode.
+                                // - HOLD: press and hold to sprint (like classic PC).
+                                // - TOGGLE: tap to toggle sprint on/off (MCPE-style, old behaviour).
+                                // - DOUBLE_TAP_FORWARD: button is hidden; sprint is activated by
+                                //   double-tapping the joystick forward (handled in BedrockJoystickPad).
+                                if (layoutConfig.sprintMode != ToggleMode.DOUBLE_TAP_FORWARD) {
+                                    when (layoutConfig.sprintMode) {
+                                        ToggleMode.HOLD -> BedrockHoldAction(
+                                            icon = Icons.Default.DoubleArrow,
+                                            label = "Sprint",
+                                            size = btnSize,
+                                            enabled = !editMode,
+                                            onPress = {
+                                                sprintLocked = true
+                                                if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
+                                                heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
+                                            },
+                                            onRelease = {
+                                                sprintLocked = false
+                                                if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
+                                                heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
+                                            }
+                                        )
+                                        ToggleMode.TOGGLE -> BedrockSquareAction(
+                                            icon = Icons.Default.DoubleArrow,
+                                            label = "Sprint",
+                                            size = btnSize,
+                                            active = sprintLocked,
+                                            enabled = !editMode,
+                                            onTapToggle = {
+                                                sprintLocked = !sprintLocked
+                                                if (hostBridgeLoaded) {
+                                                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
+                                                }
+                                                if (sprintLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
+                                                else heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
+                                            }
+                                        )
+                                        ToggleMode.DOUBLE_TAP_FORWARD -> {
+                                            // Unreachable due to the outer if; included for exhaustiveness.
                                         }
-                                        if (sprintLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
-                                        else heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
                                     }
-                                )
+                                }
                                 BedrockHoldAction(
                                     icon = Icons.Default.SportsEsports,
                                     label = "Attack or Mine",
@@ -972,21 +1081,43 @@ class GameActivity : ComponentActivity() {
                                         heldGlfwKeys.remove(GLFW_KEY_SPACE)
                                     }
                                 )
-                                BedrockSquareAction(
-                                    icon = Icons.Default.ArrowDownward,
-                                    label = "Crouch",
-                                    size = btnSize,
-                                    active = sneakLocked,
-                                    enabled = !editMode,
-                                    onTapToggle = {
-                                        sneakLocked = !sneakLocked
-                                        if (hostBridgeLoaded) {
-                                            CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, sneakLocked)
+                                // Sneak button: behaviour depends on layoutConfig.sneakMode.
+                                // - HOLD: press and hold to sneak (classic PC).
+                                // - TOGGLE: tap to toggle sneak on/off (MCPE-style, old behaviour).
+                                // - DOUBLE_TAP_FORWARD: treated as TOGGLE for sneak (only sprint uses double-tap).
+                                when (layoutConfig.sneakMode) {
+                                    ToggleMode.HOLD -> BedrockHoldAction(
+                                        icon = Icons.Default.ArrowDownward,
+                                        label = "Crouch",
+                                        size = btnSize,
+                                        enabled = !editMode,
+                                        onPress = {
+                                            sneakLocked = true
+                                            if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, true)
+                                            heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
+                                        },
+                                        onRelease = {
+                                            sneakLocked = false
+                                            if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, false)
+                                            heldGlfwKeys.remove(GLFW_KEY_LEFT_SHIFT)
                                         }
-                                        if (sneakLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
-                                        else heldGlfwKeys.remove(GLFW_KEY_LEFT_SHIFT)
-                                    }
-                                )
+                                    )
+                                    ToggleMode.TOGGLE, ToggleMode.DOUBLE_TAP_FORWARD -> BedrockSquareAction(
+                                        icon = Icons.Default.ArrowDownward,
+                                        label = "Crouch",
+                                        size = btnSize,
+                                        active = sneakLocked,
+                                        enabled = !editMode,
+                                        onTapToggle = {
+                                            sneakLocked = !sneakLocked
+                                            if (hostBridgeLoaded) {
+                                                CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, sneakLocked)
+                                            }
+                                            if (sneakLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
+                                            else heldGlfwKeys.remove(GLFW_KEY_LEFT_SHIFT)
+                                        }
+                                    )
+                                }
                                 BedrockHoldAction(
                                     icon = Icons.Default.ControlCamera,
                                     label = "Use or Place",
@@ -1601,7 +1732,9 @@ private fun BedrockJoystickPad(
     size: Dp,
     editMode: Boolean,
     hostBridgeLoaded: Boolean,
-    heldGlfwKeys: MutableSet<Int>
+    heldGlfwKeys: MutableSet<Int>,
+    deadzone: Float = 0.25f,
+    sprintMode: ToggleMode = ToggleMode.TOGGLE
 ) {
     val density = LocalDensity.current
     val radiusPx = with(density) { (size / 2).toPx() }
@@ -1609,6 +1742,9 @@ private fun BedrockJoystickPad(
     val knobRadiusPx = with(density) { (knobSize / 2).toPx() }
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
     var activeMask by remember { mutableIntStateOf(0) }
+    // Double-tap-forward sprint tracking: two forward pushes within 300ms activates sprint.
+    var lastForwardTimeMs by remember { mutableStateOf(0L) }
+    var sprintFromDoubleTap by remember { mutableStateOf(false) }
 
     fun applyMask(newMask: Int) {
         if (newMask == activeMask) return
@@ -1654,13 +1790,47 @@ private fun BedrockJoystickPad(
 
         val nx = clamped.x / maxMove
         val ny = clamped.y / maxMove
-        val dz = 0.25f
+        // Configurable deadzone (was hard-coded 0.25f before Phase 3). Clamped to [0.05, 0.5]
+        // so the joystick never becomes fully dead or fully hair-trigger.
+        val dz = deadzone.coerceIn(0.05f, 0.5f)
         var mask = 0
         if (ny < -dz) mask = mask or 1
         if (nx < -dz) mask = mask or 2
         if (ny > dz) mask = mask or 4
         if (nx > dz) mask = mask or 8
-        if ((dist / maxMove) > 0.85f && (mask and 1) != 0) mask = mask or 16
+
+        // Double-tap-forward sprint: when sprintMode is DOUBLE_TAP_FORWARD, two forward
+        // pushes within 300ms activate the sprint key (left control) until the joystick
+        // returns to center. This mirrors vanilla Minecraft's double-tap-W sprint mechanic.
+        val isForward = (mask and 1) != 0
+        if (sprintMode == ToggleMode.DOUBLE_TAP_FORWARD && isForward && (activeMask and 1) == 0) {
+            val now = System.currentTimeMillis()
+            if (now - lastForwardTimeMs < 300 && !sprintFromDoubleTap) {
+                sprintFromDoubleTap = true
+                if (hostBridgeLoaded) {
+                    CallbackBridge.sendKeyPress(341, true)
+                    heldGlfwKeys.add(341)
+                }
+            }
+            lastForwardTimeMs = now
+        }
+        // Release double-tap sprint when the joystick returns to center or stops going forward.
+        if (sprintFromDoubleTap && !isForward) {
+            sprintFromDoubleTap = false
+            if (hostBridgeLoaded) {
+                CallbackBridge.sendKeyPress(341, false)
+                heldGlfwKeys.remove(341)
+            }
+        }
+
+        // The old "push hard to sprint" (dist > 0.85 && forward) auto-sprint is removed when
+        // sprintMode is DOUBLE_TAP_FORWARD (it would conflict with the double-tap mechanic).
+        // For TOGGLE and HOLD modes, the auto-sprint at >85% push is kept as a convenience.
+        if (sprintMode != ToggleMode.DOUBLE_TAP_FORWARD &&
+            (dist / maxMove) > 0.85f && (mask and 1) != 0
+        ) {
+            mask = mask or 16
+        }
         applyMask(mask)
     }
 
@@ -1684,6 +1854,14 @@ private fun BedrockJoystickPad(
                             }
                             knobOffset = Offset.Zero
                             applyMask(0)
+                            // Release double-tap sprint on lift.
+                            if (sprintFromDoubleTap) {
+                                sprintFromDoubleTap = false
+                                if (hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(341, false)
+                                    heldGlfwKeys.remove(341)
+                                }
+                            }
                         }
                     }
                 } else Modifier

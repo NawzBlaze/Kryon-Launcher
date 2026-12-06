@@ -83,7 +83,13 @@ data class KryonUiState(
     val launchPreviewSpec: LaunchSpec? = null,
     val readyLibJliPath: String? = null,
     /** Why the last play/prepare attempt stopped, shown as a plain-language next step. */
-    val launchBlockedReason: String? = null
+    val launchBlockedReason: String? = null,
+    /**
+     * True on first launch when the onboarding wizard should show instead of the main UI.
+     * Set by [KryonViewModel.bootstrap] when `onboarding_completed` pref is false and no
+     * instances exist yet. Cleared by [KryonViewModel.completeOnboarding].
+     */
+    val needsOnboarding: Boolean = false
 ) {
     val activeInstance: MinecraftInstance?
         get() = instances.find { it.id == selectedInstanceId } ?: instances.firstOrNull()
@@ -144,77 +150,211 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
         val reducedAnim = prefs.getBoolean("reduced_anim", basePlan.enableReducedLauncherAnimations)
 
-        var instances = app.instanceManager.listInstances()
-        if (instances.isEmpty()) {
-            val starter = app.instanceManager.createInstance(
-                name = "Survival ${basePlan.suggestedMcVersion}",
-                minecraftVersion = basePlan.suggestedMcVersion,
-                modLoader = ModLoader.FABRIC,
-                settings = InstanceSettings(
-                    maxMemoryMb = basePlan.recommendedMaxMemoryMb,
-                    renderer = basePlan.recommendedRenderer,
-                    resolutionScalePercent = basePlan.resolutionScalePercent,
-                    targetFpsCap = basePlan.targetFpsCap
+        val instances = app.instanceManager.listInstances()
+        val onboardingCompleted = prefs.getBoolean("onboarding_completed", false)
+
+        // Phase 4 first-run onboarding: if the user has never completed setup AND has no
+        // instances, show the onboarding wizard instead of auto-creating a default instance.
+        // The old code silently created a "Survival <version>" instance (later just
+        // "Minecraft <version>") with no user input — the user never got to name their
+        // instance, pick a version, or choose a performance tier. Now the wizard collects
+        // those three choices and calls completeOnboarding() to create the instance.
+        val shouldShowOnboarding = instances.isEmpty() && !onboardingCompleted
+
+        if (!shouldShowOnboarding) {
+            // Either the user already finished onboarding, or they have instances from a
+            // previous install. If they have no instances despite finishing onboarding
+            // (e.g. they deleted all of them), create a neutral default so the Play tab
+            // is not empty.
+            val effectiveInstances = if (instances.isEmpty()) {
+                val starter = app.instanceManager.createInstance(
+                    name = "",
+                    minecraftVersion = basePlan.suggestedMcVersion,
+                    modLoader = ModLoader.FABRIC,
+                    settings = InstanceSettings(
+                        maxMemoryMb = basePlan.recommendedMaxMemoryMb,
+                        renderer = basePlan.recommendedRenderer,
+                        resolutionScalePercent = basePlan.resolutionScalePercent,
+                        targetFpsCap = basePlan.targetFpsCap
+                    )
                 )
-            )
-            PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
-                app.instanceManager.instanceDir(starter.id),
-                basePlan.tier,
-                starter.minecraftVersion
-            )
-            instances = listOf(starter)
-        }
+                PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                    app.instanceManager.instanceDir(starter.id),
+                    basePlan.tier,
+                    starter.minecraftVersion
+                )
+                listOf(starter)
+            } else {
+                instances
+            }
 
-        var accounts = app.accountRepository.loadAccounts()
-        if (accounts.isEmpty()) {
-            app.accountRepository.addOfflineAccount("Player")
-            accounts = app.accountRepository.loadAccounts()
-        }
+            var accounts = app.accountRepository.loadAccounts()
+            if (accounts.isEmpty()) {
+                app.accountRepository.addOfflineAccount("Player")
+                accounts = app.accountRepository.loadAccounts()
+            }
 
-        val skins = app.skinRepository.loadSkins()
-        val selectedId = instances.firstOrNull()?.id
-        val active = instances.firstOrNull()
-        val effectivePlan = active?.let { planForInstance(device, basePlan.tier, it) } ?: basePlan
+            val skins = app.skinRepository.loadSkins()
+            val selectedId = effectiveInstances.firstOrNull()?.id
+            val active = effectiveInstances.firstOrNull()
+            val effectivePlan = active?.let { planForInstance(device, basePlan.tier, it) } ?: basePlan
 
-        val mods = selectedId?.let { app.instanceManager.listResources(it, ResourceKind.MOD) }.orEmpty()
-        val trackedSlugs = selectedId?.let { id ->
-            app.instanceManager.loadTrackedRecords(id).map { it.slug }.filter { it.isNotBlank() }.toSet()
-        }.orEmpty()
+            val mods = selectedId?.let { app.instanceManager.listResources(it, ResourceKind.MOD) }.orEmpty()
+            val trackedSlugs = selectedId?.let { id ->
+                app.instanceManager.loadTrackedRecords(id).map { it.slug }.filter { it.isNotBlank() }.toSet()
+            }.orEmpty()
 
-        val jres = app.runtimePackManager.listInstalledJres()
-        val renderers = app.rendererPackManager.listRendererStatuses()
-        val lwjglCount = app.rendererPackManager.findLwjglOverrideJars("3.3.3").size
-        val engineDiag = app.rendererPackManager.diagnoseEngine()
+            val jres = app.runtimePackManager.listInstalledJres()
+            val renderers = app.rendererPackManager.listRendererStatuses()
+            val lwjglCount = app.rendererPackManager.findLwjglOverrideJars("3.3.3").size
+            val engineDiag = app.rendererPackManager.diagnoseEngine()
 
-        _uiState.update {
-            it.copy(
-                themePreset = initialTheme,
-                reducedAnimations = reducedAnim,
-                deviceProfile = device,
-                optimizationPlan = effectivePlan,
-                installedJres = jres,
-                rendererStatuses = renderers,
-                lwjglJarCount = lwjglCount,
-                isEngineReady = engineDiag.isReady,
-                engineMissingItems = engineDiag.missingItems,
-                instances = instances,
-                selectedInstanceId = selectedId,
-                instanceMods = mods,
-                installedSlugs = trackedSlugs,
-                accounts = accounts,
-                skins = skins
-            )
-        }
+            _uiState.update {
+                it.copy(
+                    themePreset = initialTheme,
+                    reducedAnimations = reducedAnim,
+                    deviceProfile = device,
+                    optimizationPlan = effectivePlan,
+                    installedJres = jres,
+                    rendererStatuses = renderers,
+                    lwjglJarCount = lwjglCount,
+                    isEngineReady = engineDiag.isReady,
+                    engineMissingItems = engineDiag.missingItems,
+                    instances = effectiveInstances,
+                    selectedInstanceId = selectedId,
+                    instanceMods = mods,
+                    installedSlugs = trackedSlugs,
+                    accounts = accounts,
+                    skins = skins,
+                    needsOnboarding = false
+                )
+            }
 
-        app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
-            val releases = manifest.versions
-                .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
-                .map { it.id }
-                .take(30)
-            if (releases.isNotEmpty()) {
-                _uiState.update { it.copy(availableMcVersions = releases) }
+            app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
+                val releases = manifest.versions
+                    .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
+                    .map { it.id }
+                    .take(30)
+                if (releases.isNotEmpty()) {
+                    _uiState.update { it.copy(availableMcVersions = releases) }
+                }
+            }
+        } else {
+            // First run: load device profile + version manifest so the wizard can show
+            // the recommended tier and version list, but do NOT create an instance yet.
+            var accounts = app.accountRepository.loadAccounts()
+            if (accounts.isEmpty()) {
+                app.accountRepository.addOfflineAccount("Player")
+                accounts = app.accountRepository.loadAccounts()
+            }
+
+            _uiState.update {
+                it.copy(
+                    themePreset = initialTheme,
+                    reducedAnimations = reducedAnim,
+                    deviceProfile = device,
+                    optimizationPlan = basePlan,
+                    accounts = accounts,
+                    needsOnboarding = true
+                )
+            }
+
+            // Fetch the version manifest in the background so the wizard's version picker
+            // has the full list by the time the user reaches that step.
+            app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
+                val releases = manifest.versions
+                    .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
+                    .map { it.id }
+                    .take(30)
+                if (releases.isNotEmpty()) {
+                    _uiState.update { it.copy(availableMcVersions = releases) }
+                }
             }
         }
+    }
+
+    /**
+     * Called by the onboarding wizard when the user has chosen an instance name, Minecraft
+     * version, and performance tier. Creates the first instance, applies the tier's video
+     * options, persists the `onboarding_completed` flag, and clears [KryonUiState.needsOnboarding]
+     * so the main UI shows.
+     */
+    fun completeOnboarding(instanceName: String, minecraftVersion: String, tier: PerformanceTier) {
+        val parsed = MinecraftVersion.parseOrNull(minecraftVersion)
+        if (parsed == null || !parsed.isSupported) {
+            _uiState.update {
+                it.copy(statusBanner = "Could not start setup: '$minecraftVersion' is not a supported Minecraft version.")
+            }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            operationMutex.withLock {
+                val device = _uiState.value.deviceProfile ?: DeviceProfile()
+                val plan = PotatoOptimizer.buildPlanForTier(device, tier, ModLoader.FABRIC)
+
+                prefs.edit().putString("perf_tier", tier.name).apply()
+                prefs.edit().putBoolean("reduced_anim", plan.enableReducedLauncherAnimations).apply()
+                prefs.edit().putBoolean("onboarding_completed", true).apply()
+
+                val created = app.instanceManager.createInstance(
+                    name = instanceName,
+                    minecraftVersion = minecraftVersion,
+                    modLoader = ModLoader.FABRIC,
+                    settings = InstanceSettings(
+                        maxMemoryMb = plan.recommendedMaxMemoryMb,
+                        renderer = plan.recommendedRenderer,
+                        resolutionScalePercent = plan.resolutionScalePercent,
+                        targetFpsCap = plan.targetFpsCap
+                    )
+                )
+                PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                    app.instanceManager.instanceDir(created.id),
+                    tier,
+                    created.minecraftVersion
+                )
+
+                val instances = app.instanceManager.listInstances()
+                val mods = app.instanceManager.listResources(created.id, ResourceKind.MOD)
+                val trackedSlugs = app.instanceManager.loadTrackedRecords(created.id)
+                    .map { it.slug }.filter { it.isNotBlank() }.toSet()
+
+                val jres = app.runtimePackManager.listInstalledJres()
+                val renderers = app.rendererPackManager.listRendererStatuses()
+                val lwjglCount = app.rendererPackManager.findLwjglOverrideJars("3.3.3").size
+                val engineDiag = app.rendererPackManager.diagnoseEngine()
+
+                _uiState.update {
+                    it.copy(
+                        optimizationPlan = plan,
+                        reducedAnimations = plan.enableReducedLauncherAnimations,
+                        instances = instances,
+                        selectedInstanceId = created.id,
+                        instanceMods = mods,
+                        installedSlugs = trackedSlugs,
+                        installedJres = jres,
+                        rendererStatuses = renderers,
+                        lwjglJarCount = lwjglCount,
+                        isEngineReady = engineDiag.isReady,
+                        engineMissingItems = engineDiag.missingItems,
+                        needsOnboarding = false,
+                        statusBanner = "Setup complete! Your instance '${created.name}' is ready."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Skips the onboarding wizard and creates a default instance using the device's
+     * recommended tier and version. Used when the user taps "Skip" instead of going
+     * through all the wizard steps.
+     */
+    fun skipOnboarding() {
+        val state = _uiState.value
+        val device = state.deviceProfile ?: DeviceProfile()
+        val plan = PotatoOptimizer.buildPlan(device)
+        completeOnboarding("", plan.suggestedMcVersion, plan.tier)
     }
 
     fun selectTheme(preset: ThemePreset) {
@@ -467,7 +607,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (!instance.settings.potatoBoostApplied) {
                             val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
                             if (recommended.isNotEmpty()) {
-                                _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium...)...", 0, recommended.size)
+                                _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
                                 val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
                                 val existing = buildExistingMap(instance.id)
                                 val outcome = modCoordinator.installBatch(
@@ -830,7 +970,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun writeLaunchConfigAtomically(rawConfig: PendingLaunchConfig) {
-        // Defence in depth: never persist a real token even if a future caller changes the spec.
         val config = rawConfig.copy(
             launchArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.launchArgs)
                 .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg }
@@ -994,10 +1133,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(launchPreviewSpec = null) }
     }
 
-    /**
-     * Called when the user taps PLAY. Keeps the checklist dialog open on a fresh install but states
-     * plainly what is missing, instead of leaving a "Ready to Play!" panel that cannot start.
-     */
     fun reportLaunchBlocked() {
         val state = _uiState.value
         val missing = buildList {
@@ -1339,15 +1474,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val crashDir = File(app.filesDir, "crashes").apply { mkdirs() }
 
-            // Archive any new hs_err.log from instances into crashes/ so it is preserved
             app.instanceManager.listInstances().forEach { inst ->
                 val hsErr = File(app.instanceManager.instanceDir(inst.id), "hs_err.log")
                 if (hsErr.isFile && hsErr.length() > 0L) {
                     val dest = File(crashDir, "hs_err_${inst.id}_${System.currentTimeMillis()}.log")
                     runCatching {
-                        // HotSpot writes the full command line into hs_err, including the session
-                        // token. These files are shown and shared from the crash dialog, so scrub
-                        // before they are archived anywhere.
                         val scrubbed = LaunchArgsBuilder.redactCrashReport(hsErr.readText())
                         dest.writeText(scrubbed)
                         hsErr.delete()
@@ -1355,7 +1486,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // Legacy migration from old single file if present
             val legacyCrash = File(app.filesDir, "last_game_crash.txt")
             if (legacyCrash.isFile && legacyCrash.length() > 0L) {
                 val dest = File(crashDir, "crash_legacy_${System.currentTimeMillis()}.txt")
@@ -1374,7 +1504,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             displayedCrashFiles = files
 
             val latest = files.first()
-            // Defence in depth: reports written before this build may still contain a token.
             val formatted = formatCrashTextPreservingRootCause(
                 LaunchArgsBuilder.redactCrashReport(latest.readText())
             )

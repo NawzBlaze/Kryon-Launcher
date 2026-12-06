@@ -8,7 +8,8 @@ import java.io.File
  * Version-aware Minecraft `options.txt` auto-tuner.
  * Creates a backup before modifying, preserves existing keybinds and audio settings,
  * and emits only keys supported by the target Minecraft version (including year-based 26.x).
- */object PotatoMinecraftOptionsTuner {
+ */
+object PotatoMinecraftOptionsTuner {
 
     /** "Prioritize Chunk Updates" was added in 1.16.2; older versions must not receive the key. */
     private const val CHUNK_PRIORITY_SINCE = "1.16.2"
@@ -18,7 +19,13 @@ import java.io.File
         tier: PerformanceTier,
         minecraftVersion: String = "1.21.1",
         /** Wins over the tier default so callers (e.g. instance FPS settings) can override it. */
-        maxFpsOverride: Int? = null
+        maxFpsOverride: Int? = null,
+        /**
+         * When true, writes `autoJump:true` to options.txt (MCPE-style auto-jump on 1-block
+         * obstacles). When false, the key is left untouched so the user's existing setting is
+         * preserved. The `autoJump` key exists in MC 1.11+.
+         */
+        autoJump: Boolean = false
     ) {
         instanceDir.mkdirs()
         val optionsFile = File(instanceDir, "options.txt")
@@ -43,6 +50,8 @@ import java.io.File
         val simDist = parsed?.supportsSimulationDistance ?: true
         // Comparator-gated so year-based 26.x sorts above 1.16.2, and 1.16.1 correctly stays out.
         val chunkPriority = MinecraftVersion.isAtLeast(minecraftVersion, CHUNK_PRIORITY_SINCE)
+        // autoJump was added in MC 1.11 (16w32a). Gate it so older versions don't get an unknown key.
+        val supportsAutoJump = MinecraftVersion.isAtLeast(minecraftVersion, "1.11")
 
         val tuned = when (tier) {
             PerformanceTier.POTATO -> buildMap {
@@ -64,6 +73,12 @@ import java.io.File
                 // exploring - the biggest stutter source on 3-4 core CPUs.
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
+                // Cape rendering adds a draw call per player per frame; on 1-2 GB GPUs that
+                // is visible overhead for zero gameplay benefit.
+                put("showCape", "false")
+                // The attack indicator is a small crosshair/hotbar animation that costs a few
+                // draw calls per frame; disabling it is a free FPS win on potato GPUs.
+                put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")
             }
@@ -82,6 +97,7 @@ import java.io.File
                 put("maxFps", (maxFpsOverride ?: 60).toString())
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
+                put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")
             }
@@ -98,6 +114,13 @@ import java.io.File
                 if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 60).toString())
+                // Chunk rebuilds pre-empting frames is the #1 stutter source on 3-4 core CPUs
+                // during exploration. Previously only Potato/Low had this; Balanced on a 4 GB
+                // phone targeting 60 FPS needs it just as much — the CPU is the bottleneck,
+                // not the GPU, and blocking chunk updates lets the render loop stay on schedule.
+                if (chunkPriority) put("prioritizeChunkUpdates", "0")
+                put("bobView", "false")
+                put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")
             }
@@ -115,6 +138,12 @@ import java.io.File
                 put("narrator", "0")
                 put("tutorialStep", "none")
             }
+        }
+
+        // autoJump is a user preference (MCPE-style), not a tier-based tuning. Only write it
+        // when the caller explicitly requests it, and only for MC versions that support the key.
+        if (autoJump && supportsAutoJump) {
+            existing["autoJump"] = "true"
         }
 
         existing.putAll(tuned)

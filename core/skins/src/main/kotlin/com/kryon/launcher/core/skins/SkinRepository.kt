@@ -95,7 +95,8 @@ class SkinRepository(
 
                 skinsDir.mkdirs()
                 val id = UUID.randomUUID().toString()
-                val localFile = File(skinsDir, "web_$cleanUser.png")
+                val safeFileName = sanitizeFileName("web_$cleanUser")
+                val localFile = File(skinsDir, "$safeFileName.png")
                 localFile.writeBytes(validBytes)
 
                 val profile = SkinProfile(
@@ -126,7 +127,8 @@ class SkinRepository(
 
             skinsDir.mkdirs()
             val id = UUID.randomUUID().toString()
-            val localFile = File(skinsDir, "ely_$cleanUser.png")
+            val safeFileName = sanitizeFileName("ely_$cleanUser")
+            val localFile = File(skinsDir, "$safeFileName.png")
             localFile.writeBytes(pngBytes)
 
             val profile = SkinProfile(
@@ -166,7 +168,7 @@ class SkinRepository(
         val metadataUrl = "https://skinsystem.ely.by/textures/$username"
         val request = Request.Builder()
             .url(metadataUrl)
-            .header("User-Agent", "KryonLauncher/0.1.0")
+            .header("User-Agent", USER_AGENT)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
@@ -183,12 +185,12 @@ class SkinRepository(
     private fun downloadBytes(url: String): ByteArray {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "KryonLauncher/0.1.0")
+            .header("User-Agent", USER_AGENT)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("Could not fetch Ely.by skin (HTTP ${response.code}).")
+                error("Could not fetch skin (HTTP ${response.code}).")
             }
             return response.body?.bytes() ?: error("Empty skin response.")
         }
@@ -200,6 +202,27 @@ class SkinRepository(
     }
 
     companion object {
+        private const val USER_AGENT = "KryonLauncher/0.6.0"
+
+        /**
+         * Sanitises [raw] into a filesystem-safe filename stem (no path separators, no parent
+         * references, no shell metacharacters). Usernames from mc-heads.net / Ely.by are
+         * user-controlled and could otherwise contain `/`, `..`, or other characters that
+         * would write outside [skinsDir]. The stem is combined with a fixed extension by
+         * the caller, so dots are preserved.
+         */
+        fun sanitizeFileName(raw: String): String {
+            // Trim first so whitespace-only input falls through to the "skin" fallback
+            // (otherwise it survives replacement as "___" and never hits ifEmpty).
+            // Collapse remaining multi-dot runs after the edge trim so parent-reference
+            // sequences left mid-string (".._.._windows") cannot survive either.
+            return raw.trim()
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .trim('.')
+                .replace(Regex("\\.{2,}"), "_")
+                .ifEmpty { "skin" }
+        }
+
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)

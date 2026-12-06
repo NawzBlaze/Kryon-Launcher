@@ -32,6 +32,9 @@ class PotatoOptionsTunerTest {
         // 26.x supports the 1.16.2+ chunk-priority option: chunk rebuilds must not pre-empt frames.
         assertTrue(content.contains("prioritizeChunkUpdates:0"))
         assertFalse(content.contains("fancyGraphics:"))
+        // New: potato tier now disables cape rendering + attack indicator for free FPS.
+        assertTrue(content.contains("showCape:false"))
+        assertTrue(content.contains("attackIndicator:0"))
     }
 
     @Test
@@ -59,5 +62,143 @@ class PotatoOptionsTunerTest {
         val content = File(dir, "options.txt").readText()
         assertTrue(content.contains("maxFps:60"))
         assertFalse(content.contains("maxFps:45"))
+    }
+
+    @Test
+    fun `Balanced tier now sets prioritizeChunkUpdates to prevent exploration stutter`() {
+        // The #1 Phase 2 fix for 4GB phones: BALANCED was missing prioritizeChunkUpdates=0,
+        // so chunk mesh rebuilds pre-empted the render loop during exploration, causing
+        // visible stutter on 3-4 core CPUs even at 60 FPS target.
+        val dir = tempFolder.newFolder("balanced-instance")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.BALANCED, "1.21.1")
+        val content = File(dir, "options.txt").readText()
+        assertTrue(
+            "Balanced on 1.21.1 must set prioritizeChunkUpdates:0 to block chunk-rebuild stutter",
+            content.contains("prioritizeChunkUpdates:0")
+        )
+    }
+
+    @Test
+    fun `Balanced tier sets prioritizeChunkUpdates for 1_16_2 but not for 1_16_1`() {
+        // Version gate: 1.16.2+ gets the key, 1.16.1 does not (it would be an unknown key).
+        val dir162 = tempFolder.newFolder("balanced-1.16.2")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir162, PerformanceTier.BALANCED, "1.16.2")
+        assertTrue(File(dir162, "options.txt").readText().contains("prioritizeChunkUpdates:0"))
+
+        val dir161 = tempFolder.newFolder("balanced-1.16.1")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir161, PerformanceTier.BALANCED, "1.16.1")
+        assertFalse(File(dir161, "options.txt").readText().contains("prioritizeChunkUpdates:"))
+    }
+
+    @Test
+    fun `Balanced tier disables bobView and attackIndicator for smoother gameplay`() {
+        val dir = tempFolder.newFolder("balanced-smooth")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.BALANCED, "1.21.1")
+        val content = File(dir, "options.txt").readText()
+        assertTrue("bobView must be false on Balanced", content.contains("bobView:false"))
+        assertTrue("attackIndicator must be 0 on Balanced", content.contains("attackIndicator:0"))
+    }
+
+    @Test
+    fun `Potato tier disables showCape to save GPU draw calls`() {
+        val dir = tempFolder.newFolder("potato-cape")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.POTATO, "1.21.1")
+        val content = File(dir, "options.txt").readText()
+        assertTrue("showCape must be false on Potato", content.contains("showCape:false"))
+        assertTrue("attackIndicator must be 0 on Potato", content.contains("attackIndicator:0"))
+    }
+
+    @Test
+    fun `Low tier disables attackIndicator but does not disable showCape`() {
+        val dir = tempFolder.newFolder("low-cape")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.LOW, "1.21.1")
+        val content = File(dir, "options.txt").readText()
+        assertTrue("attackIndicator must be 0 on Low", content.contains("attackIndicator:0"))
+        // showCape is only disabled on Potato; Low leaves it at the default (true) so the
+        // user can see their cape without a noticeable FPS impact on 3 GB hardware.
+        assertFalse(content.contains("showCape:"))
+    }
+
+    @Test
+    fun `High tier does not set prioritizeChunkUpdates or showCape for quality`() {
+        val dir = tempFolder.newFolder("high-quality")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.HIGH, "1.21.4")
+        val content = File(dir, "options.txt").readText()
+        // High tier prioritises visual quality; it should not block chunk updates or hide capes.
+        assertFalse(content.contains("prioritizeChunkUpdates:"))
+        assertFalse(content.contains("showCape:"))
+        assertFalse(content.contains("attackIndicator:"))
+    }
+
+    // --- Phase 3 autoJump tests ---
+
+    @Test
+    fun `autoJump writes autoJump true to options_txt for 1_21_1 when requested`() {
+        val dir = tempFolder.newFolder("autojump-1.21.1")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        assertTrue("autoJump:true must be written when autoJump=true on 1.21.1", content.contains("autoJump:true"))
+    }
+
+    @Test
+    fun `autoJump is not written when autoJump is false`() {
+        val dir = tempFolder.newFolder("no-autojump")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            autoJump = false
+        )
+        val content = File(dir, "options.txt").readText()
+        assertFalse("autoJump key must not be written when autoJump=false", content.contains("autoJump:"))
+    }
+
+    @Test
+    fun `autoJump is not written for pre-1_11 versions even when requested`() {
+        // autoJump was added in MC 1.11 (16w32a). 1.10.2 must not get the key.
+        val dir = tempFolder.newFolder("autojump-1.10.2")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.POTATO,
+            "1.10.2",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        assertFalse("autoJump must not be written for MC < 1.11 even when requested", content.contains("autoJump:"))
+    }
+
+    @Test
+    fun `autoJump works for year-based 26_3`() {
+        val dir = tempFolder.newFolder("autojump-26.3")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.HIGH,
+            "26.3",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        assertTrue("autoJump:true must be written for 26.3 when requested", content.contains("autoJump:true"))
+    }
+
+    @Test
+    fun `autoJump preserves other tuned keys when written`() {
+        val dir = tempFolder.newFolder("autojump-with-others")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            autoJump = true
+        )
+        val content = File(dir, "options.txt").readText()
+        // autoJump should coexist with all the normal Balanced tuning keys.
+        assertTrue(content.contains("autoJump:true"))
+        assertTrue(content.contains("renderDistance:6"))
+        assertTrue(content.contains("prioritizeChunkUpdates:0"))
+        assertTrue(content.contains("maxFps:60"))
     }
 }

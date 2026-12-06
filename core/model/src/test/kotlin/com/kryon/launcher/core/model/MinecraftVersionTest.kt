@@ -72,28 +72,72 @@ class MinecraftVersionTest {
     }
 
     @Test
-    fun `pre-releases sort below their release and year snapshots sort inside the right year`() {
-        val release = MinecraftVersion.parse("1.21.1")
-        val pre1 = MinecraftVersion.parse("1.21.1-pre1")
-        val pre2 = MinecraftVersion.parse("1.21.1-pre2")
-        val rc1 = MinecraftVersion.parse("1.21.1-rc1")
+    fun `snapshots interleave chronologically with releases on a unified year-month scale`() {
+        // The pre-fix comparator returned (1, minor, patch) for 1.x releases and
+        // (2023, 45, 0) for 23w45a, so EVERY snapshot sorted above EVERY 1.x release.
+        // 23w45a is a 1.20.3 snapshot from November 2023; 1.21.4 was released December 2024.
+        // 1.21.4 MUST sort above 23w45a.
+        val snapshot23w45a = MinecraftVersion.parse("23w45a")
+        assertNotNull(snapshot23w45a)
+        assertFalse(snapshot23w45a!!.isYearBased)
 
-        assertTrue(release > pre1)
-        assertTrue(pre2 > pre1)
-        assertTrue(rc1 > pre2)
-        assertTrue(release > rc1)
-        assertFalse(MinecraftVersion.isAtLeast("1.21.1-pre1", "1.21.1"))
+        val v1214 = MinecraftVersion.parse("1.21.4")
+        assertTrue(
+            "1.21.4 (Dec 2024) must sort above 23w45a (Nov 2023), got ${v1214.compareTo(snapshot23w45a)}",
+            v1214 > snapshot23w45a
+        )
 
-        val snapshot = MinecraftVersion.parse("23w45a")
-        assertNotNull(snapshot)
-        assertFalse(snapshot!!.isYearBased)
-        assertTrue(snapshot > MinecraftVersion.parse("1.21.4"))
-        assertTrue(snapshot < MinecraftVersion.parse("26.1"))
+        // 23w45a is a snapshot of 1.20.3 (Dec 2023), so it sorts above 1.20.1 (Jun 2023).
+        val v1201 = MinecraftVersion.parse("1.20.1")
+        assertTrue(
+            "23w45a (Nov 2023) must sort above 1.20.1 (Jun 2023), got ${snapshot23w45a.compareTo(v1201)}",
+            snapshot23w45a > v1201
+        )
+
+        // But 23w45a (Nov 2023) sorts below 1.20.4 (Dec 2023) — same year, later month.
+        val v1204 = MinecraftVersion.parse("1.20.4")
+        assertTrue(
+            "1.20.4 (Dec 2023) must sort above 23w45a (Nov 2023), got ${v1204.compareTo(snapshot23w45a)}",
+            v1204 > snapshot23w45a
+        )
+
+        // Year-based 26.1 is newer than everything in the 1.x and 2023 snapshot era.
+        val v261 = MinecraftVersion.parse("26.1")
+        assertTrue(snapshot23w45a < v261)
+        assertTrue(v1214 < v261)
+
         // 23w45a predates 1.20.5, so it still runs on Java 17.
-        assertEquals(17, snapshot.requiredJavaMajor)
-        assertEquals("3.3.3", snapshot.lwjglComponentVersion)
-        assertTrue(snapshot.usesModernVideoOptions)
-        assertTrue(snapshot.supportsSimulationDistance)
+        assertEquals(17, snapshot23w45a.requiredJavaMajor)
+        assertEquals("3.3.3", snapshot23w45a.lwjglComponentVersion)
+        assertTrue(snapshot23w45a.usesModernVideoOptions)
+        assertTrue(snapshot23w45a.supportsSimulationDistance)
+    }
+
+    @Test
+    fun `old snapshots sort below recent releases`() {
+        // 13w01a is from January 2013 — it must NOT sort above 1.21.4 (December 2024).
+        // This was the most severe symptom of the pre-fix bug: the comparator returned
+        // (2013, 1, 0) for 13w01a and (1, 21, 4) for 1.21.4, so 2013 > 1 meant the
+        // 2013 snapshot "won" over the 2024 release.
+        val oldSnapshot = MinecraftVersion.parse("13w01a")
+        assertNotNull(oldSnapshot)
+        val recentRelease = MinecraftVersion.parse("1.21.4")
+        assertTrue(
+            "13w01a (Jan 2013) must sort below 1.21.4 (Dec 2024), got ${oldSnapshot!!.compareTo(recentRelease)}",
+            oldSnapshot < recentRelease
+        )
+    }
+
+    @Test
+    fun `snapshots from the same year sort by week`() {
+        val w10 = MinecraftVersion.parse("23w10a")
+        val w20 = MinecraftVersion.parse("23w20a")
+        val w45 = MinecraftVersion.parse("23w45a")
+        assertNotNull(w10)
+        assertNotNull(w20)
+        assertNotNull(w45)
+        assertTrue(w10!! < w20!!)
+        assertTrue(w20 < w45!!)
     }
 
     @Test
@@ -112,5 +156,29 @@ class MinecraftVersionTest {
         ordered.zipWithNext().forEach { (older, newer) ->
             assertTrue("$older should sort before $newer", older < newer)
         }
+    }
+
+    @Test
+    fun `pre-1_13 fallback months stay monotonic so version gates do not misfire`() {
+        // The fallback epoch-month table for pre-1.13 releases must order the minors
+        // monotonically; clumping them into one month let the patch tiebreak rank
+        // 1.10.2 above 1.11, which wrongly opened version-gated features (autoJump).
+        val v108 = MinecraftVersion.parse("1.8")
+        val v19 = MinecraftVersion.parse("1.9")
+        val v1102 = MinecraftVersion.parse("1.10.2")
+        val v111 = MinecraftVersion.parse("1.11")
+        val v112 = MinecraftVersion.parse("1.12")
+        val v113 = MinecraftVersion.parse("1.13")
+
+        assertTrue("1.8 < 1.9", v108 < v19)
+        assertTrue("1.9 < 1.10.2", v19 < v1102)
+        assertTrue("1.10.2 < 1.11", v1102 < v111)
+        assertTrue("1.11 < 1.12", v111 < v112)
+        assertTrue("1.12 < 1.13", v112 < v113)
+
+        // The gate that caught the bug: autoJump requires 1.11+.
+        assertFalse(MinecraftVersion.isAtLeast("1.10.2", "1.11"))
+        assertTrue(MinecraftVersion.isAtLeast("1.11", "1.11"))
+        assertTrue(MinecraftVersion.isAtLeast("1.12", "1.11"))
     }
 }

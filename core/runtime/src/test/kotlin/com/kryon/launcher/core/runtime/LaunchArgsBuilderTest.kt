@@ -71,6 +71,8 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", gl4esSpec.environment["POJAV_RENDERER"])
         assertEquals("2", gl4esSpec.environment["LIBGL_ES"])
         assertEquals("1", gl4esSpec.environment["LIBGL_NOERROR"])
+        // Potato-tier GL4ES forces the largest mip level for maximum GPU bandwidth savings.
+        assertEquals("3", gl4esSpec.environment["LIBGL_MIPMAP"])
         // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
         // "2: only textures which one size > 512 are / 2").
         assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
@@ -101,6 +103,7 @@ class LaunchArgsBuilderTest {
         assertEquals("/data/mobileglues", mgSpec.environment["MG_DIR_PATH"])
         // gl4es knobs must never leak into the MobileGlues environment contract.
         assertFalse(mgSpec.environment.containsKey("LIBGL_SHRINK"))
+        assertFalse(mgSpec.environment.containsKey("LIBGL_MIPMAP"))
         // The instance request cannot exceed the active plan's safe heap budget.
         assertTrue(mgSpec.jvmArgs.contains("-Xmx768M"))
 
@@ -117,7 +120,7 @@ class LaunchArgsBuilderTest {
             suggestedMcVersion = "1.21.1",
             recommendedMaxMemoryMb = 2048,
             recommendedRenderer = RendererBackend.GL4ES,
-            resolutionScalePercent = 65,
+            resolutionScalePercent = 75,
             targetFpsCap = 60,
             enableReducedLauncherAnimations = false,
             jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
@@ -139,6 +142,9 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", spec.environment["POJAV_RENDERER"])
         // Texture shrinking is a Minimal-tier trade-off only; Balanced keeps full textures.
         assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
+        // Balanced uses auto mipmap (1) instead of forcing the largest level (3) so textures
+        // are sharper on 4+ GB devices that have GPU headroom.
+        assertEquals("1", spec.environment["LIBGL_MIPMAP"])
     }
 
     @Test

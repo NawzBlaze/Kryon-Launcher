@@ -1,0 +1,465 @@
+package com.kryon.launcher.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.kryon.launcher.R
+import com.kryon.launcher.core.model.DeviceProfile
+import com.kryon.launcher.core.model.OptimizationPlan
+import com.kryon.launcher.core.model.PerformanceTier
+
+/**
+ * First-run onboarding wizard shown when [KryonUiState.needsOnboarding] is true.
+ *
+ * Four steps:
+ * 1. Welcome — branding, what Kryon does, device profile summary.
+ * 2. Name your instance — text field, defaults to "Minecraft <version>" when blank.
+ * 3. Pick Minecraft version — chip row from availableMcVersions, defaults to the
+ *    recommended version for the device's tier.
+ * 4. Pick performance tier — four cards with tier name, summary, and the recommended
+ *    tier highlighted. The device's auto-detected tier is pre-selected.
+ *
+ * On finish, calls [onComplete] with the chosen name, version, and tier.
+ * On skip, calls [onSkip] which creates a default instance using the device's recommended
+ * settings.
+ */
+@Composable
+fun OnboardingScreen(
+    deviceProfile: DeviceProfile?,
+    optimizationPlan: OptimizationPlan?,
+    availableMcVersions: List<String>,
+    onComplete: (instanceName: String, minecraftVersion: String, tier: PerformanceTier) -> Unit,
+    onSkip: () -> Unit
+) {
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    val recommendedTier = optimizationPlan?.tier ?: PerformanceTier.BALANCED
+    val recommendedVersion = optimizationPlan?.suggestedMcVersion ?: "1.21.1"
+    var instanceName by rememberSaveable { mutableStateOf("") }
+    var selectedVersion by rememberSaveable { mutableStateOf(recommendedVersion) }
+    var selectedTier by rememberSaveable { mutableStateOf(recommendedTier.name) }
+
+    val totalSteps = 4
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Progress indicator
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                for (i in 0 until totalSteps) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .size(if (i == step) 24.dp else 8.dp, 8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                if (i <= step) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                    )
+                }
+            }
+
+            // Skip button top-right
+            if (step < totalSteps - 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onSkip) {
+                        Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Default.SkipNext, contentDescription = "Skip", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "onboardingStep"
+            ) { currentStep ->
+                when (currentStep) {
+                    0 -> WelcomeStep(deviceProfile = deviceProfile, optimizationPlan = optimizationPlan)
+                    1 -> NameStep(
+                        instanceName = instanceName,
+                        onNameChange = { instanceName = it },
+                        defaultName = "Minecraft $selectedVersion"
+                    )
+                    2 -> VersionStep(
+                        availableVersions = availableMcVersions,
+                        selectedVersion = selectedVersion,
+                        onVersionChange = { selectedVersion = it }
+                    )
+                    3 -> TierStep(
+                        selectedTierName = selectedTier,
+                        onTierChange = { selectedTier = it },
+                        recommendedTier = recommendedTier
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(32.dp))
+
+            // Navigation buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (step > 0) {
+                    OutlinedButton(onClick = { step-- }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Back")
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+
+                if (step < totalSteps - 1) {
+                    Button(onClick = { step++ }) {
+                        Text("Next")
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Default.ArrowForward, contentDescription = "Next", modifier = Modifier.size(18.dp))
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            val tier = PerformanceTier.entries.find { it.name == selectedTier } ?: recommendedTier
+                            onComplete(instanceName, selectedVersion, tier)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = "Finish", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Finish Setup")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeStep(deviceProfile: DeviceProfile?, optimizationPlan: OptimizationPlan?) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.kryon_brand_logo),
+            contentDescription = "Kryon Launcher Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(96.dp)
+                .clip(RoundedCornerShape(24.dp))
+        )
+        Spacer(Modifier.height(24.dp))
+        Text(
+            text = "Welcome to Kryon Launcher",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "A fast, open-source Minecraft: Java Edition launcher for Android, " +
+                "optimized for low-RAM devices.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(32.dp))
+
+        // Device profile summary
+        if (deviceProfile != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+ Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Your Device",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    DeviceInfoRow("Model", deviceProfile.deviceName)
+                    DeviceInfoRow("RAM", "${deviceProfile.totalRamMb} MB total")
+                    DeviceInfoRow("CPU", "${deviceProfile.cpuCores} cores")
+                    DeviceInfoRow("ABI", if (deviceProfile.is64Bit) "64-bit (${deviceProfile.primaryAbi})" else "32-bit (${deviceProfile.primaryAbi})")
+                    DeviceInfoRow("GPU", deviceProfile.gpuVendor.displayName)
+                    optimizationPlan?.let { plan ->
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Recommended: ${plan.tier.displayName} tier\n${plan.tier.summary}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun NameStep(instanceName: String, onNameChange: (String) -> Unit, defaultName: String) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "Name Your Instance",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "This is the profile that appears on the Play tab. You can rename it later.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = instanceName,
+            onValueChange = onNameChange,
+            label = { Text("Instance name") },
+            placeholder = { Text(defaultName) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Leave blank to use the default: \"$defaultName\"",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VersionStep(
+    availableVersions: List<String>,
+    selectedVersion: String,
+    onVersionChange: (String) -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "Pick Minecraft Version",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Select the Minecraft: Java Edition version to install. You can create more instances with different versions later.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(24.dp))
+
+        val versions = availableVersions.ifEmpty { listOf(selectedVersion) }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            versions.forEach { version ->
+                FilterChip(
+                    selected = version == selectedVersion,
+                    onClick = { onVersionChange(version) },
+                    label = { Text(version, fontWeight = FontWeight.Medium) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TierStep(
+    selectedTierName: String,
+    onTierChange: (String) -> Unit,
+    recommendedTier: PerformanceTier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "Pick Performance Tier",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Choose how aggressively Kryon tunes the game for your hardware. You can change this later in Settings.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(24.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PerformanceTier.entries.forEach { tier ->
+                val isSelected = tier.name == selectedTierName
+                val isRecommended = tier == recommendedTier
+                Surface(
+                    onClick = { onTierChange(tier.name) },
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tier.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (isRecommended) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Recommended",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = tier.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

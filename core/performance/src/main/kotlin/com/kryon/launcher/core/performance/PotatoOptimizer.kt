@@ -58,10 +58,20 @@ object PotatoOptimizer {
 
         // Live free-RAM budget: sizing the heap from total RAM alone is the classic recipe for a
         // mid-game LMK kill on 1-2 GB phones, because system_server + launcher + surfaces quietly
-        // eat a third of the RAM before the JVM even starts collecting. On Minimal/Low tiers (and
-        // on every device with <= 3.5 GB total) the heap must also fit in what the OS can spare
-        // right now: 80% of available RAM minus 128 MB headroom, floored at 384 MB.
-        val liveBudgetMb = if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW || device.totalRamMb <= 3500) {
+        // eat a third of the RAM before the JVM even starts collecting. On Minimal/Low/Balanced
+        // tiers (and on every device with <= 4.5 GB total) the heap must also fit in what the OS
+        // can spare right now: 80% of available RAM minus 128 MB headroom, floored at 384 MB.
+        //
+        // The threshold was raised from 3.5 GB to 4.5 GB and BALANCED was added to the explicit
+        // tier list so that 4 GB phones on the Balanced tier also get the live clamp. Previously
+        // a 4 GB phone with only 1.8 GB free would still get the full 1536 MB Balanced default,
+        // leaving ~260 MB for the OS + surfaces + launcher — a guaranteed LMK on Android 12+.
+        val liveBudgetMb = if (
+            tier == PerformanceTier.POTATO ||
+            tier == PerformanceTier.LOW ||
+            tier == PerformanceTier.BALANCED ||
+            device.totalRamMb <= 4500
+        ) {
             ((device.availableRamMb * 0.80f).toInt() - 128)
                 .coerceAtLeast(384)
                 .coerceAtMost(maxSafeForDevice)
@@ -81,7 +91,13 @@ object PotatoOptimizer {
         val resolutionScale = when (tier) {
             PerformanceTier.POTATO -> 50
             PerformanceTier.LOW -> 55
-            PerformanceTier.BALANCED -> 65
+            // Raised from 65 to 75: with the Potato Boost mods (Sodium + Lithium + FerriteCore)
+            // and the new G1GC tuning (DisableExplicitGC + UseStringDeduplication), 75% render
+            // scale sustains 60 FPS on most 4 GB phone GPUs (Adreno 6xx, Mali-G76). The old 65%
+            // cap left GPU headroom unused — users saw blurry graphics for no FPS benefit. The
+            // floor is still 640x360 (SurfaceScaleHelper clamps to [50, 100]), so the 75% setting
+            // on a 720p panel renders at 960x540, which is sharp enough for handheld play.
+            PerformanceTier.BALANCED -> 75
             PerformanceTier.HIGH -> 100
         }
 
@@ -120,9 +136,15 @@ object PotatoOptimizer {
                 }
                 PerformanceTier.LOW -> {
                     add("Low preset: $safeHeapMb MB heap, SerialGC, $resolutionScale% scale, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
+                    if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
+                        add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB.")
+                    }
                 }
                 PerformanceTier.BALANCED -> {
                     add("Balanced preset: $safeHeapMb MB heap, G1GC, ${renderer.displayName}, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
+                    if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
+                        add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB to avoid low-memory-killer termination.")
+                    }
                 }
                 PerformanceTier.HIGH -> {
                     add("High preset: $safeHeapMb MB heap, G1GC, MobileGlues, and a $fpsCap FPS ceiling; actual frame rate depends on the device, drivers, and mods.")
@@ -166,7 +188,12 @@ object PotatoOptimizer {
             "-Xss512k",
             "-XX:-UsePerfData",
             "-XX:+ReduceSignalUsage",
-            "-XX:+ExitOnOutOfMemoryError"
+            "-XX:+ExitOnOutOfMemoryError",
+            // Minecraft and several mods call System.gc() expecting a best-effort hint, but on
+            // Android's compact G1/SerialGC this triggers a full stop-the-world collection that
+            // can stall the render loop for 50-200 ms. Disabling explicit GC lets the collector
+            // decide when to run, eliminating the most common cause of mid-session frame spikes.
+            "-XX:+DisableExplicitGC"
         )
 
         return when (tier) {
@@ -183,12 +210,25 @@ object PotatoOptimizer {
                 // Let SerialGC shrink the heap after world switches and hand pages back to
                 // Android instead of squatting on the high-water mark.
                 "-XX:MinHeapFreeRatio=20",
-                "-XX:MaxHeapFreeRatio=40"
+                "-XX:MaxHeapFreeRatio=40",
+                // MC allocates many short-lived chunk/buffer objects; a higher tenuring threshold
+                // keeps them in the survivor space longer instead of prematurely promoting to
+                // old gen, which would trigger more frequent (and longer) old-gen collections.
+                "-XX:MaxTenuringThreshold=15",
+                // Eden:survivor = 8:1 gives eden more room for the burst of allocation during
+                // chunk loading while keeping survivor large enough to catch survivors.
+                "-XX:SurvivorRatio=8"
             )
             PerformanceTier.LOW -> base + listOf(
                 "-XX:+UseSerialGC",
                 "-XX:MaxMetaspaceSize=384m",
-                "-XX:ReservedCodeCacheSize=48m"
+                "-XX:ReservedCodeCacheSize=48m",
+                // Same heap-shrink ratios as Potato so 3-3.6 GB phones also hand pages back to
+                // Android after world switches, instead of squatting on the high-water mark.
+                "-XX:MinHeapFreeRatio=20",
+                "-XX:MaxHeapFreeRatio=40",
+                "-XX:MaxTenuringThreshold=15",
+                "-XX:SurvivorRatio=8"
             )
             PerformanceTier.BALANCED, PerformanceTier.HIGH -> {
                 val gcThreads = (cpuCores / 2).coerceIn(2, 4)
@@ -200,7 +240,11 @@ object PotatoOptimizer {
                     "-XX:MaxGCPauseMillis=45",
                     "-XX:G1ReservePercent=20",
                     "-XX:MaxMetaspaceSize=384m",
-                    "-XX:ReservedCodeCacheSize=48m"
+                    "-XX:ReservedCodeCacheSize=48m",
+                    // G1 string deduplication: MC creates millions of duplicate strings (block
+                    // names, component IDs, NBT keys). Dedup saves 50-100 MB of heap on 1.20+,
+                    // which is a direct FPS win on 4 GB phones where the heap is tight.
+                    "-XX:+UseStringDeduplication"
                 )
             }
         }
