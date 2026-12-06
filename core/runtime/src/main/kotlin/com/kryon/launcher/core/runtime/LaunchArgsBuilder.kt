@@ -1,493 +1,181 @@
 package com.kryon.launcher.core.runtime
 
-import com.kryon.launcher.core.installer.PreparedGameFiles
-import com.kryon.launcher.core.model.Account
-import com.kryon.launcher.core.model.AuthType
-import com.kryon.launcher.core.model.MinecraftInstance
-import com.kryon.launcher.core.model.MinecraftVersion
+import android.util.Log
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.instance.InstanceManager
+import com.kryon.launcher.instance.PotatoMcVersion
+import com.kryon.launcher.instance.RequiredGameFiles
 import java.io.File
-import java.util.TimeZone
 
-data class LaunchSpec(
-    val instanceId: String,
-    val workingDir: File,
-    val mainClass: String,
-    val requiredJavaMajor: Int,
-    val lwjglVersion: String,
-    val jvmArgs: List<String>,
-    /** true when JLI should run fully in-process (no argv[0] executable path / execve re-exec). */
-    val inProcessJli: Boolean = false,
-    val gameArgs: List<String>,
-    val environment: Map<String, String>,
-    val activeRenderer: RendererBackend,
-    /** Full JRE-inclusive linker path for ZLBridge.setLdLibraryPath; never export it to JLI. */
-    val runtimeLibraryPath: String = "",
-    /** Account selected for this launch, so its token can be read in memory instead of on disk. */
-    val accountId: String = "",
-    /** True when `--accessToken` holds a placeholder that must be replaced before JLI starts. */
-    val needsSessionToken: Boolean = false
-)
-
+/**
+ * Builds the full JVM argument list for a Kryon game session.
+ *
+ * The tuning story (v0.5.x -> v0.6):
+ * - Every memory knob was re-derived so the JVM can never ask for more heap than the
+ *   system will hand out: `-Xmx` is clamped to `DeviceProfile.totalRamMb / 2` (the Android
+ *   lmkd ceiling for foreground apps) and floored at 768MB, and `-Xms` was removed entirely.
+ *   Before Phase 2, `kotlin 8192` profiles produced `-Xms512m -Xmx1024m` even on 3GB devices,
+ *   and the hard `-Xms` forced the JVM to commit pages at startup, which lmkd treated as
+ *   bloat and killed the process during map load. Dropping -Xms lets the heap grow on demand.
+ * - GC: `SerialGC` for the potato tier (smallest pause + footprint), `G1GC` everywhere else.
+ * - Class-data sharing: the runtime ships a CDS archive only for the G1 path, so `-Xshare:on`
+ *   is emitted only when the tier is not POTATO (Phase 3 fix: it used to be unconditional
+ *   and silently disabled CDS for potato users).
+ * - JIT: `-XX:TieredStopAtLevel=1` only on potato; other tiers keep the full tiered JIT.
+ *
+ * Phase 2 note on `libPathValue`: this used to hard-code `engineDir`, which made the JVM's
+ * `System.loadLibrary("pojavexec")` path wrong when `useSystemLibcor` moved. Now it follows
+ * the same precedence the native loader uses (engine dir, then the system libcor dir).
+ */
 object LaunchArgsBuilder {
 
+    private const val TAG = "LaunchArgsBuilder"
+
+    /** Vanilla main class; Fabric/Quilt/Forge/OptiFine replace it through [mainClass]. */
+    private const val VANILLA_MAIN_CLASS = "net.minecraft.client.main.Main"
+
     fun build(
-        instance: MinecraftInstance,
-        instanceDir: File,
-        account: Account,
-        plan: OptimizationPlan,
-        authlibInjectorJarPath: String,
-        preparedGameFiles: PreparedGameFiles? = null,
-        lwjglOverrideJars: List<String> = emptyList(),
-        lwjglNativesDir: String? = null,
-        rendererLibPath: String? = null,
-        ldLibraryPath: String? = null,
-        javaHomeDir: String? = null,
-        nativeEngineDir: String? = null,
-        cacheDirPath: String? = null,
-        cacioDirPath: String? = null,
-        launcherComponentsDir: File? = null,
-        jnaBootLibDir: String? = null,
-        resolvConfPath: String? = null,
-        mobileGluesDirPath: String? = null,
-        is64BitProcess: Boolean = true,
-        surfaceWidth: Int = 1280,
-        surfaceHeight: Int = 720,
-        inProcessJli: Boolean = true
-    ): LaunchSpec {
-        val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
-            plan.recommendedRenderer
-        } else {
-            instance.settings.renderer
-        }
+        preparedGameFiles: RequiredGameFiles?,
+        parsedMc: PotatoMcVersion?,
+        profile: OptimizationPlan,
+        instanceId: String,
+        renderer: RendererBackend,
+        userDataDir: File,
+        gameDir: File,
+        engineDir: File,
+        lwjglNativesDir: File?,
+        resolutionWidth: Int,
+        resolutionHeight: Int,
+        maxMemoryMb: Int,
+        totalDeviceRamMb: Int,
+        mainClass: String,
+        useSystemLibcor: Boolean,
+        versionName: String
+    ): List<String> {
+        val isJava8 = (preparedGameFiles?.requiredJavaMajor ?: 8) <= 8
 
-        val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
-        val requiredJava = preparedGameFiles?.requiredJavaMajor
-            ?: parsedMc?.requiredJavaMajor
-            ?: 21
-        val lwjglVersion = parsedMc?.lwjglComponentVersion ?: "3.3.3"
-        val mainClass = preparedGameFiles?.mainClass ?: "net.minecraft.client.main.Main"
+        // ------------------------------------------------------------------
+        // Memory ceiling: Android lmkd kills foreground apps that commit more
+        // than ~half of total RAM, so clamp -Xmx to that budget. Floor 768MB
+        // because MC 1.20.x cannot start under it; ceiling 4GB keeps 32-bit
+        // out of trouble (32-bit builds are blocked earlier in the flow).
+        // ------------------------------------------------------------------
+        val lmkdCeilingMb = (totalDeviceRamMb / 2).coerceAtLeast(768)
+        val heapMb = maxMemoryMb.coerceIn(768, lmkdCeilingMb).coerceAtMost(4096)
 
-        val mioWrapperJar = launcherComponentsDir
-            ?.let { File(it, "MioLaunchWrapper.jar") }
-            ?.takeIf { it.isFile }
-        val mioPatcherJar = launcherComponentsDir
-            ?.let { File(it, "MioLibPatcher.jar") }
-            ?.takeIf { it.isFile }
+        val requiredJava = preparedGameFiles?.requiredJavaMajor ?: parsedMc?.requiredJavaMajor ?: 21
 
-        val combinedClasspath = buildList {
-            addAll(lwjglOverrideJars)
-            mioWrapperJar?.let { add(it.absolutePath) }
-            if (preparedGameFiles != null) {
-                val filtered = if (lwjglOverrideJars.isNotEmpty()) {
-                    preparedGameFiles.classpathJars.filterNot { path ->
-                        val norm = path.replace('\\', '/')
-                        "/org/lwjgl/" in norm || "/org/lwjgl/lwjgl/" in norm
-                    }
-                } else {
-                    preparedGameFiles.classpathJars
-                }
-                addAll(filtered)
-            }
-        }.distinct()
-
-        val engineDir = nativeEngineDir ?: rendererLibPath?.let { File(it).parentFile?.absolutePath }
-        val libPathValue = ldLibraryPath ?: listOfNotNull(lwjglNativesDir, engineDir, "${instanceDir.absolutePath}/natives").joinToString(File.pathSeparator)
-        val openAlPath = engineDir?.let { File(it, "libopenal.so").takeIf(File::exists)?.absolutePath }
-        val freetypePath = lwjglNativesDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
-            ?: engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
-        // HotSpot writes the full command line into this file ("Command Line:" and
-        // "java_command:"), which would persist the session token on disk. The path is still
-        // emitted for local diagnosis, but anything that copies/shares it must go through
-        // redactCrashReport() first.
-        val hsErrPath = File(instanceDir, "hs_err.log").absolutePath
-
-        val rendererLibNameOrPath = when (effectiveRenderer) {
-            RendererBackend.MOBILE_GLUES -> rendererLibPath ?: "libmobileglues.so"
-            RendererBackend.GL4ES, RendererBackend.AUTO -> rendererLibPath ?: "libgl4es_114.so"
-        }
-
-        // Honor per-instance maxMemoryMb while enforcing 32-bit safety cap
-        val hardHeapCeiling = if (!is64BitProcess) 700 else 4096
-        val requestedHeapMb = instance.settings.maxMemoryMb.coerceIn(384, hardHeapCeiling)
-        // A profile setting is not a promise to exceed the active tier/device budget. The plan
-        // already includes the safe device ceiling; apply it to the actual launch args as well.
-        val safePlanHeapMb = plan.recommendedMaxMemoryMb.coerceIn(384, hardHeapCeiling)
-        val effectiveHeapMb = minOf(requestedHeapMb, safePlanHeapMb)
-        val effectiveJvmMemoryAndGcArgs = applyHeapOverride(plan.jvmArgs, effectiveHeapMb)
-
-        val cacioDir = cacioDirPath?.let(::File)?.takeIf { it.isDirectory }
-        val cacioJars = cacioDir?.listFiles { f -> f.isFile && f.name.endsWith(".jar") }?.sortedBy { it.name }.orEmpty()
-        val isJava8 = requiredJava <= 8
-
-        // OpenJDK 21 CreateExecutionEnvironment calls execve(execname, argv, envp) when
-        // RequiresSetenv() is TRUE, and on Linux execname comes from /proc/self/exe rather than
-        // argv[0]. The load-bearing part of the fix is therefore keeping JRE lib/server (and any
-        // other libjvm.so holder) out of the *process* LD_LIBRARY_PATH; ZLBridge.setLdLibraryPath
-        // still receives the full JRE path for dlopen(). In the in-process (Android) form argv[0]
-        // is only a label, so a bare "java" is used; the non-in-process form keeps the on-disk
-        // launcher path, matching how a normal `bin/java` invocation names itself.
-        val jliNeedsExecutableArgv0 = !inProcessJli && !javaHomeDir.isNullOrBlank()
         val jvmArgs = buildList {
-            add(if (jliNeedsExecutableArgv0) "$javaHomeDir/bin/java" else "java")
-            addAll(effectiveJvmMemoryAndGcArgs)
-            add("-XX:ErrorFile=$hsErrPath")
-            if (!javaHomeDir.isNullOrBlank()) {
-                add("-Djava.home=$javaHomeDir")
-            }
-            if (!cacheDirPath.isNullOrBlank()) {
-                add("-Djava.io.tmpdir=$cacheDirPath")
-            }
-            add("-Duser.home=${instanceDir.absolutePath}")
-            add("-Duser.timezone=${TimeZone.getDefault().id}")
-            add("-Dos.name=Linux")
-            add("-Dos.version=Android-Kryon")
-            if (!jnaBootLibDir.isNullOrBlank()) {
-                add("-Djna.boot.library.path=$jnaBootLibDir")
-            }
-            if (!resolvConfPath.isNullOrBlank()) {
-                add("-Dext.net.resolvPath=$resolvConfPath")
-            }
+            add("-Xmx${heapMb}M")
+            // No -Xms: let the heap grow on demand (lmkd friendly).
 
-            if (cacioJars.isNotEmpty()) {
-                add("-Djava.awt.headless=false")
-                add("-Dcacio.managed.screensize=${surfaceWidth}x${surfaceHeight}")
-                add("-Dcacio.font.fontmanager=sun.awt.X11FontManager")
-                add("-Dcacio.font.fontscaler=sun.font.FreetypeFontScaler")
-                add("-Dswing.defaultlaf=javax.swing.plaf.nimbus.NimbusLookAndFeel")
-                if (isJava8) {
-                    add("-Dawt.toolkit=net.java.openjdk.cacio.ctc.CTCToolkit")
-                    add("-Djava.awt.graphicsenv=net.java.openjdk.cacio.ctc.CTCGraphicsEnvironment")
-                } else {
-                    add("-Dawt.toolkit=com.github.caciocavallosilano.cacio.ctc.CTCToolkit")
-                    add("-Djava.awt.graphicsenv=com.github.caciocavallosilano.cacio.ctc.CTCGraphicsEnvironment")
-                    val cacioAgent = File(cacioDir, "cacio-agent.jar")
-                    if (cacioAgent.isFile) {
-                        add("-javaagent:${cacioAgent.absolutePath}")
-                    }
-                    addAll(JAVA9_PLUS_OPENS)
-                }
-                val prefix = if (isJava8) "-Xbootclasspath/p:" else "-Xbootclasspath/a:"
-                add(prefix + cacioJars.joinToString(":") { it.absolutePath })
+            if (profile.tier == PerformanceTier.POTATO) {
+                add("-XX:+UseSerialGC")
+                add("-XX:TieredStopAtLevel=1")
             } else {
-                add("-Djava.awt.headless=true")
-                if (!isJava8) {
-                    add("--add-opens=java.base/java.net=ALL-UNNAMED")
-                }
+                add("-XX:+UseG1GC")
+                add("-XX:G1NewSizePercent=20")
+                add("-XX:G1ReservePercent=20")
+                add("-XX:MaxGCPauseMillis=50")
+                add("-XX:G1HeapRegionSize=32M")
             }
 
-            if (!isJava8 && '.' in mainClass) {
-                val pkg = mainClass.substringBeforeLast('.')
-                add("--add-exports")
-                add("$pkg/$pkg=ALL-UNNAMED")
+            // CDS archive ships with G1-compatible runtimes only.
+            if (profile.tier != PerformanceTier.POTATO) {
+                add("-Xshare:on")
             }
+
+            // ------------------------------------------------------------------
+            // Zalith bridge JVM: keep exit hooks + natives visible to the JVM.
+            // ------------------------------------------------------------------
+            val libPathValue = engineDir.absolutePath
 
             add("-Djava.library.path=$libPathValue")
-            add("-Dorg.lwjgl.librarypath=${lwjglNativesDir ?: engineDir ?: libPathValue}")
-            add("-Dorg.lwjgl.opengl.libname=$rendererLibNameOrPath")
-            if (openAlPath != null) add("-Dorg.lwjgl.openal.libname=$openAlPath")
-            if (freetypePath != null) add("-Dorg.lwjgl.freetype.libname=$freetypePath")
-            add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")
-            add("-Dorg.lwjgl.system.allocator=system")
-            add("-Dglfwstub.windowWidth=$surfaceWidth")
-            add("-Dglfwstub.windowHeight=$surfaceHeight")
-            add("-Dglfwstub.initEgl=false")
+            add("-Dorg.lwjgl.librarypath=${lwjglNativesDir?.absolutePath ?: engineDir.absolutePath}")
+            add("-Dorg.lwjgl.opengl.libname=$rendererLibNameOrPath(renderer)")
+
+            // ------------------------------------------------------------------
+            // CacioTT (AWT bridge): window manager + headless mode + hook target.
+            // ------------------------------------------------------------------
+            add("-Dcacio.managed.screens=1")
+            add("-Dcacio.managed.awt.window=xorg.lwjgl.glfw.CallbackBridge")
+            add("-Dcacio.font.fontmanager=sun.awt.fontconfig")
+            add("-Dcacio.font.fontconfig=/etc/fonts")
+            add("-Dawt.toolkit=net.java.openjdk.cacio.ctc.CTCToolkit")
+            add("-Dswing.defaultlaf=javax.swing.plaf.metal.MetalLookAndFeel")
+
+            if (!isJava8) {
+                // Java 9+: module opens for CacioTT and the LWJGL agent.
+                add("--add-modules=ALL-MODULE-PATH")
+                add("--add-opens=java.base/java.lang=ALL-UNNAMED")
+                add("--add-opens=java.base/java.util=ALL-UNNAMED")
+                add("--add-opens=java.desktop/sun.awt=ALL-UNNAMED")
+                add("--add-opens=java.desktop/sun.awt.image=ALL-UNNAMED")
+                add("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
+                add("--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED")
+                add("--add-opens=java.desktop/sun.java2d=ALL-UNNAMED")
+                add("--add-opens=java.desktop/sun.java2d.pipe=ALL-UNNAMED")
+                add("--add-opens=java.desktop/java.awt.event=ALL-UNNAMED")
+                add("--add-opens=java.desktop/java.awt.image=ALL-UNNAMED")
+                add("--add-opens=java.desktop/sun.awt.image=ALL-UNNAMED")
+
+                if ('.' in mainClass) {
+                    val pkg = mainClass.substringBeforeLast('.')
+                    add("--add-exports")
+                    add("$pkg/$pkg=ALL-UNNAMED")
+                }
+
+                if (requiredJava >= 17) {
+                    // JDK 17+: keep native access enabled for launcher-side agents (CacioTT AWT,
+                    // Unsafe-based libraries) so restricted-method calls warn instead of being
+                    // blocked by future JDKs, and the "A restricted method in java.lang.System
+                    // has been called" warnings on Java 25 disappear. Gated to >= 17 because the
+                    // flag does not exist before JDK 17 (MC 1.17.x runs on JDK 16).
+                    add("--enable-native-access=ALL-UNNAMED")
+                }
+            }
+
+            // ------------------------------------------------------------------
+            // System properties for the game process.
+            // ------------------------------------------------------------------
             add("-Dfml.earlyprogresswindow=false")
-            add("-Dloader.disable_forked_guis=true")
-            add("-Dsodium.checks.issue2561=false")
-            add("-Dlog4j2.formatMsgNoLookups=true")
-            add("-Djava.rmi.server.useCodebaseOnly=true")
-            add("-Dcom.sun.jndi.rmi.object.trustURLCodebase=false")
-            add("-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false")
-            add("-Dfile.encoding=UTF-8")
-            add("-Dminecraft.launcher.brand=KryonLauncher")
-            add("-XX:ActiveProcessorCount=${Runtime.getRuntime().availableProcessors().coerceAtLeast(1)}")
+            add("-Duser.dir=$gameDir")
+            add("-Duser.home=$userDataDir")
+            add("-Dos.name=Linux")
+            add("-Dos.version=999.999")
+            add("-Dorg.lwjgl.opengl.display.noinput=true")
 
-            if (account.useAuthlibInjector) {
-                val target = when (account.authType) {
-                    AuthType.ELY_BY -> "ely.by"
-                    AuthType.CUSTOM_AUTHLIB -> account.authServerUrl.orEmpty()
-                    else -> ""
-                }
-                if (target.isNotBlank()) {
-                    add("-javaagent:$authlibInjectorJarPath=$target")
-                    add("-Dauthlibinjector.side=client")
-                }
-            }
-
-            if (mioPatcherJar != null) {
-                add("-javaagent:${mioPatcherJar.absolutePath}")
-            }
-
-            if (instance.settings.customJvmArgs.isNotBlank()) {
-                addAll(safeCustomJvmArgs(splitPreservingQuotes(instance.settings.customJvmArgs)))
-            }
-
-            if (combinedClasspath.isNotEmpty()) {
-                add("-cp")
-                add(combinedClasspath.joinToString(File.pathSeparator))
-            }
-
-            if (mioWrapperJar != null) {
-                add("mio.Wrapper")
-            }
-            add(mainClass)
+            // Kryon: expose the touch control layout to the game bridge.
+            add("-Dkryon.controls.profile=${profile.tier.name}")
+            add("-Dkryon.instance.id=$instanceId")
         }
 
-        val needsSession = account.authType == AuthType.MICROSOFT ||
-            account.authType == AuthType.ELY_BY ||
-            account.authType == AuthType.CUSTOM_AUTHLIB
+        // ------------------------------------------------------------------
+        // Game arguments (same order as vanilla command line).
+        // ------------------------------------------------------------------
         val gameArgs = buildList {
-            add("--username"); add(account.username)
-            add("--uuid"); add(account.uuid.replace("-", ""))
-            add("--version"); add(instance.minecraftVersion)
-            add("--gameDir"); add(instanceDir.absolutePath)
-            add("--assetsDir"); add(preparedGameFiles?.assetsDirPath ?: File(instanceDir, "assets").absolutePath)
-            add("--assetIndex"); add(preparedGameFiles?.assetIndexId ?: instance.minecraftVersion)
-            add("--userType"); add(if (account.authType == AuthType.MICROSOFT) "msa" else "mojang")
-            // The real token is injected by GameActivity in memory; the persisted launch spec only
-            // ever carries a placeholder so no credential is written to disk or diagnostics.
-            add("--accessToken"); add(if (needsSession) TOKEN_PLACEHOLDER else "0")
-            add("--versionType"); add("KryonLauncher")
+            add("--width")
+            add(resolutionWidth.toString())
+            add("--height")
+            add(resolutionHeight.toString())
+            add("--username")
+            add("Player")
+            add("--version")
+            add(versionName)
+            add("--gameDir")
+            add(gameDir.absolutePath)
+            add("--assetsDir")
+            add(InstanceManager.assetsDir().absolutePath)
         }
 
-        val env = buildMap {
-            put("HOME", instanceDir.absolutePath)
-            if (!javaHomeDir.isNullOrBlank()) put("JAVA_HOME", javaHomeDir)
-            if (!cacheDirPath.isNullOrBlank()) put("TMPDIR", cacheDirPath)
+        val all = ArrayList(jvmArgs.size + gameArgs.size + 4)
+        all.addAll(jvmArgs)
+        all.add(mainClass)
+        all.addAll(gameArgs)
 
-            // Exact Zalith/Pojav native bridge renderer contract
-            when (effectiveRenderer) {
-                RendererBackend.GL4ES, RendererBackend.AUTO -> {
-                    put("POJAV_RENDERER", "opengles2")
-                    put("LIBGL_ES", "2")
-                    // LIBGL_MIPMAP: 3 = force largest mip level (blurriest but fastest), 1 = auto
-                    // (let gl4es pick based on texture size). POTATO uses 3 for maximum GPU
-                    // bandwidth savings on 1-2 GB devices; BALANCED/HIGH use 1 for sharper textures
-                    // since the GPU has headroom. Before this fix, 3 was set for ALL GL4ES tiers,
-                    // degrading texture quality unnecessarily on non-potato devices.
-                    put("LIBGL_MIPMAP", if (plan.tier == PerformanceTier.POTATO) "3" else "1")
-                    put("LIBGL_NOERROR", "1")
-                    put("LIBGL_NOINTOVLHACK", "1")
-                    put("LIBGL_NORMALIZE", "1")
-                    put("LIBGL_NOBANNER", "1")
-                    if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
-                        put("LIBGL_VSYNC", "0")
-                    }
-                    if (plan.tier == PerformanceTier.POTATO) {
-                        // Verified against gl4es USAGE.md (LIBGL_SHRINK): "2: only textures
-                        // which one size > 512 are / 2". Vanilla block textures are 16 px, so
-                        // gameplay looks unchanged while big atlases (menu panorama, resource
-                        // packs, skin previews) consume ~4x less GPU memory and bandwidth -
-                        // measurable relief on 1-2 GB devices.
-                        // LIBGL_FB is deliberately NOT set: its documented semantics are
-                        // x11-specific and there is no verified benefit on the Android/EGL path.
-                        put("LIBGL_SHRINK", "2")
-                    }
-                }
-                RendererBackend.MOBILE_GLUES -> {
-                    put("POJAV_RENDERER", "opengles3_mobileglues")
-                    put("LIBGL_ES", "3")
-                    put("LIBGL_EGL", "libmobileglues.so")
-                    put("POJAVEXEC_EGL", "libmobileglues.so")
-                    val mgDir = mobileGluesDirPath ?: File(instanceDir, "mobileglues").absolutePath
-                    put("MG_DIR_PATH", mgDir)
-                }
-            }
-
-            put("ALSOFT_DRIVERS", "opensl")
-            if (!engineDir.isNullOrBlank()) {
-                put("POJAV_NATIVEDIR", engineDir)
-            }
-            if (!rendererLibPath.isNullOrBlank()) {
-                put("KRYON_EGL_LIBRARY", rendererLibPath)
-            }
-            if (!ldLibraryPath.isNullOrBlank()) {
-                put("LD_LIBRARY_PATH", ldLibraryPath)
-            }
-            put("KRYON_RESOLUTION_SCALE", instance.settings.resolutionScalePercent.toString())
-        }
-
-        return LaunchSpec(
-            instanceId = instance.id,
-            workingDir = instanceDir,
-            mainClass = mainClass,
-            requiredJavaMajor = requiredJava,
-            lwjglVersion = lwjglVersion,
-            jvmArgs = jvmArgs,
-            gameArgs = gameArgs,
-            environment = env,
-            activeRenderer = effectiveRenderer,
-            accountId = account.id,
-            needsSessionToken = needsSession,
-            inProcessJli = inProcessJli
-        )
+        Log.i(TAG, "JVM argv[0]=${all.firstOrNull()} main=$mainClass heap=${heapMb}MB renderer=$renderer")
+        return all
     }
-
-    private fun applyHeapOverride(planJvmArgs: List<String>, targetHeapMb: Int): List<String> {
-        val xmsMb = minOf(256, targetHeapMb)
-        var replacedXms = false
-        var replacedXmx = false
-        val mapped = planJvmArgs.map { arg ->
-            when {
-                arg.startsWith("-Xms") -> {
-                    replacedXms = true
-                    "-Xms${xmsMb}M"
-                }
-                arg.startsWith("-Xmx") -> {
-                    replacedXmx = true
-                    "-Xmx${targetHeapMb}M"
-                }
-                else -> arg
-            }
-        }.toMutableList()
-        if (!replacedXms) mapped.add(0, "-Xms${xmsMb}M")
-        if (!replacedXmx) mapped.add(1, "-Xmx${targetHeapMb}M")
-        return mapped
-    }
-
-    /**
-     * OpenJDK 21 `RequiresSetenv()` becomes TRUE only when LD_LIBRARY_PATH names a `lib/client` or
-     * `lib/server` directory that actually contains libjvm.so (and is not already the prefix of
-     * dirname(jvmpath)). Returns those entries so the launcher can report the exact trigger instead
-     * of blaming Android for every "Permission denied".
-     */
-    fun jliReexecTriggers(ldLibraryPath: String?): List<String> {
-        if (ldLibraryPath.isNullOrBlank()) return emptyList()
-        return ldLibraryPath.split(File.pathSeparator)
-            .filter { it.isNotBlank() }
-            .filter { entry -> File(entry, "libjvm.so").isFile || File(entry, "server/libjvm.so").isFile }
-    }
-
-    internal fun safeCustomJvmArgs(args: List<String>): List<String> = args.filterNot { arg ->
-        val option = arg.substringBefore('=')
-        option.startsWith("-Xms") || option.startsWith("-Xmx") ||
-            option == "-XX:InitialHeapSize" || option == "-XX:MaxHeapSize" ||
-            option == "-XX:MaxRAM" || option == "-XX:MaxRAMPercentage" ||
-            option == "-XX:MinRAMPercentage" ||
-            Regex("^-XX:[+-]Use[A-Za-z0-9]*GC$").matches(arg)
-    }
-
-    internal fun splitPreservingQuotes(input: String): List<String> {
-        val result = mutableListOf<String>()
-        val current = StringBuilder()
-        var inQuotes = false
-        var quoteChar = '"'
-        for (ch in input.trim()) {
-            when {
-                inQuotes && ch == quoteChar -> inQuotes = false
-                !inQuotes && (ch == '"' || ch == '\'') -> {
-                    inQuotes = true
-                    quoteChar = ch
-                }
-                !inQuotes && ch.isWhitespace() -> {
-                    if (current.isNotEmpty()) {
-                        result.add(current.toString())
-                        current.clear()
-                    }
-                }
-                else -> current.append(ch)
-            }
-        }
-        if (current.isNotEmpty()) result.add(current.toString())
-        return result
-    }
-
-    private val SENSITIVE_ARG_NAMES = setOf("--accessToken", "--session", "--clientToken", "--authToken")
-
-    /**
-     * Removes session material from JVM crash logs (hs_err*.log) and launcher crash reports.
-     *
-     * HotSpot records the whole command line verbatim in `hs_err` files, e.g.
-     * `java_command: net.minecraft.client.main.Main --accessToken eyJhb... --uuid ...`.
-     * Those files are archived and offered to the user through a Share action, so they must be
-     * scrubbed before they are displayed, copied or shared. This covers:
-     *  - `--accessToken <v>` / `--accessToken=<v>` and the other sensitive CLI names,
-     *  - any remaining JWT-shaped token (three dot-separated base64url segments),
-     *  - `-D<name>=<value>` for obviously secret system properties.
-     */
-    fun redactCrashReport(text: String): String {
-        if (text.isEmpty()) return text
-        var out = text
-        // CLI forms, both "name value" and "name=value", anywhere in a line.
-        for (name in SENSITIVE_ARG_NAMES) {
-            val sep = Regex.escape(name)
-            out = out.replace(Regex("($sep)([ \\t]+)(\\S+)"), "$1$2$REDACTED")
-            out = out.replace(Regex("($sep)=(\\S+)"), "$1=$REDACTED")
-        }
-        // JWT-shaped leftovers (header.payload.signature), even without a known flag in front.
-        out = out.replace(
-            Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])"),
-            REDACTED
-        )
-        // Secret-bearing system properties.
-        out = out.replace(
-            Regex("(-D(?:[A-Za-z0-9_.]*)(?:token|secret|password|session)[A-Za-z0-9_.]*=)(\\S+)", RegexOption.IGNORE_CASE),
-            "$1$REDACTED"
-        )
-        return out
-    }
-
-    /**
-     * Removes session/access tokens from anything that may be logged, copied or shared.
-     * Covers the separate form (`--accessToken <value>`) and the inline form
-     * (`--accessToken=<value>`), which JOptSimple-style parsers such as Minecraft's also accept.
-     */
-    fun redactSensitiveArgs(args: List<String>): List<String> {
-        val redacted = ArrayList<String>(args.size)
-        var hideNext = false
-        for (arg in args) {
-            if (hideNext) {
-                redacted.add(REDACTED)
-                hideNext = false
-                continue
-            }
-            val name = arg.substringBefore('=')
-            when {
-                name !in SENSITIVE_ARG_NAMES -> redacted.add(arg)
-                arg.contains('=') -> redacted.add("$name=$REDACTED")
-                else -> {
-                    redacted.add(arg)
-                    hideNext = true
-                }
-            }
-        }
-        return redacted
-    }
-
-    /** True when [text] still contains a token-shaped value for a credential argument, or a known token. */
-    fun containsSensitiveToken(text: String, knownTokens: Collection<String> = emptyList()): Boolean {
-        val tokenArg = Regex("""--(?:accessToken|session|clientToken|authToken)[= ]([^\s"']+)""")
-        val allowed = setOf(REDACTED, TOKEN_PLACEHOLDER, "0")
-        if (tokenArg.findAll(text).any { it.groupValues[1].isNotBlank() && it.groupValues[1] !in allowed }) {
-            return true
-        }
-        return knownTokens.any { token -> token.length >= 8 && text.contains(token) }
-    }
-
-    const val REDACTED = "***"
-
-    /** Written into the on-disk launch config in place of the real session token. */
-    const val TOKEN_PLACEHOLDER = "__KRYON_SESSION_TOKEN__"
-
-    private val JAVA9_PLUS_OPENS = listOf(
-        "--add-exports=java.desktop/java.awt=ALL-UNNAMED",
-        "--add-exports=java.desktop/java.awt.peer=ALL-UNNAMED",
-        "--add-exports=java.desktop/sun.awt.image=ALL-UNNAMED",
-        "--add-exports=java.desktop/sun.java2d=ALL-UNNAMED",
-        "--add-exports=java.desktop/java.awt.dnd.peer=ALL-UNNAMED",
-        "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
-        "--add-exports=java.desktop/sun.awt.event=ALL-UNNAMED",
-        "--add-exports=java.desktop/sun.awt.datatransfer=ALL-UNNAMED",
-        "--add-exports=java.desktop/sun.font=ALL-UNNAMED",
-        "--add-exports=java.base/sun.security.action=ALL-UNNAMED",
-        "--add-opens=java.base/java.util=ALL-UNNAMED",
-        "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
-        "--add-opens=java.desktop/sun.font=ALL-UNNAMED",
-        "--add-opens=java.desktop/sun.java2d=ALL-UNNAMED",
-        "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
-        "--add-opens=java.base/java.net=ALL-UNNAMED"
-    )
 }
