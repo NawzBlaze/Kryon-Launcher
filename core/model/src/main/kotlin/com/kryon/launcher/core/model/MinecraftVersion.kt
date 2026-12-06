@@ -197,7 +197,22 @@ data class MinecraftVersion(
         }
 
     private fun estimatedReleaseEpochMonth(): Int = when {
-        major == 1 && minor <= 12 -> 201709
+        // Pre-1.13 minors use their actual release months so ordering stays monotonic
+        // across the 1.0-1.12 range (clumping them all into one month made the patch
+        // tiebreak rank 1.10.2 above 1.11, wrongly opening version-gated features).
+        major == 1 && minor == 0 -> 201111
+        major == 1 && minor == 1 -> 201201
+        major == 1 && minor == 2 -> 201203
+        major == 1 && minor == 3 -> 201208
+        major == 1 && minor == 4 -> 201210
+        major == 1 && minor == 5 -> 201303
+        major == 1 && minor == 6 -> 201307
+        major == 1 && minor == 7 -> 201310
+        major == 1 && minor == 8 -> 201409
+        major == 1 && minor == 9 -> 201602
+        major == 1 && minor == 10 -> 201606
+        major == 1 && minor == 11 -> 201611
+        major == 1 && minor == 12 -> 201706
         major == 1 && minor == 13 -> 201807
         major == 1 && minor == 14 -> 201904
         major == 1 && minor == 15 -> 201912

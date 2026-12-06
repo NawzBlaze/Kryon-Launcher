@@ -157,4 +157,28 @@ class MinecraftVersionTest {
             assertTrue("$older should sort before $newer", older < newer)
         }
     }
+
+    @Test
+    fun `pre-1_13 fallback months stay monotonic so version gates do not misfire`() {
+        // The fallback epoch-month table for pre-1.13 releases must order the minors
+        // monotonically; clumping them into one month let the patch tiebreak rank
+        // 1.10.2 above 1.11, which wrongly opened version-gated features (autoJump).
+        val v108 = MinecraftVersion.parse("1.8")
+        val v19 = MinecraftVersion.parse("1.9")
+        val v1102 = MinecraftVersion.parse("1.10.2")
+        val v111 = MinecraftVersion.parse("1.11")
+        val v112 = MinecraftVersion.parse("1.12")
+        val v113 = MinecraftVersion.parse("1.13")
+
+        assertTrue("1.8 < 1.9", v108 < v19)
+        assertTrue("1.9 < 1.10.2", v19 < v1102)
+        assertTrue("1.10.2 < 1.11", v1102 < v111)
+        assertTrue("1.11 < 1.12", v111 < v112)
+        assertTrue("1.12 < 1.13", v112 < v113)
+
+        // The gate that caught the bug: autoJump requires 1.11+.
+        assertFalse(MinecraftVersion.isAtLeast("1.10.2", "1.11"))
+        assertTrue(MinecraftVersion.isAtLeast("1.11", "1.11"))
+        assertTrue(MinecraftVersion.isAtLeast("1.12", "1.11"))
+    }
 }
