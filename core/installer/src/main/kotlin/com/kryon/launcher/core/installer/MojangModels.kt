@@ -118,7 +118,22 @@ data class FabricProfileJson(
 @Serializable
 data class FabricLibrary(
     val name: String,
-    val url: String = "https://maven.fabricmc.net/"
+    val url: String = "https://maven.fabricmc.net/",
+    /**
+     * Per-library SHA-1 checksums published by Fabric Meta. When present, this is passed
+     * to MojangInstaller.downloadWithSha1 so corrupt or tampered Fabric jars are rejected
+     * instead of silently installed. Older Fabric Meta responses omit this field; in that
+     * case the SHA-1 is empty and downloadWithSha1 skips verification (preserving prior
+     * behaviour rather than failing the install).
+     */
+    val checksums: FabricChecksums? = null
+)
+
+@Serializable
+data class FabricChecksums(
+    val sha1: String = "",
+    @SerialName("sha-512")
+    val sha512: String = ""
 )
 
 data class InstallProgress(

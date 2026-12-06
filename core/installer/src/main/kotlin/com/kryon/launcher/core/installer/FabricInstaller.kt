@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class FabricInstaller(
@@ -15,7 +16,22 @@ class FabricInstaller(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val librariesDir: File get() = File(gameDataRoot, "libraries")
+    private val fabricCacheDir: File get() = File(gameDataRoot, "fabric-meta")
 
+    /**
+     * Installs Fabric loader for the given Minecraft version, caching Fabric Meta responses
+     * so the install can complete offline after the first successful online fetch.
+     *
+     * Before this change, installFabric always hit meta.fabricmc.net twice (loader list +
+     * profile JSON) with no caching. Combined with MojangInstaller.fetchVersionManifest
+     * always re-downloading the Mojang manifest, every Fabric instance launch required
+     * network access even when all artifacts were already on disk.
+     *
+     * Fabric libraries were also downloaded with an empty SHA-1, so downloadWithSha1
+     * skipped integrity verification. This commit extracts the SHA-1 from the profile
+     * JSON's checksums field when present, falling back to no verification only when
+     * the field is absent (older Fabric Meta responses).
+     */
     suspend fun installFabric(
         vanillaFiles: PreparedGameFiles,
         onProgress: (InstallProgress) -> Unit = {}
@@ -24,21 +40,32 @@ class FabricInstaller(
             val mcVersion = vanillaFiles.minecraftVersion
             onProgress(InstallProgress("Resolving Fabric loader for $mcVersion...", 0, 1))
 
-            val loadersRaw = fetchText("$FABRIC_META_BASE/versions/loader/$mcVersion")
+            fabricCacheDir.mkdirs()
+            val loadersCacheFile = File(fabricCacheDir, "loader-$mcVersion.json")
+            val profileCacheFile = File(fabricCacheDir, "profile-$mcVersion.json")
+
+            val loadersRaw = fetchTextWithCache(
+                url = "$FABRIC_META_BASE/versions/loader/$mcVersion",
+                cacheFile = loadersCacheFile,
+                cacheDescription = "Fabric loader list for $mcVersion"
+            )
             val loaders = json.decodeFromString<List<FabricLoaderMeta>>(loadersRaw)
             val chosenLoader = loaders.firstOrNull { it.loader.stable }?.loader
                 ?: loaders.firstOrNull()?.loader
                 ?: error("No Fabric loader available for Minecraft $mcVersion.")
 
-            val profileRaw = fetchText(
-                "$FABRIC_META_BASE/versions/loader/$mcVersion/${chosenLoader.version}/profile/json"
+            val profileRaw = fetchTextWithCache(
+                url = "$FABRIC_META_BASE/versions/loader/$mcVersion/${chosenLoader.version}/profile/json",
+                cacheFile = profileCacheFile,
+                cacheDescription = "Fabric ${chosenLoader.version} profile for $mcVersion"
             )
             val profile = json.decodeFromString<FabricProfileJson>(profileRaw)
 
             val fabricDownloadItems = profile.libraries.map { lib ->
                 val relPath = MojangInstaller.mavenCoordToPath(lib.name)
                 val baseUrl = if (lib.url.endsWith("/")) lib.url else "${lib.url}/"
-                Triple("$baseUrl$relPath", File(librariesDir, relPath), "")
+                val sha1 = lib.checksums?.sha1.orEmpty()
+                Triple("$baseUrl$relPath", File(librariesDir, relPath), sha1)
             }
 
             mojangInstaller.downloadBatch(
@@ -61,11 +88,52 @@ class FabricInstaller(
         }
     }
 
+    /**
+     * Fetches [url], falling back to [cacheFile] on network failure. The cache is rewritten
+     * on every successful fetch so it is at most one session stale. If neither network nor
+     * cache is available, throws an IOException with a clear, actionable message.
+     */
+    private fun fetchTextWithCache(url: String, cacheFile: File, cacheDescription: String): String {
+        return try {
+            val networkBody = fetchText(url)
+            writeAtomicText(cacheFile, networkBody)
+            networkBody
+        } catch (networkError: Exception) {
+            if (cacheFile.isFile && cacheFile.length() > 0L) {
+                runCatching { cacheFile.readText() }.getOrNull()
+                    ?: throw IOException(
+                        "Network unavailable and cached $cacheDescription is unreadable.",
+                        networkError
+                    )
+            } else {
+                throw IOException(
+                    "Network unavailable and no cached $cacheDescription found. " +
+                        "Connect to the internet at least once to install Fabric.",
+                    networkError
+                )
+            }
+        }
+    }
+
     private fun fetchText(url: String): String {
         val request = Request.Builder().url(url).header("User-Agent", "KryonLauncher/0.6.0").build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code} from Fabric Meta ($url)")
             return response.body?.string() ?: error("Empty response from Fabric Meta")
+        }
+    }
+
+    private fun writeAtomicText(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            temp.writeText(content)
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
     }
 
