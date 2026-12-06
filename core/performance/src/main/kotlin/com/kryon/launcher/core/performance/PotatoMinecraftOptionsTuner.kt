@@ -73,6 +73,13 @@ object PotatoMinecraftOptionsTuner {
                 // exploring - the biggest stutter source on 3-4 core CPUs.
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
+                if (modern) {
+                    put("screenEffectScale", "0.0")
+                    put("fovEffectScale", "0.0")
+                    put("glintStrength", "0.0")
+                } else {
+                    put("useVbo", "true")
+                }
                 // Cape rendering adds a draw call per player per frame; on 1-2 GB GPUs that
                 // is visible overhead for zero gameplay benefit.
                 put("showCape", "false")
@@ -97,6 +104,12 @@ object PotatoMinecraftOptionsTuner {
                 put("maxFps", (maxFpsOverride ?: 60).toString())
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
+                if (modern) {
+                    put("screenEffectScale", "0.0")
+                    put("fovEffectScale", "0.0")
+                } else {
+                    put("useVbo", "true")
+                }
                 put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")

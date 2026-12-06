@@ -27,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -50,6 +51,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.ControlCamera
@@ -601,6 +603,16 @@ class GameActivity : ComponentActivity() {
                                 CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
                             }
                         }
+                        BedrockSquareIconBtn(
+                            icon = Icons.Default.ArrowDropDown,
+                            contentDescription = "Drop Held Item",
+                            alpha = layoutConfig.opacity
+                        ) {
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, true)
+                                CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, false)
+                            }
+                        }
                     }
 
                     // Compact Top-Right Utility Strip
@@ -770,7 +782,7 @@ class GameActivity : ComponentActivity() {
                                 Slider(
                                     value = layoutConfig.opacity,
                                     onValueChange = { layoutConfig = layoutConfig.copy(opacity = it) },
-                                    valueRange = 0.3f..1.0f
+                                    valueRange = 0.15f..1.0f
                                 )
                                 Text(
                                     text = "Look Sensitivity: ${"%.1f".format(layoutConfig.lookSensitivity)}x",
@@ -916,7 +928,36 @@ class GameActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
-                                    } else Modifier
+                                    } else {
+                                        Modifier.pointerInput("swipeHotbar") {
+                                            var accum = 0f
+                                            val stepPx = 36f * density
+                                            detectHorizontalDragGestures(
+                                                onDragStart = { accum = 0f },
+                                                onHorizontalDrag = { _, dragAmount ->
+                                                    accum += dragAmount
+                                                    while (accum >= stepPx) {
+                                                        accum -= stepPx
+                                                        selectedSlot = (selectedSlot + 1) % 9
+                                                        if (hostBridgeLoaded) {
+                                                            val key = GLFW_KEY_1 + selectedSlot
+                                                            CallbackBridge.sendKeyPress(key, true)
+                                                            CallbackBridge.sendKeyPress(key, false)
+                                                        }
+                                                    }
+                                                    while (accum <= -stepPx) {
+                                                        accum += stepPx
+                                                        selectedSlot = (selectedSlot + 8) % 9
+                                                        if (hostBridgeLoaded) {
+                                                            val key = GLFW_KEY_1 + selectedSlot
+                                                            CallbackBridge.sendKeyPress(key, true)
+                                                            CallbackBridge.sendKeyPress(key, false)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 )
                                 .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),

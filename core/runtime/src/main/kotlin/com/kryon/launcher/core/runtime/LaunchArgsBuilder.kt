@@ -272,6 +272,10 @@ object LaunchArgsBuilder {
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")
+                    put("LIBGL_NOBANNER", "1")
+                    if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
+                        put("LIBGL_VSYNC", "0")
+                    }
                     if (plan.tier == PerformanceTier.POTATO) {
                         // Verified against gl4es USAGE.md (LIBGL_SHRINK): "2: only textures
                         // which one size > 512 are / 2". Vanilla block textures are 16 px, so

@@ -244,7 +244,9 @@ object PotatoOptimizer {
                     // G1 string deduplication: MC creates millions of duplicate strings (block
                     // names, component IDs, NBT keys). Dedup saves 50-100 MB of heap on 1.20+,
                     // which is a direct FPS win on 4 GB phones where the heap is tight.
-                    "-XX:+UseStringDeduplication"
+                    "-XX:+UseStringDeduplication",
+                    // Pre-touch heap pages at startup to avoid page-fault frame hitches mid-game.
+                    "-XX:+AlwaysPreTouch"
                 )
             }
         }

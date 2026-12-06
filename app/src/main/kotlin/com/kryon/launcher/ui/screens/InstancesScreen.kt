@@ -115,9 +115,9 @@ fun InstancesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.5.dp, heroBorderBrush, RoundedCornerShape(22.dp))
+                    .border(1.5.dp, heroBorderBrush, RoundedCornerShape(16.dp))
                     .padding(18.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

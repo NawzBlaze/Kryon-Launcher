@@ -9,21 +9,26 @@ import androidx.compose.ui.graphics.Color
 import com.kryon.launcher.core.model.ThemePreset
 
 private val CatppuccinMochaColors = darkColorScheme(
-    primary = Color(0xFFB794F6),
-    onPrimary = Color(0xFF0E1018),
-    primaryContainer = Color(0xFF1E2235),
-    onPrimaryContainer = Color(0xFFECEFF8),
-    secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF0A111A),
-    tertiary = Color(0xFF34D399),
-    background = Color(0xFF0B0D14),
-    onBackground = Color(0xFFF1F5F9),
-    surface = Color(0xFF131724),
-    onSurface = Color(0xFFE2E8F0),
-    surfaceVariant = Color(0xFF1C2235),
-    onSurfaceVariant = Color(0xFFA8B3CF),
-    outline = Color(0xFF3B435E),
-    error = Color(0xFFFB7185)
+    primary = Color(0xFF5CC8FF),
+    onPrimary = Color(0xFF00344A),
+    primaryContainer = Color(0xFF005271),
+    onPrimaryContainer = Color(0xFFADDFFF),
+    secondary = Color(0xFFD2BBFF),
+    onSecondary = Color(0xFF3D147E),
+    secondaryContainer = Color(0xFF563398),
+    onSecondaryContainer = Color(0xFFC6AAFF),
+    tertiary = Color(0xFFFFD19D),
+    onTertiary = Color(0xFF472A00),
+    background = Color(0xFF0F1417),
+    onBackground = Color(0xFFDFE3E7),
+    surface = Color(0xFF171C20),
+    onSurface = Color(0xFFDFE3E7),
+    surfaceVariant = Color(0xFF262B2E),
+    onSurfaceVariant = Color(0xFFBEC8D0),
+    outline = Color(0xFF3E484F),
+    error = Color(0xFFFFB4AB),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
 )
 
 private val CatppuccinLatteColors = lightColorScheme(
