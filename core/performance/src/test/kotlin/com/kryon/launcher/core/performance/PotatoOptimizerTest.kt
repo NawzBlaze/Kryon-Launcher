@@ -47,6 +47,10 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-XX:MaxMetaspaceSize=256m"))
         assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
         assertTrue(plan.jvmArgs.none { it.contains("AlwaysPreTouch") })
+        // New: explicit-GC disable + tenuring/survivor tuning for SerialGC.
+        assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
+        assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
+        assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
     }
 
     @Test
@@ -127,6 +131,9 @@ class PotatoOptimizerTest {
         assertEquals(RendererBackend.MOBILE_GLUES, highPlan.recommendedRenderer)
         assertEquals(100, highPlan.resolutionScalePercent)
         assertEquals(120, highPlan.targetFpsCap)
+        // New: G1GC tiers get explicit-GC disable + string dedup.
+        assertTrue(highPlan.jvmArgs.contains("-XX:+DisableExplicitGC"))
+        assertTrue(highPlan.jvmArgs.contains("-XX:+UseStringDeduplication"))
     }
 
     @Test
@@ -167,5 +174,156 @@ class PotatoOptimizerTest {
         assertTrue("ferrite-core" in b263)
         assertFalse("starlight" in b263)
         assertFalse("phosphor" in b263)
+    }
+
+    // --- New tests for the Phase 2 performance pass ---
+
+    @Test
+    fun `4GB phone on Balanced gets live-RAM clamp when free RAM is low`() {
+        // The core Phase 2 fix: a 4 GB phone on BALANCED previously got a fixed 1536 MB heap
+        // with no live-RAM check. With only 1.8 GB free, that left ~260 MB for the OS +
+        // surfaces + launcher, triggering LMK mid-game. The clamp must now apply to BALANCED.
+        val fourGbPhoneBusy = DeviceProfile(
+            deviceName = "4GB Busy Phone",
+            totalRamMb = 4096,
+            availableRamMb = 1800,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom"
+        )
+
+        val plan = PotatoOptimizer.buildPlan(fourGbPhoneBusy, ModLoader.FABRIC)
+
+        assertEquals(PerformanceTier.BALANCED, plan.tier)
+        // Live budget = 80% of 1800 free - 128 headroom = 1440 - 128 = 1312 MB.
+        // This wins over the 1536 MB Balanced default, so the heap is reduced to 1312 MB.
+        assertEquals(1312, plan.recommendedMaxMemoryMb)
+        assertTrue(plan.jvmArgs.contains("-Xmx1312M"))
+        // The tip must explain the reduction so the user understands why the heap shrank.
+        assertTrue(plan.tips.any { it.contains("1800 MB of RAM was free") })
+    }
+
+    @Test
+    fun `4GB phone on Balanced keeps full heap when free RAM is plentiful`() {
+        // When free RAM is plentiful, the live budget must NOT shrink the heap below the tier
+        // default. This test guards against over-aggressive clamping.
+        val fourGbPhoneIdle = DeviceProfile(
+            deviceName = "4GB Idle Phone",
+            totalRamMb = 4096,
+            availableRamMb = 2800,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom"
+        )
+
+        val plan = PotatoOptimizer.buildPlan(fourGbPhoneIdle, ModLoader.FABRIC)
+
+        assertEquals(PerformanceTier.BALANCED, plan.tier)
+        // Live budget = 80% of 2800 - 128 = 2240 - 128 = 2112 MB. This is above the 1536 MB
+        // tier default, so the tier default wins and the heap stays at 1536 MB.
+        assertEquals(1536, plan.recommendedMaxMemoryMb)
+        assertTrue(plan.jvmArgs.contains("-Xmx1536M"))
+    }
+
+    @Test
+    fun `Balanced tier includes DisableExplicitGC and UseStringDeduplication for G1GC`() {
+        val phone = DeviceProfile(
+            deviceName = "Balanced Phone",
+            totalRamMb = 6144,
+            availableRamMb = 3200,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 34,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom"
+        )
+
+        val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.BALANCED, ModLoader.FABRIC)
+
+        assertTrue(
+            "DisableExplicitGC must be present on Balanced to prevent System.gc() stalls",
+            plan.jvmArgs.contains("-XX:+DisableExplicitGC")
+        )
+        assertTrue(
+            "UseStringDeduplication must be present on Balanced G1GC to save 50-100 MB",
+            plan.jvmArgs.contains("-XX:+UseStringDeduplication")
+        )
+        assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
+    }
+
+    @Test
+    fun `Low tier includes heap-shrink ratios and tenuring tuning for SerialGC`() {
+        val phone = DeviceProfile(
+            deviceName = "Low Phone",
+            totalRamMb = 3072,
+            availableRamMb = 1600,
+            cpuCores = 4,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 29,
+            gpuVendor = GpuVendor.MALI,
+            gpuRendererName = "mali-g52"
+        )
+
+        val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.LOW, ModLoader.FABRIC)
+
+        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        // Previously only Potato had these; Low must also shrink the heap after world switches.
+        assertTrue(plan.jvmArgs.contains("-XX:MinHeapFreeRatio=20"))
+        assertTrue(plan.jvmArgs.contains("-XX:MaxHeapFreeRatio=40"))
+        // Tenuring/survivor tuning prevents premature promotion of short-lived chunk objects.
+        assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
+        assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
+        assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
+    }
+
+    @Test
+    fun `High tier includes DisableExplicitGC and UseStringDeduplication`() {
+        val phone = DeviceProfile(
+            deviceName = "High Phone",
+            totalRamMb = 8192,
+            availableRamMb = 5000,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 34,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom"
+        )
+
+        val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.HIGH, ModLoader.FABRIC)
+
+        assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
+        assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
+        assertTrue(plan.jvmArgs.contains("-XX:+UseStringDeduplication"))
+    }
+
+    @Test
+    fun `Potato tier includes MaxTenuringThreshold and SurvivorRatio for SerialGC`() {
+        val phone = DeviceProfile(
+            deviceName = "Potato Phone",
+            totalRamMb = 2048,
+            availableRamMb = 900,
+            cpuCores = 4,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 29,
+            gpuVendor = GpuVendor.POWERVR,
+            gpuRendererName = "mt6762"
+        )
+
+        val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.POTATO, ModLoader.FABRIC)
+
+        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
+        assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
+        assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
     }
 }
