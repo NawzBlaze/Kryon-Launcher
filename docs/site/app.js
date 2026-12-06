@@ -42,12 +42,11 @@
     }
   };
 
-  // Interactive Tier Switcher on Hero Console Mockup
-  const tabs = document.querySelectorAll(".tier-tab");
+  const dockItems = document.querySelectorAll(".dock-item");
   const setTier = (key) => {
     const t = TIERS[key];
     if (!t) return;
-    tabs.forEach((b) => {
+    dockItems.forEach((b) => {
       const active = b.dataset.tier === key;
       b.classList.toggle("active", active);
       b.setAttribute("aria-selected", String(active));
@@ -61,9 +60,8 @@
     document.getElementById("mockup-fps").textContent = t.fps;
     document.getElementById("mockup-gc").textContent = t.gc;
   };
-  tabs.forEach((btn) => btn.addEventListener("click", () => setTier(btn.dataset.tier)));
+  dockItems.forEach((btn) => btn.addEventListener("click", () => setTier(btn.dataset.tier)));
 
-  // Live Button Opacity Slider (15% - 100%)
   const opacitySlider = document.getElementById("opacity-slider");
   const opacityReadout = document.getElementById("opacity-readout");
   const hudTop = document.getElementById("hud-preview-top");
@@ -78,9 +76,9 @@
     });
   }
 
-  // Sync Latest GitHub Release & APK Asset
-  const REPO_API = "https://api.github.com/repos/NawzBlaze/Kryon-Launcher/releases/latest";
-  fetch(REPO_API, { headers: { Accept: "application/vnd.github+json" } })
+  fetch("https://api.github.com/repos/NawzBlaze/Kryon-Launcher/releases/latest", {
+    headers: { Accept: "application/vnd.github+json" }
+  })
     .then((r) => (r.ok ? r.json() : null))
     .then((rel) => {
       if (!rel || !rel.tag_name) return;
@@ -90,27 +88,23 @@
       const sizeMb = apk ? `${(apk.size / (1024 * 1024)).toFixed(1)} MB` : "";
 
       const navPill = document.getElementById("nav-version-pill");
-      const statVer = document.getElementById("stat-version");
+      const heroApkLabel = document.getElementById("hero-apk-label");
+      const heroMeta = document.getElementById("hero-download-meta");
       const boxTag = document.getElementById("release-box-tag");
       const boxTitle = document.getElementById("release-box-title");
       const boxMeta = document.getElementById("release-box-meta");
-      const heroMeta = document.getElementById("hero-download-meta");
-      const installApk = document.getElementById("install-apk-name");
 
       if (navPill) navPill.textContent = tag;
-      if (statVer) statVer.textContent = tag;
+      if (apk && heroApkLabel) heroApkLabel.textContent = apk.name;
+      if (heroMeta && sizeMb) heroMeta.textContent = sizeMb;
       if (boxTag) boxTag.textContent = tag;
       if (boxTitle && rel.name) boxTitle.textContent = rel.name;
-      if (heroMeta) heroMeta.textContent = sizeMb ? `${tag} · ${sizeMb}` : tag;
-      if (apk && installApk) installApk.textContent = apk.name;
-      if (apk && boxMeta) boxMeta.textContent = `Asset: ${apk.name} · ${sizeMb}`;
+      if (apk && boxMeta) boxMeta.textContent = `${apk.name} · ${sizeMb} · Android 8.0+`;
 
       ["nav-download-btn", "hero-download-btn", "box-download-btn"].forEach((id) => {
         const el = document.getElementById(id);
         if (el && dlUrl) el.href = dlUrl;
       });
     })
-    .catch(() => {
-      // Keep graceful static fallback links.
-    });
+    .catch(() => {});
 })();
