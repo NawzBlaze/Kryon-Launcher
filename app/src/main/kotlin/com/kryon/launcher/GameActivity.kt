@@ -115,6 +115,8 @@ import com.movtery.zalithlauncher.bridge.NativeLibraryLoader
 import com.movtery.zalithlauncher.bridge.ZLBridge
 import com.movtery.zalithlauncher.bridge.ZLNativeInvoker
 import com.oracle.dalvik.VMLauncher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.lwjgl.glfw.CallbackBridge
@@ -271,6 +273,16 @@ class GameActivity : ComponentActivity() {
             var firstFrameRendered by remember { mutableStateOf(false) }
             var jvmExitedCode by remember { mutableStateOf<Int?>(null) }
             var audioIssue by remember { mutableStateOf<String?>(null) }
+            // True while a vanilla GUI screen (inventory, pause menu, chat, title screen) is
+            // on top of the world. The GLFW cursor grab state is the reliable signal: MC
+            // un-grabs the cursor exactly when a screen opens and re-grabs once in-world.
+            var gameGuiOpen by remember { mutableStateOf(true) }
+            // Manual override: force the pad visible even while a GUI screen is open.
+            var forcePadInGui by remember { mutableStateOf(false) }
+            // Bumped on every grab-state change (event or poll); drives the debounced apply.
+            var grabEventTick by remember { mutableIntStateOf(0) }
+            // Non-null once the JVM log shows a mod-resolution failure; surfaced in the HUD.
+            var modFailureHint by remember { mutableStateOf<String?>(null) }
             var jvmStatus by remember {
                 mutableStateOf(
                     when {
@@ -314,6 +326,22 @@ class GameActivity : ComponentActivity() {
                 runOnUiThread { audioIssue = hint }
             }
 
+            fun detectModFailure(line: String) {
+                if (modFailureHint != null) return
+                val normalized = line.lowercase()
+                val hint = when {
+                    "incompatible mods found" in normalized || "mods are incompatible" in normalized ->
+                        "Installed mods disagree on a shared dependency (e.g. Sodium Extra vs Sodium). " +
+                            "Install the exact mod versions named in the \"Fix:\" line of the log, then relaunch."
+                    "unsupportedclassversionerror" in normalized ->
+                        "A mod or library was built for a newer Java than this runtime. " +
+                            "Use a mod build that matches the instance's Java version."
+                    else -> null
+                } ?: return
+                modFailureHint = hint
+                appendLog("[Kryon Mods] $hint")
+            }
+
             fun releaseAllKeys() {
                 // Release everything actually held (touch buttons, joystick, hardware keyboard),
                 // not a fixed list: otherwise a key pressed before pause stays "down" in-game.
@@ -349,7 +377,10 @@ class GameActivity : ComponentActivity() {
                                 CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
                                 CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
                             }
-                            showExitConfirm = true
+                            // While a vanilla GUI screen is open, ESC *is* the "close screen"
+                            // action (inventory, pause, chat); only treat back as exit-app
+                            // when the player is in-world.
+                            if (!gameGuiOpen) showExitConfirm = true
                         }
                     }
                 }
@@ -367,6 +398,7 @@ class GameActivity : ComponentActivity() {
                                 android.util.Log.e("KryonJvmLog", line.take(800))
                                 appendLog(line)
                                 detectAudioIssue(line)
+                                detectModFailure(line)
                             }
                         }
                         CallbackBridge.setGraphicOutputListener(
@@ -405,6 +437,35 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
+            // Track the vanilla GUI state so the touch pad can step aside whenever the game
+            // shows its own UI (inventory / pause / chat / title screen). The bridge pushes
+            // onGrabStateChanged; a 500ms poll backstops engines that never emit the event.
+            // Changes are debounced ~350ms because world joins churn the grab state quickly.
+            LaunchedEffect(hostBridgeLoaded, isPreviewOnly) {
+                if (!hostBridgeLoaded || isPreviewOnly) return@LaunchedEffect
+                runCatching {
+                    CallbackBridge.sGrabStateListener = CallbackBridge.GrabStateListener {
+                        grabEventTick++
+                    }
+                }
+                var lastKnown = runCatching { CallbackBridge.isGrabbing }.getOrDefault(false)
+                while (isActive) {
+                    delay(500)
+                    val current = runCatching { CallbackBridge.isGrabbing }.getOrDefault(lastKnown)
+                    if (current != lastKnown) {
+                        lastKnown = current
+                        grabEventTick++
+                    }
+                }
+            }
+            LaunchedEffect(grabEventTick) {
+                if (grabEventTick == 0) return@LaunchedEffect
+                delay(350)
+                val grabbing = runCatching { CallbackBridge.isGrabbing }.getOrDefault(false)
+                gameGuiOpen = !grabbing
+                if (grabbing) forcePadInGui = false
+            }
+
             val scalePercent = config.scalePercent.coerceIn(50, 100)
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -426,8 +487,17 @@ class GameActivity : ComponentActivity() {
                                         lastSetGameH = scaled.gameHeight
                                         holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                                     }
-                                    CallbackBridge.physicalWidth = physW
-                                    CallbackBridge.physicalHeight = physH
+                                    // CallbackBridge's <clinit> loads the native engine. Touching
+                                    // the class from View.layout while the engine dir was never
+                                    // configured (recreated activity after the launch config was
+                                    // deleted, preview mode) threw UnsatisfiedLinkError and killed
+                                    // the app ("Native engine directory is not configured").
+                                    if (hostBridgeLoaded) {
+                                        runCatching {
+                                            CallbackBridge.physicalWidth = physW
+                                            CallbackBridge.physicalHeight = physH
+                                        }
+                                    }
                                 }
                             }
 
@@ -589,8 +659,14 @@ class GameActivity : ComponentActivity() {
                         .fillMaxSize()
                         .safeDrawingPadding()
                 ) {
+                    // A vanilla GUI screen (inventory / pause / chat / title) is on top and the
+                    // pad is configured to auto-hide: drop the HUD chrome so the game's own
+                    // touch UI owns the screen. Edit mode and the preview editor keep it.
+                    val inGameGui = hostBridgeLoaded && !isPreviewOnly && !editMode &&
+                        layoutConfig.autoHideInMenus && gameGuiOpen && !forcePadInGui
+
                     // Bedrock Top-Center 3 Icon Cluster (Camera F5 | Chat IME | Pause Menu)
-                    Row(
+                    if (!inGameGui) Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 8.dp),
@@ -643,7 +719,7 @@ class GameActivity : ComponentActivity() {
                     }
 
                     // Compact Top-Right Utility Strip
-                    Row(
+                    if (!inGameGui) Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 8.dp, end = 8.dp),
@@ -675,6 +751,45 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
+                    // Compact floating chips shown only while a vanilla GUI screen is open:
+                    // Esc closes the screen, Pad force-shows the touch pad over the GUI, and
+                    // Logs/Exit keep the utility actions reachable without covering the
+                    // game's own touch UI (inventory etc.).
+                    if (inGameGui) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SmallHudPill("Esc") {
+                                if (hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
+                                }
+                            }
+                            SmallHudPill(if (forcePadInGui) "Hide Pad" else "Show Pad") {
+                                releaseAllKeys()
+                                forcePadInGui = !forcePadInGui
+                            }
+                            SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
+                                showConsole = !showConsole
+                            }
+                            SmallHudPill(
+                                label = "Exit",
+                                bgColor = Color(0xCCFB7185),
+                                textColor = Color.Black
+                            ) {
+                                if (isPreviewOnly || jvmExitedCode != null) {
+                                    exitToLauncher(config)
+                                } else {
+                                    showExitConfirm = true
+                                }
+                            }
+                        }
+                    }
+
                     // Compact Status Chip Top-Left (+ audio warning chip when detected)
                     Column(
                         modifier = Modifier
@@ -701,6 +816,19 @@ class GameActivity : ComponentActivity() {
                                 Text(
                                     text = "Audio: $hint",
                                     color = Color(0xFFFED7AA),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        modFailureHint?.let { hint ->
+                            Surface(
+                                color = Color(0x997F1D1D),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = "Mods: $hint",
+                                    color = Color(0xFFFECACA),
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
@@ -893,6 +1021,10 @@ class GameActivity : ComponentActivity() {
                                     ) { Text("Sprint: ${layoutConfig.sprintMode.name}") }
                                 }
                                 OutlinedButton(
+                                    onClick = { layoutConfig = layoutConfig.copy(autoHideInMenus = !layoutConfig.autoHideInMenus) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (layoutConfig.autoHideInMenus) "Auto-Hide Pad in Menus: On" else "Auto-Hide Pad in Menus: Off") }
+                                OutlinedButton(
                                     onClick = { layoutConfig = ControlLayoutConfig() },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("Reset to Defaults") }
@@ -907,8 +1039,9 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
-                    // Bedrock-Style Controls Overlay
-                    if (showControls) {
+                    // Bedrock-Style Controls Overlay (hidden while a vanilla GUI screen owns
+                    // the display, so the in-game inventory is directly touch-usable)
+                    if (showControls && !inGameGui) {
                         val stickAlignment = if (layoutConfig.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
                         val actionsAlignment = if (layoutConfig.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
 
@@ -1288,6 +1421,7 @@ class GameActivity : ComponentActivity() {
         ZLNativeInvoker.sLinkHandler = null
         if (hostBridgeLoaded) {
             CallbackBridge.setGraphicOutputListener(null)
+            runCatching { CallbackBridge.sGrabStateListener = null }
         }
         super.onDestroy()
         if (isExiting && jvmStarted) {
