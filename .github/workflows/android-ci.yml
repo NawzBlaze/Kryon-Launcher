@@ -1,3 +1,9 @@
+# Fixes the red CI on PR #5 (and on main): android-actions/setup-android@v3
+# is a Node 20 action, and runners now force Node 20 actions onto Node 24,
+# where v3 crashes instantly ("Setup Android SDK" failed in ~6s on 2026-12-05).
+# v4 is the maintainer's Node 24 fix (android-actions/setup-android#515, v4.0.4).
+# The other actions are bumped one major to clear Node 20 deprecation warnings;
+# the inputs used here are unchanged across those majors.
 name: Android CI
 
 on:
@@ -11,19 +17,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.gradle/caches
@@ -42,7 +48,7 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: KryonLauncher-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
