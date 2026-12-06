@@ -882,7 +882,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             engineMissingItems = engineDiagAfter.missingItems,
                             readyLibJliPath = jrePath,
                             launchPreviewSpec = refreshedSpec,
-                            statusBanner = if (engineDiagAfter.isReady && jrePath != null) {
+                            statusBanner = if (engineDiagAfter.isReady) {
                                 "Java & engine verified! Tap Start Game."
                             } else {
                                 "Setup incomplete: ${engineDiagAfter.missingItems.joinToString()}"

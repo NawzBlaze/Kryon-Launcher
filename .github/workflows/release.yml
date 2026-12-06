@@ -111,13 +111,32 @@ jobs:
             echo "No release for $TAG yet (HTTP $code) â€” proceeding."
           fi
 
-      - name: Run unit tests
+      - name: Run unit tests & lint
         if: steps.exists.outputs.published == 'true'
-        run: ./gradlew test --no-daemon
+        run: ./gradlew test lintVitalRelease --no-daemon
 
-      - name: Build Debug APK
+      - name: Build APK (release if signing secrets set, else shared-key debug)
+        id: build_apk
         if: steps.exists.outputs.published == 'true'
-        run: ./gradlew assembleDebug --no-daemon
+        env:
+          KEYSTORE_B64: ${{ secrets.KRYON_KEYSTORE_BASE64 }}
+          KRYON_KEYSTORE_PASSWORD: ${{ secrets.KRYON_KEYSTORE_PASSWORD }}
+          KRYON_KEY_ALIAS: ${{ secrets.KRYON_KEY_ALIAS }}
+          KRYON_KEY_PASSWORD: ${{ secrets.KRYON_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KRYON_KEYSTORE_PASSWORD" ] && [ -n "$KRYON_KEY_ALIAS" ] && [ -n "$KRYON_KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/kryon-release.keystore
+            export KRYON_KEYSTORE_PATH=/tmp/kryon-release.keystore
+            ./gradlew assembleRelease --no-daemon
+            APK=$(find app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)
+          else
+            echo "Release signing secrets not configured; building shared-keystore debug APK."
+            ./gradlew assembleDebug --no-daemon
+            APK=$(find app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)
+          fi
+          [ -n "$APK" ] || { echo "::error::No APK produced by Gradle."; exit 1; }
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
 
       - name: Create tag
         if: steps.exists.outputs.published == 'true'
@@ -162,10 +181,10 @@ jobs:
           TAG: ${{ steps.marker.outputs.tag }}
           TITLE: ${{ steps.marker.outputs.title }}
           NOTES: ${{ steps.marker.outputs.notes }}
+          APK: ${{ steps.build_apk.outputs.apk_path }}
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)
-          [ -n "$APK" ] || { echo "::error::No debug APK under app/build/outputs/apk/debug/."; exit 1; }
+          [ -s "$APK" ] || { echo "::error::APK '$APK' not found or empty."; exit 1; }
           jq -n --arg tag "$TAG" --arg name "$TITLE" --rawfile body "$NOTES" \
             '{tag_name: $tag, name: $name, body: $body}' > /tmp/release_payload.json
           code=$(curl -s -o /tmp/release.json -w '%{http_code}' \
