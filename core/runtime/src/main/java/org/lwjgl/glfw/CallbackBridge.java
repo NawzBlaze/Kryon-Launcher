@@ -38,6 +38,16 @@ public final class CallbackBridge {
     public static final FloatBuffer sGamepadAxisBuffer;
     public static volatile boolean sGamepadDirectInput = false;
 
+    /**
+     * Non-null when the native engine failed to load during class init. CallbackBridge
+     * initializes fail-soft so that touching the class before any game launch (preview
+     * mode, or an activity recreated after its launch config file was deleted) cannot
+     * crash the app from View.layout; the input senders swallow the resulting
+     * UnsatisfiedLinkError and NativeLibraryLoader.ensureLoaded() keeps reporting the
+     * real reason to the launcher.
+     */
+    public static volatile String sNativeLoadError = null;
+
     public interface GrabStateListener {
         void onGrabChanged(boolean grabbing);
     }
@@ -227,7 +237,7 @@ public final class CallbackBridge {
     @Keep @CriticalNative private static native boolean nativeSendChar(char codepoint);
     @Keep @CriticalNative private static native boolean nativeSendCharMods(char codepoint, int mods);
     @Keep @CriticalNative private static native void nativeSendKey(int key, int scancode, int action, int mods);
-    @Keep @CriticalNative private static native void nativeSendCursorPos(float x, float y);
+    @Keep @CriticalNative private static native boolean nativeSendCursorPos(float x, float y);
     @Keep @CriticalNative private static native void nativeSendMouseButton(int button, int action, int mods);
     @Keep @CriticalNative public static native void nativeResetInputState();
     @Keep @CriticalNative public static native void nativeSendScroll(double xoffset, double yoffset);
@@ -241,7 +251,21 @@ public final class CallbackBridge {
     private static native ByteBuffer nativeCreateGamepadAxisBuffer();
 
     static {
-        NativeLibraryLoader.loadPojavLib();
+        try {
+            NativeLibraryLoader.loadPojavLib();
+        } catch (Throwable t) {
+            // Fail soft: GameActivity reads bridge fields from View.layout before any JVM
+            // launch, and Android can recreate that activity after the launch config file
+            // was already deleted. Throwing UnsatisfiedLinkError from <clinit> there killed
+            // the whole app ("Native engine directory is not configured"); recording the
+            // reason keeps the class usable and ensureLoaded() still surfaces the error.
+            sNativeLoadError = t.getClass().getSimpleName() + ": " + t.getMessage();
+            try {
+                LoggerBridge.append("CallbackBridge: native engine load failed - " + sNativeLoadError);
+            } catch (Throwable ignored) {
+                // LoggerBridge itself dlopens the engine; unavailable here is fine.
+            }
+        }
         ByteBuffer btnBuf = null;
         ByteBuffer axisBuf = null;
         try {

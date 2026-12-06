@@ -91,7 +91,8 @@ data class OptimizationPlan(
  * - CATPPUCCIN_MOCHA displayName changed from "Obsidian Violet" to "Catppuccin Mocha"
  *   so users who know the popular Catppuccin palette can find it by name. "Obsidian Violet"
  *   was an invented label that matched no external reference.
- * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte".
+ * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte" —
+ *   a clean light palette should carry the name people search for.
  * - AMOLED_POTATO displayName changed from "AMOLED Potato Black" to "AMOLED Black" —
  *   the word "Potato" in a theme name was confusing (it is a performance tier, not a
  *   visual style) and the doubled "Black" was redundant.
@@ -176,5 +177,11 @@ data class ControlLayoutConfig(
     /** Horizontal hotbar offset in pixels (was only vertical before Phase 3). */
     val hotbarOffsetX: Float = 0f,
     /** Optional label for the saved layout, used by the profile preset save/load feature. */
-    val profileName: String = "Default"
+    val profileName: String = "Default",
+    /**
+     * Auto-hide the touch pad while a vanilla GUI screen (inventory / pause menu / chat /
+     * title screen) is open, so touches land on the game's own UI - that is what makes the
+     * inventory directly touch-usable. Disable to keep the pad on screen at all times.
+     */
+    val autoHideInMenus: Boolean = true
 )
