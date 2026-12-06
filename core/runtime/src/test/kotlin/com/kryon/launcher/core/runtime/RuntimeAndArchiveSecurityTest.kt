@@ -110,7 +110,7 @@ class RuntimeAndArchiveSecurityTest {
         val tarBytes = buildTarBytes(
             listOf(
                 Triple("bin/java", "launcher".toByteArray(), 0b111_101_101),
-                Triple("conf/release", "metadata"toByteArray(), 0b110_100_100)
+                Triple("conf/release", "metadata".toByteArray(), 0b110_100_100)
             )
         )
         ArchiveSecurity.extractTarXzSafe(ByteArrayInputStream(tarBytes), dest)
