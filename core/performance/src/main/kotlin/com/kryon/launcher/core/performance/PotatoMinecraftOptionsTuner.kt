@@ -8,13 +8,17 @@ import java.io.File
  * Version-aware Minecraft `options.txt` auto-tuner.
  * Creates a backup before modifying, preserves existing keybinds and audio settings,
  * and emits only keys supported by the target Minecraft version (including year-based 26.x).
- */
-object PotatoMinecraftOptionsTuner {
+ */object PotatoMinecraftOptionsTuner {
+
+    /** "Prioritize Chunk Updates" was added in 1.16.2; older versions must not receive the key. */
+    private const val CHUNK_PRIORITY_SINCE = "1.16.2"
 
     fun applyOptimalVideoOptions(
         instanceDir: File,
         tier: PerformanceTier,
-        minecraftVersion: String = "1.21.1"
+        minecraftVersion: String = "1.21.1",
+        /** Wins over the tier default so callers (e.g. instance FPS settings) can override it. */
+        maxFpsOverride: Int? = null
     ) {
         instanceDir.mkdirs()
         val optionsFile = File(instanceDir, "options.txt")
@@ -37,6 +41,8 @@ object PotatoMinecraftOptionsTuner {
         val parsed = MinecraftVersion.parseOrNull(minecraftVersion)
         val modern = parsed?.usesModernVideoOptions ?: true
         val simDist = parsed?.supportsSimulationDistance ?: true
+        // Comparator-gated so year-based 26.x sorts above 1.16.2, and 1.16.1 correctly stays out.
+        val chunkPriority = MinecraftVersion.isAtLeast(minecraftVersion, CHUNK_PRIORITY_SINCE)
 
         val tuned = when (tier) {
             PerformanceTier.POTATO -> buildMap {
@@ -51,7 +57,12 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "0")
                 if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
-                put("maxFps", "30")
+                // 45 instead of 30: with the Potato Boost mods and 50% render scale, weak SoCs
+                // can hold ~45 FPS; a 30 cap left real headroom unused. Ceiling, not a promise.
+                put("maxFps", (maxFpsOverride ?: 45).toString())
+                // 0 = "Blocked": chunk mesh rebuilds must not pre-empt the frame while
+                // exploring - the biggest stutter source on 3-4 core CPUs.
+                if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
                 put("narrator", "0")
                 put("tutorialStep", "none")
@@ -68,7 +79,8 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "0")
                 if (modern) put("entityDistanceScaling", "0.65")
                 put("enableVsync", "false")
-                put("maxFps", "60")
+                put("maxFps", (maxFpsOverride ?: 60).toString())
+                if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
                 put("narrator", "0")
                 put("tutorialStep", "none")
@@ -85,7 +97,7 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "0")
                 if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
-                put("maxFps", "60")
+                put("maxFps", (maxFpsOverride ?: 60).toString())
                 put("narrator", "0")
                 put("tutorialStep", "none")
             }
@@ -99,7 +111,7 @@ object PotatoMinecraftOptionsTuner {
                 put("entityShadows", "true")
                 put("mipmapLevels", "4")
                 put("enableVsync", "false")
-                put("maxFps", "120")
+                put("maxFps", (maxFpsOverride ?: 120).toString())
                 put("narrator", "0")
                 put("tutorialStep", "none")
             }

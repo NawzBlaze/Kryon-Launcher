@@ -34,9 +34,12 @@
 ## Key Features
 
 * **Potato-Phone Optimization Engine (`:core:performance`)**
-  * Profiles total RAM, 32/64-bit ABI, CPU cores, and SoC hints without stalling UI (`DeviceProfiler`).
+  * Profiles total RAM, free RAM, 32/64-bit ABI, CPU cores, and SoC hints without stalling UI (`DeviceProfiler`); Android Go devices (`isLowRamDevice`) are forced to the Potato tier regardless of total RAM.
   * Recomputes complete, consistent `OptimizationPlan` presets (`Potato`, `Low-End`, `Balanced`, `High`) across heap `-Xmx`, GC (`SerialGC` vs `G1GC`), renderer backend, resolution scale, and FPS cap—while honoring per-profile memory overrides within safe device ceilings.
-  * Version-aware `options.txt` tuner (supports both traditional `1.x` and year-based `26.x` IDs) that backs up `options.txt.bak` and preserves keybinds.
+  * **Live-RAM heap budgeting**: on Potato/Low tiers (and every device with `<= 3.5 GB` total RAM) the heap is also clamped to `80% of currently free RAM - 128 MB headroom` (floor 384 MB), so a crowded device launches with a smaller JVM instead of being LMK-killed mid-game.
+  * **Lean Potato JVM**: `SerialGC`, C1-only JIT (`-XX:TieredStopAtLevel=1`, `-XX:CICompilerCount=1`), `256 MB` metaspace cap, `32 MB` code cache, and heap-shrinking ratios (`MinHeapFreeRatio=20` / `MaxHeapFreeRatio=40`) keep 1–2 GB devices alive and hand pages back to Android after world switches.
+  * Version-aware `options.txt` tuner (supports both traditional `1.x` and year-based `26.x` IDs) that backs up `options.txt.bak` and preserves keybinds; Potato/Low tiers get a 45 FPS ceiling and `prioritizeChunkUpdates:0` on MC >= 1.16.2 (chunk rebuilds stop pre-empting frames while exploring).
+  * **Potato-tier GL4ES memory knob**: `LIBGL_SHRINK=2`, verified against upstream gl4es docs (only textures with a side > 512 px are halved)—big atlases and pack textures use ~4x less GPU memory while vanilla 16 px block textures are untouched.
   * **Potato Boost**: Installs version- and loader-filtered Modrinth optimization mods with dependency resolution, conflict checks, JAR deduplication, and accurate installed/skipped/failed counts.
 * **Isolated `:game` Process & Native Bridge (`:core:runtime`, `:app`)**
   * Uses the ZalithLauncher `2.9` host JNI contract (`POJAV_RENDERER`, `CriticalNativeTest`, `CallbackBridge`, `ZLBridge`, `LoggerBridge`, `VMLauncher`, Caciocavallo, `MioLibPatcher`, `MioLaunchWrapper`, JNA natives, DNS `resolv.conf`).

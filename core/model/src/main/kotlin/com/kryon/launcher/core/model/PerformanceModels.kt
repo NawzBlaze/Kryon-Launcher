@@ -13,7 +13,7 @@ enum class GpuVendor(val displayName: String) {
 
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
-    POTATO("Minimal", "Lower memory use and render scale; GL4ES with a 30 FPS ceiling"),
+    POTATO("Minimal", "Lower memory use and render scale; GL4ES with a 45 FPS ceiling"),
     LOW("Low", "Reduced render scale, SerialGC, and a 60 FPS ceiling"),
     BALANCED("Balanced", "Standard render scale, G1GC, and a 60 FPS ceiling"),
     HIGH("High", "Higher memory and graphics settings with MobileGlues; 120 FPS ceiling")
@@ -26,17 +26,31 @@ enum class RendererBackend(val id: String, val displayName: String, val descript
     MOBILE_GLUES("mobileglues", "MobileGlues (Sodium / Shaders)", "Modern OpenGL on GLES 3.2; best for Sodium & Iris shaders")
 }
 
+/**
+ * Snapshot of the hardware the launcher is running on, taken once per process.
+ *
+ * Every field carries a safe default so callers can construct a conservative placeholder
+ * (e.g. `DeviceProfile()`) before the real profile has been measured - that keeps UI state
+ * initializable without a profiler round-trip and avoids compile breaks like the no-arg call
+ * in KryonViewModel.
+ */
 @Serializable
 data class DeviceProfile(
     val deviceName: String = "Android Device",
-    val totalRamMb: Int,
-    val availableRamMb: Int,
-    val cpuCores: Int,
+    val totalRamMb: Int = 2048,
+    val availableRamMb: Int = 1024,
+    val cpuCores: Int = 4,
     val is64Bit: Boolean = true,
-    val primaryAbi: String,
-    val androidApiLevel: Int,
-    val gpuVendor: GpuVendor,
-    val gpuRendererName: String
+    val primaryAbi: String = "arm64-v8a",
+    val androidApiLevel: Int = 26,
+    val gpuVendor: GpuVendor = GpuVendor.UNKNOWN,
+    val gpuRendererName: String = "unknown",
+    /**
+     * `ActivityManager.isLowRamDevice`: true on Android (Go edition) certified hardware.
+     * Total RAM alone is not a reliable signal - Go devices can report 2-3 GB while still
+     * being potato-grade - so this flag forces the Minimal tier regardless of the RAM number.
+     */
+    val isLowRamDevice: Boolean = false
 )
 
 @Serializable

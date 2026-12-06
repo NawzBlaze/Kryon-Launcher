@@ -71,6 +71,9 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", gl4esSpec.environment["POJAV_RENDERER"])
         assertEquals("2", gl4esSpec.environment["LIBGL_ES"])
         assertEquals("1", gl4esSpec.environment["LIBGL_NOERROR"])
+        // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
+        // "2: only textures which one size > 512 are / 2").
+        assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
         assertTrue(gl4esSpec.jvmArgs.contains("-javaagent:/data/authlib-injector.jar=ely.by"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=/data/native_engine/libgl4es_114.so"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Xmx768M"))
@@ -96,6 +99,8 @@ class LaunchArgsBuilderTest {
         assertEquals("libmobileglues.so", mgSpec.environment["POJAVEXEC_EGL"])
         assertEquals("libmobileglues.so", mgSpec.environment["LIBGL_EGL"])
         assertEquals("/data/mobileglues", mgSpec.environment["MG_DIR_PATH"])
+        // gl4es knobs must never leak into the MobileGlues environment contract.
+        assertFalse(mgSpec.environment.containsKey("LIBGL_SHRINK"))
         // The instance request cannot exceed the active plan's safe heap budget.
         assertTrue(mgSpec.jvmArgs.contains("-Xmx768M"))
 
@@ -103,6 +108,37 @@ class LaunchArgsBuilderTest {
         val redacted = LaunchArgsBuilder.redactSensitiveArgs(mgSpec.jvmArgs + mgSpec.gameArgs)
         assertFalse(redacted.contains("super-secret-token"))
         assertTrue(redacted.contains("***"))
+    }
+
+    @Test
+    fun `gl4es potato knobs stay off for non-potato tiers`() {
+        val balancedPlan = OptimizationPlan(
+            tier = PerformanceTier.BALANCED,
+            suggestedMcVersion = "1.21.1",
+            recommendedMaxMemoryMb = 2048,
+            recommendedRenderer = RendererBackend.GL4ES,
+            resolutionScalePercent = 65,
+            targetFpsCap = 60,
+            enableReducedLauncherAnimations = false,
+            jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
+            tips = emptyList()
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "balanced-1",
+                name = "Balanced",
+                minecraftVersion = "1.21.1",
+                modLoader = ModLoader.VANILLA,
+                settings = com.kryon.launcher.core.model.InstanceSettings(renderer = RendererBackend.GL4ES)
+            ),
+            instanceDir = File("/data/instances/balanced-1"),
+            account = Account("1", "Player", "00000000-0000-0000-0000-000000000002", AuthType.OFFLINE),
+            plan = balancedPlan,
+            authlibInjectorJarPath = ""
+        )
+        assertEquals("opengles2", spec.environment["POJAV_RENDERER"])
+        // Texture shrinking is a Minimal-tier trade-off only; Balanced keeps full textures.
+        assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
     }
 
     @Test
@@ -128,7 +164,7 @@ class LaunchArgsBuilderTest {
         val spec = LaunchArgsBuilder.build(
             instance = instance,
             instanceDir = File("/data/instances/arm32"),
-            account = Account("1", "Player", "0000", AuthType.OFFLINE),
+            account = Account("1", "Player", "00000000-0000-0000-0000-000000000003", AuthType.OFFLINE),
             plan = plan,
             authlibInjectorJarPath = "",
             is64BitProcess = false

@@ -2,7 +2,7 @@
 
 ## 1. Design Principles
 1. **Zero-Bloat Launcher UI:** Never allocate heavy 3D OpenGL contexts just to render the launcher menu; use lightweight Jetpack Compose Canvas for skin previews and Coil with strict memory budgets for icons.
-2. **Potato-First Defaults:** Device RAM, 32/64-bit ABI, CPU cores, and SoC hints are inspected on startup (`DeviceProfiler`). Low-RAM and 32-bit devices get safe `-Xmx` ceilings, SerialGC, reduced resolution scale, and reduced UI animations.
+2. **Potato-First Defaults:** Device RAM, 32/64-bit ABI, CPU cores, and SoC hints are inspected on startup (`DeviceProfiler`). Low-RAM and 32-bit devices get safe `-Xmx` ceilings (static device ceiling plus a live free-RAM budget), SerialGC, reduced resolution scale, and reduced UI animations. Android Go (`isLowRamDevice`) is treated as potato hardware regardless of total RAM.
 3. **Clean Separation of Concerns:** Domain models, performance tuning, auth, skins, Modrinth client, instance management, installers, and runtime/arg construction live in independent Gradle modules (`core:*`) for fast JVM unit testing.
 
 ## 2. Module Responsibilities
@@ -16,9 +16,9 @@ Pure Kotlin domain models and version comparator (`kotlinx.serialization`):
 - `DeviceProfile`, `OptimizationPlan`, `PerformanceTier`, `ControlLayoutConfig`
 
 ### `:core:performance`
-- **`DeviceProfiler`**: Reads `ActivityManager.MemoryInfo`, `Process.is64Bit()`, `Build.SUPPORTED_ABIS`, CPU count, and SoC hardware strings.
-- **`PotatoOptimizer`**: Computes complete, consistent `OptimizationPlan` presets (`POTATO`, `LOW`, `BALANCED`, `HIGH`) with 32-bit heap clamping (`<= 700 MB`), SerialGC/G1GC selection, and per-instance heap override support.
-- **`PotatoMinecraftOptionsTuner`**: Backs up `options.txt` and tunes video settings cleanly for both `1.x` and `26.x` versions while preserving keybinds.
+- **`DeviceProfiler`**: Reads `ActivityManager.MemoryInfo` (total + available RAM), `Process.is64Bit()`, `Build.SUPPORTED_ABIS`, CPU count, SoC hardware strings, and the Android Go `isLowRamDevice` flag.
+- **`PotatoOptimizer`**: Computes complete, consistent `OptimizationPlan` presets (`POTATO`, `LOW`, `BALANCED`, `HIGH`) with 32-bit heap clamping (`<= 700 MB`), SerialGC/G1GC selection, and per-instance heap override support. Android Go devices are forced to `POTATO`. On `POTATO`/`LOW` (and any device `<= 3.5 GB` total RAM) the heap is additionally clamped by a live budget: `clamp(80% of available RAM - 128 MB headroom, 384 MB, static ceiling)`, so heap size follows what the OS can actually spare right now. The Potato JVM profile is lean: `SerialGC`, C1-only JIT (`TieredStopAtLevel=1` + `CICompilerCount=1`), `MaxMetaspaceSize=256m`, `ReservedCodeCacheSize=32m`, `MinHeapFreeRatio=20`/`MaxHeapFreeRatio=40`, and a 45 FPS ceiling.
+- **`PotatoMinecraftOptionsTuner`**: Backs up `options.txt` and tunes video settings cleanly for both `1.x` and `26.x` versions while preserving keybinds. Potato/Low tiers get `prioritizeChunkUpdates:0` (emitted only for MC >= 1.16.2 via the version comparator; chunk rebuilds stop pre-empting frames) and an optional `maxFpsOverride` that wins over the tier default.
 - **`PotatoBoostCatalog`**: Version- and loader-filtered Modrinth optimization mod catalog.
 
 ### `:core:auth` & `:core:skins`
@@ -37,4 +37,4 @@ Pure Kotlin domain models and version comparator (`kotlinx.serialization`):
 - **Pojav/Zalith Java Bridges**: `ZLBridge`, `ZLNativeInvoker`, `LoggerBridge`, `NativeLibraryLoader`, `VMLauncher`, `CallbackBridge`, and `CriticalNativeTest` matching `libpojavexec.so` / `libexithook.so` / `libpojavexec_awt.so`.
 - **`kryon_bridge.c` (`libkryon_bridge.so`)**: C11 JNI helper for native memory/CPU inspection.
 - **`RuntimePackManager` & `RendererPackManager`**: Hardened archive extraction (`ArchiveSecurity`), `release` + ELF machine ABI verification (`AbiUtils`), selective Zalith `2.9` component extraction with `manifest.json` SHA-1 verification, and `OpenJDK 8/17/21/25` management.
-- **`LaunchArgsBuilder`**, **`SurfaceScaleHelper`**, **`GlfwInputMapper`**: Builds verified Pojav/Zalith env (`POJAV_RENDERER`, `LIBGL_*`, `POJAVEXEC_EGL`, `MG_DIR_PATH`), Caciocavallo / `MioLibPatcher` / `MioLaunchWrapper` / JNA / DNS args, single-pass surface scaling, and full keyboard/mouse/gamepad mappings.
+- **`LaunchArgsBuilder`**, **`SurfaceScaleHelper`**, **`GlfwInputMapper`**: Builds verified Pojav/Zalith env (`POJAV_RENDERER`, `LIBGL_*`, `POJAVEXEC_EGL`, `MG_DIR_PATH`), Caciocavallo / `MioLibPatcher` / `MioLaunchWrapper` / JNA / DNS args, single-pass surface scaling, and full keyboard/mouse/gamepad mappings. Potato-tier GL4ES launches additionally set `LIBGL_SHRINK=2` (upstream-verified texture shrinking: only textures with a side > 512 px are halved, saving GPU memory/bandwidth on 1–2 GB devices without touching vanilla 16 px block textures).

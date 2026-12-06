@@ -15,7 +15,9 @@ object PotatoOptimizer {
         preferShaders: Boolean = false
     ): OptimizationPlan {
         val tier = when {
-            !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
+            // Android (Go edition) certification outranks the RAM number: Go hardware is
+            // potato-grade even when it reports 2-3 GB total.
+            device.isLowRamDevice || !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
             device.totalRamMb <= 3600 || device.cpuCores <= 4 || device.availableRamMb <= 1500 -> PerformanceTier.LOW
             device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
@@ -37,16 +39,36 @@ object PotatoOptimizer {
         modLoader: ModLoader = ModLoader.FABRIC,
         overrideMaxMemoryMb: Int? = null
     ): OptimizationPlan {
+        // 2 GB-class 64-bit phones cannot afford the old 768 MB default: heap + metaspace +
+        // code cache + EGL surfaces + the OS put them squarely in low-memory-killer territory.
         val tierDefaultHeapMb = when (tier) {
-            PerformanceTier.POTATO -> if (!device.is64Bit) 640 else 768
+            PerformanceTier.POTATO -> when {
+                !device.is64Bit -> 640
+                device.totalRamMb <= 2048 -> 512
+                else -> 768
+            }
             PerformanceTier.LOW -> 1024
             PerformanceTier.BALANCED -> if (device.totalRamMb >= 5500) 2048 else 1536
             PerformanceTier.HIGH -> 2560
         }
 
         val maxSafeForDevice = safeDeviceHeapCeilingMb(device)
-        val safeHeapMb = (overrideMaxMemoryMb ?: tierDefaultHeapMb)
+        val requestedHeapMb = (overrideMaxMemoryMb ?: tierDefaultHeapMb)
             .coerceIn(384, maxSafeForDevice)
+
+        // Live free-RAM budget: sizing the heap from total RAM alone is the classic recipe for a
+        // mid-game LMK kill on 1-2 GB phones, because system_server + launcher + surfaces quietly
+        // eat a third of the RAM before the JVM even starts collecting. On Minimal/Low tiers (and
+        // on every device with <= 3.5 GB total) the heap must also fit in what the OS can spare
+        // right now: 80% of available RAM minus 128 MB headroom, floored at 384 MB.
+        val liveBudgetMb = if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW || device.totalRamMb <= 3500) {
+            ((device.availableRamMb * 0.80f).toInt() - 128)
+                .coerceAtLeast(384)
+                .coerceAtMost(maxSafeForDevice)
+        } else {
+            null
+        }
+        val safeHeapMb = if (liveBudgetMb != null) minOf(requestedHeapMb, liveBudgetMb) else requestedHeapMb
 
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
@@ -63,8 +85,11 @@ object PotatoOptimizer {
             PerformanceTier.HIGH -> 100
         }
 
+        // 45 instead of 30: with 50% render scale, 4-chunk distance and the Potato Boost mods,
+        // Helio A22-class hardware can hold ~45 FPS; a 30 cap left real headroom unused. It
+        // stays a ceiling, not a promise - the tier tips below say so.
         val fpsCap = when (tier) {
-            PerformanceTier.POTATO -> 30
+            PerformanceTier.POTATO -> 45
             PerformanceTier.LOW -> 60
             PerformanceTier.BALANCED -> 60
             PerformanceTier.HIGH -> 120
@@ -88,6 +113,9 @@ object PotatoOptimizer {
                 PerformanceTier.POTATO -> {
                     add("Minimal preset: $fpsCap FPS ceiling, $resolutionScale% render scale, and SerialGC. The ceiling does not guarantee that frame rate.")
                     add("Heap set to $safeHeapMb MB with -Xms256M; Android may still stop the game under memory pressure.")
+                    if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
+                        add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB to fit current memory pressure.")
+                    }
                     if (!device.is64Bit) add("32-bit ABI detected: heap clamped to <= 700 MB; older supported Minecraft versions may use less memory.")
                 }
                 PerformanceTier.LOW -> {
@@ -136,8 +164,6 @@ object PotatoOptimizer {
             "-Xms${xmsMb}M",
             "-Xmx${heapMb}M",
             "-Xss512k",
-            "-XX:MaxMetaspaceSize=384m",
-            "-XX:ReservedCodeCacheSize=48m",
             "-XX:-UsePerfData",
             "-XX:+ReduceSignalUsage",
             "-XX:+ExitOnOutOfMemoryError"
@@ -146,10 +172,23 @@ object PotatoOptimizer {
         return when (tier) {
             PerformanceTier.POTATO -> base + listOf(
                 "-XX:+UseSerialGC",
-                "-XX:TieredStopAtLevel=1"
+                // C1-only JIT and a single compiler thread: on 3-4 core SoCs the C2 compiler
+                // threads compete with the render loop exactly during startup world generation.
+                "-XX:TieredStopAtLevel=1",
+                "-XX:CICompilerCount=1",
+                // Metaspace/code-cache caps sized for vanilla + the Potato Boost mods; the old
+                // 384m/48m defaults just reserved RSS that 1-2 GB devices cannot spare.
+                "-XX:MaxMetaspaceSize=256m",
+                "-XX:ReservedCodeCacheSize=32m",
+                // Let SerialGC shrink the heap after world switches and hand pages back to
+                // Android instead of squatting on the high-water mark.
+                "-XX:MinHeapFreeRatio=20",
+                "-XX:MaxHeapFreeRatio=40"
             )
             PerformanceTier.LOW -> base + listOf(
-                "-XX:+UseSerialGC"
+                "-XX:+UseSerialGC",
+                "-XX:MaxMetaspaceSize=384m",
+                "-XX:ReservedCodeCacheSize=48m"
             )
             PerformanceTier.BALANCED, PerformanceTier.HIGH -> {
                 val gcThreads = (cpuCores / 2).coerceIn(2, 4)
@@ -159,7 +198,9 @@ object PotatoOptimizer {
                     "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
                     "-XX:G1HeapRegionSize=16M",
                     "-XX:MaxGCPauseMillis=45",
-                    "-XX:G1ReservePercent=20"
+                    "-XX:G1ReservePercent=20",
+                    "-XX:MaxMetaspaceSize=384m",
+                    "-XX:ReservedCodeCacheSize=48m"
                 )
             }
         }

@@ -300,19 +300,27 @@ class ModrinthClientTest {
     @Test
     fun `download refuses a body larger than the declared artifact size`() {
         val oversized = 8L * 1024 * 1024
-        val fakeClient = object : okhttp3.OkHttpClient() {
-            override fun newCall(request: okhttp3.Request): okhttp3.Call {
-                val response = okhttp3.Response.Builder()
-                    .code(200)
-                    .message("OK")
-                    .body(object : okhttp3.ResponseBody() {
-                        override fun byteStream(): java.io.InputStream =
-                            java.io.ByteArrayInputStream(ByteArray(oversized.toInt()))
-                    })
-                    .build()
-                return okhttp3.Call.withResponse(response)
-            }
-        }
+        // OkHttp 4.12-compatible fake: short-circuit the request with an interceptor instead of
+        // subclassing OkHttpClient/newCall (the previous stub used OkHttp 5 APIs that do not
+        // exist here: ResponseBody.byteStream is final and Call.withResponse is unresolved),
+        // and implement the three abstract ResponseBody members instead of byteStream().
+        val fakeResponse = okhttp3.Response.Builder()
+            .request(okhttp3.Request.Builder().url("https://cdn.example/mod.jar").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(object : okhttp3.ResponseBody() {
+                override fun contentType(): okhttp3.MediaType? = null
+                // Unknown length (-1) on purpose: the size guard must catch the overrun by
+                // counting bytes, not by trusting the response header.
+                override fun contentLength(): Long = -1L
+                override fun source(): okio.BufferedSource =
+                    okio.Buffer().write(ByteArray(oversized.toInt()))
+            })
+            .build()
+        val fakeClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { _ -> fakeResponse }
+            .build()
         val client = ModrinthClient(fakeClient)
         val artifact = ModFileArtifact(
             url = "https://cdn.example/mod.jar",
