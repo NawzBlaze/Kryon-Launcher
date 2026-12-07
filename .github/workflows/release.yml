@@ -203,23 +203,23 @@ jobs:
             exit 1
           fi
           RELEASE_ID=$(jq -r '.id' /tmp/release.json)
-          echo "Release $TAG created (id $RELEASE_ID); uploading $APK as Kryon-$TAG.apk ..."
+          echo "Release $TAG created (id $RELEASE_ID); uploading $APK as KryonLauncher-$TAG.apk ..."
           code=$(curl -s -o /tmp/asset.json -w '%{http_code}' \
             -X POST \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
             --data-binary "@$APK" \
-            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=Kryon-$TAG.apk")
+            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=KryonLauncher-$TAG.apk")
           if [ "$code" != "201" ]; then
             echo "::error::APK upload failed (HTTP $code)."
             cat /tmp/asset.json
             exit 1
           fi
-          sha256sum "$APK" | awk '{print $1 "  Kryon-'"$TAG"'.apk"}' > /tmp/Kryon-$TAG.apk.sha256
+          sha256sum "$APK" | awk '{print $1 "  KryonLauncher-'"$TAG"'.apk"}' > /tmp/KryonLauncher-$TAG.apk.sha256
           curl -s -o /dev/null -w '%{http_code}' \
             -X POST \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: text/plain" \
-            --data-binary "@/tmp/Kryon-$TAG.apk.sha256" \
-            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=Kryon-$TAG.apk.sha256" || true
+            --data-binary "@/tmp/KryonLauncher-$TAG.apk.sha256" \
+            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=KryonLauncher-$TAG.apk.sha256" || true
           echo "APK published: $(jq -r '.browser_download_url' /tmp/asset.json)"
