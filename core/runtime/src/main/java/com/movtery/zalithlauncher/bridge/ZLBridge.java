@@ -33,6 +33,15 @@ public final class ZLBridge {
     @Keep public static native String jObjectToString(Object object);
 
     static {
-        NativeLibraryLoader.loadPojavLib();
+        try {
+            NativeLibraryLoader.loadPojavLib();
+        } catch (UnsatisfiedLinkError e) {
+            // GameActivity only calls ZLBridge after NativeLibraryLoader.ensureLoaded()
+            // succeeded, so this only fires on direct references from sessions without an
+            // engine pack (e.g. the touch controls editor). Stay load-tolerant: throwing
+            // here would poison the class with an ExceptionInInitializerError and crash
+            // the process instead of degrading to the launcher's "Engine load failed" UI.
+            android.util.Log.w("KryonBridge", "Native engine unavailable during ZLBridge init: " + e.getMessage());
+        }
     }
 }

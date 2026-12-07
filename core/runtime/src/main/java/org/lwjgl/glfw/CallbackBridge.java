@@ -241,17 +241,37 @@ public final class CallbackBridge {
     private static native ByteBuffer nativeCreateGamepadAxisBuffer();
 
     static {
-        NativeLibraryLoader.loadPojavLib();
+        final boolean engineReady;
+        try {
+            NativeLibraryLoader.loadPojavLib();
+            engineReady = true;
+        } catch (UnsatisfiedLinkError e) {
+            // Never poison this class with an ExceptionInInitializerError: the touch controls
+            // editor runs in this process before any engine pack exists, and every input
+            // entry point below already tolerates a missing engine. Log through
+            // android.util.Log because LoggerBridge.append is itself a native method that
+            // would throw UnsatisfiedLinkError here and crash the static initializer.
+            android.util.Log.w("KryonBridge", "Native engine unavailable during CallbackBridge init: " + e.getMessage());
+            engineReady = false;
+        }
         ByteBuffer btnBuf = null;
         ByteBuffer axisBuf = null;
         try {
             btnBuf = nativeCreateGamepadButtonBuffer();
             axisBuf = nativeCreateGamepadAxisBuffer();
         } catch (UnsatisfiedLinkError e) {
-            LoggerBridge.append("Warning: gamepad buffer JNI unavailable during init: " + e.getMessage());
+            if (engineReady) {
+                LoggerBridge.append("Warning: gamepad buffer JNI unavailable during init: " + e.getMessage());
+            } else {
+                android.util.Log.w("KryonBridge", "Gamepad buffer JNI unavailable (engine not loaded)");
+            }
         }
         if (btnBuf == null || axisBuf == null) {
-            LoggerBridge.append("Warning: native gamepad buffers returned null; allocating direct fallback");
+            if (engineReady) {
+                LoggerBridge.append("Warning: native gamepad buffers returned null; allocating direct fallback");
+            } else {
+                android.util.Log.w("KryonBridge", "Engine not loaded; allocating direct gamepad buffer fallback");
+            }
             if (btnBuf == null) btnBuf = ByteBuffer.allocateDirect(16);
             if (axisBuf == null) axisBuf = ByteBuffer.allocateDirect(24);
         }

@@ -27,6 +27,13 @@ public final class LoggerBridge {
     }
 
     static {
-        NativeLibraryLoader.loadPojavLib();
+        try {
+            NativeLibraryLoader.loadPojavLib();
+        } catch (UnsatisfiedLinkError e) {
+            // Callers (GameActivity) gate LoggerBridge.start behind a successful engine
+            // load; stay load-tolerant so a stray early reference cannot crash the process
+            // with an ExceptionInInitializerError when no engine pack is installed.
+            android.util.Log.w("KryonBridge", "Native engine unavailable during LoggerBridge init: " + e.getMessage());
+        }
     }
 }
