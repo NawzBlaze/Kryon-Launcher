@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Host-side GLFW callback & input bridge required by libpojavexec.so and Android LWJGL 3.x.
+ * Host-side GLFW callback &amp; input bridge required by libpojavexec.so and Android LWJGL 3.x.
  * Adapted from Zalith Launcher 2 / PojavLauncher (GPL-3.0).
  */
 @Keep
@@ -241,7 +241,12 @@ public final class CallbackBridge {
     private static native ByteBuffer nativeCreateGamepadAxisBuffer();
 
     static {
-        final boolean engineReady;
+        // engineReady is initialized to false up front: a final local variable
+        // assigned in BOTH the try and the catch blocks is rejected by javac's
+        // definite-assignment analysis ("variable engineReady might already have
+        // been assigned"), which broke the entire build. A plain boolean keeps
+        // the exact same runtime behaviour.
+        boolean engineReady = false;
         try {
             NativeLibraryLoader.loadPojavLib();
             engineReady = true;
@@ -252,7 +257,6 @@ public final class CallbackBridge {
             // android.util.Log because LoggerBridge.append is itself a native method that
             // would throw UnsatisfiedLinkError here and crash the static initializer.
             android.util.Log.w("KryonBridge", "Native engine unavailable during CallbackBridge init: " + e.getMessage());
-            engineReady = false;
         }
         ByteBuffer btnBuf = null;
         ByteBuffer axisBuf = null;
