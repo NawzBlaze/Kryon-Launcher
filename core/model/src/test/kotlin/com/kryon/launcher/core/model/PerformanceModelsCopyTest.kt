@@ -65,8 +65,10 @@ class PerformanceModelsCopyTest {
     // --- ThemePreset ---
 
     @Test
-    fun `Catppuccin Mocha theme uses its real name not Obsidian Violet`() {
-        assertEquals("Catppuccin Mocha", ThemePreset.CATPPUCCIN_MOCHA.displayName)
+    fun `default dark theme carries the Kryon Signature identity`() {
+        assertEquals("Kryon Signature", ThemePreset.CATPPUCCIN_MOCHA.displayName)
+        assertTrue(ThemePreset.CATPPUCCIN_MOCHA.description.contains("sage"))
+        assertTrue(ThemePreset.CATPPUCCIN_MOCHA.description.contains("amber"))
     }
 
     @Test
