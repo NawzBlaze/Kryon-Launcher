@@ -41,7 +41,7 @@ class ControlLayoutConfigTest {
         assertFalse(config.dynamicJoystick)
         // autoJump = false matches the old behaviour (no autoJump key written to options.txt).
         assertFalse(config.autoJump)
-        // sneakMode and sprintMode = TOGGLE match the old onTapToggle behaviour.
+        // Sneak remains toggle-by-default; sprint uses the standard double-tap-forward gesture.
         assertEquals(ToggleMode.TOGGLE, config.sneakMode)
         assertEquals(ToggleMode.DOUBLE_TAP_FORWARD, config.sprintMode)
         // hotbarOffsetX = 0 matches the old fixed-center hotbar.
@@ -109,7 +109,7 @@ class ControlLayoutConfigTest {
         assertFalse(config.dynamicJoystick)
         assertFalse(config.autoJump)
         assertEquals(ToggleMode.TOGGLE, config.sneakMode)
-        assertEquals(ToggleMode.TOGGLE, config.sprintMode)
+        assertEquals(ToggleMode.DOUBLE_TAP_FORWARD, config.sprintMode)
         assertEquals(0f, config.hotbarOffsetX, 0.001f)
         assertEquals("Default", config.profileName)
     }
