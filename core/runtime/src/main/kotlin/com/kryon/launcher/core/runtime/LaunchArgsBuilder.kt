@@ -98,6 +98,10 @@ object LaunchArgsBuilder {
         val openAlPath = engineDir?.let { File(it, "libopenal.so").takeIf(File::exists)?.absolutePath }
         val freetypePath = lwjglNativesDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
             ?: engineDir?.let { File(it, "libfreetype.so").takeIf(File::exists)?.absolutePath }
+        // Minecraft 26.x uses LWJGL 3.4.1's SDL3 binding. Point it at Zalith's
+        // extracted Android SDL3 library directly instead of relying on library-path
+        // discovery across the Fabric/Knot classloader boundary.
+        val sdlPath = engineDir?.let { File(it, "libSDL3.so").absolutePath }
         // HotSpot writes the full command line into this file ("Command Line:" and
         // "java_command:"), which would persist the session token on disk. The path is still
         // emitted for local diagnosis, but anything that copies/shares it must go through
@@ -189,6 +193,12 @@ object LaunchArgsBuilder {
             add("-Dorg.lwjgl.opengl.libname=$rendererLibNameOrPath")
             if (openAlPath != null) add("-Dorg.lwjgl.openal.libname=$openAlPath")
             if (freetypePath != null) add("-Dorg.lwjgl.freetype.libname=$freetypePath")
+            if (lwjglVersion == "3.4.1") {
+                if (sdlPath != null) add("-Dorg.lwjgl.sdl.libname=$sdlPath")
+                // Preserve LWJGL's exact native-loading exception in the game log if
+                // a device's linker rejects SDL3 or one of its transitive dependencies.
+                add("-Dorg.lwjgl.util.DebugLoader=true")
+            }
             add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")
             add("-Dorg.lwjgl.system.allocator=system")
             add("-Dglfwstub.windowWidth=$surfaceWidth")
