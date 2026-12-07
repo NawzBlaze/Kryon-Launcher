@@ -24,6 +24,7 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModProject
 import com.kryon.launcher.core.model.ModSearchQuery
+import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
@@ -69,6 +70,9 @@ data class KryonUiState(
     val instances: List<MinecraftInstance> = emptyList(),
     val selectedInstanceId: String? = null,
     val instanceMods: List<InstalledResource> = emptyList(),
+    val modVersionTarget: InstalledResource? = null,
+    val availableModVersions: List<ModVersion> = emptyList(),
+    val isLoadingModVersions: Boolean = false,
     val accounts: List<Account> = emptyList(),
     val skins: List<SkinProfile> = emptyList(),
     val searchResults: List<ModProject> = emptyList(),
@@ -1363,6 +1367,145 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } finally {
                     _uiState.update { it.copy(isInstallingItem = false, isBusyOperation = false) }
+                }
+            }
+        }
+    }
+
+    fun requestModVersions(resource: InstalledResource) {
+        val instance = _uiState.value.activeInstance ?: return
+        val projectId = resource.modrinthProjectId
+        if (projectId.isNullOrBlank()) {
+            _uiState.update { it.copy(statusBanner = "Version management is available for mods installed from Modrinth.") }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                modVersionTarget = resource,
+                availableModVersions = emptyList(),
+                isLoadingModVersions = true
+            )
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = app.modrinthClient.getCompatibleVersions(
+                projectIdOrSlug = projectId,
+                minecraftVersion = instance.minecraftVersion,
+                modLoader = instance.modLoader,
+                resourceKind = resource.kind
+            )
+            _uiState.update { current ->
+                if (current.activeInstance?.id != instance.id ||
+                    current.modVersionTarget?.fileName != resource.fileName
+                ) {
+                    current.copy(isLoadingModVersions = false)
+                } else {
+                    result.fold(
+                        onSuccess = { versions ->
+                            val compatible = versions.filter { version ->
+                                (version.gameVersions.isEmpty() || instance.minecraftVersion in version.gameVersions) &&
+                                    (resource.kind != ResourceKind.MOD ||
+                                        instance.modLoader == ModLoader.VANILLA ||
+                                        version.loaders.isEmpty() ||
+                                        instance.modLoader.modrinthSlug in version.loaders)
+                            }
+                            current.copy(
+                                isLoadingModVersions = false,
+                                availableModVersions = compatible
+                            )
+                        },
+                        onFailure = { error ->
+                            current.copy(
+                                isLoadingModVersions = false,
+                                statusBanner = "Could not load mod versions: ${error.message ?: "Modrinth request failed"}"
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissModVersions() {
+        _uiState.update {
+            it.copy(
+                modVersionTarget = null,
+                availableModVersions = emptyList(),
+                isLoadingModVersions = false
+            )
+        }
+    }
+
+    fun changeInstalledModVersion(resource: InstalledResource, versionId: String) {
+        val instance = _uiState.value.activeInstance ?: return
+        val projectId = resource.modrinthProjectId ?: return
+        if (_uiState.value.availableModVersions.none { it.id == versionId }) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            if (operationMutex.isLocked) return@launch
+            operationMutex.withLock {
+                _uiState.update {
+                    it.copy(
+                        isInstallingItem = true,
+                        isBusyOperation = true,
+                        statusBanner = "Installing selected version of ${resource.title}..."
+                    )
+                }
+                try {
+                    val outcome = modCoordinator.installBatch(
+                        targets = listOf(projectId to resource.title),
+                        minecraftVersion = instance.minecraftVersion,
+                        modLoader = instance.modLoader,
+                        resourceKind = resource.kind,
+                        destinationDir = app.instanceManager.resourceDir(instance.id, resource.kind),
+                        existingByProjectOrSlug = buildExistingMap(instance.id),
+                        selectedVersionIds = mapOf(projectId to versionId)
+                    )
+
+                    outcome.installed.forEach { item ->
+                        app.instanceManager.saveTrackedRecord(
+                            instance.id,
+                            TrackedModRecord(
+                                projectId = item.projectId,
+                                slug = item.slug,
+                                fileName = item.fileName,
+                                title = item.title,
+                                versionNumber = item.versionNumber,
+                                kind = resource.kind
+                            )
+                        )
+                    }
+
+                    val updatedResources = app.instanceManager.listResources(instance.id, resource.kind)
+                    val trackedSlugs = app.instanceManager.loadTrackedRecords(instance.id)
+                        .map { it.slug }.filter { it.isNotBlank() }.toSet()
+                    val message = when {
+                        outcome.installed.isNotEmpty() ->
+                            "${resource.title} updated to ${outcome.installed.first().versionNumber}."
+                        outcome.failed.isNotEmpty() ->
+                            "${resource.title} version change failed: ${outcome.failed.first().second}"
+                        outcome.skipped.isNotEmpty() ->
+                            "${resource.title}: ${outcome.skipped.first().second}"
+                        else -> "No changes were made to ${resource.title}."
+                    }
+
+                    _uiState.update {
+                        if (it.activeInstance?.id == instance.id) {
+                            it.copy(
+                                instanceMods = if (resource.kind == ResourceKind.MOD) updatedResources else it.instanceMods,
+                                installedSlugs = trackedSlugs,
+                                modVersionTarget = null,
+                                availableModVersions = emptyList(),
+                                isLoadingModVersions = false,
+                                statusBanner = message
+                            )
+                        } else it
+                    }
+                } finally {
+                    _uiState.update {
+                        it.copy(isInstallingItem = false, isBusyOperation = false)
+                    }
                 }
             }
         }
