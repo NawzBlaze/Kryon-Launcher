@@ -782,13 +782,13 @@ fun InstancesScreen(
 private fun StatusChip(label: String, ready: Boolean) {
     Surface(
         shape = CircleShape,
-        color = if (ready) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
+        color = if (ready) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = if (ready) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -800,7 +800,7 @@ private fun LaunchChecklistRow(label: String, ready: Boolean) {
         Icon(
             imageVector = Icons.Default.CheckCircle,
             contentDescription = if (ready) "Ready" else "Missing",
-            tint = if (ready) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+            tint = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             modifier = Modifier.size(18.dp)
         )
         Spacer(Modifier.width(8.dp))
