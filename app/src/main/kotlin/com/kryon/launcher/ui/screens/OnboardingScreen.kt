@@ -229,8 +229,8 @@ private fun WelcomeStep(deviceProfile: DeviceProfile?, optimizationPlan: Optimiz
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "A fast, open-source Minecraft: Java Edition launcher for Android, " +
-                "optimized for low-RAM devices.",
+            text = "Your Minecraft worlds, profiles and character, together in one place. " +
+                "Kryon handles the Android setup behind the scenes.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
