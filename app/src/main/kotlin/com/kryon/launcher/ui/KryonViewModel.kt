@@ -1475,6 +1475,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 kind = resource.kind
                             )
                         )
+                        if (!resource.enabled) {
+                            app.instanceManager.toggleResource(instance.id, resource.kind, item.fileName)
+                        }
                     }
 
                     val updatedResources = app.instanceManager.listResources(instance.id, resource.kind)
