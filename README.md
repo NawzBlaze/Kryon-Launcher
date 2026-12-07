@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | **Minecraft Versions** | **1.13 – 1.21.x** (LWJGL 3.3.3), **26.1 – 26.3** (LWJGL 3.4.1) | **< 1.13** (LWJGL 2) is blocked in UI & installer until a verified LWJGL 2 bridge is added. |
 | **Mod Loaders** | **Vanilla**, **Fabric** | **Forge, NeoForge, Quilt**, and modpacks are not implemented and not offered in UI. |
-| **Java Runtimes** | **OpenJDK 8, 17, 21, 25** (Zalith 2.9 runtime packs + validated local `.tar.xz`/`.zip` import) | Exact version/ABI match enforced (`release` + ELF header check); never falls back to older incompatible Java. |
+| **Java Runtimes** | **OpenJDK 8, 17, 21, 25** (Zalith 2.9.2 runtime packs + validated local `.tar.xz`/`.zip` import) | Exact version/ABI match enforced (`release` + ELF header check); never falls back to older incompatible Java. |
 | **Android & ABIs** | **Android 8.0+ (API 26–35+)** on **`arm64-v8a`**, **`armeabi-v7a`**, **`x86_64`** | 32-bit `x86` is not built. 32-bit ARM devices are heap-clamped to `<= 700 MB` (`-Xmx`). |
 | **Renderers** | **GL4ES** (`opengles2`), **MobileGlues** (`opengles3_mobileglues`) | GPU driver bugs vary across Adreno, Mali, PowerVR, and emulators; test on target hardware. |
 | **Accounts** | **Offline**, **Ely.by** (`authlib-injector 1.2.8` SHA-256 verified) | **Microsoft OAuth** is not implemented and not offered in UI. |
@@ -42,7 +42,7 @@
   * **Potato-tier GL4ES memory knob**: `LIBGL_SHRINK=2`, verified against upstream gl4es docs (only textures with a side > 512 px are halved)—big atlases and pack textures use ~4x less GPU memory while vanilla 16 px block textures are untouched.
   * **Potato Boost**: Installs version- and loader-filtered Modrinth optimization mods with dependency resolution, conflict checks, JAR deduplication, and accurate installed/skipped/failed counts.
 * **Isolated `:game` Process & Native Bridge (`:core:runtime`, `:app`)**
-  * Uses the ZalithLauncher `2.9` host JNI contract (`POJAV_RENDERER`, `CriticalNativeTest`, `CallbackBridge`, `ZLBridge`, `LoggerBridge`, `VMLauncher`, Caciocavallo, `MioLibPatcher`, `MioLaunchWrapper`, JNA natives, DNS `resolv.conf`).
+  * Uses the ZalithLauncher `2.9.2` host JNI contract (`POJAV_RENDERER`, `CriticalNativeTest`, `CallbackBridge`, `ZLBridge`, `LoggerBridge`, `VMLauncher`, Caciocavallo, `MioLibPatcher`, `MioLaunchWrapper`, JNA natives, DNS `resolv.conf`).
   * Single-pass surface resolution scaling, `FLAG_KEEP_SCREEN_ON` during active sessions, lifecycle key/modifier release on pause/focus loss/surface destroy, touch-to-game coordinate mapping for menus + grabbed camera look, hardware keyboard/mouse/gamepad input, and clean `:game` process termination on exit so relaunching never hits a zombie JVM.
 * **Security & Privacy**
   * Account access tokens encrypted at rest via **Android Keystore AES-256-GCM** (`AndroidKeystoreTokenProtector`), with automatic non-destructive migration of legacy plaintext `accounts.json`.
@@ -55,8 +55,8 @@
 ## Required Runtime Downloads
 
 To keep the APK lean, Kryon downloads open-source runtime components on demand from pinned upstream releases:
-* **Engine & LWJGL Pack (~185 MB APK fetch, selective verified extraction)**: `ZalithLauncher-2.9-<abi>.apk`
-* **Java Runtimes (`jre-8`, `jre-17`, `jre-21`, `jre-25`)**: `ZalithLauncher/ZalithLauncher2` tag `2.9`
+* **Engine & LWJGL Pack (~185 MB APK fetch, selective verified extraction)**: `ZalithLauncher-2.9.2-<abi>.apk`
+* **Java Runtimes (`jre-8`, `jre-17`, `jre-21`, `jre-25`)**: `ZalithLauncher/ZalithLauncher2` tag `2.9.2`
 * **authlib-injector (`1.2.8`)**: GitHub release `v1.2.8` / `authlib-injector.yushi.moe` (verified by SHA-256)
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full license attribution.
