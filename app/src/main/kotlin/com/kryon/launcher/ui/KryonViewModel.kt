@@ -1665,6 +1665,50 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            // The game runs in :game. A native abort can kill that process without
+            // executing Kotlin handlers, so recover its last durable launch checkpoint here.
+            val activeSession = File(app.filesDir, "active_game_session.txt")
+            if (activeSession.isFile && activeSession.length() > 0L) {
+                runCatching {
+                    val checkpoint = activeSession.readText()
+                    fun field(name: String): String =
+                        checkpoint.lineSequence()
+                            .firstOrNull { it.startsWith("$name:") }
+                            ?.substringAfter(":")
+                            ?.trim()
+                            .orEmpty()
+
+                    val instanceId = field("InstanceId")
+                    val workDir = field("WorkingDir")
+                    val latestLog = File(workDir, "latest_kryon.log")
+                    val logTail = runCatching {
+                        if (latestLog.isFile) latestLog.readLines().takeLast(100).joinToString("\n") else ""
+                    }.getOrDefault("")
+                    val hsErr = crashDir.listFiles()
+                        ?.filter { it.isFile && it.name.startsWith("hs_err_${instanceId}_") }
+                        ?.maxByOrNull { it.lastModified() }
+                    val recovered = buildString {
+                        appendLine("=== Minecraft game process stopped unexpectedly ===")
+                        appendLine("The dedicated game process ended before it cleared its launch checkpoint.")
+                        appendLine("This can be caused by a native crash, Android process termination, or a forced stop; the checkpoint alone does not identify the cause.")
+                        append(checkpoint)
+                        if (logTail.isNotBlank()) {
+                            appendLine()
+                            appendLine("=== Latest Minecraft log (last 100 lines) ===")
+                            appendLine(logTail)
+                        }
+                        if (hsErr?.isFile == true) {
+                            appendLine()
+                            appendLine("=== JVM fatal-error log (tail) ===")
+                            appendLine(runCatching { hsErr.readText().takeLast(6000) }.getOrDefault(""))
+                        }
+                    }
+                    val dest = File(crashDir, "recovered_game_${System.currentTimeMillis()}.txt")
+                    dest.writeText(LaunchArgsBuilder.redactCrashReport(recovered))
+                    activeSession.delete()
+                }
+            }
+
             val legacyCrash = File(app.filesDir, "last_game_crash.txt")
             if (legacyCrash.isFile && legacyCrash.length() > 0L) {
                 val dest = File(crashDir, "crash_legacy_${System.currentTimeMillis()}.txt")
