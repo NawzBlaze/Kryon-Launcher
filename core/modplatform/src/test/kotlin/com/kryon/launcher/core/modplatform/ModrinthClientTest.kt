@@ -252,6 +252,66 @@ class ModrinthClientTest {
     }
 
     @Test
+    fun `coordinator installs the explicitly selected compatible mod version instead of the newest one`() = runBlocking {
+        val modsDir = tempFolder.newFolder("selected-version")
+        val previous = File(modsDir, "selected-1.0.jar").apply { writeText("old") }
+        val fakeApi = object : ModrinthApi {
+            override suspend fun getProject(projectIdOrSlug: String): Result<ModProject> =
+                Result.success(ModProject("project-id", "selected", "Selected Mod", ""))
+
+            override suspend fun getCompatibleVersions(
+                projectIdOrSlug: String,
+                minecraftVersion: String?,
+                modLoader: ModLoader?,
+                resourceKind: ResourceKind
+            ): Result<List<ModVersion>> = Result.success(
+                listOf(
+                    ModVersion(
+                        id = "newest",
+                        projectId = "project-id",
+                        name = "2.0",
+                        versionNumber = "2.0",
+                        gameVersions = listOf("1.21.1"),
+                        loaders = listOf("fabric"),
+                        files = listOf(ModFileArtifact("https://example/newest.jar", "selected-2.0.jar", 10))
+                    ),
+                    ModVersion(
+                        id = "selected-older",
+                        projectId = "project-id",
+                        name = "1.5",
+                        versionNumber = "1.5",
+                        gameVersions = listOf("1.21.1"),
+                        loaders = listOf("fabric"),
+                        files = listOf(ModFileArtifact("https://example/selected.jar", "selected-1.5.jar", 10))
+                    )
+                )
+            )
+
+            override suspend fun downloadArtifact(artifact: ModFileArtifact, destinationDir: File): Result<File> {
+                val downloaded = File(destinationDir, artifact.fileName).apply { writeText("selected") }
+                return Result.success(downloaded)
+            }
+        }
+
+        val outcome = ModInstallCoordinator(fakeApi).installBatch(
+            targets = listOf("project-id" to "Selected Mod"),
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.FABRIC,
+            resourceKind = ResourceKind.MOD,
+            destinationDir = modsDir,
+            existingByProjectOrSlug = mapOf("project-id" to previous.name),
+            selectedVersionIds = mapOf("project-id" to "selected-older")
+        )
+
+        assertEquals(1, outcome.installed.size)
+        assertEquals("1.5", outcome.installed.single().versionNumber)
+        assertEquals("selected-1.5.jar", outcome.installed.single().fileName)
+        assertTrue(File(modsDir, "selected-1.5.jar").isFile)
+        assertFalse(previous.exists())
+        assertTrue(outcome.failed.isEmpty())
+    }
+
+    @Test
     fun `depth-limited nested dependency is reported as a limit, not as a mystery failure`() = runBlocking {
         val modsDir = tempFolder.newFolder("depth-limit")
         val fakeApi = object : ModrinthApi {
