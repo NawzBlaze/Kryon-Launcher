@@ -26,6 +26,14 @@ public final class CallbackBridge {
     public static final int CLIPBOARD_PASTE = 2001;
     public static final int CLIPBOARD_OPEN = 2002;
 
+    // ABI-compatible names used by LWJGL 3.4.1's SDLInit binding. Kryon
+    // preloads SDL3/SDL2 but deliberately leaves Android surface ownership
+    // with the existing Pojav/Zalith GLFW bridge.
+    public static final int NOTIF_TYPE_SDL = 0;
+    public static final int ACTION_INIT_LAUNCHER_INTEGRATION = 0;
+    public static final int SDL = NOTIF_TYPE_SDL;
+    public static final int INIT = ACTION_INIT_LAUNCHER_INTEGRATION;
+
     public static final int GLFW_FOCUSED = 0x00020001;
 
     public static volatile int windowWidth, windowHeight;
