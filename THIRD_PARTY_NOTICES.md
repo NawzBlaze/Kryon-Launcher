@@ -8,9 +8,9 @@ Kryon Launcher integrates, adapts, or downloads at runtime the following open-so
 
 ## 1. Host Bridge & Native Engine Components (Downloaded at Runtime)
 
-* **ZalithLauncher 2 (tag `2.9`)** — [https://github.com/ZalithLauncher/ZalithLauncher2](https://github.com/ZalithLauncher/ZalithLauncher2)
+* **ZalithLauncher 2 (tag `2.9.2`)** — [https://github.com/ZalithLauncher/ZalithLauncher2](https://github.com/ZalithLauncher/ZalithLauncher2)
   * License: **GNU General Public License v3.0 (GPL-3.0)**
-  * Components used: `libpojavexec.so`, `libexithook.so`, `libdriver_helper.so`, `libpojavexec_awt.so`, `libawt_xawt.so`, `libjsound.so`, `liblinkerhook.so`, `libunpack200.so`, `MioLibPatcher.jar`, `MioLaunchWrapper.jar`, and adapted Java bridge classes in `core/runtime/src/main/java/`.
+  * Components used: `libpojavexec.so`, `libexithook.so`, `libdriver_helper.so`, `libpojavexec_awt.so`, `libawt_xawt.so`, `libjsound.so`, `libSDL3.so`, `libSDL2.so`, `liblinkerhook.so`, `libunpack200.so`, `MioLibPatcher.jar`, `MioLaunchWrapper.jar`, and adapted Java bridge classes in `core/runtime/src/main/java/`.
 * **PojavLauncher** — [https://github.com/PojavLauncherTeam/PojavLauncher](https://github.com/PojavLauncherTeam/PojavLauncher)
   * License: **GNU General Public License v3.0 (GPL-3.0)**
   * Upstream origin for Android OpenJDK `JLI_Launch` hosting (`VMLauncher`), EGL context bridge, and `CallbackBridge`.
@@ -19,7 +19,7 @@ Kryon Launcher integrates, adapts, or downloads at runtime the following open-so
 
 ## 2. Java Runtimes & AWT Compatibility (Downloaded at Runtime)
 
-* **OpenJDK Android Builds (`jre-8`, `jre-17`, `jre-21`, `jre-25`)** (via ZalithLauncher 2 `2.9`)
+* **OpenJDK Android Builds (`jre-8`, `jre-17`, `jre-21`, `jre-25`)** (via ZalithLauncher 2 `2.9.2`)
   * License: **GNU General Public License v2.0 with the Classpath Exception (GPL-2.0-with-classpath-exception)**.
 * **Caciocavallo (`cacio-shared`, `cacio-androidnw`, `cacio-tta`, `cacio-agent`)**
   * License: **GNU General Public License v2.0 with the Classpath Exception**.
@@ -28,6 +28,8 @@ Kryon Launcher integrates, adapts, or downloads at runtime the following open-so
 
 * **LWJGL 3.3.3 & 3.4.1** — [https://www.lwjgl.org/](https://www.lwjgl.org/)
   * License: **BSD-3-Clause License**.
+* **SDL3 and sdl2-compat** — [https://github.com/libsdl-org/SDL](https://github.com/libsdl-org/SDL) / [https://github.com/libsdl-org/sdl2-compat](https://github.com/libsdl-org/sdl2-compat)
+  * License: **Zlib License**.
 * **FreeType (`libfreetype.so`)** — **FreeType License (FTL) / GPL-2.0**.
 * **Shaderc (`libshaderc.so`)** — **Apache License 2.0**.
 * **OpenAL Soft (`libopenal.so`)** — **GNU Lesser General Public License v2.0 or later (LGPL-2.0+)** (dynamically linked at runtime).

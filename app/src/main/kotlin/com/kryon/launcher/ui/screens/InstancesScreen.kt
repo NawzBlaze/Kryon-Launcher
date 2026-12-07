@@ -63,8 +63,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.kryon.launcher.core.installer.InstallProgress
+import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
+import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
@@ -79,6 +81,9 @@ fun InstancesScreen(
     onCreateInstance: (String, String, ModLoader) -> Unit,
     onDeleteInstance: (String) -> Unit,
     onToggleMod: (String) -> Unit,
+    onRequestModVersions: (InstalledResource) -> Unit,
+    onChangeModVersion: (InstalledResource, String) -> Unit,
+    onDismissModVersions: () -> Unit,
     onApplyPreset: (PerformanceTier) -> Unit,
     onOpenDiscover: () -> Unit,
     onPlayInstance: () -> Unit,
@@ -445,18 +450,116 @@ fun InstancesScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(mod.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            text = if (mod.enabled) "Active" else "Disabled",
+                            text = buildString {
+                                append(if (mod.enabled) "Active" else "Disabled")
+                                if (mod.version.isNotBlank()) append(" • ${mod.version}")
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (mod.enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (mod.modrinthProjectId != null) {
+                        TextButton(
+                            onClick = { onRequestModVersions(mod) },
+                            enabled = !actionsLocked
+                        ) {
+                            Text("Versions")
+                        }
+                    }
                     Switch(
                         checked = mod.enabled,
-                        onCheckedChange = { onToggleMod(mod.fileName) }
+                        onCheckedChange = { onToggleMod(mod.fileName) },
+                        enabled = !actionsLocked
                     )
                 }
             }
         }
+    }
+
+    state.modVersionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = onDismissModVersions,
+            title = { Text("Choose ${target.title} version", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Compatible with Minecraft ${active?.minecraftVersion ?: "current profile"} • ${active?.modLoader?.displayName ?: "loader"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    when {
+                        state.isLoadingModVersions -> {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text("Loading compatible releases…", style = MaterialTheme.typography.bodySmall)
+                        }
+                        state.availableModVersions.isEmpty() -> {
+                            Text(
+                                "No compatible Modrinth releases were found for this profile.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.height(300.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(state.availableModVersions, key = { it.id }) { version ->
+                                    val isCurrent = version.versionNumber == target.version
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    version.versionNumber,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (version.name.isNotBlank() && version.name != version.versionNumber) {
+                                                    Text(
+                                                        version.name,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    version.gameVersions.joinToString().ifBlank { "Compatible release" },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { onChangeModVersion(target, version.id) },
+                                                enabled = !actionsLocked && !isCurrent
+                                            ) {
+                                                Text(if (isCurrent) "Current" else "Install")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (state.isInstallingItem) {
+                        Text("Applying selected version…", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissModVersions, enabled = !state.isBusyOperation) {
+                    Text("Close")
+                }
+            }
+        )
     }
 
     if (showCreateDialog) {

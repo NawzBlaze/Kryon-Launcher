@@ -363,6 +363,7 @@ class ModInstallCoordinator(
         resourceKind: ResourceKind,
         destinationDir: File,
         existingByProjectOrSlug: Map<String, String>, // key (projectId or slug) -> installed fileName
+        selectedVersionIds: Map<String, String> = emptyMap(), // projectId/slug -> exact Modrinth version ID
         maxDepth: Int = 2
     ): InstalledModOutcome {
         val installed = mutableListOf<InstalledModItem>()
@@ -393,9 +394,18 @@ class ModInstallCoordinator(
                     (resourceKind != ResourceKind.MOD || modLoader == ModLoader.VANILLA ||
                         v.loaders.isEmpty() || modLoader.modrinthSlug in v.loaders)
             }
-            val chosen = compatible.firstOrNull()
+            val requestedVersionId = selectedVersionIds[projectKey]
+            val chosen = if (requestedVersionId != null) {
+                compatible.firstOrNull { it.id == requestedVersionId }
+            } else {
+                compatible.firstOrNull()
+            }
             if (chosen == null) {
-                skipped.add(label to "No $minecraftVersion (${modLoader.displayName}) release")
+                if (requestedVersionId != null) {
+                    failed.add(label to "Selected version is no longer compatible with Minecraft $minecraftVersion (" + modLoader.displayName + "). Refresh the version list and try again.")
+                } else {
+                    skipped.add(label to "No $minecraftVersion (" + modLoader.displayName + ") release")
+                }
                 return false
             }
 
@@ -450,7 +460,8 @@ class ModInstallCoordinator(
                 return false
             }
 
-            if (existingFileName == artifact.fileName &&
+            if (requestedVersionId == null &&
+                existingFileName == artifact.fileName &&
                 ((existingFile != null && existingFile.isFile) || (existingDisabled != null && existingDisabled.isFile))
             ) {
                 // Existing installs still need dependency checks done above; record once, then stop.
@@ -468,7 +479,9 @@ class ModInstallCoordinator(
                 if (existingFile != null && existingFile.name != savedFile.name && existingFile.isFile) {
                     existingFile.delete()
                 }
-                if (existingDisabled != null && existingDisabled.name != "${savedFile.name}.disabled" && existingDisabled.isFile) {
+                // A selected version always replaces the previous disabled JAR too.
+                // The UI layer restores the user's enabled/disabled state after tracking the new file.
+                if (existingDisabled != null && existingDisabled.isFile) {
                     existingDisabled.delete()
                 }
 

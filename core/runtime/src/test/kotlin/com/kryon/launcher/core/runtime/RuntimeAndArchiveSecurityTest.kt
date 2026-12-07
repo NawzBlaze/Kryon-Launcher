@@ -28,6 +28,16 @@ class RuntimeAndArchiveSecurityTest {
     val tempFolder = TemporaryFolder()
 
     @Test
+    fun `current engine pack requires SDL libraries for LWJGL 341`() {
+        assertEquals("2.9.2", RendererPackManager.ZALITH_VERSION)
+        assertTrue(
+            RendererPackManager.REQUIRED_ENGINE_LIBS.containsAll(
+                setOf("libSDL3.so", "libSDL2.so")
+            )
+        )
+    }
+
+    @Test
     fun `findBestJre never falls back to older incompatible Java major`() {
         val root = tempFolder.newFolder("runtimes")
         createFakeJre(root, "jre-17", "17.0.21.1", "aarch64", elfMachine = 183)
