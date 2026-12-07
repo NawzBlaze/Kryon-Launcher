@@ -753,18 +753,48 @@ code {
   height: 360px;
   border-radius: 18px;
   overflow: hidden;
-  background: linear-gradient(180deg, #16243d 0%, #243b5e 52%, #244028 52%, #17271a 100%);
+  background: #0d1326;
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mc-scene-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .mc-crosshair {
   position: absolute;
   top: 50%;
   left: 50%;
+  width: 14px;
+  height: 14px;
   transform: translate(-50%, -50%);
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 1.4rem;
-  font-weight: 300;
+  pointer-events: none;
+}
+
+.mc-crosshair::before,
+.mc-crosshair::after {
+  content: "";
+  position: absolute;
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 1px;
+}
+
+.mc-crosshair::before {
+  left: 6px;
+  top: 0;
+  width: 2px;
+  height: 14px;
+}
+
+.mc-crosshair::after {
+  top: 6px;
+  left: 0;
+  width: 14px;
+  height: 2px;
 }
 
 .hud-top-bar {
@@ -773,39 +803,79 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 12px 14px;
   font-size: 0.7rem;
 }
 
 .hud-chip {
-  background: rgba(11, 11, 18, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(11, 13, 20, 0.58);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 10px;
   border-radius: 999px;
-  color: var(--green);
+  color: var(--text-strong);
+  font-size: 0.68rem;
+}
+
+.hud-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
 }
 
 .hud-center-pill {
   display: flex;
-  gap: 8px;
-  background: rgba(11, 11, 18, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  padding: 4px 12px;
+  align-items: center;
+  gap: 10px;
+  background: rgba(11, 13, 20, 0.54);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 5px 12px;
   border-radius: 999px;
-  color: var(--text-strong);
+  color: var(--text);
+}
+
+.hud-center-pill span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
 }
 
 .hud-top-btns {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.hud-top-btns span {
-  background: rgba(11, 11, 18, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  padding: 4px 10px;
+.hud-icon-circle {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(11, 13, 20, 0.58);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-strong);
+}
+
+.hud-menu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(11, 13, 20, 0.58);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  padding: 5px 11px;
   border-radius: 999px;
   color: var(--text-strong);
+  font-weight: 600;
 }
 
 .hud-controls-layer {
@@ -814,84 +884,115 @@ code {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  padding: 22px 24px;
-  opacity: 0.75;
-  transition: opacity 0.1s ease;
+  padding: 18px 22px;
+  opacity: 0.78;
+  transition: opacity 0.15s ease;
 }
 
 .hud-joystick-pad {
-  width: 96px;
-  height: 96px;
+  position: relative;
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  background: rgba(11, 11, 18, 0.35);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: rgba(11, 13, 20, 0.34);
+  backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
 }
 
-.hud-joystick-knob {
-  width: 38px;
-  height: 38px;
+.hud-joystick-ring {
+  position: absolute;
+  inset: 10px;
   border-radius: 50%;
-  background: rgba(203, 166, 247, 0.85);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+}
+
+.hud-joystick-knob {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(220, 194, 255, 0.9), rgba(203, 166, 247, 0.65));
+  border: 1.5px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
 .hud-hotbar-bar {
   display: flex;
-  gap: 4px;
-  background: rgba(11, 11, 18, 0.68);
-  padding: 5px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  gap: 3px;
+  background: rgba(11, 13, 20, 0.62);
+  backdrop-filter: blur(10px);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .hb-slot {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   color: var(--muted);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  transition: all 0.12s ease;
 }
 
 .hb-slot.active {
   border: 1.5px solid var(--lavender);
   color: var(--text-strong);
-  background: rgba(203, 166, 247, 0.25);
+  background: rgba(203, 166, 247, 0.22);
 }
 
 .hud-action-cluster {
   display: grid;
-  grid-template-columns: repeat(2, 48px);
+  grid-template-columns: repeat(2, 44px);
   align-items: center;
   justify-items: center;
   gap: 8px;
 }
 
 .act-btn {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  font-size: 0.64rem;
-  font-weight: 600;
   color: var(--text-strong);
-  background: rgba(11, 11, 18, 0.5);
-  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  background: rgba(11, 13, 20, 0.48);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
   border-radius: 50%;
 }
 
 .act-secondary {
-  width: 40px;
-  height: 40px;
-  font-size: 0.6rem;
+  width: 36px;
+  height: 36px;
+  opacity: 0.9;
 }
 
 .act-jump {
-  border-color: rgba(92, 200, 255, 0.75);
-  background: rgba(92, 200, 255, 0.25);
+  grid-column: 2;
+  width: 48px;
+  height: 48px;
+  border-color: rgba(92, 200, 255, 0.72);
+  background: rgba(92, 200, 255, 0.22);
+}
+
+.hud-toggle-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.hud-toggle-btn:hover {
+  border-color: var(--border-hi);
+  background: rgba(203, 166, 247, 0.1);
 }
 
 .hud-slider-bar {

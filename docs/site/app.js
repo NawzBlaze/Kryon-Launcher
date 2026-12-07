@@ -99,15 +99,27 @@
     });
   });
 
-  // Interactive Touch HUD opacity slider
+  // Interactive Touch HUD opacity slider + Hide/Show Pad toggle
   const hudRange = document.getElementById("hud-opacity-range");
   const hudLayer = document.getElementById("hud-opacity-layer");
   const hudVal = document.getElementById("hud-opacity-val");
+  const hudPadToggle = document.getElementById("hud-pad-toggle");
+  let padHidden = false;
   if (hudRange && hudLayer && hudVal) {
     hudRange.addEventListener("input", () => {
       const val = hudRange.value;
-      hudLayer.style.opacity = String(Number(val) / 100);
+      if (!padHidden) {
+        hudLayer.style.opacity = String(Number(val) / 100);
+      }
       hudVal.textContent = `${val}%`;
+    });
+  }
+  if (hudPadToggle && hudLayer && hudRange) {
+    hudPadToggle.addEventListener("click", () => {
+      padHidden = !padHidden;
+      hudLayer.style.opacity = padHidden ? "0" : String(Number(hudRange.value) / 100);
+      hudLayer.style.pointerEvents = padHidden ? "none" : "auto";
+      hudPadToggle.textContent = padHidden ? "Show Pad" : "Hide Pad";
     });
   }
 
