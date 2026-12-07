@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -155,12 +156,16 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                 deviceProfile = state.deviceProfile,
                 optimizationPlan = state.optimizationPlan,
                 availableMcVersions = state.availableMcVersions,
-                onComplete = { name, version, tier ->
-                    viewModel.completeOnboarding(name, version, tier)
+                onComplete = { playerName, name, version, tier ->
+                    viewModel.completeOnboarding(playerName, name, version, tier)
                 },
                 onSkip = viewModel::skipOnboarding
             )
             return@KryonTheme
+        }
+
+        BackHandler(enabled = selectedTabIndex != 0) {
+            selectedTabIndex = 0
         }
 
         Scaffold(

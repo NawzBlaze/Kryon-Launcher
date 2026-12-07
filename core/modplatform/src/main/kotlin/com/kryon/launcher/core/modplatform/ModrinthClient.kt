@@ -361,7 +361,7 @@ class ModInstallCoordinator(
         destinationDir: File,
         existingByProjectOrSlug: Map<String, String>, // key (projectId or slug) -> installed fileName
         selectedVersionIds: Map<String, String> = emptyMap(), // projectId/slug -> exact Modrinth version ID
-        maxDepth: Int = 2
+        maxDepth: Int = 4
     ): InstalledModOutcome {
         val installed = mutableListOf<InstalledModItem>()
         val skipped = mutableListOf<Pair<String, String>>()
@@ -386,10 +386,20 @@ class ModInstallCoordinator(
 
             // Belt-and-braces: never install a build the API returned for a different game version
             // or loader, even if the server ignored a filter. This prevents a silently broken mod.
-            val compatible = versions.filter { v ->
+            var compatible = versions.filter { v ->
                 (v.gameVersions.isEmpty() || minecraftVersion in v.gameVersions) &&
                     (resourceKind != ResourceKind.MOD || modLoader == ModLoader.VANILLA ||
                         v.loaders.isEmpty() || modLoader.modrinthSlug in v.loaders)
+            }
+            // Shaders and resource packs are broadly compatible across minor MC versions; if strict
+            // version filtering returned nothing (e.g. for 1.21.4 or 26.x), fall back to all releases.
+            if (compatible.isEmpty() && resourceKind != ResourceKind.MOD && selectedVersionIds[projectKey] == null) {
+                compatible = api.getCompatibleVersions(
+                    projectIdOrSlug = projectKey,
+                    minecraftVersion = null,
+                    modLoader = null,
+                    resourceKind = resourceKind
+                ).getOrDefault(emptyList())
             }
             val requestedVersionId = selectedVersionIds[projectKey]
             val chosen = if (requestedVersionId != null) {

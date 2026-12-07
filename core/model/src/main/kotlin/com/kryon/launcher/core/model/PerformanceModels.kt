@@ -147,6 +147,13 @@ enum class ToggleMode {
  * transparently with no migration step.
  */
 @Serializable
+data class HudButtonSlot(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val opacity: Float = 0.78f
+)
+
+@Serializable
 data class ControlLayoutConfig(
     val useJoystick: Boolean = true,
     val buttonScale: Float = 1.0f,
@@ -176,11 +183,10 @@ data class ControlLayoutConfig(
     val hotbarOffsetX: Float = 0f,
     /** Optional label for the saved layout, used by the profile preset save/load feature. */
     val profileName: String = "Default",
-    // --- Native hotbar touch (safe default matches the previous always-on widget) ---
-    /** When true, the launcher draws its own 9-slot hotbar widget over the game's hotbar.
-     *  Default false: the game already renders its own hotbar and this widget occludes it;
-     *  with the widget hidden, the invisible native-touch strip in GameActivity maps taps on
-     *  the rendered hotbar to slot keys instead, and taps reach the game natively whenever
-     *  the pointer is released (inventory, chests, menus). */
-    val showHotbarWidget: Boolean = false
-)
+    /** Deprecated: kept for JSON backwards compatibility; native hotbar touch is always used. */
+    val showHotbarWidget: Boolean = false,
+    /** Per-button individual position and opacity (0.10..1.0) for Customize HUD mode. */
+    val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
+) {
+    fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(opacity = opacity)
+}

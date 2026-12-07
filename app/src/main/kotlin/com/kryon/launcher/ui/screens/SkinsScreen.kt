@@ -72,6 +72,8 @@ fun SkinsScreen(
 ) {
     val context = LocalContext.current
     var searchUser by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var visibleLimit by remember { mutableStateOf(60) }
     var selectedOnlineSkin by remember { mutableStateOf<OnlineSkinItem?>(null) }
     var selectedModel by remember { mutableStateOf(SkinModel.CLASSIC) }
     var pendingDeleteSkinId by remember { mutableStateOf<String?>(null) }
@@ -84,6 +86,23 @@ fun SkinsScreen(
             }
         }
     }
+
+    val filteredSkins = remember(searchUser, selectedCategory) {
+        OnlineSkinCatalog.featuredSkins.filter { item ->
+            val matchesCat = selectedCategory == "All" ||
+                item.category.equals(selectedCategory, ignoreCase = true)
+            val matchesQuery = searchUser.isBlank() ||
+                item.displayName.contains(searchUser, ignoreCase = true) ||
+                item.username.contains(searchUser, ignoreCase = true) ||
+                item.category.contains(searchUser, ignoreCase = true)
+            matchesCat && matchesQuery
+        }
+    }
+    val displayedSkins = remember(filteredSkins, visibleLimit, searchUser) {
+        if (searchUser.isNotBlank()) filteredSkins.take(120)
+        else filteredSkins.take(visibleLimit)
+    }
+    val skinRows = remember(displayedSkins) { displayedSkins.chunked(3) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -183,68 +202,52 @@ fun SkinsScreen(
         // Web-Streamed Online Skins Gallery (Zero storage until user taps Setup!)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Online Skins Gallery (${OnlineSkinCatalog.featuredSkins.size}+)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${filteredSkins.size} found",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Text(
-                    text = "Online Skins Gallery",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Streamed live from web — tap any skin, then tap Setup Skin to apply.",
+                    text = "Previews stream live — nothing is downloaded until you tap Setup Skin.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                val filteredSkins = remember(searchUser) {
-                    if (searchUser.isBlank()) OnlineSkinCatalog.featuredSkins
-                    else OnlineSkinCatalog.featuredSkins.filter {
-                        it.displayName.contains(searchUser, ignoreCase = true) ||
-                            it.category.contains(searchUser, ignoreCase = true)
-                    }
-                }
+                OutlinedTextField(
+                    value = searchUser,
+                    onValueChange = {
+                        searchUser = it
+                        visibleLimit = 60
+                    },
+                    label = { Text("Search 1,000+ skins or any player name") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(filteredSkins, key = { it.username }) { item ->
-                        val isPicked = selectedOnlineSkin?.username == item.username
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .width(110.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(
-                                    width = if (isPicked) 1.5.dp else 1.dp,
-                                    color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                    shape = RoundedCornerShape(16.dp)
-                                )
-                                .clickable { selectedOnlineSkin = item }
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                AsyncImage(
-                                    model = item.previewBodyUrl,
-                                    contentDescription = item.displayName,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .size(width = 64.dp, height = 92.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = item.displayName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = item.category,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(OnlineSkinCatalog.categories) { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = {
+                                selectedCategory = cat
+                                visibleLimit = 60
+                            },
+                            label = { Text(cat) }
+                        )
                     }
                 }
 
@@ -259,60 +262,101 @@ fun SkinsScreen(
                         if (state.isBusyAuthOrSkin) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Setting up ${picked.displayName}...")
+                            Text("Downloading & applying ${picked.displayName}...")
                         } else {
                             Icon(Icons.Default.CloudDownload, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Setup ${picked.displayName} Skin", fontWeight = FontWeight.Bold)
+                            Text("Download & Setup ${picked.displayName}", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
-            }
-        }
 
-        // Search Any Minecraft / Ely.by Username
-        item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Search Any Player or Ely.by Skin",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedTextField(
-                        value = searchUser,
-                        onValueChange = { searchUser = it },
-                        label = { Text("Player or Ely.by Username") },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                if (searchUser.isNotBlank()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { onFetchOnlineSkin(searchUser, selectedModel) },
-                            enabled = searchUser.isNotBlank() && !state.isBusyAuthOrSkin,
+                            enabled = !state.isBusyAuthOrSkin,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Setup Web Skin", fontWeight = FontWeight.Bold)
+                            Text("Use '$searchUser'", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { onFetchElyBySkin(searchUser) },
-                            enabled = searchUser.isNotBlank() && !state.isBusyAuthOrSkin,
+                            enabled = !state.isBusyAuthOrSkin,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Ely.by Skin", fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
+        }
+
+        items(skinRows, key = { row -> row.joinToString("_") { it.username } }) { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowItems.forEach { item ->
+                    val isPicked = selectedOnlineSkin?.username == item.username
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(
+                                width = if (isPicked) 1.5.dp else 1.dp,
+                                color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable { selectedOnlineSkin = item }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AsyncImage(
+                                model = item.previewBodyUrl,
+                                contentDescription = item.displayName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(width = 58.dp, height = 82.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = item.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.category,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+
+        if (displayedSkins.size < filteredSkins.size) {
+            item {
+                OutlinedButton(
+                    onClick = { visibleLimit += 60 },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Load More Skins (${filteredSkins.size - displayedSkins.size} remaining)")
                 }
             }
         }

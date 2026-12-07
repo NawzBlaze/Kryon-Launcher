@@ -83,6 +83,9 @@ object PotatoOptimizer {
 
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
+            device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
+            device.gpuVendor == GpuVendor.MALI && device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            tier == PerformanceTier.LOW && device.gpuVendor == GpuVendor.MALI -> RendererBackend.GL4ES
             tier == PerformanceTier.LOW && device.androidApiLevel < 29 -> RendererBackend.GL4ES
             modLoader == ModLoader.FABRIC -> RendererBackend.MOBILE_GLUES
             tier == PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
@@ -187,6 +190,8 @@ object PotatoOptimizer {
             "-Xms${xmsMb}M",
             "-Xmx${heapMb}M",
             "-Xss512k",
+            "-XX:+IgnoreUnrecognizedVMOptions",
+            "-Xshare:auto",
             "-XX:-UsePerfData",
             "-XX:+ReduceSignalUsage",
             "-XX:+ExitOnOutOfMemoryError",
@@ -212,20 +217,16 @@ object PotatoOptimizer {
                 // Android instead of squatting on the high-water mark.
                 "-XX:MinHeapFreeRatio=20",
                 "-XX:MaxHeapFreeRatio=40",
-                // MC allocates many short-lived chunk/buffer objects; a higher tenuring threshold
-                // keeps them in the survivor space longer instead of prematurely promoting to
-                // old gen, which would trigger more frequent (and longer) old-gen collections.
                 "-XX:MaxTenuringThreshold=15",
-                // Eden:survivor = 8:1 gives eden more room for the burst of allocation during
-                // chunk loading while keeping survivor large enough to catch survivors.
                 "-XX:SurvivorRatio=8"
             )
             PerformanceTier.LOW -> base + listOf(
                 "-XX:+UseSerialGC",
-                "-XX:MaxMetaspaceSize=384m",
-                "-XX:ReservedCodeCacheSize=48m",
-                // Same heap-shrink ratios as Potato so 3-3.6 GB phones also hand pages back to
-                // Android after world switches, instead of squatting on the high-water mark.
+                // C1-only JIT cuts JVM/mod-loader startup time dramatically on budget SoCs
+                "-XX:TieredStopAtLevel=1",
+                "-XX:CICompilerCount=1",
+                "-XX:MaxMetaspaceSize=320m",
+                "-XX:ReservedCodeCacheSize=40m",
                 "-XX:MinHeapFreeRatio=20",
                 "-XX:MaxHeapFreeRatio=40",
                 "-XX:MaxTenuringThreshold=15",
@@ -237,17 +238,13 @@ object PotatoOptimizer {
                     "-XX:+UseG1GC",
                     "-XX:ParallelGCThreads=$gcThreads",
                     "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
+                    "-XX:CICompilerCount=${if (tier == PerformanceTier.BALANCED) 2 else 3}",
                     "-XX:G1HeapRegionSize=16M",
                     "-XX:MaxGCPauseMillis=45",
                     "-XX:G1ReservePercent=20",
                     "-XX:MaxMetaspaceSize=384m",
                     "-XX:ReservedCodeCacheSize=48m",
-                    // G1 string deduplication: MC creates millions of duplicate strings (block
-                    // names, component IDs, NBT keys). Dedup saves 50-100 MB of heap on 1.20+,
-                    // which is a direct FPS win on 4 GB phones where the heap is tight.
-                    "-XX:+UseStringDeduplication",
-                    // Pre-touch heap pages at startup to avoid page-fault frame hitches mid-game.
-                    "-XX:+AlwaysPreTouch"
+                    "-XX:+UseStringDeduplication"
                 )
             }
         }

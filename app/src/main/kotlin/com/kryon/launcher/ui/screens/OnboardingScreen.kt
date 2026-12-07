@@ -81,12 +81,13 @@ fun OnboardingScreen(
     deviceProfile: DeviceProfile?,
     optimizationPlan: OptimizationPlan?,
     availableMcVersions: List<String>,
-    onComplete: (instanceName: String, minecraftVersion: String, tier: PerformanceTier) -> Unit,
+    onComplete: (playerName: String, instanceName: String, minecraftVersion: String, tier: PerformanceTier) -> Unit,
     onSkip: () -> Unit
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     val recommendedTier = optimizationPlan?.tier ?: PerformanceTier.BALANCED
     val recommendedVersion = optimizationPlan?.suggestedMcVersion ?: "1.21.1"
+    var playerName by rememberSaveable { mutableStateOf("") }
     var instanceName by rememberSaveable { mutableStateOf("") }
     var selectedVersion by rememberSaveable { mutableStateOf(recommendedVersion) }
     var selectedTier by rememberSaveable { mutableStateOf(recommendedTier.name) }
@@ -147,6 +148,8 @@ fun OnboardingScreen(
                 when (currentStep) {
                     0 -> WelcomeStep(deviceProfile = deviceProfile, optimizationPlan = optimizationPlan)
                     1 -> NameStep(
+                        playerName = playerName,
+                        onPlayerNameChange = { playerName = it },
                         instanceName = instanceName,
                         onNameChange = { instanceName = it },
                         defaultName = "Minecraft $selectedVersion"
@@ -191,7 +194,7 @@ fun OnboardingScreen(
                     Button(
                         onClick = {
                             val tier = PerformanceTier.entries.find { it.name == selectedTier } ?: recommendedTier
-                            onComplete(instanceName, selectedVersion, tier)
+                            onComplete(playerName, instanceName, selectedVersion, tier)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
@@ -301,13 +304,19 @@ private fun DeviceInfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun NameStep(instanceName: String, onNameChange: (String) -> Unit, defaultName: String) {
+private fun NameStep(
+    playerName: String,
+    onPlayerNameChange: (String) -> Unit,
+    instanceName: String,
+    onNameChange: (String) -> Unit,
+    defaultName: String
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Name your first world",
+            text = "Set your player & world name",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -315,23 +324,32 @@ private fun NameStep(instanceName: String, onNameChange: (String) -> Unit, defau
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "This is the profile that appears on the Play tab. You can rename it later.",
+            text = "Choose your in-game player name and the profile name shown on the Play tab.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
         OutlinedTextField(
+            value = playerName,
+            onValueChange = { if (it.length <= 16) onPlayerNameChange(it) },
+            label = { Text("Player Name") },
+            placeholder = { Text("Player") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
             value = instanceName,
             onValueChange = onNameChange,
-            label = { Text("Instance name") },
+            label = { Text("World / Profile Name") },
             placeholder = { Text(defaultName) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Leave blank to use the default: \"$defaultName\"",
+            text = "Leave blank to use \"Player\" and \"$defaultName\"",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

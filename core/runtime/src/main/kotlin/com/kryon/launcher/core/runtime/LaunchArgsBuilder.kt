@@ -205,11 +205,10 @@ object LaunchArgsBuilder {
             if (lwjglVersion == "3.4.1") {
                 if (sdlPath != null) add("-Dorg.lwjgl.sdl.libname=$sdlPath")
                 add("-Dorg.lwjgl.spvc.libname=$spvcLibName")
-                // Preserve LWJGL's exact native-loading exception in the game log if
-                // a device's linker rejects SDL3/spvc or one of its transitive dependencies.
                 add("-Dorg.lwjgl.util.Debug=true")
                 add("-Dorg.lwjgl.util.DebugLoader=true")
             }
+            add("-Djava.security.egd=file:/dev/urandom")
             add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")
             add("-Dorg.lwjgl.system.allocator=system")
             add("-Dglfwstub.windowWidth=$surfaceWidth")
@@ -224,7 +223,11 @@ object LaunchArgsBuilder {
             add("-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false")
             add("-Dfile.encoding=UTF-8")
             add("-Dminecraft.launcher.brand=KryonLauncher")
-            add("-XX:ActiveProcessorCount=${Runtime.getRuntime().availableProcessors().coerceAtLeast(1)}")
+            // Cap ActiveProcessorCount to avoid scheduling JVM/MC worker threads across slow
+            // little-core clusters on 8+ core big.LITTLE SoCs, which increases startup & frame jitter.
+            val procs = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+            val tunedProcs = if (procs > 6) 6 else procs
+            add("-XX:ActiveProcessorCount=$tunedProcs")
 
             if (account.useAuthlibInjector) {
                 val target = when (account.authType) {
@@ -294,17 +297,8 @@ object LaunchArgsBuilder {
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")
                     put("LIBGL_NOBANNER", "1")
+                    put("LIBGL_VSYNC", "0")
                     if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
-                        put("LIBGL_VSYNC", "0")
-                    }
-                    if (plan.tier == PerformanceTier.POTATO) {
-                        // Verified against gl4es USAGE.md (LIBGL_SHRINK): "2: only textures
-                        // which one size > 512 are / 2". Vanilla block textures are 16 px, so
-                        // gameplay looks unchanged while big atlases (menu panorama, resource
-                        // packs, skin previews) consume ~4x less GPU memory and bandwidth -
-                        // measurable relief on 1-2 GB devices.
-                        // LIBGL_FB is deliberately NOT set: its documented semantics are
-                        // x11-specific and there is no verified benefit on the Android/EGL path.
                         put("LIBGL_SHRINK", "2")
                     }
                 }
@@ -318,7 +312,10 @@ object LaunchArgsBuilder {
                 }
             }
 
-            put("ALSOFT_DRIVERS", "opensl")
+            // Allow OpenAL-Soft to probe Oboe (AAudio/OpenSL) first, then OpenSL, then default fallback.
+            // Hardcoding "opensl" alone fails on many Android 10+ and vendor audio HALs.
+            put("ALSOFT_DRIVERS", "oboe,opensl,")
+            put("ALSOFT_LOGLEVEL", "1")
             if (!engineDir.isNullOrBlank()) {
                 put("POJAV_NATIVEDIR", engineDir)
             }

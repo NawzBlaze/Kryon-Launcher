@@ -299,7 +299,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * options, persists the `onboarding_completed` flag, and clears [KryonUiState.needsOnboarding]
      * so the main UI shows.
      */
-    fun completeOnboarding(instanceName: String, minecraftVersion: String, tier: PerformanceTier) {
+    fun completeOnboarding(
+        playerName: String,
+        instanceName: String,
+        minecraftVersion: String,
+        tier: PerformanceTier
+    ) {
         val parsed = MinecraftVersion.parseOrNull(minecraftVersion)
         if (parsed == null || !parsed.isSupported) {
             _uiState.update {
@@ -310,6 +315,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(Dispatchers.IO) {
             operationMutex.withLock {
+                val cleanPlayer = playerName.trim().take(16).ifEmpty { "Player" }
+                val existingAccounts = app.accountRepository.loadAccounts()
+                if (existingAccounts.isEmpty()) {
+                    app.accountRepository.addOfflineAccount(cleanPlayer)
+                } else if (existingAccounts.size == 1 && existingAccounts.first().authType == AuthType.OFFLINE) {
+                    app.accountRepository.removeAccount(existingAccounts.first().id)
+                    app.accountRepository.addOfflineAccount(cleanPlayer)
+                }
+                val accounts = app.accountRepository.loadAccounts()
+
                 val device = _uiState.value.deviceProfile ?: DeviceProfile()
                 val plan = PotatoOptimizer.buildPlanForTier(device, tier, ModLoader.FABRIC)
 
@@ -348,6 +363,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         optimizationPlan = plan,
                         reducedAnimations = plan.enableReducedLauncherAnimations,
+                        accounts = accounts,
                         instances = instances,
                         selectedInstanceId = created.id,
                         instanceMods = mods,
@@ -374,7 +390,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val device = state.deviceProfile ?: DeviceProfile()
         val plan = PotatoOptimizer.buildPlan(device)
-        completeOnboarding("", plan.suggestedMcVersion, plan.tier)
+        completeOnboarding("", "", plan.suggestedMcVersion, plan.tier)
     }
 
     fun selectTheme(preset: ThemePreset) {
@@ -716,6 +732,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                     val activeInstance = app.instanceManager.listInstances().find { it.id == instance.id } ?: instance
                     val activePlan = planForInstance(state.deviceProfile ?: DeviceProfile(), plan.tier, activeInstance)
+                    syncActiveSkinResourcePack(activeInstance, account, state.activeSkin)
                     val spec = buildSpecForInstance(activeInstance, account, activePlan, authlibPath, preparedFiles)
                     val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
                     val engineDiag = app.rendererPackManager.diagnoseEngine()
@@ -821,8 +838,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
         val resolvFile = ensureResolvConf()
         val mobileGluesDir = File(app.filesDir, "mobileglues").apply { mkdirs() }
+        val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
 
-        return LaunchArgsBuilder.build(
+        val baseSpec = LaunchArgsBuilder.build(
             instance = instance,
             instanceDir = dir,
             account = account,
@@ -842,7 +860,91 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             resolvConfPath = resolvFile.absolutePath,
             mobileGluesDirPath = mobileGluesDir.absolutePath,
             is64BitProcess = Process.is64Bit()
-        ).copy(runtimeLibraryPath = runtimeLibraryPath)
+        )
+        return baseSpec.copy(
+            runtimeLibraryPath = runtimeLibraryPath,
+            environment = baseSpec.environment + ("KRYON_GPU_VENDOR" to gpuVendorName)
+        )
+    }
+
+    /**
+     * Generates a lightweight local resource pack for offline accounts so the user's selected
+     * skin actually appears in-game on all supported Minecraft versions (1.13–26.x).
+     */
+    private fun syncActiveSkinResourcePack(
+        instance: MinecraftInstance,
+        account: Account,
+        activeSkin: SkinProfile?
+    ) {
+        runCatching {
+            val instanceDir = app.instanceManager.instanceDir(instance.id)
+            val packDir = File(instanceDir, "resourcepacks/KryonSkinPack")
+            val optionsFile = File(instanceDir, "options.txt")
+            val packEntry = "\"file/KryonSkinPack\""
+
+            val skinFile = activeSkin?.localFilePath?.let(::File)?.takeIf { it.isFile }
+            if (account.authType != AuthType.OFFLINE || skinFile == null) {
+                if (packDir.exists()) packDir.deleteRecursively()
+                if (optionsFile.isFile) {
+                    val lines = optionsFile.readLines().map { line ->
+                        if (line.startsWith("resourcePacks:[")) {
+                            line.replace(",$packEntry", "").replace("$packEntry,", "").replace(packEntry, "")
+                        } else line
+                    }
+                    AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
+                }
+                return
+            }
+
+            val packFormat = when {
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "26.1") -> 64
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21.4") -> 46
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21.2") -> 42
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21") -> 34
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.5") -> 32
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.3") -> 22
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.2") -> 18
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20") -> 15
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19.4") -> 13
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19.3") -> 12
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19") -> 9
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.18") -> 8
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.17") -> 7
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.16.2") -> 6
+                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.15") -> 5
+                else -> 4
+            }
+
+            packDir.mkdirs()
+            File(packDir, "pack.mcmeta").writeText(
+                """{"pack":{"pack_format":$packFormat,"description":"Kryon Active Skin"}}"""
+            )
+            val targets = listOf(
+                File(packDir, "assets/minecraft/textures/entity/player/wide/steve.png"),
+                File(packDir, "assets/minecraft/textures/entity/player/slim/alex.png"),
+                File(packDir, "assets/minecraft/textures/entity/steve.png"),
+                File(packDir, "assets/minecraft/textures/entity/alex.png")
+            )
+            targets.forEach { dest ->
+                dest.parentFile?.mkdirs()
+                skinFile.copyTo(dest, overwrite = true)
+            }
+
+            instanceDir.mkdirs()
+            val lines = if (optionsFile.isFile) optionsFile.readLines().toMutableList() else mutableListOf()
+            val rpIdx = lines.indexOfFirst { it.startsWith("resourcePacks:") }
+            if (rpIdx >= 0) {
+                val cur = lines[rpIdx]
+                if (packEntry !in cur && cur.endsWith("]")) {
+                    val inner = cur.removePrefix("resourcePacks:[").removeSuffix("]").trim()
+                    val updatedInner = if (inner.isEmpty()) packEntry else "$inner,$packEntry"
+                    lines[rpIdx] = "resourcePacks:[$updatedInner]"
+                }
+            } else {
+                lines.add("resourcePacks:[\"vanilla\",$packEntry]")
+            }
+            AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
+        }
     }
 
     private fun ensureResolvConf(): File {
@@ -1409,10 +1511,55 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
+                    // Shaders require Iris (on Fabric) + MobileGlues renderer to actually render in-game.
+                    var shaderSetupNote = ""
+                    if (project.resourceKind == ResourceKind.SHADER && outcome.installed.isNotEmpty()) {
+                        val shaderFileName = outcome.installed.first().fileName
+                        val configDir = File(app.instanceManager.instanceDir(instance.id), "config").apply { mkdirs() }
+                        File(configDir, "iris.properties").writeText("shaderPack=$shaderFileName\nenableShaders=true\n")
+
+                        if (instance.modLoader == ModLoader.FABRIC && "iris" !in existing) {
+                            val modsDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+                            val irisOutcome = modCoordinator.installBatch(
+                                targets = listOf("iris" to "Iris Shaders"),
+                                minecraftVersion = instance.minecraftVersion,
+                                modLoader = instance.modLoader,
+                                resourceKind = ResourceKind.MOD,
+                                destinationDir = modsDir,
+                                existingByProjectOrSlug = buildExistingMap(instance.id)
+                            )
+                            irisOutcome.installed.forEach { item ->
+                                app.instanceManager.saveTrackedRecord(
+                                    instance.id,
+                                    TrackedModRecord(
+                                        projectId = item.projectId,
+                                        slug = item.slug,
+                                        fileName = item.fileName,
+                                        title = item.title,
+                                        versionNumber = item.versionNumber,
+                                        kind = ResourceKind.MOD
+                                    )
+                                )
+                            }
+                            if (irisOutcome.installed.isNotEmpty()) {
+                                shaderSetupNote = " + Iris/Sodium enabled"
+                            }
+                        }
+
+                        if (instance.settings.renderer != RendererBackend.MOBILE_GLUES) {
+                            val updatedInst = instance.copy(
+                                settings = instance.settings.copy(renderer = RendererBackend.MOBILE_GLUES)
+                            )
+                            app.instanceManager.saveInstance(updatedInst)
+                            shaderSetupNote += " (switched to MobileGlues)"
+                        }
+                    }
+
                     val msg = when {
                         outcome.installed.isNotEmpty() -> {
                             val deps = (outcome.installed.size - 1).coerceAtLeast(0)
-                            if (deps > 0) "Installed ${project.title} (+$deps dependency)." else "Installed ${project.title}!"
+                            if (deps > 0) "Installed ${project.title} (+$deps dependency)$shaderSetupNote."
+                            else "Installed ${project.title}$shaderSetupNote!"
                         }
                         outcome.skipped.isNotEmpty() -> "${project.title}: ${outcome.skipped.first().second}"
                         outcome.failed.isNotEmpty() -> "${project.title} failed: ${outcome.failed.first().second}"
