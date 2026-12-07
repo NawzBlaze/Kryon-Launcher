@@ -24,16 +24,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.Account
-import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.ui.components.SkinHeadPreview
 
 @Composable
 fun KryonTopBar(
     activeAccount: Account?,
     activeSkinPath: String?,
-    performanceTier: PerformanceTier?,
+    performanceTier: com.kryon.launcher.core.model.PerformanceTier?,
     onProfileClick: () -> Unit
 ) {
     Surface(
@@ -44,26 +45,26 @@ fun KryonTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painter = painterResource(id = R.drawable.kryon_brand_logo),
-                        contentDescription = "Kryon Launcher Logo",
+                        contentDescription = "Kryon",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
                             .border(
                                 1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                RoundedCornerShape(10.dp)
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                RoundedCornerShape(13.dp)
                             )
                     )
-                    Spacer(Modifier.width(10.dp))
-                    Column {
+                    Spacer(Modifier.width(11.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = "KRYON",
                             style = MaterialTheme.typography.titleMedium,
@@ -71,49 +72,51 @@ fun KryonTopBar(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = when (performanceTier) {
-                                PerformanceTier.POTATO -> "Potato Tier · Java Edition"
-                                PerformanceTier.LOW -> "Low Tier · Java Edition"
-                                PerformanceTier.BALANCED -> "Balanced Tier · Java Edition"
-                                PerformanceTier.HIGH -> "High Tier · Java Edition"
-                                null -> "Minecraft Java Edition"
-                            },
+                            text = "JAVA EDITION  ·  ANDROID",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                            CircleShape
-                        )
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), CircleShape)
                         .clickable(onClick = onProfileClick)
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(start = 4.dp, end = 11.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SkinHeadPreview(localFilePath = activeSkinPath, size = 26.dp)
+                        SkinHeadPreview(localFilePath = activeSkinPath, size = 30.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = activeAccount?.username ?: "Player",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(modifier = Modifier.width(92.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                            Text(
+                                text = activeAccount?.username ?: "Player",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = activeAccount?.authType?.displayName ?: "Offline profile",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
             HorizontalDivider(
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
             )
         }
     }
