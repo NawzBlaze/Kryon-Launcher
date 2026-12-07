@@ -197,7 +197,7 @@ fun OnboardingScreen(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = "Finish", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Finish Setup")
+                        Text("Create my world")
                     }
                 }
             }
@@ -221,7 +221,7 @@ private fun WelcomeStep(deviceProfile: DeviceProfile?, optimizationPlan: Optimiz
         )
         Spacer(Modifier.height(24.dp))
         Text(
-            text = "Welcome to Kryon Launcher",
+            text = "Welcome to Kryon",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -229,8 +229,8 @@ private fun WelcomeStep(deviceProfile: DeviceProfile?, optimizationPlan: Optimiz
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "A fast, open-source Minecraft: Java Edition launcher for Android, " +
-                "optimized for low-RAM devices.",
+            text = "Your Minecraft worlds, profiles and character, together in one place. " +
+                "Kryon handles the Android setup behind the scenes.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -307,7 +307,7 @@ private fun NameStep(instanceName: String, onNameChange: (String) -> Unit, defau
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Name Your Instance",
+            text = "Name your first world",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -350,7 +350,7 @@ private fun VersionStep(
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Pick Minecraft Version",
+            text = "Choose your Minecraft version",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -393,7 +393,7 @@ private fun TierStep(
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Pick Performance Tier",
+            text = "Set the performance balance",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,

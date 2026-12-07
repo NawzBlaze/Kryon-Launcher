@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -157,7 +158,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     KryonTopBar(
                         activeAccount = state.activeAccount,
                         activeSkinPath = state.activeSkin?.localFilePath,
-                        performanceTier = state.optimizationPlan?.tier,
                         onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal }
                     )
                     state.statusBanner?.let { banner ->
@@ -209,6 +209,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             bottomBar = {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     tonalElevation = 0.dp
                 ) {
                     KryonTab.entries.forEachIndexed { index, tab ->
@@ -217,7 +218,20 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             selected = selectedTabIndex == index,
                             onClick = { selectedTabIndex = index },
                             icon = { Icon(tab.icon, contentDescription = label) },
-                            label = { Text(label, maxLines = 1) }
+                            label = {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    fontWeight = if (selectedTabIndex == index) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         )
                     }
                 }
@@ -230,6 +244,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         installProgress = installProgress,
                         onSelectInstance = viewModel::selectInstance,
                         onCreateInstance = viewModel::createInstance,
+                        onRenameInstance = viewModel::renameInstance,
                         onDeleteInstance = viewModel::deleteInstance,
                         onToggleMod = viewModel::toggleInstalledMod,
                         onRequestModVersions = viewModel::requestModVersions,

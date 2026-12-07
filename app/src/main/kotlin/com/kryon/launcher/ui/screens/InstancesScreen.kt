@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
@@ -53,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -64,13 +64,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.model.InstalledResource
+import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.SkinFullBodyPreview
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,6 +82,7 @@ fun InstancesScreen(
     installProgress: InstallProgress?,
     onSelectInstance: (String) -> Unit,
     onCreateInstance: (String, String, ModLoader) -> Unit,
+    onRenameInstance: (String, String) -> Unit,
     onDeleteInstance: (String) -> Unit,
     onToggleMod: (String) -> Unit,
     onRequestModVersions: (InstalledResource) -> Unit,
@@ -93,15 +97,10 @@ fun InstancesScreen(
     onBlockedPlay: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
     val plan = state.optimizationPlan
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val heroBorderBrush = remember(primary, secondary) {
-        Brush.horizontalGradient(listOf(primary, secondary))
-    }
-
     val requiredJavaForActive = active?.let {
         MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor
     } ?: 21
@@ -115,78 +114,136 @@ fun InstancesScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Play Console
+        item(key = "personalGreeting", contentType = "personalGreeting") {
+            Column(
+                modifier = Modifier.padding(top = 5.dp, bottom = 1.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val playerName = state.activeAccount?.username
+                    ?.takeIf { it.isNotBlank() && !it.equals("Player", ignoreCase = true) }
+                Text(
+                    text = if (playerName != null) "WELCOME BACK, ${playerName.uppercase()}" else "WELCOME BACK",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Your worlds, your way.",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Pick up where you left off.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Personal world card
         item(key = "hero", contentType = "hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.5.dp, heroBorderBrush, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                        RoundedCornerShape(22.dp)
+                    )
                     .padding(18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = if (active != null) {
-                                        "${active.minecraftVersion} • ${active.modLoader.displayName}"
-                                    } else "No profile selected",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = active?.name ?: "Create a Profile",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "CURRENT WORLD PROFILE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
                             )
-                            Spacer(Modifier.height(4.dp))
-                            state.deviceProfile?.let { dev ->
-                                if (active != null && plan != null) {
-                                    Text(
-                                        text = "${dev.deviceName} (${dev.primaryAbi}) • ${plan.recommendedMaxMemoryMb} MB heap • ${active.settings.resolutionScalePercent}% scale • ${active.settings.targetFpsCap} FPS ceiling",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Text(
+                                text = if (active != null) {
+                                    "${active.minecraftVersion}  ·  ${active.modLoader.displayName}"
+                                } else "Nothing selected yet",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        if (active != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { renameTarget = active },
+                                    enabled = !actionsLocked
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Rename profile ${active.name}",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
                                     )
+                                }
+                                if (state.instances.size > 1) {
+                                    IconButton(
+                                        onClick = { pendingDeleteId = active.id },
+                                        enabled = !actionsLocked
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete profile ${active.name}",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        if (active != null && state.instances.size > 1) {
-                            IconButton(
-                                onClick = { pendingDeleteId = active.id },
-                                enabled = !actionsLocked
-                            ) {
-                                Icon(
-                                    Icons.Default.DeleteOutline,
-                                    contentDescription = "Delete Profile ${active.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = active?.name ?: "Create your first profile",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (active != null) {
+                                    "${plan?.tier?.displayName ?: "Balanced"} settings  ·  ${active.settings.resolutionScalePercent}% render scale"
+                                } else {
+                                    "Keep versions, mods and settings in their own place."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.76f)
+                            )
                         }
+                        SkinFullBodyPreview(
+                            localFilePath = state.activeSkin?.localFilePath,
+                            model = state.activeSkin?.model ?: SkinModel.CLASSIC,
+                            height = 118.dp
+                        )
                     }
 
                     if (installProgress != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "${installProgress.stage} (${installProgress.completed}/${installProgress.total})",
+                                text = "${installProgress.stage}  ·  ${installProgress.completed}/${installProgress.total}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold
                             )
                             val fraction = if (installProgress.total > 0) {
@@ -197,68 +254,69 @@ fun InstancesScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
-                                    .clip(CircleShape)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.secondary,
+                                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
                             )
                         }
                     }
 
-                    // Wrapping status chips for narrow phones & large accessibility fonts
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         StatusChip(
-                            label = if (hasMatchingJava) "Java $requiredJavaForActive ✓" else "Java $requiredJavaForActive needed",
+                            label = if (hasMatchingJava) "Java $requiredJavaForActive ready" else "Java $requiredJavaForActive needed",
                             ready = hasMatchingJava
                         )
                         StatusChip(
-                            label = if (state.isEngineReady) "Engine ✓" else "Engine needed",
+                            label = if (state.isEngineReady) "Engine ready" else "Engine needed",
                             ready = state.isEngineReady
                         )
                         StatusChip(
-                            label = "${state.instanceMods.count { it.enabled }} Mods",
+                            label = "${state.instanceMods.count { it.enabled }} active mods",
                             ready = state.instanceMods.any { it.enabled }
                         )
                     }
 
-                    // Primary Actions
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Button(
                             onClick = onPlayInstance,
                             enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier.weight(1.35f)
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(vertical = 15.dp),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .height(52.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
+                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (installProgress != null) "Preparing..." else "PLAY",
+                                text = if (installProgress != null) "Preparing" else "Play world",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
-
                         OutlinedButton(
                             onClick = onOpenDiscover,
                             enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
                         ) {
                             Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "Browse mods",
+                                text = "Explore",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                         }
                     }
@@ -278,7 +336,7 @@ fun InstancesScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Game performance preset",
+                        text = "Performance profile",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -307,7 +365,7 @@ fun InstancesScreen(
                             ) {
                                 Text(
                                     text = when (tier) {
-                                        PerformanceTier.POTATO -> "Minimal"
+                                        PerformanceTier.POTATO -> "Potato"
                                         PerformanceTier.LOW -> "Low"
                                         PerformanceTier.BALANCED -> "Balanced"
                                         PerformanceTier.HIGH -> "High"
@@ -349,14 +407,14 @@ fun InstancesScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Your Profiles", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Your worlds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     TextButton(
                         onClick = { showCreateDialog = true },
                         enabled = !actionsLocked
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("New Profile", fontWeight = FontWeight.SemiBold)
+                        Text("New profile", fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -409,10 +467,10 @@ fun InstancesScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Mods (${state.instanceMods.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Installed mods (${state.instanceMods.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = onOpenDiscover) {
-                    Text("Browse Mods →", fontWeight = FontWeight.SemiBold)
+                    Text("Explore mods →", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -423,9 +481,9 @@ fun InstancesScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("No mods installed yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("No mods here yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "Browse mods for Minecraft ${active.minecraftVersion}. Check each mod's game version, loader and dependencies before installing.",
+                            text = "Explore releases for Minecraft ${active.minecraftVersion}. Check each mod's loader and dependencies before installing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -574,10 +632,48 @@ fun InstancesScreen(
         )
     }
 
+    renameTarget?.let { target ->
+        var draftName by remember(target.id) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename profile", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Give this world a name that means something to you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it.take(32) },
+                        label = { Text("Profile name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRenameInstance(target.id, draftName)
+                        renameTarget = null
+                    },
+                    enabled = draftName.isNotBlank() && draftName.trim() != target.name
+                ) {
+                    Text("Save name")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     pendingDeleteId?.let { delId ->
         AlertDialog(
             onDismissRequest = { pendingDeleteId = null },
-            title = { Text("Delete Profile?", fontWeight = FontWeight.Bold) },
+            title = { Text("Delete profile?", fontWeight = FontWeight.Bold) },
             text = { Text("This permanently deletes all mods, configs, and worlds inside this profile.") },
             confirmButton = {
                 Button(
@@ -686,13 +782,13 @@ fun InstancesScreen(
 private fun StatusChip(label: String, ready: Boolean) {
     Surface(
         shape = CircleShape,
-        color = if (ready) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
+        color = if (ready) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = if (ready) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -704,7 +800,7 @@ private fun LaunchChecklistRow(label: String, ready: Boolean) {
         Icon(
             imageVector = Icons.Default.CheckCircle,
             contentDescription = if (ready) "Ready" else "Missing",
-            tint = if (ready) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+            tint = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             modifier = Modifier.size(18.dp)
         )
         Spacer(Modifier.width(8.dp))
@@ -729,7 +825,7 @@ private fun CreateInstanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create New Profile", fontWeight = FontWeight.Bold) },
+        title = { Text("Create a new profile", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(

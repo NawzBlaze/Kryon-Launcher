@@ -371,6 +371,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(reducedAnimations = enabled) }
     }
 
+    fun renameInstance(instanceId: String, rawName: String) {
+        val name = rawName.trim().take(32)
+        if (name.isBlank()) {
+            _uiState.update { it.copy(statusBanner = "A profile needs a name.") }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            if (operationMutex.isLocked) return@launch
+            operationMutex.withLock {
+                val current = app.instanceManager.listInstances().firstOrNull { it.id == instanceId }
+                    ?: return@withLock
+                if (current.name == name) return@withLock
+                app.instanceManager.saveInstance(current.copy(name = name))
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Profile renamed to $name."
+                    )
+                }
+            }
+        }
+    }
+
     fun selectInstance(instanceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             if (operationMutex.isLocked) return@launch
