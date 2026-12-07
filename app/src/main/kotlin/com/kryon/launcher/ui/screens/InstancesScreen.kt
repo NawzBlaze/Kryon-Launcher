@@ -68,9 +68,11 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.SkinFullBodyPreview
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -115,58 +117,68 @@ fun InstancesScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Play Console
+        item(key = "personalGreeting", contentType = "personalGreeting") {
+            Column(
+                modifier = Modifier.padding(top = 5.dp, bottom = 1.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val playerName = state.activeAccount?.username
+                    ?.takeIf { it.isNotBlank() && !it.equals("Player", ignoreCase = true) }
+                Text(
+                    text = if (playerName != null) "WELCOME BACK, ${playerName.uppercase()}" else "WELCOME BACK",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Your worlds, your way.",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Pick up where you left off.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Personal world card
         item(key = "hero", contentType = "hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.5.dp, heroBorderBrush, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                        RoundedCornerShape(22.dp)
+                    )
                     .padding(18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = if (active != null) {
-                                        "${active.minecraftVersion} • ${active.modLoader.displayName}"
-                                    } else "No profile selected",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = active?.name ?: "Create a Profile",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "CURRENT WORLD PROFILE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
                             )
-                            Spacer(Modifier.height(4.dp))
-                            state.deviceProfile?.let { dev ->
-                                if (active != null && plan != null) {
-                                    Text(
-                                        text = "${dev.deviceName} (${dev.primaryAbi}) • ${plan.recommendedMaxMemoryMb} MB heap • ${active.settings.resolutionScalePercent}% scale • ${active.settings.targetFpsCap} FPS ceiling",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (active != null) {
+                                    "${active.minecraftVersion}  ·  ${active.modLoader.displayName}"
+                                } else "Nothing selected yet",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
-
                         if (active != null && state.instances.size > 1) {
                             IconButton(
                                 onClick = { pendingDeleteId = active.id },
@@ -174,19 +186,53 @@ fun InstancesScreen(
                             ) {
                                 Icon(
                                     Icons.Default.DeleteOutline,
-                                    contentDescription = "Delete Profile ${active.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    contentDescription = "Delete profile ${active.name}",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
                                 )
                             }
                         }
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = active?.name ?: "Create your first profile",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (active != null) {
+                                    "${plan?.tier?.displayName ?: "Balanced"} settings  ·  ${active.settings.resolutionScalePercent}% render scale"
+                                } else {
+                                    "Keep versions, mods and settings in their own place."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.76f)
+                            )
+                        }
+                        SkinFullBodyPreview(
+                            localFilePath = state.activeSkin?.localFilePath,
+                            model = state.activeSkin?.model ?: SkinModel.CLASSIC,
+                            height = 118.dp
+                        )
+                    }
+
                     if (installProgress != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "${installProgress.stage} (${installProgress.completed}/${installProgress.total})",
+                                text = "${installProgress.stage}  ·  ${installProgress.completed}/${installProgress.total}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold
                             )
                             val fraction = if (installProgress.total > 0) {
@@ -197,68 +243,69 @@ fun InstancesScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
-                                    .clip(CircleShape)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.secondary,
+                                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
                             )
                         }
                     }
 
-                    // Wrapping status chips for narrow phones & large accessibility fonts
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         StatusChip(
-                            label = if (hasMatchingJava) "Java $requiredJavaForActive ✓" else "Java $requiredJavaForActive needed",
+                            label = if (hasMatchingJava) "Java $requiredJavaForActive ready" else "Java $requiredJavaForActive needed",
                             ready = hasMatchingJava
                         )
                         StatusChip(
-                            label = if (state.isEngineReady) "Engine ✓" else "Engine needed",
+                            label = if (state.isEngineReady) "Engine ready" else "Engine needed",
                             ready = state.isEngineReady
                         )
                         StatusChip(
-                            label = "${state.instanceMods.count { it.enabled }} Mods",
+                            label = "${state.instanceMods.count { it.enabled }} active mods",
                             ready = state.instanceMods.any { it.enabled }
                         )
                     }
 
-                    // Primary Actions
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Button(
                             onClick = onPlayInstance,
                             enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier.weight(1.35f)
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(vertical = 15.dp),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .height(52.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
+                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (installProgress != null) "Preparing..." else "PLAY",
+                                text = if (installProgress != null) "Preparing" else "Play world",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
                         }
-
                         OutlinedButton(
                             onClick = onOpenDiscover,
                             enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
                         ) {
                             Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "Browse mods",
+                                text = "Explore",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                         }
                     }
