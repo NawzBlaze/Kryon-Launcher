@@ -18,8 +18,8 @@ class ControlLayoutConfigTest {
     fun `default config matches pre-Phase-3 behaviour for existing fields`() {
         val config = ControlLayoutConfig()
         assertTrue(config.useJoystick)
-        assertEquals(1.0f, config.buttonScale, 0.001f)
-        assertEquals(0.78f, config.opacity, 0.001f)
+        assertEquals(0.86f, config.buttonScale, 0.001f)
+        assertEquals(0.50f, config.opacity, 0.001f)
         assertFalse(config.leftHanded)
         assertEquals(0f, config.joystickOffsetX, 0.001f)
         assertEquals(0f, config.joystickOffsetY, 0.001f)
@@ -43,7 +43,7 @@ class ControlLayoutConfigTest {
         assertFalse(config.autoJump)
         // sneakMode and sprintMode = TOGGLE match the old onTapToggle behaviour.
         assertEquals(ToggleMode.TOGGLE, config.sneakMode)
-        assertEquals(ToggleMode.TOGGLE, config.sprintMode)
+        assertEquals(ToggleMode.DOUBLE_TAP_FORWARD, config.sprintMode)
         // hotbarOffsetX = 0 matches the old fixed-center hotbar.
         assertEquals(0f, config.hotbarOffsetX, 0.001f)
         // profileName = "Default" so existing configs upgrade cleanly.
@@ -138,6 +138,7 @@ class ControlLayoutConfigTest {
             """{"buttonScale":1.1}"""
         )
         assertFalse(config.showHotbarWidget)
+        assertEquals(2, config.layoutVersion)
         val enabled = json.decodeFromString(
             ControlLayoutConfig.serializer(),
             """{"buttonScale":1.1,"showHotbarWidget":true}"""
