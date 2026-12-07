@@ -136,6 +136,16 @@
     });
   });
 
+  // Interactive Hotbar slots inside HUD preview
+  const hotbarSlots = document.querySelectorAll(".hb-slot");
+  hotbarSlots.forEach((slot) => {
+    slot.style.cursor = "pointer";
+    slot.addEventListener("click", () => {
+      hotbarSlots.forEach((s) => s.classList.remove("active"));
+      slot.classList.add("active");
+    });
+  });
+
   // Live GitHub Releases metadata
   fetch("https://api.github.com/repos/NawzBlaze/Kryon-Launcher/releases/latest", {
     headers: { Accept: "application/vnd.github+json" }
@@ -145,6 +155,7 @@
       if (!rel || !rel.tag_name) return;
       const tag = rel.tag_name;
       const apk = (rel.assets || []).find((a) => a.name && a.name.endsWith(".apk"));
+      const sha = (rel.assets || []).find((a) => a.name && a.name.endsWith(".apk.sha256"));
       const dlUrl = apk ? apk.browser_download_url : rel.html_url;
       const sizeMb = apk ? `${(apk.size / (1024 * 1024)).toFixed(1)} MB` : "";
 
@@ -152,7 +163,9 @@
       setText("window-version-pill", tag);
       setText("hero-pill-text", sizeMb ? `${tag} · ${sizeMb} · GPL-3.0` : `${tag} · Open-Source GPL-3.0`);
       setText("hero-version-tag", sizeMb ? `${tag} · ${sizeMb}` : tag);
-      if (sizeMb) setText("footer-apk-meta", `${tag} · ${sizeMb}`);
+      if (sizeMb) {
+        setText("footer-apk-meta", sha ? `${tag} · ${sizeMb} · SHA-256` : `${tag} · ${sizeMb}`);
+      }
 
       ["nav-download-btn", "hero-download-btn", "hero-pill-link"].forEach((id) => {
         const el = document.getElementById(id);

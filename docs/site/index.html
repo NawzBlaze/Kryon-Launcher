@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -258,11 +258,16 @@
 
                     <div class="hud-top-bar mono">
                       <span class="hud-chip">60 FPS · MobileGlues</span>
-                      <div class="hud-top-btns">
+                      <div class="hud-center-pill">
                         <span>F5</span>
                         <span>Chat</span>
                         <span>Inv</span>
-                        <span>Pause</span>
+                        <span>Q</span>
+                        <span>II</span>
+                      </div>
+                      <div class="hud-top-btns">
+                        <span>Eye</span>
+                        <span>Menu</span>
                       </div>
                     </div>
 
@@ -284,9 +289,9 @@
                       </div>
 
                       <div class="hud-action-cluster mono">
+                        <span class="act-btn act-secondary">Sneak</span>
                         <span class="act-btn">Attack</span>
                         <span class="act-btn">Use</span>
-                        <span class="act-btn">Sneak</span>
                         <span class="act-btn act-jump">Jump</span>
                       </div>
                     </div>
@@ -357,13 +362,13 @@
       <div class="container stack-inner mono">
         <span>Kotlin &amp; Jetpack Compose</span>
         <span class="sep">·</span>
-        <span>Zalith 2.9 JNI Bridge</span>
+        <span>Zalith 2.9.2 JNI &amp; SDL3</span>
         <span class="sep">·</span>
         <span>GL4ES &amp; MobileGlues</span>
         <span class="sep">·</span>
         <span>OpenJDK 8 / 17 / 21 / 25</span>
         <span class="sep">·</span>
-        <span>Android Keystore AES-256-GCM</span>
+        <span>Atomic Storage &amp; Keystore AES-256-GCM</span>
       </div>
     </section>
 
@@ -443,20 +448,20 @@
 
         <div class="controls-grid">
           <div class="ctrl-card">
-            <h3>360° Analog Joystick</h3>
-            <p>Floating or fixed stick with configurable 5%–50% deadzone and double-tap forward to sprint.</p>
+            <h3>Compact Circular Glass HUD</h3>
+            <p>98dp thumbstick with sprint-ring feedback and ergonomic circular action buttons with haptic ticks — zero blocky clutter.</p>
           </div>
           <div class="ctrl-card">
-            <h3>Live Layout &amp; Opacity Editor</h3>
-            <p>Drag any control cluster anywhere, scale buttons 70%–140%, and dial opacity from 15% to 100%.</p>
+            <h3>Single-Pill Quick Menu</h3>
+            <p>Logs, Layout Editor, Hotbar Overlay, and Exit collapse into one sleek top-right Menu drawer to keep your view wide open.</p>
           </div>
           <div class="ctrl-card">
-            <h3>Swipeable 9-Slot Hotbar</h3>
-            <p>Tap or swipe horizontally across the hotbar, with quick F5 camera, IME keyboard, Inventory, and Drop.</p>
+            <h3>Non-Blocking Layout Editor</h3>
+            <p>Drag controls freely with one-tap Compact, Standard, and Lefty presets, 60%–135% scaling, and 20%–100% opacity.</p>
           </div>
           <div class="ctrl-card">
-            <h3>Hold, Toggle &amp; Left-Handed</h3>
-            <p>Independent Hold/Toggle modes for Sneak &amp; Sprint, Auto-Jump, Invert-Y, and Left-Handed flip.</p>
+            <h3>Native Hotbar &amp; Gamepad</h3>
+            <p>Invisible tap/swipe hotbar strip over Minecraft's own bar, Hold/Toggle Sneak &amp; Sprint, Auto-Jump, and SDL3 gamepads.</p>
           </div>
         </div>
       </div>
@@ -627,6 +632,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

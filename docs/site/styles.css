@@ -748,17 +748,28 @@ code {
   position: relative;
   z-index: 2;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
-  font-size: 0.72rem;
+  padding: 12px 16px;
+  font-size: 0.7rem;
 }
 
 .hud-chip {
-  background: rgba(11, 11, 18, 0.7);
+  background: rgba(11, 11, 18, 0.65);
   border: 1px solid rgba(255, 255, 255, 0.14);
   padding: 4px 10px;
   border-radius: 999px;
   color: var(--green);
+}
+
+.hud-center-pill {
+  display: flex;
+  gap: 8px;
+  background: rgba(11, 11, 18, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: var(--text-strong);
 }
 
 .hud-top-btns {
@@ -767,10 +778,10 @@ code {
 }
 
 .hud-top-btns span {
-  background: rgba(11, 11, 18, 0.7);
+  background: rgba(11, 11, 18, 0.65);
   border: 1px solid rgba(255, 255, 255, 0.16);
   padding: 4px 10px;
-  border-radius: 7px;
+  border-radius: 999px;
   color: var(--text-strong);
 }
 
@@ -830,24 +841,33 @@ code {
 
 .hud-action-cluster {
   display: grid;
-  grid-template-columns: repeat(2, 54px);
+  grid-template-columns: repeat(2, 48px);
+  align-items: center;
+  justify-items: center;
   gap: 8px;
 }
 
 .act-btn {
-  height: 44px;
+  width: 48px;
+  height: 48px;
   display: grid;
   place-items: center;
-  font-size: 0.7rem;
+  font-size: 0.64rem;
   font-weight: 600;
   color: var(--text-strong);
-  background: rgba(11, 11, 18, 0.55);
-  border: 1.5px solid rgba(255, 255, 255, 0.3);
-  border-radius: 12px;
+  background: rgba(11, 11, 18, 0.5);
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  border-radius: 50%;
+}
+
+.act-secondary {
+  width: 40px;
+  height: 40px;
+  font-size: 0.6rem;
 }
 
 .act-jump {
-  border-color: rgba(92, 200, 255, 0.65);
+  border-color: rgba(92, 200, 255, 0.75);
   background: rgba(92, 200, 255, 0.25);
 }
 
