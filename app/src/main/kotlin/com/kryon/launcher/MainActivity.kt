@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -80,6 +81,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Keep the app canvas continuous behind camera cutouts and gesture navigation.
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         setContent {
             KryonRootApp()
         }
@@ -132,7 +140,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
 
     SideEffect {
         val window = (context as? Activity)?.window ?: return@SideEffect
-        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = state.themePreset.isLight
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = state.themePreset.isLight
+            isAppearanceLightNavigationBars = state.themePreset.isLight
+        }
     }
 
     KryonTheme(preset = state.themePreset) {
@@ -153,6 +164,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
         }
 
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     KryonTopBar(

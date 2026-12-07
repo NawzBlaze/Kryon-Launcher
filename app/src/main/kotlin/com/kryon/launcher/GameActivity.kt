@@ -210,6 +210,9 @@ class GameActivity : ComponentActivity() {
             )
         }
         relaunchOnExit = config.relaunchLauncherOnExit
+        if (config.libJliPath.isNotBlank()) {
+            saveLaunchCheckpoint(config, "GameActivity opened; preparing Minecraft runtime")
+        }
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
@@ -235,6 +238,10 @@ class GameActivity : ComponentActivity() {
         if (config.libJliPath.isNotBlank()) {
             NativeLibraryLoader.configureEngineDir(resolvedEngineDir)
             hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
+            saveLaunchCheckpoint(
+                config,
+                if (hostBridgeLoaded) "Native engine libraries loaded" else "Native engine load failed: ${NativeLibraryLoader.getLastError() ?: "unknown error"}"
+            )
             android.util.Log.e("KryonGame", "onCreate: hostBridgeLoaded=$hostBridgeLoaded err=${NativeLibraryLoader.getLastError()} engine=$resolvedEngineDir jli=${config.libJliPath} args=${config.launchArgs.size}")
         } else {
             // Touch controls editor preview: stays native-free (no engine load, no surface
@@ -402,7 +409,10 @@ class GameActivity : ComponentActivity() {
                         }
                         CallbackBridge.setGraphicOutputListener(
                             CallbackBridge.GraphicOutputListener {
-                                firstFrameRendered = true
+                                if (!firstFrameRendered) {
+                                    firstFrameRendered = true
+                                    saveLaunchCheckpoint(config, "Minecraft rendered its first frame")
+                                }
                                 jvmStatus = "${config.instanceName} • Rendering"
                             }
                         )
@@ -493,6 +503,7 @@ class GameActivity : ComponentActivity() {
                                     }
 
                                     if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted) {
+                                        saveLaunchCheckpoint(config, "Android surface ready; starting JVM")
                                         jvmStarted = true
                                         android.util.Log.e("KryonGame", "surfaceCreated: starting KryonJvmThread ${scaled.gameWidth}x${scaled.gameHeight}")
                                         thread(name = "KryonJvmThread") {
@@ -1609,6 +1620,7 @@ class GameActivity : ComponentActivity() {
     ) {
         val activeAbi = AbiUtils.activeProcessAbi()
         launchStage = "JVM boot started"
+        saveLaunchCheckpoint(config, launchStage)
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")
         log("ABI=$activeAbi | Java=${config.javaMajor} | Renderer=${config.rendererId} | POJAV_RENDERER=${config.environment["POJAV_RENDERER"]}")
@@ -1639,6 +1651,7 @@ class GameActivity : ComponentActivity() {
             }
 
             launchStage = "Applying process environment"
+            saveLaunchCheckpoint(config, launchStage)
             log("Phase 2/5: Applying process environment variables...")
             config.environment.forEach { (k, v) ->
                 Os.setenv(k, v, true)
@@ -1665,6 +1678,7 @@ class GameActivity : ComponentActivity() {
             }
 
             launchStage = "Checking Java launcher and loading JRE libraries"
+            saveLaunchCheckpoint(config, launchStage)
             log("Phase 3/5: Checking the Java launcher path and preloading JRE libraries...")
             prepareJavaLauncher(config, activeAbi, log)
             dlopenJreInOrder(config.jreRoot, config.libJliPath, activeAbi)
@@ -1682,6 +1696,7 @@ class GameActivity : ComponentActivity() {
             }
 
             launchStage = "Installing JVM exit hook and selecting working directory"
+            saveLaunchCheckpoint(config, launchStage)
             log("Phase 4/5: Installing exit hook and working directory...")
             ZLBridge.setupExitMethod(applicationContext)
             ZLBridge.initializeGameExitHook()
@@ -1697,11 +1712,13 @@ class GameActivity : ComponentActivity() {
                 .take(20)
                 .joinToString(" ")
             launchStage = "Calling VMLauncher.launchJVM / JLI_Launch"
+            saveLaunchCheckpoint(config, launchStage)
             log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
             android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
 
             val code = VMLauncher.launchJVM(config.launchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
+            if (code == 0) clearLaunchCheckpoint() else saveLaunchCheckpoint(config, launchStage)
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")
             onFinished(code)
@@ -1833,6 +1850,42 @@ class GameActivity : ComponentActivity() {
             }
     }
 
+    /**
+     * A native SIGSEGV/abort can kill the dedicated :game process without running a
+     * Kotlin exception handler. This small, token-free checkpoint lets the launcher
+     * process recover the last known launch phase and Minecraft log after that happens.
+     */
+    @Synchronized
+    private fun saveLaunchCheckpoint(config: PendingLaunchConfig, stage: String) {
+        runCatching {
+            val target = File(filesDir, "active_game_session.txt")
+            val temporary = File(filesDir, "active_game_session.tmp")
+            temporary.writeText(buildString {
+                appendLine("TimestampMs: ${System.currentTimeMillis()}")
+                appendLine("InstanceId: ${config.instanceId}")
+                appendLine("Instance: ${config.instanceName.take(100)}")
+                appendLine("Minecraft: ${config.minecraftVersion} | Java ${config.javaMajor}")
+                appendLine("Renderer: ${config.rendererId}")
+                appendLine("ABI: ${AbiUtils.activeProcessAbi()}")
+                appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                appendLine("WorkingDir: ${config.workingDir}")
+                appendLine("Stage: ${stage.take(240)}")
+            })
+            if (target.exists()) target.delete()
+            if (!temporary.renameTo(target)) {
+                temporary.copyTo(target, overwrite = true)
+                temporary.delete()
+            }
+        }
+    }
+
+    private fun clearLaunchCheckpoint() {
+        runCatching {
+            File(filesDir, "active_game_session.txt").delete()
+            File(filesDir, "active_game_session.tmp").delete()
+        }
+    }
+
     private fun writeCrashReport(config: PendingLaunchConfig, header: String, body: String) {
         runCatching {
             val crashDir = File(filesDir, "crashes").apply { mkdirs() }
@@ -1877,6 +1930,7 @@ class GameActivity : ComponentActivity() {
                 appendLine(body)
             }
             outFile.writeText(content)
+            clearLaunchCheckpoint()
         }
     }
 
@@ -1884,6 +1938,7 @@ class GameActivity : ComponentActivity() {
         android.util.Log.e("KryonGame", "exitToLauncher: isExiting=$isExiting jvmStarted=$jvmStarted")
         if (isExiting) return
         isExiting = true
+        clearLaunchCheckpoint()
         releaseAllInputsAction?.invoke()
         ZLNativeInvoker.sExitListener = null
         ZLNativeInvoker.sClipboardHandler = null
