@@ -67,13 +67,37 @@ fun DiscoverScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
+        Column(
+            modifier = Modifier.padding(top = 5.dp, bottom = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "THE LIBRARY",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Find your next favourite.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = active?.let { "Showing releases for Minecraft ${it.minecraftVersion} · ${it.modLoader.displayName}" }
+                    ?: "Search mods, shaders and resource packs.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         // Search Bar
         OutlinedTextField(
             value = state.searchQuery,
             onValueChange = onQueryChange,
-            placeholder = { Text("Search mods, shaders, resource packs...") },
+            placeholder = { Text("Search the Modrinth library") },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
