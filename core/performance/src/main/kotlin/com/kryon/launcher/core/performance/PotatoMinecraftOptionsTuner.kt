@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.performance
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.PerformanceTier
 import java.io.File
@@ -161,12 +162,6 @@ object PotatoMinecraftOptionsTuner {
 
         existing.putAll(tuned)
         val serialized = existing.entries.joinToString("\n") { (k, v) -> "$k:$v" } + "\n"
-        val tempFile = File(instanceDir, "options.txt.tmp")
-        tempFile.writeText(serialized)
-        if (optionsFile.exists()) optionsFile.delete()
-        if (!tempFile.renameTo(optionsFile)) {
-            tempFile.copyTo(optionsFile, overwrite = true)
-            tempFile.delete()
-        }
+        AtomicFileWriter.writeText(optionsFile, serialized)
     }
 }

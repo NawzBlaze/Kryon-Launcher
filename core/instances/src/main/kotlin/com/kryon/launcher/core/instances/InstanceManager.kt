@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.instances
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.MinecraftInstance
@@ -75,16 +76,7 @@ class InstanceManager(private val instancesRootDir: File) {
         val dir = instanceDir(instance.id)
         dir.mkdirs()
         val target = File(dir, META_FILE)
-        val tmp = File(dir, "$META_FILE.tmp")
-        try {
-            tmp.writeText(json.encodeToString(instance))
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-            }
-        } finally {
-            if (tmp.exists()) tmp.delete()
-        }
+        AtomicFileWriter.writeText(target, json.encodeToString(instance), fsync = true)
     }
 
     fun deleteInstance(instanceId: String): Boolean {
@@ -150,16 +142,7 @@ class InstanceManager(private val instancesRootDir: File) {
                     it.fileName == record.fileName
             }
         val target = File(dir, TRACKED_FILE)
-        val tmp = File(dir, "$TRACKED_FILE.tmp")
-        try {
-            tmp.writeText(json.encodeToString(existing + record))
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-            }
-        } finally {
-            if (tmp.exists()) tmp.delete()
-        }
+        AtomicFileWriter.writeText(target, json.encodeToString(existing + record), fsync = true)
     }
 
     companion object {

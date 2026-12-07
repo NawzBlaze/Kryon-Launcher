@@ -298,6 +298,8 @@ class LaunchArgsBuilderTest {
 
         assertEquals("3.4.1", spec.lwjglVersion)
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.sdl.libname=$engineDir/libSDL3.so"))
+        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared"))
+        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.Debug=true"))
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.DebugLoader=true"))
     }
 

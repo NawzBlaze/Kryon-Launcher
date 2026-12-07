@@ -438,7 +438,7 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
     }
 
     jsize count = (*env)->GetArrayLength(env, jArgs);
-    char** argv = (char**)calloc((size_t)count, sizeof(char*));
+    char** argv = (char**)calloc((size_t)count + 1, sizeof(char*));
     if (!argv) {
         dlclose(jliHandle);
         if (workingDir) (*env)->ReleaseStringUTFChars(env, jWorkingDir, workingDir);

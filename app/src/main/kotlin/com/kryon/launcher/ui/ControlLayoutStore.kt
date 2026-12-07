@@ -1,5 +1,6 @@
 package com.kryon.launcher.ui
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -18,6 +19,6 @@ object ControlLayoutStore {
 
     fun save(filesDir: File, config: ControlLayoutConfig) {
         val file = File(filesDir, "controls_layout.json")
-        runCatching { file.writeText(json.encodeToString(config)) }
+        runCatching { AtomicFileWriter.writeText(file, json.encodeToString(config), fsync = true) }
     }
 }

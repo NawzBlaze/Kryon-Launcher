@@ -518,7 +518,7 @@ class RendererPackManager(
 
     companion object {
         const val ZALITH_VERSION = "2.9.2"
-        private const val USER_AGENT = "KryonLauncher/0.6.0"
+        private const val USER_AGENT = "KryonLauncher/0.6.5"
 
         val REQUIRED_ENGINE_LIBS = setOf(
             "libbytehook.so",
@@ -540,6 +540,9 @@ class RendererPackManager(
             "libmobileglues.so",
             "libSimpleFPEWrapper.so",
             "libshaderconv.so",
+            "libspirv-cross-c-shared.so",
+            "libspvc.so",
+            "libshaderc_shared.so",
             "libc++_shared.so",
             "liblinkerhook.so",
             "libjnidispatch.so",

@@ -23,6 +23,10 @@ on:
     paths:
       - '.github/releases/**'
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -125,15 +129,15 @@ jobs:
           KRYON_KEY_PASSWORD: ${{ secrets.KRYON_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          trap 'rm -f /tmp/kryon-release.keystore' EXIT
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KRYON_KEYSTORE_PASSWORD" ] && [ -n "$KRYON_KEY_ALIAS" ] && [ -n "$KRYON_KEY_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 -d > /tmp/kryon-release.keystore
             export KRYON_KEYSTORE_PATH=/tmp/kryon-release.keystore
             ./gradlew assembleRelease --no-daemon
             APK=$(find app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)
           else
-            echo "Release signing secrets not configured; building shared-keystore debug APK."
-            ./gradlew assembleDebug --no-daemon
-            APK=$(find app/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)
+            echo "::error::Release signing secrets (KRYON_KEYSTORE_BASE64, KRYON_KEYSTORE_PASSWORD, KRYON_KEY_ALIAS, KRYON_KEY_PASSWORD) are required; refusing to publish a debuggable .debug APK."
+            exit 1
           fi
           [ -n "$APK" ] || { echo "::error::No APK produced by Gradle."; exit 1; }
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
@@ -211,4 +215,11 @@ jobs:
             cat /tmp/asset.json
             exit 1
           fi
+          sha256sum "$APK" | awk '{print $1 "  Kryon-'"$TAG"'.apk"}' > /tmp/Kryon-$TAG.apk.sha256
+          curl -s -o /dev/null -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" \
+            --data-binary "@/tmp/Kryon-$TAG.apk.sha256" \
+            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=Kryon-$TAG.apk.sha256" || true
           echo "APK published: $(jq -r '.browser_download_url' /tmp/asset.json)"

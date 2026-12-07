@@ -15,6 +15,7 @@ import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.installer.PreparedGameFiles
 import com.kryon.launcher.core.instances.TrackedModRecord
 import com.kryon.launcher.core.model.Account
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
@@ -43,6 +44,7 @@ import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -123,17 +125,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val _installProgress = MutableStateFlow<InstallProgress?>(null)
     val installProgress: StateFlow<InstallProgress?> = _installProgress.asStateFlow()
 
+    @Volatile
+    private var launchDispatchInProgress = false
+
     private val _crashReportText = MutableStateFlow<String?>(null)
     val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
     private var displayedCrashFiles: List<File> = emptyList()
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            bootstrap()
+            runCatching { bootstrap() }.onFailure { err ->
+                android.util.Log.e("KryonLauncher", "Bootstrap failed", err)
+                _uiState.update {
+                    it.copy(
+                        needsOnboarding = false,
+                        statusBanner = "Startup warning: ${err.message ?: "failed to load launcher state"}"
+                    )
+                }
+            }
         }
     }
 
     private suspend fun bootstrap() {
+        // KR-02: Remove any stale launch config left behind by a crashed/killed launcher session.
+        runCatching { File(app.filesDir, "pending_launch.json").delete() }
+        runCatching { File(app.filesDir, "pending_launch.json.tmp").delete() }
         val device = DeviceProfiler.inspect(app)
         val savedTierName = prefs.getString("perf_tier", null)
         val savedTier = savedTierName?.let { name -> PerformanceTier.entries.find { it.name == name } }
@@ -934,6 +950,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
+        if (launchDispatchInProgress || operationMutex.isLocked) return
         val state = _uiState.value
         if (libJliPath.isNullOrBlank() || !state.isEngineReady) {
             reportLaunchBlocked()
@@ -953,79 +970,94 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val totalRamMb = state.deviceProfile?.totalRamMb ?: 4096
-        val lowRamFreeLauncher = totalRamMb <= 3400
+        launchDispatchInProgress = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // KR-15: Re-profile live free RAM immediately before launch.
+                val freshDevice = DeviceProfiler.inspect(app)
+                val totalRamMb = freshDevice.totalRamMb
+                val lowRamFreeLauncher = totalRamMb <= 3400
 
-        val updatedInstance = active.copy(lastPlayedEpochMs = System.currentTimeMillis())
-        app.instanceManager.saveInstance(updatedInstance)
+                val updatedInstance = active.copy(lastPlayedEpochMs = System.currentTimeMillis())
+                app.instanceManager.saveInstance(updatedInstance)
 
-        val config = PendingLaunchConfig(
-            instanceId = active.id,
-            instanceName = active.name,
-            minecraftVersion = active.minecraftVersion,
-            javaMajor = matchedJre.majorVersion,
-            rendererId = spec.activeRenderer.id,
-            rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
-            scalePercent = active.settings.resolutionScalePercent,
-            workingDir = spec.workingDir.absolutePath,
-            jreRoot = matchedJre.rootDir.absolutePath,
-            libJliPath = libJliPath,
-            nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
-            ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
-            runtimeLibraryPath = spec.runtimeLibraryPath,
-            relaunchLauncherOnExit = lowRamFreeLauncher,
-            launchArgs = spec.jvmArgs + spec.gameArgs,
-            environment = spec.environment,
-            accountId = spec.accountId,
-            needsSessionToken = spec.needsSessionToken
-        )
-        writeLaunchConfigAtomically(config)
+                val config = PendingLaunchConfig(
+                    instanceId = active.id,
+                    instanceName = active.name,
+                    minecraftVersion = active.minecraftVersion,
+                    javaMajor = matchedJre.majorVersion,
+                    rendererId = spec.activeRenderer.id,
+                    rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
+                    scalePercent = active.settings.resolutionScalePercent,
+                    workingDir = spec.workingDir.absolutePath,
+                    jreRoot = matchedJre.rootDir.absolutePath,
+                    libJliPath = libJliPath,
+                    nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+                    ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
+                    runtimeLibraryPath = spec.runtimeLibraryPath,
+                    relaunchLauncherOnExit = lowRamFreeLauncher,
+                    launchArgs = spec.jvmArgs + spec.gameArgs,
+                    environment = spec.environment,
+                    accountId = spec.accountId,
+                    needsSessionToken = spec.needsSessionToken
+                )
+                val writeResult = writeLaunchConfigAtomically(config)
+                if (writeResult.isFailure) {
+                    val reason = writeResult.exceptionOrNull()?.message ?: "Could not prepare launch configuration."
+                    _uiState.update {
+                        it.copy(
+                            launchBlockedReason = reason,
+                            statusBanner = reason
+                        )
+                    }
+                    return@launch
+                }
 
-        val intent = Intent(context, GameActivity::class.java).apply {
-            if (context !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val intent = Intent(context, GameActivity::class.java).apply {
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    putExtra(GameActivity.EXTRA_CONFIG_PATH, File(app.filesDir, "pending_launch.json").absolutePath)
+                }
+                withContext(Dispatchers.Main) {
+                    dismissLaunchPreview()
+                    context.startActivity(intent)
+                }
+                kotlinx.coroutines.delay(1200)
+            } catch (err: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        launchBlockedReason = "Launch failed: ${err.message}",
+                        statusBanner = "Launch failed: ${err.message}"
+                    )
+                }
+            } finally {
+                launchDispatchInProgress = false
             }
-            putExtra(GameActivity.EXTRA_CONFIG_PATH, File(app.filesDir, "pending_launch.json").absolutePath)
         }
-        dismissLaunchPreview()
-        context.startActivity(intent)
     }
 
     fun openTouchControlsEditor(context: Context) {
-        val active = _uiState.value.activeInstance
-        val config = PendingLaunchConfig(
-            instanceName = active?.name ?: "Touch Layout",
-            rendererId = "preview",
-            scalePercent = active?.settings?.resolutionScalePercent ?: 75
-        )
-        writeLaunchConfigAtomically(config)
         context.startActivity(
             Intent(context, GameActivity::class.java).apply {
-                putExtra(GameActivity.EXTRA_CONFIG_PATH, File(app.filesDir, "pending_launch.json").absolutePath)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                putExtra(GameActivity.EXTRA_PREVIEW_ONLY, true)
             }
         )
     }
 
-    private fun writeLaunchConfigAtomically(rawConfig: PendingLaunchConfig) {
+    private fun writeLaunchConfigAtomically(rawConfig: PendingLaunchConfig): Result<Unit> = runCatching {
         val config = rawConfig.copy(
             launchArgs = LaunchArgsBuilder.redactSensitiveArgs(rawConfig.launchArgs)
                 .map { arg -> if (arg == LaunchArgsBuilder.REDACTED) LaunchArgsBuilder.TOKEN_PLACEHOLDER else arg }
         )
         if (LaunchArgsBuilder.containsSensitiveToken(config.launchArgs.joinToString(" "))) {
-            android.util.Log.e("KryonLauncher", "Refusing to persist launch config containing a token-shaped value")
-            return
+            error("Refusing to persist launch configuration containing an unredacted session token.")
         }
         val target = File(app.filesDir, "pending_launch.json")
-        val tmp = File(app.filesDir, "pending_launch.json.tmp")
-        try {
-            tmp.writeText(Json.encodeToString(config))
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-            }
-        } finally {
-            if (tmp.exists()) tmp.delete()
-        }
+        AtomicFileWriter.writeText(target, Json.encodeToString(config), fsync = true)
     }
 
     fun installRecommendedJre(requiredMajor: Int) {

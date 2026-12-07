@@ -72,8 +72,9 @@ object PotatoOptimizer {
             tier == PerformanceTier.BALANCED ||
             device.totalRamMb <= 4500
         ) {
+            val safeFloor = minOf(384, (device.availableRamMb * 0.75f).toInt().coerceAtLeast(256))
             ((device.availableRamMb * 0.80f).toInt() - 128)
-                .coerceAtLeast(384)
+                .coerceAtLeast(safeFloor)
                 .coerceAtMost(maxSafeForDevice)
         } else {
             null

@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.auth
 
 import com.kryon.launcher.core.model.Account
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,12 +59,28 @@ class AccountRepository(
         prettyPrint = true
     }
 
+    @Volatile
+    var lastLoadWarning: String? = null
+        private set
+    private val preservedProtectedTokens = mutableMapOf<String, String>()
+
     @Synchronized
     fun loadAccounts(): List<Account> {
+        lastLoadWarning = null
         if (!storageFile.exists()) return emptyList()
+        val rawContent = runCatching { storageFile.readText() }.getOrElse { err ->
+            lastLoadWarning = "Could not read accounts file: ${err.message}"
+            return emptyList()
+        }
         val stored = runCatching {
-            json.decodeFromString<List<Account>>(storageFile.readText())
-        }.getOrElse { return emptyList() }
+            json.decodeFromString<List<Account>>(rawContent)
+        }.getOrElse {
+            // KR-07: Preserve corrupt file with timestamped backup instead of wiping it.
+            val backup = File(storageFile.parentFile, "${storageFile.name}.corrupt-${System.currentTimeMillis()}")
+            runCatching { AtomicFileWriter.moveReplacing(storageFile, backup) }
+            lastLoadWarning = "Saved accounts file was corrupted and backed up to ${backup.name}."
+            return emptyList()
+        }
 
         var needsMigrationSave = false
         val decrypted = stored.map { acc ->
@@ -77,19 +94,19 @@ class AccountRepository(
             } else {
                 val plain = tokenProtector.unprotect(rawToken)
                 if (plain == null) {
-                    // Keystore key was invalidated (restore/re-install, lock-screen change) or the
-                    // blob is corrupt. Never pretend this account can launch: drop the dead token and
-                    // flag it so the UI asks for a fresh sign-in.
-                    needsMigrationSave = true
+                    // KR-08: Preserve encrypted blob in memory so subsequent saveAccounts() calls
+                    // do not overwrite it while Keystore is transiently unavailable.
+                    preservedProtectedTokens[acc.id] = rawToken
                     acc.copy(accessToken = "", needsReauthentication = true)
                 } else {
+                    preservedProtectedTokens.remove(acc.id)
                     acc.copy(accessToken = plain)
                 }
             }
         }
 
         if (needsMigrationSave) {
-            // saveAccounts() must not re-encrypt the marker flag away; it only touches tokens.
+            // Only rewrite when migrating legacy plaintext tokens to encrypted form.
             saveAccounts(decrypted)
         }
         return decrypted
@@ -97,11 +114,12 @@ class AccountRepository(
 
     @Synchronized
     fun saveAccounts(accounts: List<Account>) {
-        storageFile.parentFile?.mkdirs()
         val protectedAccounts = accounts.map { acc ->
             if (acc.accessToken.isBlank()) {
-                acc
+                val preserved = if (acc.needsReauthentication) preservedProtectedTokens[acc.id] else null
+                if (preserved != null) acc.copy(accessToken = preserved, needsReauthentication = false) else acc
             } else {
+                preservedProtectedTokens.remove(acc.id)
                 val enc = if (tokenProtector.isProtected(acc.accessToken)) {
                     acc.accessToken
                 } else {
@@ -110,13 +128,7 @@ class AccountRepository(
                 acc.copy(accessToken = enc)
             }
         }
-        val tempFile = File(storageFile.parentFile, "${storageFile.name}.tmp")
-        tempFile.writeText(json.encodeToString(protectedAccounts))
-        if (storageFile.exists()) storageFile.delete()
-        if (!tempFile.renameTo(storageFile)) {
-            tempFile.copyTo(storageFile, overwrite = true)
-            tempFile.delete()
-        }
+        AtomicFileWriter.writeText(storageFile, json.encodeToString(protectedAccounts), fsync = true)
     }
 
     fun addOfflineAccount(username: String): Account {

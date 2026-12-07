@@ -88,7 +88,7 @@ class MojangInstaller(
                 error(parsedVersion.unsupportedReason() ?: "Unsupported Minecraft version $minecraftVersion")
             }
 
-            ensureFreeSpace(gameDataRoot, 250L * 1024L * 1024L)
+            ensureFreeSpace(gameDataRoot, 650L * 1024L * 1024L)
             onProgress(InstallProgress("Fetching Mojang manifest...", 0, 1))
             val manifest = fetchVersionManifest().getOrThrow()
             val summary = manifest.versions.find { it.id == minecraftVersion }
@@ -222,10 +222,7 @@ class MojangInstaller(
             if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
                 error("SHA-1 mismatch for ${target.name}")
             }
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-            }
+            com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(temp, target)
         } finally {
             if (temp.exists()) temp.delete()
         }
@@ -240,17 +237,7 @@ class MojangInstaller(
     }
 
     private fun writeAtomicText(target: File, content: String) {
-        target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        try {
-            temp.writeText(content)
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-            }
-        } finally {
-            if (temp.exists()) temp.delete()
-        }
+        com.kryon.launcher.core.model.AtomicFileWriter.writeText(target, content)
     }
 
     private fun ensureFreeSpace(dir: File, requiredBytes: Long) {

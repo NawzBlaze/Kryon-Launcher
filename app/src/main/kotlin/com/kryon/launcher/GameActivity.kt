@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,12 +55,17 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ControlCamera
 import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -177,15 +183,35 @@ class GameActivity : ComponentActivity() {
     /** Non-null once the JVM log shows an OpenAL/sound-engine failure; surfaced in HUD + crash reports. */
     @Volatile
     private var audioFailureHint: String? = null
+    @Volatile
+    private var exitListenerHandled = false
     private val json = Json { ignoreUnknownKeys = true }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // KR-05: Ignore duplicate launch intents while a JVM is already active in :game.
+        if (jvmStarted || jvmStartedProcessWide) {
+            android.util.Log.w("KryonGame", "Ignoring duplicate GameActivity intent while JVM is active")
+            return
+        }
+        setIntent(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val previewRequested = intent.getBooleanExtra(EXTRA_PREVIEW_ONLY, false)
         val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
-        var config = readAndDeleteConfig(configPath)
+        var config = if (previewRequested) {
+            PendingLaunchConfig()
+        } else {
+            readOrReuseConfig(configPath) ?: run {
+                finish()
+                return
+            }
+        }
         if (config.needsSessionToken) {
             // The launch config file never holds the session token; it is injected in memory only.
             val account = (application as? KryonApplication)?.accountRepository
@@ -263,6 +289,7 @@ class GameActivity : ComponentActivity() {
                 android.util.Log.e("KryonGame", "LoggerBridge.start failed: ${err.message}", err)
             }
             ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
+                exitListenerHandled = true
                 android.util.Log.e("KryonGame", "sExitListener(early): code=$code isSignal=$isSignal")
                 if (code != 0 || isSignal) {
                     val logTail = runCatching {
@@ -288,6 +315,7 @@ class GameActivity : ComponentActivity() {
             var showControls by remember { mutableStateOf(true) }
             var isGrabbed by remember { mutableStateOf(false) }
             var showConsole by remember { mutableStateOf(false) }
+            var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
@@ -417,6 +445,7 @@ class GameActivity : ComponentActivity() {
                             }
                         )
                         ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
+                            exitListenerHandled = true
                             appendLog("JVM exit signal received (code=$code, isSignal=$isSignal)")
                             if (code != 0 || isSignal) {
                                 val note = if (isSignal) {
@@ -502,9 +531,11 @@ class GameActivity : ComponentActivity() {
                                         }
                                     }
 
-                                    if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted) {
+                                    if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted && !jvmStartedProcessWide) {
                                         saveLaunchCheckpoint(config, "Android surface ready; starting JVM")
                                         jvmStarted = true
+                                        jvmStartedProcessWide = true
+                                        exitListenerHandled = false
                                         android.util.Log.e("KryonGame", "surfaceCreated: starting KryonJvmThread ${scaled.gameWidth}x${scaled.gameHeight}")
                                         thread(name = "KryonJvmThread") {
                                             bootJvmThroughZalithBridge(
@@ -631,75 +662,80 @@ class GameActivity : ComponentActivity() {
                         .fillMaxSize()
                         .safeDrawingPadding()
                 ) {
-                    // Bedrock Top-Center 3 Icon Cluster (Camera F5 | Chat IME | Pause Menu)
-                    Row(
+                    // Sleek Compact Top-Center Quick Bar (F5 | Chat | Inventory | Drop | Pause)
+                    Surface(
+                        color = Color(0x770B0D14),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(top = 6.dp)
+                            .alpha((layoutConfig.opacity + 0.1f).coerceAtMost(0.95f))
+                            .border(1.dp, Color(0x4494A3B8), RoundedCornerShape(16.dp))
                     ) {
-                        BedrockSquareIconBtn(
-                            icon = Icons.Default.Videocam,
-                            contentDescription = "Toggle Camera Perspective F5",
-                            alpha = layoutConfig.opacity
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (hostBridgeLoaded) {
-                                CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
-                                CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
+                            BedrockSquareIconBtn(
+                                icon = Icons.Default.Videocam,
+                                contentDescription = "Toggle Camera Perspective F5",
+                                alpha = 1f
+                            ) {
+                                if (hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
+                                }
                             }
-                        }
-                        BedrockSquareIconBtn(
-                            icon = Icons.Default.ChatBubbleOutline,
-                            contentDescription = "Keyboard",
-                            alpha = layoutConfig.opacity
-                        ) {
-                            // In-world, T opens chat. In menus (server address, sign editing,
-                            // world names) a stray T would be typed into the focused GUI field,
-                            // so there we only toggle the Android IME overlay.
-                            if (hostBridgeLoaded && !showChatIme && CallbackBridge.isGrabbing) {
-                                CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
-                                CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
+                            BedrockSquareIconBtn(
+                                icon = Icons.Default.ChatBubbleOutline,
+                                contentDescription = "Keyboard",
+                                alpha = 1f
+                            ) {
+                                if (hostBridgeLoaded && !showChatIme && CallbackBridge.isGrabbing) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
+                                }
+                                showChatIme = !showChatIme
                             }
-                            showChatIme = !showChatIme
-                        }
-                        BedrockSquareIconBtn(
-                            icon = Icons.Default.MoreHoriz,
-                            contentDescription = "Open Inventory",
-                            alpha = layoutConfig.opacity
-                        ) {
-                            if (hostBridgeLoaded) {
-                                CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
-                                CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
+                            BedrockSquareIconBtn(
+                                icon = Icons.Default.MoreHoriz,
+                                contentDescription = "Open Inventory",
+                                alpha = 1f
+                            ) {
+                                if (hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
+                                }
                             }
-                        }
-                        BedrockSquareIconBtn(
-                            icon = Icons.Default.Menu,
-                            contentDescription = "Game Pause Menu",
-                            alpha = layoutConfig.opacity
-                        ) {
-                            if (hostBridgeLoaded) {
-                                CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
-                                CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
+                            BedrockSquareIconBtn(
+                                icon = Icons.Default.ArrowDropDown,
+                                contentDescription = "Drop Held Item",
+                                alpha = 1f
+                            ) {
+                                if (hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, true)
+                                    CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, false)
+                                }
                             }
-                        }
-                        BedrockSquareIconBtn(
-                            icon = Icons.Default.ArrowDropDown,
-                            contentDescription = "Drop Held Item",
-                            alpha = layoutConfig.opacity
-                        ) {
-                            if (hostBridgeLoaded) {
-                                CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, true)
-                                CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, false)
+                            BedrockSquareIconBtn(
+                                icon = Icons.Default.Menu,
+                                contentDescription = "Game Pause Menu",
+                                alpha = 1f
+                            ) {
+                                if (hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
+                                }
                             }
                         }
                     }
 
-                    // Compact Top-Right Utility Strip (two stacked rows so the extra
-                    // quick toggles stay reachable on narrow landscape screens)
+                    // Minimal Top-Right Controls: Eye toggle + single Menu pill (collapses 6+ old pills)
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 8.dp),
+                            .padding(top = 6.dp, end = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.End
                     ) {
@@ -707,54 +743,82 @@ class GameActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SmallHudPill(if (editMode) "Done Edit" else "Edit Controls") {
-                                releaseAllKeys()
-                                if (editMode) ControlLayoutStore.save(filesDir, layoutConfig)
-                                editMode = !editMode
-                            }
-                            SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
-                                showConsole = !showConsole
-                            }
-                            SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
-                                releaseAllKeys()
-                                showControls = !showControls
-                            }
-                            SmallHudPill(
-                                label = "Exit",
-                                bgColor = Color(0xCCFB7185),
-                                textColor = Color.Black
+                            Surface(
+                                onClick = {
+                                    releaseAllKeys()
+                                    showControls = !showControls
+                                },
+                                color = Color(0x770B0D14),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .border(1.dp, Color(0x4494A3B8), CircleShape)
                             ) {
-                                if (isPreviewOnly || jvmExitedCode != null) {
-                                    exitToLauncher(config)
-                                } else {
-                                    showExitConfirm = true
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (showControls) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (showControls) "Hide Pad" else "Show Pad",
+                                        tint = Color(0xFFE2E8F0),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            if (editMode) {
+                                SmallHudPill(
+                                    label = "Done",
+                                    bgColor = Color(0xCC34D399),
+                                    textColor = Color.Black
+                                ) {
+                                    releaseAllKeys()
+                                    ControlLayoutStore.save(filesDir, layoutConfig)
+                                    editMode = false
+                                }
+                            } else {
+                                SmallHudPill(if (showHudMenu) "Close" else "Menu") {
+                                    showHudMenu = !showHudMenu
                                 }
                             }
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Launcher hotbar widget toggle. Default OFF: the game renders
-                            // its own hotbar and the widget occludes it. Toggling persists
-                            // immediately so the choice survives the session.
-                            SmallHudPill(if (layoutConfig.showHotbarWidget) "Hide Bar" else "Show Bar") {
-                                releaseAllKeys()
-                                layoutConfig = layoutConfig.copy(
-                                    showHotbarWidget = !layoutConfig.showHotbarWidget
-                                )
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                            }
-                            // Quick widget scale cycle: 1.0 -> 0.8 -> 0.6 -> 1.0.
-                            SmallHudPill(if (layoutConfig.buttonScale <= 0.7f) "Enlarge" else "Shrink") {
-                                releaseAllKeys()
-                                val nextScale = when {
-                                    layoutConfig.buttonScale > 0.9f -> 0.8f
-                                    layoutConfig.buttonScale > 0.65f -> 0.6f
-                                    else -> 1.0f
+
+                        if (showHudMenu && !editMode) {
+                            Surface(
+                                color = Color(0xEB0B0D14),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .width(184.dp)
+                                    .border(1.dp, Color(0x5564748B), RoundedCornerShape(14.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    HudMenuRow("Edit Controls") {
+                                        showHudMenu = false
+                                        releaseAllKeys()
+                                        editMode = true
+                                    }
+                                    HudMenuRow(if (showConsole) "Hide Logs" else "Console Logs") {
+                                        showHudMenu = false
+                                        showConsole = !showConsole
+                                    }
+                                    HudMenuRow(if (layoutConfig.showHotbarWidget) "Hotbar: Overlay" else "Hotbar: Native") {
+                                        releaseAllKeys()
+                                        layoutConfig = layoutConfig.copy(showHotbarWidget = !layoutConfig.showHotbarWidget)
+                                        ControlLayoutStore.save(filesDir, layoutConfig)
+                                    }
+                                    HudMenuRow(
+                                        label = "Exit Game",
+                                        textColor = Color(0xFFFB7185)
+                                    ) {
+                                        showHudMenu = false
+                                        if (isPreviewOnly || jvmExitedCode != null) {
+                                            exitToLauncher(config)
+                                        } else {
+                                            showExitConfirm = true
+                                        }
+                                    }
                                 }
-                                layoutConfig = layoutConfig.copy(buttonScale = nextScale)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
                             }
                         }
                     }
@@ -872,121 +936,129 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
-                    // Control Layout Customizer Panel
+                    // Non-Blocking Pro Controls Customizer (Top-Center so bottom corners stay draggable)
                     if (editMode) {
                         Surface(
-                            color = Color(0xE6131724),
+                            color = Color(0xEB0B0D14),
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
-                                .align(Alignment.Center)
-                                .fillMaxWidth(0.55f)
-                                .border(1.dp, Color(0x8838BDF8), RoundedCornerShape(16.dp))
+                                .align(Alignment.TopCenter)
+                                .padding(top = 44.dp)
+                                .fillMaxWidth(0.72f)
+                                .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "Drag Controls to Reposition",
-                                    color = Color(0xFFF1F5F9),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Size: ${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                                    color = Color(0xFFA8B3CF),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Slider(
-                                    value = layoutConfig.buttonScale,
-                                    onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
-                                    valueRange = 0.7f..1.4f
-                                )
-                                Text(
-                                    text = "Opacity: ${(layoutConfig.opacity * 100).roundToInt()}%",
-                                    color = Color(0xFFA8B3CF),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Slider(
-                                    value = layoutConfig.opacity,
-                                    onValueChange = { layoutConfig = layoutConfig.copy(opacity = it) },
-                                    valueRange = 0.15f..1.0f
-                                )
-                                Text(
-                                    text = "Look Sensitivity: ${"%.1f".format(layoutConfig.lookSensitivity)}x",
-                                    color = Color(0xFFA8B3CF),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Slider(
-                                    value = layoutConfig.lookSensitivity,
-                                    onValueChange = { layoutConfig = layoutConfig.copy(lookSensitivity = it) },
-                                    valueRange = 0.3f..3.0f
-                                )
-                                Text(
-                                    text = "Joystick Deadzone: ${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
-                                    color = Color(0xFFA8B3CF),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Slider(
-                                    value = layoutConfig.joystickDeadzone,
-                                    onValueChange = { layoutConfig = layoutConfig.copy(joystickDeadzone = it) },
-                                    valueRange = 0.05f..0.5f
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = { layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded) },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text(if (layoutConfig.leftHanded) "Left-Handed" else "Right-Handed") }
-                                    OutlinedButton(
-                                        onClick = { layoutConfig = layoutConfig.copy(invertY = !layoutConfig.invertY) },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Drag Stick, Actions & Hotbar",
+                                        color = Color(0xFFF1F5F9),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        SmallHudPill("Compact") {
+                                            layoutConfig = layoutConfig.copy(
+                                                buttonScale = 0.85f,
+                                                opacity = 0.65f,
+                                                sprintMode = ToggleMode.DOUBLE_TAP_FORWARD
+                                            )
+                                        }
+                                        SmallHudPill("Standard") {
+                                            layoutConfig = ControlLayoutConfig()
+                                        }
+                                        SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
+                                            layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded)
+                                        }
+                                    }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = { layoutConfig = layoutConfig.copy(dynamicJoystick = !layoutConfig.dynamicJoystick) },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text(if (layoutConfig.dynamicJoystick) "Floating Stick" else "Fixed Stick") }
-                                    OutlinedButton(
-                                        onClick = { layoutConfig = layoutConfig.copy(autoJump = !layoutConfig.autoJump) },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text(if (layoutConfig.autoJump) "Auto-Jump: On" else "Auto-Jump: Off") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Size ${(layoutConfig.buttonScale * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.buttonScale,
+                                            onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
+                                            valueRange = 0.6f..1.35f
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Opacity ${(layoutConfig.opacity * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.opacity,
+                                            onValueChange = { layoutConfig = layoutConfig.copy(opacity = it) },
+                                            valueRange = 0.2f..1.0f
+                                        )
+                                    }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val next = when (layoutConfig.sneakMode) {
-                                                ToggleMode.HOLD -> ToggleMode.TOGGLE
-                                                ToggleMode.TOGGLE -> ToggleMode.HOLD
-                                                ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
-                                            }
-                                            layoutConfig = layoutConfig.copy(sneakMode = next)
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("Sneak: ${layoutConfig.sneakMode.name}") }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val next = when (layoutConfig.sprintMode) {
-                                                ToggleMode.HOLD -> ToggleMode.TOGGLE
-                                                ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
-                                                ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
-                                            }
-                                            layoutConfig = layoutConfig.copy(sprintMode = next)
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("Sprint: ${layoutConfig.sprintMode.name}") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.lookSensitivity,
+                                            onValueChange = { layoutConfig = layoutConfig.copy(lookSensitivity = it) },
+                                            valueRange = 0.3f..3.0f
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Deadzone ${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.joystickDeadzone,
+                                            onValueChange = { layoutConfig = layoutConfig.copy(joystickDeadzone = it) },
+                                            valueRange = 0.05f..0.5f
+                                        )
+                                    }
                                 }
-                                OutlinedButton(
-                                    onClick = { layoutConfig = ControlLayoutConfig() },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Reset to Defaults") }
-                                Button(
-                                    onClick = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SmallHudPill(if (layoutConfig.dynamicJoystick) "Stick: Float" else "Stick: Fixed") {
+                                        layoutConfig = layoutConfig.copy(dynamicJoystick = !layoutConfig.dynamicJoystick)
+                                    }
+                                    SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
+                                        layoutConfig = layoutConfig.copy(invertY = !layoutConfig.invertY)
+                                    }
+                                    SmallHudPill("Sneak: ${layoutConfig.sneakMode.name.take(4)}") {
+                                        val next = if (layoutConfig.sneakMode == ToggleMode.HOLD) ToggleMode.TOGGLE else ToggleMode.HOLD
+                                        layoutConfig = layoutConfig.copy(sneakMode = next)
+                                    }
+                                    SmallHudPill("Sprint: ${layoutConfig.sprintMode.name.take(6)}") {
+                                        val next = when (layoutConfig.sprintMode) {
+                                            ToggleMode.HOLD -> ToggleMode.TOGGLE
+                                            ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
+                                            ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
+                                        }
+                                        layoutConfig = layoutConfig.copy(sprintMode = next)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    SmallHudPill(
+                                        label = "Save",
+                                        bgColor = Color(0xCC34D399),
+                                        textColor = Color.Black
+                                    ) {
                                         ControlLayoutStore.save(filesDir, layoutConfig)
                                         editMode = false
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Save Layout") }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1022,7 +1094,7 @@ class GameActivity : ComponentActivity() {
                                 )
                         ) {
                             BedrockJoystickPad(
-                                size = (128 * layoutConfig.buttonScale).dp,
+                                size = (98 * layoutConfig.buttonScale).dp,
                                 editMode = editMode,
                                 hostBridgeLoaded = hostBridgeLoaded,
                                 heldGlfwKeys = heldGlfwKeys,
@@ -1233,7 +1305,8 @@ class GameActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            val btnSize = (52 * layoutConfig.buttonScale).dp
+                            val btnSize = (44 * layoutConfig.buttonScale).dp
+                            val secondaryBtnSize = (36 * layoutConfig.buttonScale).dp
 
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1249,7 +1322,7 @@ class GameActivity : ComponentActivity() {
                                         ToggleMode.HOLD -> BedrockHoldAction(
                                             icon = Icons.Default.DoubleArrow,
                                             label = "Sprint",
-                                            size = btnSize,
+                                            size = secondaryBtnSize,
                                             enabled = !editMode,
                                             onPress = {
                                                 sprintLocked = true
@@ -1265,7 +1338,7 @@ class GameActivity : ComponentActivity() {
                                         ToggleMode.TOGGLE -> BedrockSquareAction(
                                             icon = Icons.Default.DoubleArrow,
                                             label = "Sprint",
-                                            size = btnSize,
+                                            size = secondaryBtnSize,
                                             active = sprintLocked,
                                             enabled = !editMode,
                                             onTapToggle = {
@@ -1292,7 +1365,7 @@ class GameActivity : ComponentActivity() {
                                 )
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 BedrockHoldAction(
                                     icon = Icons.Default.ArrowUpward,
                                     label = "Jump",
@@ -1315,7 +1388,7 @@ class GameActivity : ComponentActivity() {
                                     ToggleMode.HOLD -> BedrockHoldAction(
                                         icon = Icons.Default.ArrowDownward,
                                         label = "Crouch",
-                                        size = btnSize,
+                                        size = secondaryBtnSize,
                                         enabled = !editMode,
                                         onPress = {
                                             sneakLocked = true
@@ -1331,7 +1404,7 @@ class GameActivity : ComponentActivity() {
                                     ToggleMode.TOGGLE, ToggleMode.DOUBLE_TAP_FORWARD -> BedrockSquareAction(
                                         icon = Icons.Default.ArrowDownward,
                                         label = "Crouch",
-                                        size = btnSize,
+                                        size = secondaryBtnSize,
                                         active = sneakLocked,
                                         enabled = !editMode,
                                         onTapToggle = {
@@ -1569,21 +1642,51 @@ class GameActivity : ComponentActivity() {
         }
     }
 
-    private fun readAndDeleteConfig(configPath: String): PendingLaunchConfig {
-        if (configPath.isBlank()) return PendingLaunchConfig()
+    private fun readOrReuseConfig(configPath: String): PendingLaunchConfig? {
+        activeLaunchConfig?.let { return it }
+        if (configPath.isBlank()) {
+            writeCrashReport(
+                config = PendingLaunchConfig(),
+                header = "Launch config missing",
+                body = "GameActivity was started without EXTRA_CONFIG_PATH and without EXTRA_PREVIEW_ONLY."
+            )
+            return null
+        }
         val file = File(configPath)
-        return try {
-            if (file.isFile) {
-                json.decodeFromString<PendingLaunchConfig>(file.readText())
-            } else {
-                PendingLaunchConfig()
+        val rawText = try {
+            if (!file.isFile) {
+                writeCrashReport(
+                    config = PendingLaunchConfig(),
+                    header = "Launch config file not found",
+                    body = "Expected pending launch config at $configPath, but the file does not exist."
+                )
+                return null
             }
-        } catch (_: Throwable) {
-            PendingLaunchConfig()
+            file.readText()
+        } catch (err: Throwable) {
+            writeCrashReport(
+                config = PendingLaunchConfig(),
+                header = "Launch config unreadable",
+                body = "Failed reading $configPath: ${err.stackTraceToString()}"
+            )
+            return null
         } finally {
             runCatching {
                 if (file.exists()) file.delete()
             }
+        }
+        return try {
+            json.decodeFromString<PendingLaunchConfig>(rawText).also { parsed ->
+                activeLaunchConfig = parsed
+            }
+        } catch (err: Throwable) {
+            val redactedRaw = LaunchArgsBuilder.redactCrashReport(rawText.take(4096))
+            writeCrashReport(
+                config = PendingLaunchConfig(),
+                header = "Launch config corrupted",
+                body = "Failed parsing $configPath: ${err.message}\n\nRaw config:\n$redactedRaw"
+            )
+            null
         }
     }
 
@@ -1718,7 +1821,7 @@ class GameActivity : ComponentActivity() {
 
             val code = VMLauncher.launchJVM(config.launchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
-            if (code == 0) clearLaunchCheckpoint() else saveLaunchCheckpoint(config, launchStage)
+            if (code == 0 || exitListenerHandled) clearLaunchCheckpoint() else saveLaunchCheckpoint(config, launchStage)
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")
             onFinished(code)
@@ -1927,9 +2030,14 @@ class GameActivity : ComponentActivity() {
                         .forEach { appendLine("  ${it.take(240)}") }
                 }
                 appendLine()
-                appendLine(body)
+                appendLine(LaunchArgsBuilder.redactCrashReport(body))
             }
             outFile.writeText(content)
+            // KR-19: Retain only the 15 most recent crash reports to prevent unbounded storage bloat.
+            crashDir.listFiles { f -> f.isFile && f.name.startsWith("crash_") && f.name.endsWith(".txt") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(15)
+                ?.forEach { it.delete() }
             clearLaunchCheckpoint()
         }
     }
@@ -1953,7 +2061,7 @@ class GameActivity : ComponentActivity() {
             startActivity(intent)
         }
         finishAndRemoveTask()
-        if (jvmStarted) {
+        if (jvmStarted || jvmStartedProcessWide) {
             Process.killProcess(Process.myPid())
             exitProcess(0)
         }
@@ -1978,6 +2086,13 @@ class GameActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_CONFIG_PATH = "config_path"
+        const val EXTRA_PREVIEW_ONLY = "preview_only"
+
+        @Volatile
+        private var activeLaunchConfig: PendingLaunchConfig? = null
+
+        @Volatile
+        private var jvmStartedProcessWide: Boolean = false
 
         private const val GLFW_KEY_SPACE = 32
         private const val GLFW_KEY_1 = 49
@@ -2105,13 +2220,18 @@ private fun BedrockJoystickPad(
         applyMask(mask)
     }
 
+    val sprintActive = sprintFromDoubleTap || (sprintMode != ToggleMode.DOUBLE_TAP_FORWARD && (activeMask and 16) != 0)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0x551E222D))
-            .border(2.dp, Color(0x8894A3B8), RoundedCornerShape(18.dp))
+            .clip(CircleShape)
+            .background(Color(0x3D0B0D14))
+            .border(
+                width = 1.5.dp,
+                color = if (sprintActive) Color(0xCC34D399) else Color(0x6694A3B8),
+                shape = CircleShape
+            )
             .semantics { contentDescription = "Movement Joystick" }
             .then(
                 if (!editMode) {
@@ -2145,9 +2265,9 @@ private fun BedrockJoystickPad(
                     translationX = knobOffset.x
                     translationY = knobOffset.y
                 }
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xAA334155))
-                .border(2.dp, Color(0xCCE2E8F0), RoundedCornerShape(12.dp))
+                .clip(CircleShape)
+                .background(if (activeMask != 0) Color(0xCC38BDF8) else Color(0x88334155))
+                .border(1.5.dp, Color(0xCCE2E8F0), CircleShape)
         )
     }
 }
@@ -2162,6 +2282,7 @@ private fun BedrockHoldAction(
     onRelease: () -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
 
     DisposableEffect(enabled) {
         onDispose {
@@ -2176,9 +2297,9 @@ private fun BedrockHoldAction(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (pressed) Color(0xCC38BDF8) else Color(0x771E222D))
-            .border(2.dp, if (pressed) Color.White else Color(0x8894A3B8), RoundedCornerShape(10.dp))
+            .clip(CircleShape)
+            .background(if (pressed) Color(0xCC38BDF8) else Color(0x550B0D14))
+            .border(1.5.dp, if (pressed) Color.White else Color(0x6694A3B8), CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = label
@@ -2189,6 +2310,7 @@ private fun BedrockHoldAction(
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             pressed = true
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPress()
                             waitForUpOrCancellation()
                             pressed = false
@@ -2202,7 +2324,7 @@ private fun BedrockHoldAction(
             imageVector = icon,
             contentDescription = label,
             tint = if (pressed) Color.Black else Color.White,
-            modifier = Modifier.size(size * 0.48f)
+            modifier = Modifier.size(size * 0.46f)
         )
     }
 }
@@ -2216,24 +2338,28 @@ private fun BedrockSquareAction(
     enabled: Boolean,
     onTapToggle: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) Color(0xCC34D399) else Color(0x771E222D))
-            .border(2.dp, if (active) Color.White else Color(0x8894A3B8), RoundedCornerShape(10.dp))
+            .clip(CircleShape)
+            .background(if (active) Color(0xCC34D399) else Color(0x550B0D14))
+            .border(1.5.dp, if (active) Color.White else Color(0x6694A3B8), CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = "$label toggle"
             }
-            .clickable(enabled = enabled, onClick = onTapToggle)
+            .clickable(enabled = enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onTapToggle()
+            }
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (active) Color.Black else Color.White,
-            modifier = Modifier.size(size * 0.48f)
+            modifier = Modifier.size(size * 0.46f)
         )
     }
 }
@@ -2248,18 +2374,34 @@ private fun BedrockSquareIconBtn(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(44.dp)
+            .size(30.dp)
             .alpha(alpha)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0x881E222D))
-            .border(1.5.dp, Color(0x8894A3B8), RoundedCornerShape(8.dp))
-            .semantics {
-                role = Role.Button
-                this.contentDescription = contentDescription
-            }
+            .clip(CircleShape)
             .clickable(onClick = onClick)
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = contentDescription, tint = Color(0xFFE2E8F0), modifier = Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun HudMenuRow(
+    label: String,
+    textColor: Color = Color(0xFFF1F5F9),
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = Color(0x441E293B),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+        )
     }
 }
 

@@ -124,17 +124,7 @@ class FabricInstaller(
     }
 
     private fun writeAtomicText(target: File, content: String) {
-        target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        try {
-            temp.writeText(content)
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-            }
-        } finally {
-            if (temp.exists()) temp.delete()
-        }
+        com.kryon.launcher.core.model.AtomicFileWriter.writeText(target, content)
     }
 
     companion object {

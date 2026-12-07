@@ -101,7 +101,16 @@ object LaunchArgsBuilder {
         // Minecraft 26.x uses LWJGL 3.4.1's SDL3 binding. Point it at Zalith's
         // extracted Android SDL3 library directly instead of relying on library-path
         // discovery across the Fabric/Knot classloader boundary.
-        val sdlPath = engineDir?.let { File(it, "libSDL3.so").absolutePath }
+        val sdlPath = engineDir?.let { dir ->
+            if (dir.startsWith("/")) "${dir.trimEnd('/')}/libSDL3.so"
+            else File(dir, "libSDL3.so").absolutePath
+        }
+        val spvcLibName = listOfNotNull(lwjglNativesDir, engineDir)
+            .asSequence()
+            .flatMap { dir -> sequenceOf(File(dir, "libspirv-cross-c-shared.so"), File(dir, "libspvc.so")) }
+            .firstOrNull(File::exists)
+            ?.absolutePath
+            ?: "spirv-cross-c-shared"
         // HotSpot writes the full command line into this file ("Command Line:" and
         // "java_command:"), which would persist the session token on disk. The path is still
         // emitted for local diagnosis, but anything that copies/shares it must go through
@@ -195,8 +204,10 @@ object LaunchArgsBuilder {
             if (freetypePath != null) add("-Dorg.lwjgl.freetype.libname=$freetypePath")
             if (lwjglVersion == "3.4.1") {
                 if (sdlPath != null) add("-Dorg.lwjgl.sdl.libname=$sdlPath")
+                add("-Dorg.lwjgl.spvc.libname=$spvcLibName")
                 // Preserve LWJGL's exact native-loading exception in the game log if
-                // a device's linker rejects SDL3 or one of its transitive dependencies.
+                // a device's linker rejects SDL3/spvc or one of its transitive dependencies.
+                add("-Dorg.lwjgl.util.Debug=true")
                 add("-Dorg.lwjgl.util.DebugLoader=true")
             }
             add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")

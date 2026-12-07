@@ -278,10 +278,7 @@ class ModrinthClient(
                     }
                 }
 
-                if (targetFile.exists()) targetFile.delete()
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                }
+                com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(tempFile, targetFile)
                 targetFile
             } finally {
                 if (tempFile.exists()) tempFile.delete()
