@@ -1863,13 +1863,13 @@ class GameActivity : ComponentActivity() {
             temporary.writeText(buildString {
                 appendLine("TimestampMs: ${System.currentTimeMillis()}")
                 appendLine("InstanceId: ${config.instanceId}")
-                appendLine("Instance: ${config.instanceName.replace('\\n', ' ').take(100)}")
+                appendLine("Instance: ${config.instanceName.take(100)}")
                 appendLine("Minecraft: ${config.minecraftVersion} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId}")
                 appendLine("ABI: ${AbiUtils.activeProcessAbi()}")
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("WorkingDir: ${config.workingDir}")
-                appendLine("Stage: ${stage.replace('\\n', ' ').take(240)}")
+                appendLine("Stage: ${stage.take(240)}")
             })
             if (target.exists()) target.delete()
             if (!temporary.renameTo(target)) {
