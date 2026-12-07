@@ -460,7 +460,8 @@ class ModInstallCoordinator(
                 return false
             }
 
-            if (existingFileName == artifact.fileName &&
+            if (requestedVersionId == null &&
+                existingFileName == artifact.fileName &&
                 ((existingFile != null && existingFile.isFile) || (existingDisabled != null && existingDisabled.isFile))
             ) {
                 // Existing installs still need dependency checks done above; record once, then stop.
@@ -478,7 +479,9 @@ class ModInstallCoordinator(
                 if (existingFile != null && existingFile.name != savedFile.name && existingFile.isFile) {
                     existingFile.delete()
                 }
-                if (existingDisabled != null && existingDisabled.name != "${savedFile.name}.disabled" && existingDisabled.isFile) {
+                // A selected version always replaces the previous disabled JAR too.
+                // The UI layer restores the user's enabled/disabled state after tracking the new file.
+                if (existingDisabled != null && existingDisabled.isFile) {
                     existingDisabled.delete()
                 }
 
