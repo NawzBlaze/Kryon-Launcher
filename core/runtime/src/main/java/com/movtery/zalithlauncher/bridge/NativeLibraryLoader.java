@@ -19,7 +19,12 @@ public final class NativeLibraryLoader {
         "libdriver_helper.so",
         "libpojavexec.so",
         "libexithook.so",
-        "libpojavexec_awt.so"
+        "libpojavexec_awt.so",
+        // LWJGL 3.4.1 / Minecraft 26.x uses SDL3. Zalith's SDL2 compatibility
+        // library is also loaded by its Android bridge, so preload both from
+        // the verified engine directory before JLI starts.
+        "libSDL3.so",
+        "libSDL2.so"
     };
 
     private NativeLibraryLoader() {
