@@ -407,14 +407,14 @@ fun InstancesScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Your Profiles", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Your worlds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     TextButton(
                         onClick = { showCreateDialog = true },
                         enabled = !actionsLocked
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("New Profile", fontWeight = FontWeight.SemiBold)
+                        Text("New profile", fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -467,10 +467,10 @@ fun InstancesScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Mods (${state.instanceMods.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Installed mods (${state.instanceMods.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = onOpenDiscover) {
-                    Text("Browse Mods →", fontWeight = FontWeight.SemiBold)
+                    Text("Explore mods →", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -481,9 +481,9 @@ fun InstancesScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("No mods installed yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("No mods here yet", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "Browse mods for Minecraft ${active.minecraftVersion}. Check each mod's game version, loader and dependencies before installing.",
+                            text = "Explore releases for Minecraft ${active.minecraftVersion}. Check each mod's loader and dependencies before installing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -673,7 +673,7 @@ fun InstancesScreen(
     pendingDeleteId?.let { delId ->
         AlertDialog(
             onDismissRequest = { pendingDeleteId = null },
-            title = { Text("Delete Profile?", fontWeight = FontWeight.Bold) },
+            title = { Text("Delete profile?", fontWeight = FontWeight.Bold) },
             text = { Text("This permanently deletes all mods, configs, and worlds inside this profile.") },
             confirmButton = {
                 Button(
@@ -825,7 +825,7 @@ private fun CreateInstanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create New Profile", fontWeight = FontWeight.Bold) },
+        title = { Text("Create a new profile", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
