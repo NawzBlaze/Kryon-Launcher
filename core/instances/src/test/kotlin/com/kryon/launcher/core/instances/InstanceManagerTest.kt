@@ -16,6 +16,18 @@ class InstanceManagerTest {
     val tempFolder = TemporaryFolder()
 
     @Test
+    fun `persists a renamed world profile`() {
+        val manager = InstanceManager(tempFolder.newFolder("renamed-instances"))
+        val instance = manager.createInstance("Starter", "1.21.1", ModLoader.FABRIC)
+
+        manager.saveInstance(instance.copy(name = "Cozy Survival"))
+
+        val reloaded = manager.listInstances().single()
+        assertEquals(instance.id, reloaded.id)
+        assertEquals("Cozy Survival", reloaded.name)
+    }
+
+    @Test
     fun `creates instance and toggles mod disabled suffix`() {
         val manager = InstanceManager(tempFolder.newFolder("instances"))
         val instance = manager.createInstance("Survival Potato", "1.21.1", ModLoader.FABRIC)
