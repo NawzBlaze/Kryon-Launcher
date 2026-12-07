@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.model.InstalledResource
+import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModVersion
@@ -81,6 +83,7 @@ fun InstancesScreen(
     installProgress: InstallProgress?,
     onSelectInstance: (String) -> Unit,
     onCreateInstance: (String, String, ModLoader) -> Unit,
+    onRenameInstance: (String, String) -> Unit,
     onDeleteInstance: (String) -> Unit,
     onToggleMod: (String) -> Unit,
     onRequestModVersions: (InstalledResource) -> Unit,
@@ -95,6 +98,7 @@ fun InstancesScreen(
     onBlockedPlay: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
     val plan = state.optimizationPlan
@@ -179,16 +183,30 @@ fun InstancesScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
-                        if (active != null && state.instances.size > 1) {
-                            IconButton(
-                                onClick = { pendingDeleteId = active.id },
-                                enabled = !actionsLocked
-                            ) {
-                                Icon(
-                                    Icons.Default.DeleteOutline,
-                                    contentDescription = "Delete profile ${active.name}",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
-                                )
+                        if (active != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { renameTarget = active },
+                                    enabled = !actionsLocked
+                                ) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Rename profile ${active.name}",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    )
+                                }
+                                if (state.instances.size > 1) {
+                                    IconButton(
+                                        onClick = { pendingDeleteId = active.id },
+                                        enabled = !actionsLocked
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete profile ${active.name}",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -617,6 +635,44 @@ fun InstancesScreen(
             onCreate = { name, version, loader ->
                 onCreateInstance(name, version, loader)
                 showCreateDialog = false
+            }
+        )
+    }
+
+    renameTarget?.let { target ->
+        var draftName by remember(target.id) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename profile", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Give this world a name that means something to you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it.take(32) },
+                        label = { Text("Profile name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRenameInstance(target.id, draftName)
+                        renameTarget = null
+                    },
+                    enabled = draftName.isNotBlank() && draftName.trim() != target.name
+                ) {
+                    Text("Save name")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
             }
         )
     }
