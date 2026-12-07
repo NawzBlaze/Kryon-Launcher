@@ -232,6 +232,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         installProgress = installProgress,
                         onSelectInstance = viewModel::selectInstance,
                         onCreateInstance = viewModel::createInstance,
+                        onRenameInstance = viewModel::renameInstance,
                         onDeleteInstance = viewModel::deleteInstance,
                         onToggleMod = viewModel::toggleInstalledMod,
                         onRequestModVersions = viewModel::requestModVersions,
