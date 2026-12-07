@@ -167,6 +167,16 @@
         setText("footer-apk-meta", sha ? `${tag} · ${sizeMb} · SHA-256` : `${tag} · ${sizeMb}`);
       }
 
+      const shaLink = document.getElementById("hero-sha-link");
+      if (shaLink) {
+        if (sha) {
+          shaLink.href = sha.browser_download_url;
+          shaLink.textContent = "SHA-256 Checksum";
+        } else if (rel.html_url) {
+          shaLink.href = rel.html_url;
+        }
+      }
+
       ["nav-download-btn", "hero-download-btn", "hero-pill-link"].forEach((id) => {
         const el = document.getElementById(id);
         if (el && dlUrl) el.href = dlUrl;

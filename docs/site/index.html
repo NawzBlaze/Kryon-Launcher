@@ -55,17 +55,17 @@
         <div class="hero-copy">
           <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="release-pill" id="hero-pill-link">
             <span class="pill-dot"></span>
-            <span class="mono" id="hero-pill-text">v0.6.5 · Open-Source GPL-3.0</span>
+            <span class="mono" id="hero-pill-text">v0.6.5 · Signed Release · GPL-3.0</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </a>
 
           <h1>
-            Minecraft: Java Edition,<br />
-            <span class="text-gradient">built for every Android.</span>
+            Minecraft: Java Edition.<br />
+            <span class="text-gradient">Engineered for Android.</span>
           </h1>
 
           <p class="hero-sub">
-            From 2 GB Android Go phones to 8+ GB flagships. Kryon profiles your live RAM, tunes the JVM &amp; renderer automatically, and delivers Bedrock-grade touch controls.
+            Real-time RAM profiling, deterministic JVM sizing, and a compact circular touch HUD—built to run smoothly from 2 GB Android Go devices to 120 Hz flagships.
           </p>
 
           <div class="hero-actions">
@@ -83,6 +83,14 @@
               </svg>
               <span>View Source</span>
             </a>
+          </div>
+
+          <div class="hero-meta-strip mono">
+            <span>Android 8.0+ (API 26–35)</span>
+            <span class="sep">·</span>
+            <span>arm64-v8a / armeabi-v7a / x86_64</span>
+            <span class="sep">·</span>
+            <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" id="hero-sha-link" target="_blank" rel="noopener noreferrer">Release Notes &amp; SHA-256</a>
           </div>
         </div>
 
@@ -376,9 +384,9 @@
     <section id="features" class="section">
       <div class="container">
         <div class="section-head">
-          <p class="eyebrow mono">ENGINEERED FOR MOBILE</p>
-          <h2>Everything you need. Zero bloat.</h2>
-          <p>Purpose-built from the JNI bridge up for low-RAM stability, encrypted accounts, and one-tap performance mods.</p>
+          <p class="eyebrow mono">BUILT FOR LOW-RAM RELIABILITY</p>
+          <h2>Precision runtime. Zero bloat.</h2>
+          <p>Every subsystem—from native JNI launch guards to AES-256-GCM token storage—is engineered to prevent crashes and keep weak devices alive.</p>
         </div>
 
         <div class="bento-grid">
@@ -388,8 +396,8 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
               </div>
               <div>
-                <h3>Potato-Phone Optimization Engine</h3>
-                <p>Live-RAM heap clamping (<code>80% free RAM - 128 MB</code>), C1-only JIT, <code>SerialGC</code>, and <code>LIBGL_SHRINK=2</code> keep 1–2 GB devices alive without LMK kills.</p>
+                <h3>Live-RAM Heap Budgeting</h3>
+                <p>Clamps <code>-Xmx</code> to <code>80% free RAM − 128 MB</code> at launch, pairing <code>SerialGC</code>, C1-only JIT, and <code>LIBGL_SHRINK=2</code> so 1–3 GB phones avoid Android LMK kills.</p>
               </div>
             </div>
             <div class="bc-pills mono">
@@ -404,16 +412,16 @@
             <div class="bc-icon bc-blue">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             </div>
-            <h3>Offline &amp; Ely.by Accounts</h3>
-            <p>Play offline or sign in with Ely.by via SHA-256 verified <code>authlib-injector</code>. Tokens are encrypted at rest with Android Keystore AES-256-GCM.</p>
+            <h3>Encrypted Account Vault</h3>
+            <p>Play Offline or sign in with Ely.by via SHA-256 verified <code>authlib-injector</code>. Tokens stay encrypted with Android Keystore AES-256-GCM and atomic writes.</p>
           </div>
 
           <div class="bento-card">
             <div class="bc-icon bc-green">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
             </div>
-            <h3>Potato Boost (Modrinth)</h3>
-            <p>Install version- and loader-filtered Sodium, Lithium, and FerriteCore in one tap with dependency resolution and conflict checks.</p>
+            <h3>One-Tap Potato Boost</h3>
+            <p>Installs version- and loader-filtered Sodium, Lithium, FerriteCore, and EntityCulling directly from Modrinth with automatic dependency resolution.</p>
           </div>
 
           <div class="bento-card bento-wide">
@@ -422,8 +430,8 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               </div>
               <div>
-                <h3>Isolated <code>:game</code> Process &amp; Crash Diagnostics</h3>
-                <p>Minecraft's JVM runs in a dedicated Android process with clean teardown, automatic <code>--accessToken</code> redaction, and OpenAL audio diagnostics.</p>
+                <h3>Isolated <code>:game</code> Runtime &amp; Diagnostics</h3>
+                <p>Runs Minecraft in a dedicated Android process with clean JVM teardown, automatic <code>--accessToken</code> redaction, OpenAL checks, and LWJGL native-loader diagnostics.</p>
               </div>
             </div>
             <div class="bc-pills mono">

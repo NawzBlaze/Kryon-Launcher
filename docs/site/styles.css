@@ -237,6 +237,29 @@ code {
   margin: 0 auto 28px;
 }
 
+.hero-meta-strip {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.hero-meta-strip a {
+  color: var(--lavender);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(203, 166, 247, 0.35);
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.hero-meta-strip a:hover {
+  color: var(--lavender-hi);
+  border-color: var(--lavender-hi);
+}
+
 .hero-actions {
   display: flex;
   align-items: center;
