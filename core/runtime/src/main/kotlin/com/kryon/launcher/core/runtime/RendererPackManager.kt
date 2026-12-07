@@ -262,7 +262,7 @@ class RendererPackManager(
     }
 
     /**
-     * Downloads the pinned ZalithLauncher 2.9 ABI-specific APK and extracts ONLY the required
+     * Downloads the pinned ZalithLauncher 2.9.2 ABI-specific APK and extracts ONLY the required
      * native engine, LWJGL 3.3.3 & 3.4.1, Caciocavallo, JNA, and patcher components,
      * verifying manifests, SHA-1 hashes, and ELF ABI compatibility.
      */
@@ -517,7 +517,7 @@ class RendererPackManager(
     }
 
     companion object {
-        const val ZALITH_VERSION = "2.9"
+        const val ZALITH_VERSION = "2.9.2"
         private const val USER_AGENT = "KryonLauncher/0.6.0"
 
         val REQUIRED_ENGINE_LIBS = setOf(
@@ -528,7 +528,11 @@ class RendererPackManager(
             "libpojavexec_awt.so",
             "libopenal.so",
             "libawt_xawt.so",
-            "libjsound.so"
+            "libjsound.so",
+            // Required by LWJGL 3.4.x (Minecraft 26.x) SDL bindings. Treat these as
+            // engine requirements so older cached 2.9 packs are automatically refreshed.
+            "libSDL3.so",
+            "libSDL2.so"
         )
 
         val ALLOWED_ENGINE_LIBS = REQUIRED_ENGINE_LIBS + setOf(
