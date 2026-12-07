@@ -149,8 +149,9 @@ enum class ToggleMode {
 @Serializable
 data class ControlLayoutConfig(
     val useJoystick: Boolean = true,
-    val buttonScale: Float = 1.0f,
-    val opacity: Float = 0.78f,
+    // Smaller by default: visual controls stay compact while retaining a usable touch target.
+    val buttonScale: Float = 0.86f,
+    val opacity: Float = 0.50f,
     val leftHanded: Boolean = false,
     val joystickOffsetX: Float = 0f,
     val joystickOffsetY: Float = 0f,
@@ -171,7 +172,8 @@ data class ControlLayoutConfig(
     /** How the sneak button behaves: hold, toggle, or double-tap-forward (sprint only). */
     val sneakMode: ToggleMode = ToggleMode.TOGGLE,
     /** How the sprint button behaves: hold, toggle, or double-tap-forward. */
-    val sprintMode: ToggleMode = ToggleMode.TOGGLE,
+    // Double-tap forward replaces a permanent sprint button in the default HUD.
+    val sprintMode: ToggleMode = ToggleMode.DOUBLE_TAP_FORWARD,
     /** Horizontal hotbar offset in pixels (was only vertical before Phase 3). */
     val hotbarOffsetX: Float = 0f,
     /** Optional label for the saved layout, used by the profile preset save/load feature. */
@@ -182,5 +184,7 @@ data class ControlLayoutConfig(
      *  with the widget hidden, the invisible native-touch strip in GameActivity maps taps on
      *  the rendered hotbar to slot keys instead, and taps reach the game natively whenever
      *  the pointer is released (inventory, chests, menus). */
-    val showHotbarWidget: Boolean = false
+    val showHotbarWidget: Boolean = false,
+    /** Version of the simplified mobile HUD layout; used to migrate old, crowded layouts once. */
+    val layoutVersion: Int = 2
 )
