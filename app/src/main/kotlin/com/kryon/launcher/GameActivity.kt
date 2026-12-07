@@ -163,6 +163,8 @@ class GameActivity : ComponentActivity() {
     private val processJliBlockers = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var relaunchOnExit = false
     private var hostBridgeLoaded = false
+    /** Native engine directory actually used this session; falls back when the config value is blank. */
+    private var resolvedEngineDir: String = ""
     private var releaseAllInputsAction: (() -> Unit)? = null
     private var backAction: (() -> Unit)? = null
     private var gamepadDirectEnabled = false
@@ -219,11 +221,27 @@ class GameActivity : ComponentActivity() {
             previousHandler?.uncaughtException(t, e)
         }
 
-        if (config.nativeEngineDir.isNotBlank()) {
-            NativeLibraryLoader.configureEngineDir(config.nativeEngineDir)
-            hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
+        // Resolve the native engine directory BEFORE Compose's first layout pass: the
+        // SurfaceView layout listener references CallbackBridge, and the CallbackBridge/
+        // ZLBridge/LoggerBridge <clinit>s load libpojavexec.so through NativeLibraryLoader.
+        // A corrupt or missing config file, or a stale pending launch JSON, can leave
+        // nativeEngineDir blank; fall back to the standard runtimes path (mirrors
+        // RendererPackManager.nativeEngineDir) so the loader is never left unconfigured -
+        // otherwise the static initializers threw UnsatisfiedLinkError("Native engine
+        // directory is not configured.") and killed the activity before the first frame.
+        resolvedEngineDir = config.nativeEngineDir.ifBlank {
+            File(filesDir, "runtimes/native_engine").absolutePath
         }
-        android.util.Log.e("KryonGame", "onCreate: hostBridgeLoaded=$hostBridgeLoaded err=${NativeLibraryLoader.getLastError()} jli=${config.libJliPath} args=${config.launchArgs.size}")
+        if (config.libJliPath.isNotBlank()) {
+            NativeLibraryLoader.configureEngineDir(resolvedEngineDir)
+            hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
+            android.util.Log.e("KryonGame", "onCreate: hostBridgeLoaded=$hostBridgeLoaded err=${NativeLibraryLoader.getLastError()} engine=$resolvedEngineDir jli=${config.libJliPath} args=${config.launchArgs.size}")
+        } else {
+            // Touch controls editor preview: stays native-free (no engine load, no surface
+            // bridge attach, no JVM boot). The bridge static initializers are load-tolerant,
+            // so the first layout pass cannot crash on a missing engine pack.
+            android.util.Log.e("KryonGame", "onCreate: preview-only session (touch controls editor), host bridge not loaded")
+        }
 
         val logFile = File(config.workingDir.ifBlank { filesDir.absolutePath }, "latest_kryon.log")
         if (hostBridgeLoaded) {
@@ -261,6 +279,7 @@ class GameActivity : ComponentActivity() {
             var layoutConfig by remember { mutableStateOf(initialLayout) }
             var editMode by remember { mutableStateOf(false) }
             var showControls by remember { mutableStateOf(true) }
+            var isGrabbed by remember { mutableStateOf(false) }
             var showConsole by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
             var showExitConfirm by remember { mutableStateOf(false) }
@@ -359,6 +378,18 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
+            // Track the native pointer grab state so the hotbar touch strip can detach
+            // whenever the game releases the pointer (inventory, chests, menus): with the
+            // pointer free, taps must reach the game surface as native clicks.
+            DisposableEffect(Unit) {
+                CallbackBridge.sGrabStateListener = CallbackBridge.GrabStateListener { grabbed ->
+                    isGrabbed = grabbed
+                }
+                onDispose {
+                    CallbackBridge.sGrabStateListener = null
+                }
+            }
+
             LaunchedEffect(hostBridgeLoaded) {
                 if (hostBridgeLoaded) {
                     runCatching {
@@ -399,7 +430,7 @@ class GameActivity : ComponentActivity() {
                     }
                 } else if (!isPreviewOnly) {
                     val reason = NativeLibraryLoader.getLastError()
-                        ?: "Host engine missing in ${config.nativeEngineDir}"
+                        ?: "Host engine missing in $resolvedEngineDir"
                     appendLog("NATIVE ENGINE ERROR: $reason")
                     showConsole = true
                 }
@@ -621,6 +652,16 @@ class GameActivity : ComponentActivity() {
                             showChatIme = !showChatIme
                         }
                         BedrockSquareIconBtn(
+                            icon = Icons.Default.MoreHoriz,
+                            contentDescription = "Open Inventory",
+                            alpha = layoutConfig.opacity
+                        ) {
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
+                                CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
+                            }
+                        }
+                        BedrockSquareIconBtn(
                             icon = Icons.Default.Menu,
                             contentDescription = "Game Pause Menu",
                             alpha = layoutConfig.opacity
@@ -642,35 +683,67 @@ class GameActivity : ComponentActivity() {
                         }
                     }
 
-                    // Compact Top-Right Utility Strip
-                    Row(
+                    // Compact Top-Right Utility Strip (two stacked rows so the extra
+                    // quick toggles stay reachable on narrow landscape screens)
+                    Column(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 8.dp, end = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.End
                     ) {
-                        SmallHudPill(if (editMode) "Done Edit" else "Edit Controls") {
-                            releaseAllKeys()
-                            if (editMode) ControlLayoutStore.save(filesDir, layoutConfig)
-                            editMode = !editMode
-                        }
-                        SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
-                            showConsole = !showConsole
-                        }
-                        SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
-                            releaseAllKeys()
-                            showControls = !showControls
-                        }
-                        SmallHudPill(
-                            label = "Exit",
-                            bgColor = Color(0xCCFB7185),
-                            textColor = Color.Black
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isPreviewOnly || jvmExitedCode != null) {
-                                exitToLauncher(config)
-                            } else {
-                                showExitConfirm = true
+                            SmallHudPill(if (editMode) "Done Edit" else "Edit Controls") {
+                                releaseAllKeys()
+                                if (editMode) ControlLayoutStore.save(filesDir, layoutConfig)
+                                editMode = !editMode
+                            }
+                            SmallHudPill(if (showConsole) "Hide Logs" else "Logs") {
+                                showConsole = !showConsole
+                            }
+                            SmallHudPill(if (showControls) "Hide Pad" else "Show Pad") {
+                                releaseAllKeys()
+                                showControls = !showControls
+                            }
+                            SmallHudPill(
+                                label = "Exit",
+                                bgColor = Color(0xCCFB7185),
+                                textColor = Color.Black
+                            ) {
+                                if (isPreviewOnly || jvmExitedCode != null) {
+                                    exitToLauncher(config)
+                                } else {
+                                    showExitConfirm = true
+                                }
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Launcher hotbar widget toggle. Default OFF: the game renders
+                            // its own hotbar and the widget occludes it. Toggling persists
+                            // immediately so the choice survives the session.
+                            SmallHudPill(if (layoutConfig.showHotbarWidget) "Hide Bar" else "Show Bar") {
+                                releaseAllKeys()
+                                layoutConfig = layoutConfig.copy(
+                                    showHotbarWidget = !layoutConfig.showHotbarWidget
+                                )
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                            }
+                            // Quick widget scale cycle: 1.0 -> 0.8 -> 0.6 -> 1.0.
+                            SmallHudPill(if (layoutConfig.buttonScale <= 0.7f) "Enlarge" else "Shrink") {
+                                releaseAllKeys()
+                                val nextScale = when {
+                                    layoutConfig.buttonScale > 0.9f -> 0.8f
+                                    layoutConfig.buttonScale > 0.65f -> 0.6f
+                                    else -> 1.0f
+                                }
+                                layoutConfig = layoutConfig.copy(buttonScale = nextScale)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
                             }
                         }
                     }
@@ -947,122 +1020,179 @@ class GameActivity : ComponentActivity() {
                             )
                         }
 
-                        // 2. Bedrock Bottom-Center 9-Slot Hotbar + Bag (...)
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .offset {
-                                    IntOffset(
-                                        layoutConfig.hotbarOffsetX.roundToInt(),
-                                        layoutConfig.hotbarOffsetY.roundToInt()
-                                    )
-                                }
-                                .padding(bottom = 8.dp)
-                                .alpha(layoutConfig.opacity)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0x991E222D))
-                                .border(1.5.dp, Color(0x88475569), RoundedCornerShape(8.dp))
-                                .then(
-                                    if (editMode) {
-                                        Modifier.pointerInput("dragHotbar") {
-                                            detectDragGestures { _, dragAmount ->
-                                                layoutConfig = layoutConfig.copy(
-                                                    hotbarOffsetY = layoutConfig.hotbarOffsetY + dragAmount.y,
-                                                    hotbarOffsetX = layoutConfig.hotbarOffsetX + dragAmount.x
+                        if (layoutConfig.showHotbarWidget) {
+                            // 2. Bedrock Bottom-Center 9-Slot Hotbar + Bag (...)
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .offset {
+                                        IntOffset(
+                                            layoutConfig.hotbarOffsetX.roundToInt(),
+                                            layoutConfig.hotbarOffsetY.roundToInt()
+                                        )
+                                    }
+                                    .padding(bottom = 8.dp)
+                                    .alpha(layoutConfig.opacity)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0x991E222D))
+                                    .border(1.5.dp, Color(0x88475569), RoundedCornerShape(8.dp))
+                                    .then(
+                                        if (editMode) {
+                                            Modifier.pointerInput("dragHotbar") {
+                                                detectDragGestures { _, dragAmount ->
+                                                    layoutConfig = layoutConfig.copy(
+                                                        hotbarOffsetY = layoutConfig.hotbarOffsetY + dragAmount.y,
+                                                        hotbarOffsetX = layoutConfig.hotbarOffsetX + dragAmount.x
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Modifier.pointerInput("swipeHotbar") {
+                                                var accum = 0f
+                                                val stepPx = 36f * density
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = { accum = 0f },
+                                                    onHorizontalDrag = { _, dragAmount ->
+                                                        accum += dragAmount
+                                                        while (accum >= stepPx) {
+                                                            accum -= stepPx
+                                                            selectedSlot = (selectedSlot + 1) % 9
+                                                            if (hostBridgeLoaded) {
+                                                                val key = GLFW_KEY_1 + selectedSlot
+                                                                CallbackBridge.sendKeyPress(key, true)
+                                                                CallbackBridge.sendKeyPress(key, false)
+                                                            }
+                                                        }
+                                                        while (accum <= -stepPx) {
+                                                            accum += stepPx
+                                                            selectedSlot = (selectedSlot + 8) % 9
+                                                            if (hostBridgeLoaded) {
+                                                                val key = GLFW_KEY_1 + selectedSlot
+                                                                CallbackBridge.sendKeyPress(key, true)
+                                                                CallbackBridge.sendKeyPress(key, false)
+                                                            }
+                                                        }
+                                                    }
                                                 )
                                             }
                                         }
-                                    } else {
-                                        Modifier.pointerInput("swipeHotbar") {
-                                            var accum = 0f
-                                            val stepPx = 36f * density
-                                            detectHorizontalDragGestures(
-                                                onDragStart = { accum = 0f },
-                                                onHorizontalDrag = { _, dragAmount ->
-                                                    accum += dragAmount
-                                                    while (accum >= stepPx) {
-                                                        accum -= stepPx
-                                                        selectedSlot = (selectedSlot + 1) % 9
-                                                        if (hostBridgeLoaded) {
-                                                            val key = GLFW_KEY_1 + selectedSlot
-                                                            CallbackBridge.sendKeyPress(key, true)
-                                                            CallbackBridge.sendKeyPress(key, false)
-                                                        }
-                                                    }
-                                                    while (accum <= -stepPx) {
-                                                        accum += stepPx
-                                                        selectedSlot = (selectedSlot + 8) % 9
-                                                        if (hostBridgeLoaded) {
-                                                            val key = GLFW_KEY_1 + selectedSlot
-                                                            CallbackBridge.sendKeyPress(key, true)
-                                                            CallbackBridge.sendKeyPress(key, false)
-                                                        }
-                                                    }
-                                                }
+                                    )
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for (slot in 0..8) {
+                                    val isSelected = selectedSlot == slot
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size((30 * layoutConfig.buttonScale).dp)
+                                            .background(if (isSelected) Color(0x55FFFFFF) else Color(0x440B0D14))
+                                            .border(
+                                                width = if (isSelected) 2.dp else 1.dp,
+                                                color = if (isSelected) Color.White else Color(0x5564748B)
                                             )
-                                        }
+                                            .semantics {
+                                                role = Role.Button
+                                                contentDescription = "Hotbar Slot ${slot + 1}"
+                                            }
+                                            .clickable(enabled = !editMode) {
+                                                selectedSlot = slot
+                                                if (hostBridgeLoaded) {
+                                                    val key = GLFW_KEY_1 + slot
+                                                    CallbackBridge.sendKeyPress(key, true)
+                                                    CallbackBridge.sendKeyPress(key, false)
+                                                }
+                                            }
+                                    ) {
+                                        Text(
+                                            text = "${slot + 1}",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
-                                )
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            for (slot in 0..8) {
-                                val isSelected = selectedSlot == slot
+                                }
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size((30 * layoutConfig.buttonScale).dp)
-                                        .background(if (isSelected) Color(0x55FFFFFF) else Color(0x440B0D14))
-                                        .border(
-                                            width = if (isSelected) 2.dp else 1.dp,
-                                            color = if (isSelected) Color.White else Color(0x5564748B)
-                                        )
+                                        .background(Color(0x661C2235))
+                                        .border(1.dp, Color(0x8864748B))
                                         .semantics {
                                             role = Role.Button
-                                            contentDescription = "Hotbar Slot ${slot + 1}"
+                                            contentDescription = "Open Inventory"
                                         }
                                         .clickable(enabled = !editMode) {
-                                            selectedSlot = slot
                                             if (hostBridgeLoaded) {
-                                                val key = GLFW_KEY_1 + slot
-                                                CallbackBridge.sendKeyPress(key, true)
-                                                CallbackBridge.sendKeyPress(key, false)
+                                                CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
+                                                CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
                                             }
                                         }
                                 ) {
-                                    Text(
-                                        text = "${slot + 1}",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold
+                                    Icon(
+                                        Icons.Default.MoreHoriz,
+                                        contentDescription = "Inventory",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
+                        } else if (!editMode) {
+                            // Native hotbar touch strip: nothing is drawn over the game's
+                            // own rendered hotbar. While the pointer is grabbed (in-world),
+                            // taps on this strip map to the 1-9 slot keys and horizontal
+                            // swipes cycle slots; when the game releases the pointer the
+                            // strip detaches entirely so every tap reaches the game surface
+                            // as a native click (inventory, chests, menus).
                             Box(
-                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size((30 * layoutConfig.buttonScale).dp)
-                                    .background(Color(0x661C2235))
-                                    .border(1.dp, Color(0x8864748B))
-                                    .semantics {
-                                        role = Role.Button
-                                        contentDescription = "Open Inventory"
-                                    }
-                                    .clickable(enabled = !editMode) {
-                                        if (hostBridgeLoaded) {
-                                            CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
-                                            CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(0.52f)
+                                    .height(38.dp)
+                                    .then(
+                                        if (hostBridgeLoaded && isGrabbed) {
+                                            Modifier
+                                                .pointerInput("nativeHotbarTap") {
+                                                    detectTapGestures { offset ->
+                                                        val stripWidth = size.width.toFloat()
+                                                        if (stripWidth > 0f) {
+                                                            val slot = ((offset.x / stripWidth) * 9f)
+                                                                .toInt()
+                                                                .coerceIn(0, 8)
+                                                            selectedSlot = slot
+                                                            CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, true)
+                                                            CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, false)
+                                                        }
+                                                    }
+                                                }
+                                                .pointerInput("nativeHotbarSwipe") {
+                                                    var accum = 0f
+                                                    val stepPx = size.width / 9f
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = { accum = 0f },
+                                                        onHorizontalDrag = { _, dragAmount ->
+                                                            accum += dragAmount
+                                                            while (accum >= stepPx) {
+                                                                accum -= stepPx
+                                                                selectedSlot = (selectedSlot + 1) % 9
+                                                                CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, true)
+                                                                CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, false)
+                                                            }
+                                                            while (accum <= -stepPx) {
+                                                                accum += stepPx
+                                                                selectedSlot = (selectedSlot + 8) % 9
+                                                                CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, true)
+                                                                CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, false)
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                        } else {
+                                            Modifier
                                         }
-                                    }
-                            ) {
-                                Icon(
-                                    Icons.Default.MoreHoriz,
-                                    contentDescription = "Inventory",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                                    )
+                            )
                         }
 
                         // 3. Bedrock Right Action Cluster
@@ -1482,7 +1612,7 @@ class GameActivity : ComponentActivity() {
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")
         log("ABI=$activeAbi | Java=${config.javaMajor} | Renderer=${config.rendererId} | POJAV_RENDERER=${config.environment["POJAV_RENDERER"]}")
-        log("Paths: engine=${config.nativeEngineDir} | jre=${config.jreRoot} | workDir=${config.workingDir}")
+        log("Paths: engine=$resolvedEngineDir | jre=${config.jreRoot} | workDir=${config.workingDir}")
 
         runCatching {
             val runtimeLibraryPath = config.runtimeLibraryPath.ifBlank { config.ldLibraryPath }
@@ -1539,8 +1669,8 @@ class GameActivity : ComponentActivity() {
             prepareJavaLauncher(config, activeAbi, log)
             dlopenJreInOrder(config.jreRoot, config.libJliPath, activeAbi)
 
-            if (config.nativeEngineDir.isNotBlank()) {
-                val openAl = File(config.nativeEngineDir, "libopenal.so")
+            if (resolvedEngineDir.isNotBlank()) {
+                val openAl = File(resolvedEngineDir, "libopenal.so")
                 if (!openAl.isFile || !ZLBridge.dlopen(openAl.absolutePath)) {
                     error("Failed to dlopen required OpenAL library: ${openAl.absolutePath}")
                 }
