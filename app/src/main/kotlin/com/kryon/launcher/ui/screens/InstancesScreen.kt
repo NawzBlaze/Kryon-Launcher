@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -102,12 +101,6 @@ fun InstancesScreen(
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
     val plan = state.optimizationPlan
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val heroBorderBrush = remember(primary, secondary) {
-        Brush.horizontalGradient(listOf(primary, secondary))
-    }
-
     val requiredJavaForActive = active?.let {
         MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor
     } ?: 21
@@ -343,7 +336,7 @@ fun InstancesScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Game performance preset",
+                        text = "Performance profile",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -372,7 +365,7 @@ fun InstancesScreen(
                             ) {
                                 Text(
                                     text = when (tier) {
-                                        PerformanceTier.POTATO -> "Minimal"
+                                        PerformanceTier.POTATO -> "Potato"
                                         PerformanceTier.LOW -> "Low"
                                         PerformanceTier.BALANCED -> "Balanced"
                                         PerformanceTier.HIGH -> "High"
