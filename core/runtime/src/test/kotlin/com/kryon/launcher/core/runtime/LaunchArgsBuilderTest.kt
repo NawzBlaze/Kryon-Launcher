@@ -273,6 +273,35 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `Minecraft 26 uses explicit SDL3 library path with LWJGL loader diagnostics`() {
+        val engineDir = "/data/user/0/com.kryon.launcher/files/runtimes/native_engine"
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "mc-26",
+                name = "Minecraft 26",
+                minecraftVersion = "26.3",
+                modLoader = ModLoader.FABRIC
+            ),
+            instanceDir = File("/data/user/0/com.kryon.launcher/files/instances/mc-26"),
+            account = Account(
+                id = "offline",
+                username = "Player",
+                uuid = "00000000000000000000000000000001",
+                authType = AuthType.OFFLINE
+            ),
+            plan = basePlan(),
+            authlibInjectorJarPath = "",
+            lwjglNativesDir = "/data/user/0/com.kryon.launcher/files/runtimes/lwjgl/3.4.1/natives",
+            rendererLibPath = "$engineDir/libmobileglues.so",
+            nativeEngineDir = engineDir
+        )
+
+        assertEquals("3.4.1", spec.lwjglVersion)
+        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.sdl.libname=$engineDir/libSDL3.so"))
+        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.DebugLoader=true"))
+    }
+
+    @Test
     fun `crash report redaction removes tokens that HotSpot writes into hs_err`() {
         // Real shape captured from a HotSpot hs_err log: the whole command line is recorded.
         val hsErr = """
