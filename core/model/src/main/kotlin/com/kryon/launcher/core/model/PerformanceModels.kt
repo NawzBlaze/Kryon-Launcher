@@ -88,9 +88,8 @@ data class OptimizationPlan(
  * and [description] are UI-only and can be freely edited without a migration.
  *
  * Phase 4 copy cleanup:
- * - CATPPUCCIN_MOCHA displayName changed from "Obsidian Violet" to "Catppuccin Mocha"
- *   so users who know the popular Catppuccin palette can find it by name. "Obsidian Violet"
- *   was an invented label that matched no external reference.
+ * - CATPPUCCIN_MOCHA retains its persistence key but now presents Kryon's own signature
+ *   botanical palette. Existing saved preferences remain compatible.
  * - CATPPUCCIN_LATTE displayName changed from "Daylight Crisp" to "Catppuccin Latte".
  * - AMOLED_POTATO displayName changed from "AMOLED Potato Black" to "AMOLED Black" —
  *   the word "Potato" in a theme name was confusing (it is a performance tier, not a
