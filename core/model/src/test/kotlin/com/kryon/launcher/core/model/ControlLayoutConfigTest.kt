@@ -123,4 +123,25 @@ class ControlLayoutConfigTest {
         assertEquals(ToggleMode.TOGGLE, ToggleMode.valueOf("TOGGLE"))
         assertEquals(ToggleMode.DOUBLE_TAP_FORWARD, ToggleMode.valueOf("DOUBLE_TAP_FORWARD"))
     }
+
+    @Test
+    fun `default config hides the launcher hotbar widget so the game hotbar stays native`() {
+        // The launcher-drawn 9-slot widget occludes Minecraft's own rendered hotbar and
+        // consumes every touch in that strip. The default is now the widget OFF: the game's
+        // hotbar stays visible and touchable, and slot selection runs through the invisible
+        // native-touch strip instead. Existing controls_layout.json files without the field
+        // decode to the same default, so upgrades are transparent.
+        assertFalse(ControlLayoutConfig().showHotbarWidget)
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val config = json.decodeFromString(
+            ControlLayoutConfig.serializer(),
+            """{"buttonScale":1.1}"""
+        )
+        assertFalse(config.showHotbarWidget)
+        val enabled = json.decodeFromString(
+            ControlLayoutConfig.serializer(),
+            """{"buttonScale":1.1,"showHotbarWidget":true}"""
+        )
+        assertTrue(enabled.showHotbarWidget)
+    }
 }

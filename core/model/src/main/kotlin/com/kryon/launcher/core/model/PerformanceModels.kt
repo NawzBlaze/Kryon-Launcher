@@ -176,5 +176,12 @@ data class ControlLayoutConfig(
     /** Horizontal hotbar offset in pixels (was only vertical before Phase 3). */
     val hotbarOffsetX: Float = 0f,
     /** Optional label for the saved layout, used by the profile preset save/load feature. */
-    val profileName: String = "Default"
+    val profileName: String = "Default",
+    // --- Native hotbar touch (safe default matches the previous always-on widget) ---
+    /** When true, the launcher draws its own 9-slot hotbar widget over the game's hotbar.
+     *  Default false: the game already renders its own hotbar and this widget occludes it;
+     *  with the widget hidden, the invisible native-touch strip in GameActivity maps taps on
+     *  the rendered hotbar to slot keys instead, and taps reach the game natively whenever
+     *  the pointer is released (inventory, chests, menus). */
+    val showHotbarWidget: Boolean = false
 )
