@@ -28,13 +28,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.Account
-import com.kryon.launcher.ui.components.SkinHeadPreview
 
 @Composable
 fun KryonTopBar(
     activeAccount: Account?,
     activeSkinPath: String?,
-    performanceTier: com.kryon.launcher.core.model.PerformanceTier?,
     onProfileClick: () -> Unit
 ) {
     Surface(
