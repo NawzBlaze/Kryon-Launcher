@@ -23,7 +23,8 @@ public final class NativeLibraryLoader {
         // Do not preload SDL3/SDL2 from the Android Activity classloader.
         // Minecraft loads LWJGL from Fabric/Knot's game classloader; preloading
         // SDL3 here can make LWJGL fail with a native-library classloader conflict.
-        // Keep both files in RendererPackManager's verified engine pack instead.    };
+        // Keep both files in RendererPackManager's verified engine pack instead.
+    };
 
     private NativeLibraryLoader() {
     }
