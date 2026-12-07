@@ -3,133 +3,347 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kryon Launcher — Minecraft Java Edition on Android</title>
-  <meta name="description" content="Open-source Minecraft Java Edition launcher for Android. Built for 2 GB potato phones to 8+ GB flagships with Bedrock-grade touch controls and offline play." />
-  <meta property="og:title" content="Kryon Launcher — Minecraft Java Edition on Android" />
-  <meta property="og:description" content="Console-grade Minecraft Java Edition launcher for Android with Bedrock-parity touch controls and 4-tier hardware optimization." />
+  <title>Kryon Launcher — Minecraft: Java Edition for Android</title>
+  <meta name="description" content="Open-source Minecraft: Java Edition launcher for Android focused on low-RAM reliability, safe JVM sizing, and Bedrock-grade touch controls." />
+  <meta property="og:title" content="Kryon Launcher — Minecraft: Java Edition for Android" />
+  <meta property="og:description" content="Open-source Minecraft: Java Edition launcher for Android with 4-tier hardware optimization and Bedrock-parity touch controls." />
   <meta property="og:image" content="assets/kryon-logo.png" />
-  <meta name="theme-color" content="#0A0E12" />
+  <meta name="theme-color" content="#0b0b12" />
   <link rel="icon" type="image/png" href="assets/kryon-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Blinker:wght@600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
-  <div class="ambient-glow" aria-hidden="true"></div>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-aurora" aria-hidden="true"></div>
 
+  <!-- Navbar -->
   <header class="navbar">
     <div class="container nav-inner">
       <a href="#top" class="brand">
-        <img src="assets/kryon-logo.png" alt="Kryon" class="brand-logo" width="32" height="32" />
+        <img src="assets/kryon-logo.png" alt="Kryon Launcher" class="brand-logo" width="30" height="30" />
         <span class="brand-name">Kryon</span>
-        <span class="brand-badge mono" id="nav-version-pill">v0.6.2</span>
+        <span class="brand-tag mono" id="nav-version-pill">v0.6.4</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
         <a href="#controls">Controls</a>
-        <a href="#tiers">Performance</a>
-        <a href="#architecture">Architecture</a>
-        <a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="#specs">Compatibility</a>
+        <a href="#faq">FAQ</a>
       </nav>
 
-      <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="btn-dl" id="nav-download-btn">
-        Download APK
-      </a>
+      <div class="nav-actions">
+        <a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer" class="nav-icon-btn" aria-label="GitHub" title="GitHub">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+        </a>
+        <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="nav-cta" id="nav-download-btn">
+          Download APK
+        </a>
+      </div>
     </div>
   </header>
 
   <main id="top">
-    <!-- Hero + Landscape Phone Hardware Frame -->
+    <!-- Hero -->
     <section class="hero">
       <div class="container">
-        <div class="hero-header">
-          <p class="hero-kicker mono">MINECRAFT JAVA EDITION · ANDROID 8.0+</p>
-          <h1>Java Edition, tuned for<br />every Android phone.</h1>
+        <div class="hero-copy">
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="release-pill" id="hero-pill-link">
+            <span class="pill-dot"></span>
+            <span class="mono" id="hero-pill-text">v0.6.4 · Open-Source GPL-3.0</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </a>
+
+          <h1>
+            Minecraft: Java Edition,<br />
+            <span class="text-gradient">built for every Android.</span>
+          </h1>
+
           <p class="hero-sub">
-            From 2 GB Android Go devices to 8+ GB flagships — Kryon profiles your hardware, tunes the JVM &amp; renderer, and delivers true Bedrock-grade touch controls.
+            From 2 GB Android Go phones to 8+ GB flagships. Kryon profiles your live RAM, tunes the JVM &amp; renderer automatically, and delivers Bedrock-grade touch controls.
           </p>
+
           <div class="hero-actions">
             <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="btn-primary" id="hero-download-btn">
-              <span>Download <span id="hero-apk-label">Kryon-v0.6.2.apk</span></span>
-              <span class="mono btn-size" id="hero-download-meta">19.2 MB</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4483-.9993.9993-.9993c.5511 0 .9993.4483.9993.9993.0001.5511-.4482.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4483.9993.9993 0 .5511-.4483.9997-.9993.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 0 0-.1521-.5676.416.416 0 0 0-.5676.1521l-2.0223 3.503C15.5902 8.2439 13.8533 7.8508 12 7.8508s-3.5902.3931-5.1367 1.0989L4.841 5.4467a.4161.4161 0 0 0-.5677-.1521.4157.4157 0 0 0-.1521.5676l1.9973 3.4592C2.6889 11.1867.3432 14.6589 0 18.761h24c-.3435-4.1021-2.6892-7.5743-6.1185-9.4396"/>
+              </svg>
+              <span>Download APK</span>
+              <span class="btn-divider"></span>
+              <span class="mono btn-ver" id="hero-version-tag">v0.6.4</span>
             </a>
-            <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">
-              Release Notes
+            <a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer" class="btn-secondary">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+              </svg>
+              <span>View Source</span>
             </a>
           </div>
         </div>
 
-        <div class="device-wrap">
-          <div class="phone-bezel">
-            <div class="phone-camera" aria-hidden="true"></div>
-            <div class="phone-screen">
-              <div class="voxel-world" aria-hidden="true">
-                <div class="voxel-stars"></div>
-                <div class="voxel-mountains-far"></div>
-                <div class="voxel-mountains-near"></div>
-                <div class="voxel-scrim"></div>
-              </div>
+        <!-- Interactive Product Stage -->
+        <div class="showcase-shell">
+          <div class="showcase-tabs" role="tablist" aria-label="Preview Mode">
+            <button type="button" class="stage-tab active" data-stage="launcher" role="tab" aria-selected="true">
+              Launcher UI
+            </button>
+            <button type="button" class="stage-tab" data-stage="hud" role="tab" aria-selected="false">
+              In-Game Touch HUD
+            </button>
+            <button type="button" class="stage-tab" data-stage="mods" role="tab" aria-selected="false">
+              Potato Boost
+            </button>
+          </div>
 
-              <div class="app-topbar">
-                <div class="app-brand">
-                  <img src="assets/kryon-logo.png" alt="" width="24" height="24" />
-                  <div>
-                    <div class="app-title">KRYON</div>
-                    <div class="app-sub mono" id="mockup-tier-sub">Balanced Tier · Java Edition</div>
-                  </div>
-                </div>
-                <div class="app-tabs mono">
-                  <span class="active">Play</span>
-                  <span>Mods</span>
-                  <span>Skins</span>
-                  <span>Settings</span>
-                </div>
-                <div class="app-user mono">
-                  <span class="skin-head"></span>
-                  <span>Steve</span>
-                </div>
-              </div>
+          <div class="showcase-panel">
+            <!-- Panel 1: Mobile Launcher UI (1:1 InstancesScreen + Profiler) -->
+            <div class="stage-view active" id="stage-launcher">
+              <div class="stage-split">
+                <!-- Left: Realistic Phone -->
+                <div class="phone-wrap">
+                  <div class="phone-frame">
+                    <div class="phone-camera-hole" aria-hidden="true"></div>
+                    <div class="phone-screen-real">
+                      <div class="android-statusbar">
+                        <span>11:25</span>
+                        <div class="sb-icons" aria-hidden="true">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3a4.237 4.237 0 0 0-6 0zm-4-4l2 2a7.074 7.074 0 0 1 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                          <svg width="14" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="7" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="9" width="13" height="6" rx="1"/><rect x="21" y="10" width="2" height="4" rx="0.5"/></svg>
+                        </div>
+                      </div>
 
-              <div class="app-stage">
-                <div class="app-instance-info">
-                  <div class="app-pills mono">
-                    <span class="pill-cyan" id="mockup-mc-badge">1.21.1 · Fabric</span>
-                    <span class="pill-violet" id="mockup-renderer-badge">MobileGlues</span>
-                    <span class="pill-dark" id="mockup-gc">G1GC · StringDedup</span>
-                  </div>
-                  <h2 class="app-instance-title" id="mockup-title">Minecraft 1.21.1</h2>
-                  <p class="app-hw mono" id="mockup-hw-line">4 GB Device (arm64-v8a) · 1536 MB heap · 75% scale · 60 FPS</p>
+                      <div class="kryon-mobile-header">
+                        <div class="kmh-left">
+                          <img src="assets/kryon-logo.png" alt="Kryon" width="26" height="26" />
+                          <div>
+                            <div class="kmh-title">KRYON</div>
+                            <div class="kmh-sub mono" id="mockup-tier-sub">Balanced Tier · arm64-v8a</div>
+                          </div>
+                        </div>
+                        <span class="kmh-ver mono" id="window-version-pill">v0.6.4</span>
+                      </div>
 
-                  <div class="app-play-row">
-                    <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="app-play-cta">
-                      ▶ Start Game
-                    </a>
-                    <div class="app-stat-group mono">
-                      <div><span>HEAP</span><strong id="mockup-heap">1536 MB</strong></div>
-                      <div><span>SCALE</span><strong id="mockup-scale">75%</strong></div>
-                      <div><span>CEILING</span><strong id="mockup-fps">60 FPS</strong></div>
+                      <div class="kryon-mobile-body">
+                        <div class="km-hero-card">
+                          <div class="km-pill mono" id="mockup-mc-badge">1.21.1 • Fabric</div>
+                          <div class="km-title" id="mockup-title">Minecraft 1.21.1</div>
+                          <div class="km-hw mono" id="mockup-hw-line">4 GB Device (arm64-v8a) • 1536 MB heap • 75% scale • 60 FPS</div>
+
+                          <div class="km-status-chips mono">
+                            <span class="km-chip ready">Java 21 ✓</span>
+                            <span class="km-chip ready">Engine ✓</span>
+                            <span class="km-chip ready">3 Mods</span>
+                          </div>
+
+                          <div class="km-actions">
+                            <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="km-btn-play">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                              <span>Play</span>
+                            </a>
+                            <span class="km-btn-mods">Mods</span>
+                          </div>
+                        </div>
+
+                        <div class="km-section-label">Optimization Preset</div>
+                        <div class="km-tier-row" role="tablist" aria-label="Switch Optimization Tier">
+                          <button type="button" class="tier-card" data-tier="POTATO" role="tab" aria-selected="false">
+                            <span class="tier-card-title">Potato</span>
+                            <span class="tier-card-meta mono">2 GB</span>
+                          </button>
+                          <button type="button" class="tier-card" data-tier="LOW" role="tab" aria-selected="false">
+                            <span class="tier-card-title">Low</span>
+                            <span class="tier-card-meta mono">3 GB</span>
+                          </button>
+                          <button type="button" class="tier-card active" data-tier="BALANCED" role="tab" aria-selected="true">
+                            <span class="tier-card-title">Balanced</span>
+                            <span class="tier-card-meta mono">4 GB</span>
+                          </button>
+                          <button type="button" class="tier-card" data-tier="HIGH" role="tab" aria-selected="false">
+                            <span class="tier-card-title">High</span>
+                            <span class="tier-card-meta mono">8 GB+</span>
+                          </button>
+                        </div>
+
+                        <div class="km-runtime-card">
+                          <div class="km-rt-row">
+                            <span class="km-rt-k">Heap (-Xmx)</span>
+                            <strong class="km-rt-v mono" id="mockup-heap">1536 MB</strong>
+                          </div>
+                          <div class="km-rt-row">
+                            <span class="km-rt-k">Renderer</span>
+                            <strong class="km-rt-v mono" id="mockup-renderer-badge">MobileGlues</strong>
+                          </div>
+                          <div class="km-rt-row">
+                            <span class="km-rt-k">Scale / FPS</span>
+                            <strong class="km-rt-v mono"><span id="mockup-scale">75%</span> · <span id="mockup-fps">60 FPS</span></strong>
+                          </div>
+                          <div class="km-rt-row">
+                            <span class="km-rt-k">GC Profile</span>
+                            <strong class="km-rt-v mono" id="mockup-gc">G1GC · StringDedup</strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="km-bottom-nav">
+                        <div class="km-nav-item active">
+                          <span class="km-nav-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+                          <span>Play</span>
+                        </div>
+                        <div class="km-nav-item">
+                          <span class="km-nav-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
+                          <span>Discover</span>
+                        </div>
+                        <div class="km-nav-item">
+                          <span class="km-nav-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+                          <span>Skins</span>
+                        </div>
+                        <div class="km-nav-item">
+                          <span class="km-nav-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+                          <span>Settings</span>
+                        </div>
+                      </div>
+                      <div class="android-navbar-pill" aria-hidden="true"></div>
                     </div>
                   </div>
                 </div>
 
-                <div class="app-dock" role="tablist" aria-label="Switch Optimization Tier">
-                  <button type="button" class="dock-item" data-tier="POTATO" role="tab" aria-selected="false">
-                    <span class="dock-name">Potato</span>
-                    <span class="dock-meta mono">2 GB · 50%</span>
-                  </button>
-                  <button type="button" class="dock-item" data-tier="LOW" role="tab" aria-selected="false">
-                    <span class="dock-name">Low</span>
-                    <span class="dock-meta mono">3 GB · 55%</span>
-                  </button>
-                  <button type="button" class="dock-item active" data-tier="BALANCED" role="tab" aria-selected="true">
-                    <span class="dock-name">Balanced</span>
-                    <span class="dock-meta mono">4 GB · 75%</span>
-                  </button>
-                  <button type="button" class="dock-item" data-tier="HIGH" role="tab" aria-selected="false">
-                    <span class="dock-name">High</span>
-                    <span class="dock-meta mono">8 GB · 100%</span>
-                  </button>
+                <!-- Right: Interactive Profiler Breakdown -->
+                <div class="stage-details">
+                  <div class="detail-badge mono">LIVE DEVICE PROFILER</div>
+                  <h2 id="stage-tier-name">Balanced Tier</h2>
+                  <p class="detail-desc">
+                    Before every launch, <code>DeviceProfiler</code> inspects live free RAM, Android Go status, CPU cores, and ABI so your game never gets killed by Android's Low-Memory-Killer.
+                  </p>
+
+                  <div class="detail-metrics">
+                    <div class="dm-item">
+                      <span class="dm-k mono">JVM HEAP (-Xmx)</span>
+                      <strong class="dm-v" id="stage-heap">1536 MB</strong>
+                    </div>
+                    <div class="dm-item">
+                      <span class="dm-k mono">RENDER SCALE</span>
+                      <strong class="dm-v" id="stage-scale">75%</strong>
+                    </div>
+                    <div class="dm-item">
+                      <span class="dm-k mono">FPS CEILING</span>
+                      <strong class="dm-v" id="stage-fps">60 FPS</strong>
+                    </div>
+                    <div class="dm-item">
+                      <span class="dm-k mono">GARBAGE COLLECTOR</span>
+                      <strong class="dm-v" id="stage-tier-hw">G1GC · StringDedup</strong>
+                    </div>
+                  </div>
+
+                  <div class="detail-note">
+                    <span class="note-dot"></span>
+                    <span>Click <strong>Potato</strong>, <strong>Low</strong>, <strong>Balanced</strong>, or <strong>High</strong> inside the phone to preview live tuning.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 2: Landscape In-Game Touch HUD -->
+            <div class="stage-view" id="stage-hud">
+              <div class="landscape-hud-wrap">
+                <div class="landscape-bezel">
+                  <div class="landscape-screen">
+                    <div class="mc-sky" aria-hidden="true"></div>
+                    <div class="mc-ground" aria-hidden="true"></div>
+                    <div class="mc-crosshair" aria-hidden="true">+</div>
+
+                    <div class="hud-top-bar mono">
+                      <span class="hud-chip">60 FPS · MobileGlues</span>
+                      <div class="hud-top-btns">
+                        <span>F5</span>
+                        <span>Chat</span>
+                        <span>Inv</span>
+                        <span>Pause</span>
+                      </div>
+                    </div>
+
+                    <div class="hud-controls-layer" id="hud-opacity-layer">
+                      <div class="hud-joystick-pad">
+                        <div class="hud-joystick-knob"></div>
+                      </div>
+
+                      <div class="hud-hotbar-bar mono">
+                        <span class="hb-slot active">1</span>
+                        <span class="hb-slot">2</span>
+                        <span class="hb-slot">3</span>
+                        <span class="hb-slot">4</span>
+                        <span class="hb-slot">5</span>
+                        <span class="hb-slot">6</span>
+                        <span class="hb-slot">7</span>
+                        <span class="hb-slot">8</span>
+                        <span class="hb-slot">9</span>
+                      </div>
+
+                      <div class="hud-action-cluster mono">
+                        <span class="act-btn">Attack</span>
+                        <span class="act-btn">Use</span>
+                        <span class="act-btn">Sneak</span>
+                        <span class="act-btn act-jump">Jump</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="hud-slider-bar">
+                  <label for="hud-opacity-range" class="mono">HUD Opacity: <strong id="hud-opacity-val">75%</strong></label>
+                  <input id="hud-opacity-range" type="range" min="15" max="100" value="75" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 3: Modrinth Potato Boost -->
+            <div class="stage-view" id="stage-mods">
+              <div class="mods-stage">
+                <div class="mods-header">
+                  <div>
+                    <div class="detail-badge mono">MODRINTH ONE-TAP OPTIMIZATION</div>
+                    <h3>Potato Boost Pack</h3>
+                    <p>Version- and loader-filtered Fabric optimization mods with automatic dependency resolution.</p>
+                  </div>
+                  <div class="mods-summary mono">
+                    <span class="ms-pill" id="mods-active-count">4 / 4 Active</span>
+                    <span class="ms-gain" id="mods-fps-gain">+42% Frame Stability</span>
+                  </div>
+                </div>
+
+                <div class="mods-list">
+                  <label class="mod-row">
+                    <div class="mod-info">
+                      <strong>Sodium</strong>
+                      <span class="mono">Rendering engine rewrite · Fabric 1.21.1</span>
+                    </div>
+                    <input type="checkbox" class="mod-toggle" data-fps="18" checked />
+                  </label>
+                  <label class="mod-row">
+                    <div class="mod-info">
+                      <strong>Lithium</strong>
+                      <span class="mono">Tick, physics &amp; AI optimization</span>
+                    </div>
+                    <input type="checkbox" class="mod-toggle" data-fps="10" checked />
+                  </label>
+                  <label class="mod-row">
+                    <div class="mod-info">
+                      <strong>FerriteCore</strong>
+                      <span class="mono">Reduces JVM heap &amp; blockstate RAM</span>
+                    </div>
+                    <input type="checkbox" class="mod-toggle" data-fps="8" checked />
+                  </label>
+                  <label class="mod-row">
+                    <div class="mod-info">
+                      <strong>EntityCulling</strong>
+                      <span class="mono">Skips rendering hidden entities &amp; tile entities</span>
+                    </div>
+                    <input type="checkbox" class="mod-toggle" data-fps="6" checked />
+                  </label>
                 </div>
               </div>
             </div>
@@ -138,54 +352,126 @@
       </div>
     </section>
 
-    <!-- Flagship Touch Controls Section -->
-    <section id="controls" class="section">
-      <div class="container controls-layout">
-        <div class="controls-lead">
-          <p class="section-eyebrow mono">BEDROCK-PARITY INPUT ENGINE</p>
-          <h2>Touch controls that feel native — built for PvP, building &amp; survival.</h2>
-          <p>
-            Most mobile Java launchers feel like awkward desktop ports. Kryon's custom input bridge is engineered from the ground up to match Minecraft Pocket Edition muscle memory — with zero input lag and full layout freedom.
-          </p>
-          <div class="controls-highlights mono">
-            <span>360° Analog Stick</span>
-            <span>15%–100% Opacity</span>
-            <span>Swipeable Hotbar</span>
-            <span>Gamepad Ready</span>
-          </div>
+    <!-- Tech Stack Strip -->
+    <section class="stack-strip">
+      <div class="container stack-inner mono">
+        <span>Kotlin &amp; Jetpack Compose</span>
+        <span class="sep">·</span>
+        <span>Zalith 2.9 JNI Bridge</span>
+        <span class="sep">·</span>
+        <span>GL4ES &amp; MobileGlues</span>
+        <span class="sep">·</span>
+        <span>OpenJDK 8 / 17 / 21 / 25</span>
+        <span class="sep">·</span>
+        <span>Android Keystore AES-256-GCM</span>
+      </div>
+    </section>
+
+    <!-- Bento Feature Grid -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">ENGINEERED FOR MOBILE</p>
+          <h2>Everything you need. Zero bloat.</h2>
+          <p>Purpose-built from the JNI bridge up for low-RAM stability, encrypted accounts, and one-tap performance mods.</p>
         </div>
 
-        <div class="controls-features">
-          <div class="ctrl-item">
-            <h3>Floating &amp; Fixed Analog Joystick</h3>
-            <p>True 360-degree analog movement with configurable 5%–50% deadzone and native double-tap forward to sprint.</p>
+        <div class="bento-grid">
+          <div class="bento-card bento-wide">
+            <div class="bc-head">
+              <div class="bc-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </div>
+              <div>
+                <h3>Potato-Phone Optimization Engine</h3>
+                <p>Live-RAM heap clamping (<code>80% free RAM - 128 MB</code>), C1-only JIT, <code>SerialGC</code>, and <code>LIBGL_SHRINK=2</code> keep 1–2 GB devices alive without LMK kills.</p>
+              </div>
+            </div>
+            <div class="bc-pills mono">
+              <span>SerialGC / G1GC</span>
+              <span>LIBGL_SHRINK=2</span>
+              <span>options.txt Tuner</span>
+              <span>45 / 60 / 120 FPS Caps</span>
+            </div>
           </div>
-          <div class="ctrl-item">
-            <h3>Live In-Game Layout &amp; Opacity Editor</h3>
-            <p>Drag any cluster anywhere on screen, scale buttons from 70% to 140%, and dial opacity down to 15% for an unobstructed view.</p>
+
+          <div class="bento-card">
+            <div class="bc-icon bc-blue">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <h3>Offline &amp; Ely.by Accounts</h3>
+            <p>Play offline or sign in with Ely.by via SHA-256 verified <code>authlib-injector</code>. Tokens are encrypted at rest with Android Keystore AES-256-GCM.</p>
           </div>
-          <div class="ctrl-item">
-            <h3>Swipeable 9-Slot Hotbar + Quick Drop</h3>
-            <p>Tap or swipe horizontally across the hotbar to switch items mid-fight, with one-tap F5 camera, Chat IME, Inventory, and Drop (<code>Q</code>).</p>
+
+          <div class="bento-card">
+            <div class="bc-icon bc-green">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            </div>
+            <h3>Potato Boost (Modrinth)</h3>
+            <p>Install version- and loader-filtered Sodium, Lithium, and FerriteCore in one tap with dependency resolution and conflict checks.</p>
           </div>
-          <div class="ctrl-item">
-            <h3>Hold, Toggle &amp; Left-Handed Modes</h3>
-            <p>Independent Hold or Toggle modes for Sneak and Sprint, Auto-Jump, Invert-Y, Look Sensitivity, and instant Left-Handed flip.</p>
+
+          <div class="bento-card bento-wide">
+            <div class="bc-head">
+              <div class="bc-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </div>
+              <div>
+                <h3>Isolated <code>:game</code> Process &amp; Crash Diagnostics</h3>
+                <p>Minecraft's JVM runs in a dedicated Android process with clean teardown, automatic <code>--accessToken</code> redaction, and OpenAL audio diagnostics.</p>
+              </div>
+            </div>
+            <div class="bc-pills mono">
+              <span>Clean JVM Teardown</span>
+              <span>SHA-1 / SHA-256 Verified</span>
+              <span>Zip-Slip Hardened</span>
+              <span>Offline Cache</span>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Hardware Optimization Table -->
-    <section id="tiers" class="section">
+    <!-- Controls Highlight -->
+    <section id="controls" class="section">
       <div class="container">
-        <div class="section-intro">
-          <p class="section-eyebrow mono">4-TIER HARDWARE PROFILER</p>
-          <h2>Automatic tuning for every chipset</h2>
-          <p>Kryon inspects live free RAM, Android Go status, CPU cores, and ABI before every launch so weak devices stay fast and never get killed by Android's Low-Memory-Killer.</p>
+        <div class="section-head">
+          <p class="eyebrow mono">BEDROCK-PARITY INPUT</p>
+          <h2>Touch controls built for real gameplay.</h2>
+          <p>Engineered to match Pocket Edition muscle memory with zero input lag, hardware gamepad support, and full layout freedom.</p>
         </div>
 
-        <div class="spec-table-wrap">
+        <div class="controls-grid">
+          <div class="ctrl-card">
+            <h3>360° Analog Joystick</h3>
+            <p>Floating or fixed stick with configurable 5%–50% deadzone and double-tap forward to sprint.</p>
+          </div>
+          <div class="ctrl-card">
+            <h3>Live Layout &amp; Opacity Editor</h3>
+            <p>Drag any control cluster anywhere, scale buttons 70%–140%, and dial opacity from 15% to 100%.</p>
+          </div>
+          <div class="ctrl-card">
+            <h3>Swipeable 9-Slot Hotbar</h3>
+            <p>Tap or swipe horizontally across the hotbar, with quick F5 camera, IME keyboard, Inventory, and Drop.</p>
+          </div>
+          <div class="ctrl-card">
+            <h3>Hold, Toggle &amp; Left-Handed</h3>
+            <p>Independent Hold/Toggle modes for Sneak &amp; Sprint, Auto-Jump, Invert-Y, and Left-Handed flip.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Compatibility & Hardware Tiers -->
+    <section id="specs" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">TRANSPARENT COMPATIBILITY</p>
+          <h2>4-Tier Hardware Matrix</h2>
+          <p>Supported on Android 8.0+ (API 26–35+) across <code>arm64-v8a</code>, <code>armeabi-v7a</code>, and <code>x86_64</code> for Vanilla &amp; Fabric (1.13–1.21.x &amp; 26.1–26.3).</p>
+        </div>
+
+        <div class="table-card">
           <table class="spec-table">
             <thead>
               <tr>
@@ -193,8 +479,8 @@
                 <th>Target Device</th>
                 <th>JVM &amp; GC</th>
                 <th>Renderer</th>
-                <th>Render Scale</th>
-                <th>FPS Ceiling</th>
+                <th>Scale</th>
+                <th>FPS Cap</th>
               </tr>
             </thead>
             <tbody class="mono">
@@ -214,7 +500,7 @@
                 <td>55%</td>
                 <td>60 FPS</td>
               </tr>
-              <tr class="row-highlight">
+              <tr class="row-accent">
                 <td><strong class="sans">Balanced</strong></td>
                 <td>4–6 GB RAM (Live-Clamped)</td>
                 <td>1536–2048 MB · G1GC · StringDedup</td>
@@ -236,62 +522,111 @@
       </div>
     </section>
 
-    <!-- Architecture Row -->
-    <section id="architecture" class="section">
+    <!-- Maintainer & Credits -->
+    <section class="section">
       <div class="container">
-        <div class="bento-grid">
-          <div class="bento-card">
-            <h3>Offline after first setup</h3>
-            <p>Mojang manifests and Fabric loader profiles cache locally with SHA-1 library verification — play anywhere without Wi-Fi.</p>
+        <div class="two-col-meta">
+          <div>
+            <h2 class="block-title">Maintainer</h2>
+            <a href="https://github.com/NawzBlaze" target="_blank" rel="noopener noreferrer" class="person-card">
+              <img src="https://github.com/NawzBlaze.png" alt="NawzBlaze" class="person-avatar" width="56" height="56" onerror="this.src='assets/kryon-logo.png'" />
+              <div>
+                <div class="person-name-row">
+                  <span class="person-name">NawzBlaze</span>
+                  <span class="role-badge mono">creator</span>
+                </div>
+                <p class="person-bio">Kotlin, Jetpack Compose, Android JNI runtime bridge &amp; Potato-Phone Engine.</p>
+              </div>
+            </a>
           </div>
-          <div class="bento-card">
-            <h3>Isolated <code>:game</code> process</h3>
-            <p>Minecraft's JVM runs in a dedicated Android process with clean teardown, crash-log token redaction, and Keystore AES-256-GCM auth.</p>
-          </div>
-          <div class="bento-card">
-            <h3>Modrinth + Potato Boost</h3>
-            <p>Browse Modrinth mods directly or install Sodium, Lithium, and FerriteCore in one tap for instant frame-time stability.</p>
+
+          <div>
+            <h2 class="block-title">Built With</h2>
+            <div class="thanks-row">
+              <a href="https://github.com/ZalithLauncher/ZalithLauncher2" target="_blank" rel="noopener noreferrer" class="thanks-item">
+                <span class="thanks-dot"></span>
+                <span>Zalith Launcher 2.9</span>
+              </a>
+              <a href="https://github.com/PojavLauncherTeam/PojavLauncher" target="_blank" rel="noopener noreferrer" class="thanks-item">
+                <span class="thanks-dot dot-blue"></span>
+                <span>PojavLauncher</span>
+              </a>
+              <a href="https://modrinth.com" target="_blank" rel="noopener noreferrer" class="thanks-item">
+                <span class="thanks-dot dot-green"></span>
+                <span>Modrinth</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Install & Release -->
-    <section id="install" class="section">
+    <!-- FAQ Accordion -->
+    <section id="faq" class="section">
       <div class="container">
-        <div class="release-panel">
-          <div class="release-info">
-            <span class="mono release-tag" id="release-box-tag">v0.6.2</span>
-            <h2 id="release-box-title">Kryon Launcher v0.6.2</h2>
-            <p class="release-meta mono" id="release-box-meta">Kryon-v0.6.2.apk · ~19.2 MB · Android 8.0+</p>
-            <p class="release-steps-inline">
-              Install the APK → finish the 4-step onboarding wizard → tap <strong>Prepare Engine</strong> once to fetch Java &amp; renderer → <strong>Start Game</strong>.
-            </p>
-          </div>
-          <div class="release-cta">
-            <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" class="btn-primary" id="box-download-btn">
-              Download APK
-            </a>
-            <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases" target="_blank" rel="noopener noreferrer" class="btn-secondary">
-              All Releases
-            </a>
-          </div>
+        <h2 class="block-title">Frequently Asked Questions</h2>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>How do I install and set up Kryon Launcher?</summary>
+            <p>Download the latest APK, install it on Android 8.0+, complete the 4-step onboarding wizard, and tap <strong>Prepare Engine</strong> once to fetch the verified Java runtime and renderer.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which Minecraft versions and mod loaders are supported?</summary>
+            <p>Minecraft <strong>1.13 – 1.21.x</strong> (LWJGL 3.3.3) and <strong>26.1 – 26.3</strong> (LWJGL 3.4.1) with <strong>Vanilla</strong> or <strong>Fabric</strong>. Versions older than 1.13 (LWJGL 2), Forge, and NeoForge are not supported.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can I play offline without Wi-Fi?</summary>
+            <p>Yes. Once you download a version and prepare the engine, Mojang manifests and Fabric profiles are cached locally with SHA-1 verification.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which account types are supported?</summary>
+            <p>Kryon supports <strong>Offline</strong> accounts and <strong>Ely.by</strong> (via SHA-256 verified <code>authlib-injector</code>). Microsoft OAuth is not currently implemented.</p>
+          </details>
         </div>
       </div>
     </section>
   </main>
 
+  <!-- Footer -->
   <footer class="footer">
     <div class="container footer-inner">
-      <span class="mono">Kryon Launcher · Open Source (MIT)</span>
-      <div class="footer-links mono">
-        <a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-        <a href="https://github.com/NawzBlaze/Kryon-Launcher/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      <div class="footer-brand">
+        <a href="#top" class="brand">
+          <img src="assets/kryon-logo.png" alt="Kryon Launcher" class="brand-logo" width="26" height="26" />
+          <span class="brand-name">Kryon Launcher</span>
+        </a>
+        <p class="footer-tagline">Open-source Minecraft: Java Edition launcher for Android.</p>
+        <div class="footer-pill mono">
+          <span>GPL-3.0</span>
+          <span>·</span>
+          <span id="footer-apk-meta">Android 8.0+</span>
+        </div>
+      </div>
+
+      <div class="footer-cols">
+        <div class="footer-col">
+          <h4>Product</h4>
+          <a href="#features">Features</a>
+          <a href="#controls">Controls</a>
+          <a href="#specs">Compatibility</a>
+          <a href="#faq">FAQ</a>
+        </div>
+        <div class="footer-col">
+          <h4>Community</h4>
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher/discussions" target="_blank" rel="noopener noreferrer">Discussions</a>
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher/blob/main/docs/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contribute</a>
+        </div>
+        <div class="footer-col">
+          <h4>Project</h4>
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer">Source Code</a>
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/NawzBlaze/Kryon-Launcher/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Architecture</a>
+        </div>
       </div>
     </div>
   </footer>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

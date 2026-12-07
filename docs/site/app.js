@@ -2,10 +2,11 @@
   const TIERS = {
     POTATO: {
       title: "Minecraft 1.16.5",
-      sub: "Potato Tier · Java Edition",
-      mcBadge: "1.16.5 · Fabric",
-      renderer: "GL4ES",
-      hw: "2 GB Device (Go / arm32) · 512 MB heap · 50% scale · 45 FPS",
+      sub: "Potato Tier · arm32 / Go",
+      stageName: "Potato Tier",
+      mcBadge: "1.16.5 • Fabric",
+      renderer: "GL4ES (Shrink=2)",
+      hw: "2 GB Device (Go / arm32) • 512 MB heap • 50% scale • 45 FPS",
       heap: "512 MB",
       scale: "50%",
       fps: "45 FPS",
@@ -13,10 +14,11 @@
     },
     LOW: {
       title: "Minecraft 1.20.1",
-      sub: "Low Tier · Java Edition",
-      mcBadge: "1.20.1 · Fabric",
-      renderer: "GL4ES",
-      hw: "3 GB Device (4-Core) · 1024 MB heap · 55% scale · 60 FPS",
+      sub: "Low Tier · 4-Core",
+      stageName: "Low Tier",
+      mcBadge: "1.20.1 • Fabric",
+      renderer: "GL4ES / MobileGlues",
+      hw: "3 GB Device (4-Core) • 1024 MB heap • 55% scale • 60 FPS",
       heap: "1024 MB",
       scale: "55%",
       fps: "60 FPS",
@@ -24,10 +26,11 @@
     },
     BALANCED: {
       title: "Minecraft 1.21.1",
-      sub: "Balanced Tier · Java Edition",
-      mcBadge: "1.21.1 · Fabric",
+      sub: "Balanced Tier · arm64-v8a",
+      stageName: "Balanced Tier",
+      mcBadge: "1.21.1 • Fabric",
       renderer: "MobileGlues",
-      hw: "4 GB Device (arm64-v8a) · 1536 MB heap · 75% scale · 60 FPS",
+      hw: "4 GB Device (arm64-v8a) • 1536 MB heap • 75% scale • 60 FPS",
       heap: "1536 MB",
       scale: "75%",
       fps: "60 FPS",
@@ -35,10 +38,11 @@
     },
     HIGH: {
       title: "Minecraft 1.21.4",
-      sub: "High Tier · Java Edition",
-      mcBadge: "1.21.4 · Fabric",
-      renderer: "MobileGlues",
-      hw: "8+ GB Flagship (arm64-v8a) · 2560 MB heap · 100% scale · 120 FPS",
+      sub: "High Tier · Flagship",
+      stageName: "High Tier",
+      mcBadge: "1.21.4 • Fabric",
+      renderer: "MobileGlues (GLES 3.2)",
+      hw: "8+ GB Flagship (arm64-v8a) • 2560 MB heap • 100% scale • 120 FPS",
       heap: "2560 MB",
       scale: "100%",
       fps: "120 FPS",
@@ -46,27 +50,93 @@
     }
   };
 
-  const dockItems = document.querySelectorAll(".dock-item");
+  const setText = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+
+  // Tier switcher
+  const tierCards = document.querySelectorAll(".tier-card");
   const setTier = (key) => {
     const t = TIERS[key];
     if (!t) return;
-    dockItems.forEach((b) => {
-      const active = b.dataset.tier === key;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-selected", String(active));
+    tierCards.forEach((btn) => {
+      const active = btn.dataset.tier === key;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
     });
-    document.getElementById("mockup-title").textContent = t.title;
-    document.getElementById("mockup-tier-sub").textContent = t.sub;
-    document.getElementById("mockup-mc-badge").textContent = t.mcBadge;
-    document.getElementById("mockup-renderer-badge").textContent = t.renderer;
-    document.getElementById("mockup-hw-line").textContent = t.hw;
-    document.getElementById("mockup-heap").textContent = t.heap;
-    document.getElementById("mockup-scale").textContent = t.scale;
-    document.getElementById("mockup-fps").textContent = t.fps;
-    document.getElementById("mockup-gc").textContent = t.gc;
-  };
-  dockItems.forEach((btn) => btn.addEventListener("click", () => setTier(btn.dataset.tier)));
 
+    setText("mockup-title", t.title);
+    setText("mockup-tier-sub", t.sub);
+    setText("mockup-mc-badge", t.mcBadge);
+    setText("mockup-renderer-badge", t.renderer);
+    setText("mockup-hw-line", t.hw);
+    setText("mockup-heap", t.heap);
+    setText("mockup-scale", t.scale);
+    setText("mockup-fps", t.fps);
+    setText("mockup-gc", t.gc);
+
+    setText("stage-tier-name", t.stageName);
+    setText("stage-tier-hw", t.gc);
+    setText("stage-heap", t.heap);
+    setText("stage-scale", t.scale);
+    setText("stage-fps", t.fps);
+  };
+  tierCards.forEach((btn) => btn.addEventListener("click", () => setTier(btn.dataset.tier)));
+
+  // Showcase mode tabs (Launcher UI vs In-Game Touch HUD)
+  const stageTabs = document.querySelectorAll(".stage-tab");
+  const stageViews = document.querySelectorAll(".stage-view");
+  stageTabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.stage;
+      stageTabs.forEach((t) => {
+        const active = t.dataset.stage === target;
+        t.classList.toggle("active", active);
+        t.setAttribute("aria-selected", String(active));
+      });
+      stageViews.forEach((v) => v.classList.toggle("active", v.id === `stage-${target}`));
+    });
+  });
+
+  // Interactive Touch HUD opacity slider
+  const hudRange = document.getElementById("hud-opacity-range");
+  const hudLayer = document.getElementById("hud-opacity-layer");
+  const hudVal = document.getElementById("hud-opacity-val");
+  if (hudRange && hudLayer && hudVal) {
+    hudRange.addEventListener("input", () => {
+      const val = hudRange.value;
+      hudLayer.style.opacity = String(Number(val) / 100);
+      hudVal.textContent = `${val}%`;
+    });
+  }
+
+  // Interactive Potato Boost Modrinth toggles
+  const modToggles = document.querySelectorAll(".mod-toggle");
+  const updateModsSummary = () => {
+    let active = 0;
+    let boost = 0;
+    modToggles.forEach((cb) => {
+      if (cb.checked) {
+        active += 1;
+        boost += Number(cb.dataset.fps || 0);
+      }
+    });
+    setText("mods-active-count", `${active} / ${modToggles.length} Active`);
+    setText("mods-fps-gain", active > 0 ? `+${boost}% Frame Stability` : "Vanilla Baseline");
+  };
+  modToggles.forEach((cb) => cb.addEventListener("change", updateModsSummary));
+
+  // Cursor spotlight glow on cards
+  document.querySelectorAll(".showcase-panel, .bento-card, .ctrl-card").forEach((el) => {
+    el.addEventListener("mousemove", (e) => {
+      const rect = el.getBoundingClientRect();
+      el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      el.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    });
+  });
+
+  // Live GitHub Releases metadata
   fetch("https://api.github.com/repos/NawzBlaze/Kryon-Launcher/releases/latest", {
     headers: { Accept: "application/vnd.github+json" }
   })
@@ -78,21 +148,13 @@
       const dlUrl = apk ? apk.browser_download_url : rel.html_url;
       const sizeMb = apk ? `${(apk.size / (1024 * 1024)).toFixed(1)} MB` : "";
 
-      const navPill = document.getElementById("nav-version-pill");
-      const heroApkLabel = document.getElementById("hero-apk-label");
-      const heroMeta = document.getElementById("hero-download-meta");
-      const boxTag = document.getElementById("release-box-tag");
-      const boxTitle = document.getElementById("release-box-title");
-      const boxMeta = document.getElementById("release-box-meta");
+      setText("nav-version-pill", tag);
+      setText("window-version-pill", tag);
+      setText("hero-pill-text", sizeMb ? `${tag} · ${sizeMb} · GPL-3.0` : `${tag} · Open-Source GPL-3.0`);
+      setText("hero-version-tag", sizeMb ? `${tag} · ${sizeMb}` : tag);
+      if (sizeMb) setText("footer-apk-meta", `${tag} · ${sizeMb}`);
 
-      if (navPill) navPill.textContent = tag;
-      if (apk && heroApkLabel) heroApkLabel.textContent = apk.name;
-      if (heroMeta && sizeMb) heroMeta.textContent = sizeMb;
-      if (boxTag) boxTag.textContent = tag;
-      if (boxTitle && rel.name) boxTitle.textContent = rel.name;
-      if (apk && boxMeta) boxMeta.textContent = `${apk.name} · ${sizeMb} · Android 8.0+`;
-
-      ["nav-download-btn", "hero-download-btn", "box-download-btn"].forEach((id) => {
+      ["nav-download-btn", "hero-download-btn", "hero-pill-link"].forEach((id) => {
         const el = document.getElementById(id);
         if (el && dlUrl) el.href = dlUrl;
       });
