@@ -209,7 +209,9 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             bottomBar = {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp,
+                    windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
                 ) {
                     KryonTab.entries.forEachIndexed { index, tab ->
                         val label = stringResource(tab.labelRes)
