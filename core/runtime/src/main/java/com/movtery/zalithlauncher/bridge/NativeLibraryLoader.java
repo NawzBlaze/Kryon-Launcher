@@ -20,12 +20,10 @@ public final class NativeLibraryLoader {
         "libpojavexec.so",
         "libexithook.so",
         "libpojavexec_awt.so",
-        // LWJGL 3.4.1 / Minecraft 26.x uses SDL3. Zalith's SDL2 compatibility
-        // library is also loaded by its Android bridge, so preload both from
-        // the verified engine directory before JLI starts.
-        "libSDL3.so",
-        "libSDL2.so"
-    };
+        // Do not preload SDL3/SDL2 from the Android Activity classloader.
+        // Minecraft loads LWJGL from Fabric/Knot's game classloader; preloading
+        // SDL3 here can make LWJGL fail with a native-library classloader conflict.
+        // Keep both files in RendererPackManager's verified engine pack instead.    };
 
     private NativeLibraryLoader() {
     }
