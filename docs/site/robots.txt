@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nawzblaze.github.io/Kryon-Launcher/sitemap.xml

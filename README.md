@@ -6,7 +6,8 @@
 
 <p align="center">
   <strong>An open-source Minecraft: Java Edition launcher for Android focused on low-RAM reliability, safe JVM sizing, and transparent compatibility.</strong><br/>
-  Built with Kotlin, Jetpack Compose, and the Pojav/Zalith Android JNI runtime bridge.
+  Built with Kotlin, Jetpack Compose, and the Pojav/Zalith Android JNI runtime bridge.<br/>
+  <a href="https://nawzblaze.github.io/Kryon-Launcher/"><strong>Official Website</strong></a> · <a href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest"><strong>Download Latest APK</strong></a>
 </p>
 
 <p align="center">
