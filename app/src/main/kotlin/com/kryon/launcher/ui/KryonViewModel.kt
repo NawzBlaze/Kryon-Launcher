@@ -614,6 +614,44 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstanceGuiScale(guiScale: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val clamped = guiScale.coerceIn(0, 4)
+                val updated = current.copy(settings = current.settings.copy(guiScale = clamped))
+                app.instanceManager.saveInstance(updated)
+                applyGuiScaleOption(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (clamped == 0) {
+                            "Inventory scale: Auto (Minecraft decides)"
+                        } else {
+                            "Inventory scale: GUI $clamped"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes ONLY the guiScale key into options.txt, preserving every other in-game
+     * setting. 0 means "leave Minecraft's own auto choice alone".
+     */
+    private fun applyGuiScaleOption(instance: MinecraftInstance) {
+        val scale = instance.settings.guiScale
+        if (scale !in 1..4) return
+        runCatching {
+            val file = File(app.instanceManager.instanceDir(instance.id), "options.txt")
+            val lines = if (file.isFile) file.readLines().toMutableList() else mutableListOf()
+            val idx = lines.indexOfFirst { it.startsWith("guiScale:") }
+            if (idx >= 0) lines[idx] = "guiScale:$scale" else lines.add("guiScale:$scale")
+            AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
+        }
+    }
+
     fun toggleInstalledMod(fileName: String) {
         val instance = _uiState.value.activeInstance ?: return
         if (_uiState.value.isBusyOperation || operationMutex.isLocked) {
@@ -663,6 +701,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
                     _installProgress.value = InstallProgress("Preparing ${instance.name}...", 0, 1)
+                    // Re-apply the launcher-managed GUI scale (inventory size) on every launch.
+                    applyGuiScaleOption(instance)
 
                     val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
                         _installProgress.value = prog

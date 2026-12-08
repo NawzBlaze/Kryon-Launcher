@@ -33,7 +33,13 @@ data class InstanceSettings(
     val targetFpsCap: Int = 60,
     val renderDistance: Int = 6,
     val customJvmArgs: String = "",
-    val potatoBoostApplied: Boolean = false
+    val potatoBoostApplied: Boolean = false,
+    /**
+     * Minecraft GUI scale controlling inventory/menu size: 0 = keep Minecraft's own
+     * (auto) choice, 1-4 = fixed scale. Essential on tablets and tall phones where
+     * the default inventory is too small or too large.
+     */
+    val guiScale: Int = 0
 )
 
 @Serializable

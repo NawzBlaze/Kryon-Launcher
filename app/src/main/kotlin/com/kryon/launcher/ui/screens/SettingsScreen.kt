@@ -72,6 +72,7 @@ fun SettingsScreen(
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
+    onUpdateGuiScale: (Int) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -338,6 +339,25 @@ fun SettingsScreen(
                         valueRange = 50f..100f,
                         steps = 9
                     )
+                    Text(
+                        "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto" else "GUI $it" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Resizes inventories and menus. Auto keeps Minecraft's own choice for your screen; pick a fixed size if the inventory is too small on tablets or too big on phones.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Auto", 1 to "Small", 2 to "Normal", 3 to "Large", 4 to "Huge").forEach { (value, label) ->
+                            if ((activeInstance?.settings?.guiScale ?: 0) == value) {
+                                Button(onClick = { onUpdateGuiScale(value) }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { onUpdateGuiScale(value) }) { Text(label) }
+                            }
+                        }
+                    }
                     Button(
                         onClick = {
                             val roundedHeap = ((heapMb.roundToInt() + 32) / 64) * 64
