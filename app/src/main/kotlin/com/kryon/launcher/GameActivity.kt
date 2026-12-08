@@ -32,6 +32,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -47,10 +49,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -1320,10 +1324,13 @@ class GameActivity : ComponentActivity() {
                                 .align(Alignment.TopCenter)
                                 .padding(top = 48.dp)
                                 .fillMaxWidth(0.76f)
+                                .heightIn(max = 300.dp)
                                 .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
@@ -1359,6 +1366,20 @@ class GameActivity : ComponentActivity() {
                                     color = Color(0xFF94A3B8),
                                     style = MaterialTheme.typography.labelSmall
                                 )
+                                // Direct selector: every control can be picked by name, including
+                                // ones that are currently hidden on the HUD.
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    hudLabelMap.forEach { (id, label) ->
+                                        SmallHudPill(
+                                            label = label,
+                                            bgColor = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x5533475F),
+                                            textColor = if (selectedHudId == id) Color.Black else Color(0xFFE2E8F0)
+                                        ) { selectedHudId = id }
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
