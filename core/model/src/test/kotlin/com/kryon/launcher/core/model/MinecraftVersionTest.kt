@@ -28,6 +28,22 @@ class MinecraftVersionTest {
     }
 
     @Test
+    fun `post-1_21_4 releases and future minors sort above older 1_21 patches`() {
+        // Regression: unknown 1.21.x patches used to fall back to the minor's launch month
+        // (202406), so 1.21.5 sorted BELOW 1.21.2/1.21.4 in version pickers.
+        val v1212 = MinecraftVersion.parse("1.21.2")
+        val v1214 = MinecraftVersion.parse("1.21.4")
+        val v1215 = MinecraftVersion.parse("1.21.5")
+        val v12110 = MinecraftVersion.parse("1.21.10")
+        val v122 = MinecraftVersion.parse("1.22")
+
+        assertTrue(v1212 < v1214)
+        assertTrue(v1214 < v1215)
+        assertTrue(v1215 < v12110)
+        assertTrue(v12110 < v122)
+    }
+
+    @Test
     fun `maps exact required Java major including Java 25 for 26_x`() {
         assertEquals(8, MinecraftVersion.parse("1.16.5").requiredJavaMajor)
         assertEquals(17, MinecraftVersion.parse("1.17.1").requiredJavaMajor)

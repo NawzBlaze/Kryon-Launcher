@@ -192,6 +192,12 @@ data class MinecraftVersion(
                 "1.21.2" -> 202409
                 "1.21.3" -> 202410
                 "1.21.4" -> 202412
+                "1.21.5" -> 202503
+                "1.21.6" -> 202506
+                "1.21.7" -> 202506
+                "1.21.8" -> 202507
+                "1.21.9" -> 202509
+                "1.21.10" -> 202510
                 else -> estimatedReleaseEpochMonth()
             }
         }
@@ -221,8 +227,8 @@ data class MinecraftVersion(
         major == 1 && minor == 18 -> 202111
         major == 1 && minor == 19 -> 202206
         major == 1 && minor == 20 -> 202306
-        major == 1 && minor == 21 -> 202406
-        major == 1 && minor >= 22 -> 202506
+        major == 1 && minor == 21 -> 202511
+        major == 1 && minor >= 22 -> 202601
         else -> 201709
     }
 

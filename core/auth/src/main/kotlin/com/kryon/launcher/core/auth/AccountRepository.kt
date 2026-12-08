@@ -152,7 +152,13 @@ class AccountRepository(
         password: String
     ): Result<Account> = withContext(Dispatchers.IO) {
         runCatching {
-            val endpoint = authServerBaseUrl.trimEnd('/') + "/auth/authenticate"
+            val baseUrl = authServerBaseUrl.trim().trimEnd('/')
+            // Credentials go over the wire here: never allow plaintext HTTP for the
+            // auth server, even when the user typed a custom authlib URL.
+            require(baseUrl.startsWith("https://")) {
+                "Authentication server must use HTTPS: $baseUrl"
+            }
+            val endpoint = "$baseUrl/auth/authenticate"
             val payload = YggdrasilAuthRequest(
                 username = login.trim(),
                 password = password,
@@ -164,7 +170,7 @@ class AccountRepository(
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body)
-                .header("User-Agent", "KryonLauncher/0.6.0")
+                .header("User-Agent", "KryonLauncher/0.6.8")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->

@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.ControlCamera
 import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -93,6 +94,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +132,7 @@ import com.movtery.zalithlauncher.bridge.NativeLibraryLoader
 import com.movtery.zalithlauncher.bridge.ZLBridge
 import com.movtery.zalithlauncher.bridge.ZLNativeInvoker
 import com.oracle.dalvik.VMLauncher
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.lwjgl.glfw.CallbackBridge
@@ -184,6 +187,9 @@ class GameActivity : ComponentActivity() {
     private var backAction: (() -> Unit)? = null
     private var gamepadDirectEnabled = false
     private var lastPointerButtons = 0
+    /** Mirrors the Compose keyboard bar so dispatchKeyEvent can let text fields consume keys. */
+    @Volatile
+    private var isTextInputOpen = false
     // GLFW key codes currently held (touch, joystick, hardware keyboard) so that pause,
     // focus loss or surface teardown can release exactly those instead of a hardcoded list.
     private val heldGlfwKeys = mutableSetOf<Int>()
@@ -328,11 +334,13 @@ class GameActivity : ComponentActivity() {
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
+            SideEffect { isTextInputOpen = showChatIme }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
             var sneakLocked by remember { mutableStateOf(false) }
             var sprintLocked by remember { mutableStateOf(false) }
             var selectedSlot by remember { mutableIntStateOf(0) }
+            var currentFps by remember { mutableIntStateOf(0) }
             var firstFrameRendered by remember { mutableStateOf(false) }
             var jvmExitedCode by remember { mutableStateOf<Int?>(null) }
             var audioIssue by remember { mutableStateOf<String?>(null) }
@@ -395,6 +403,14 @@ class GameActivity : ComponentActivity() {
                 lastPointerButtons = 0
                 sneakLocked = false
                 sprintLocked = false
+            }
+
+            // Short label for a GLFW key code, used by the custom "Key" HUD button.
+            fun glfwKeyLabel(code: Int): String = when {
+                code == GLFW_KEY_TAB -> "Tab"
+                code == GLFW_KEY_ENTER -> "Enter"
+                code in GLFW_KEY_A..(GLFW_KEY_A + 25) -> ('A' + (code - GLFW_KEY_A)).toString()
+                else -> "Key"
             }
 
             DisposableEffect(Unit) {
@@ -491,6 +507,16 @@ class GameActivity : ComponentActivity() {
                         ?: "Host engine missing in $resolvedEngineDir"
                     appendLog("NATIVE ENGINE ERROR: $reason")
                     showConsole = true
+                }
+            }
+
+            // Live FPS chip: the native engine already tracks real rendered frames
+            // (CallbackBridge.getCurrentFps), so poll it cheaply instead of faking a counter.
+            LaunchedEffect(layoutConfig.showFps, hostBridgeLoaded) {
+                if (!layoutConfig.showFps || !hostBridgeLoaded) return@LaunchedEffect
+                while (true) {
+                    currentFps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                    delay(500)
                 }
             }
 
@@ -630,10 +656,38 @@ class GameActivity : ComponentActivity() {
                                     var movedSignificantly = false
                                     var leftButtonDown = false
                                     var rightClickSent = false
+                                    var scrollPrevY = 0f
+                                    var isScrolling = false
+                                    var didMultiTouchScroll = false
 
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        // Two-finger drag = mouse-wheel scroll (server list, settings,
+                                        // inventory). Minecraft's Java GUI does not scroll by dragging
+                                        // like a native Android list, so forward it as a wheel event.
+                                        if (event.changes.size >= 2) {
+                                            val avgY = event.changes.map { it.position.y }.average().toFloat()
+                                            if (!isScrolling) {
+                                                isScrolling = true
+                                                didMultiTouchScroll = true
+                                                scrollPrevY = avgY
+                                            } else {
+                                                val dy = avgY - scrollPrevY
+                                                scrollPrevY = avgY
+                                                if (kotlin.math.abs(dy) >= 1f) {
+                                                    CallbackBridge.sendScroll(0.0, (dy / 24f).toDouble())
+                                                }
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                            continue
+                                        }
+                                        isScrolling = false
+                                        if (didMultiTouchScroll) {
+                                            // Never turn the end of a scroll gesture into a tap.
+                                            if (!change.pressed) break
+                                            continue
+                                        }
                                         val (cx, cy) = SurfaceScaleHelper.viewToGameCoords(
                                             change.position.x, change.position.y, viewW, viewH, gameW, gameH
                                         )
@@ -879,6 +933,21 @@ class GameActivity : ComponentActivity() {
                             }
                         }
 
+                        if (layoutConfig.showFps) {
+                            Surface(
+                                color = Color(0x880B0D14),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = "$currentFps FPS",
+                                    color = Color(0xFF86EFAC),
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
                         if (showHudMenu && !editMode) {
                             Surface(
                                 color = Color(0xEB0B0D14),
@@ -895,6 +964,10 @@ class GameActivity : ComponentActivity() {
                                         showHudMenu = false
                                         releaseAllKeys()
                                         editMode = true
+                                    }
+                                    HudMenuRow(if (layoutConfig.showFps) "FPS Counter: On" else "FPS Counter: Off") {
+                                        layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
+                                        ControlLayoutStore.save(filesDir, layoutConfig)
                                     }
                                     HudMenuRow("Keyboard / Type") {
                                         showHudMenu = false
@@ -999,17 +1072,27 @@ class GameActivity : ComponentActivity() {
                                         value = chatDraft,
                                         onValueChange = { newText ->
                                             if (!isGrabbed && hostBridgeLoaded) {
-                                                // Live-forward edits to Minecraft text fields (Add Server, Search, World Name)
+                                                // Live-forward edits to Minecraft text fields (Add Server, Search, World Name).
+                                                // Diff with BOTH a common prefix and a common suffix: a prefix-only diff
+                                                // re-appended the tail whenever the edit happened mid-field, which
+                                                // scrambled server addresses the user edited in the middle.
                                                 var prefix = 0
                                                 val minLen = minOf(chatDraft.length, newText.length)
                                                 while (prefix < minLen && chatDraft[prefix] == newText[prefix]) {
                                                     prefix++
                                                 }
-                                                repeat(chatDraft.length - prefix) {
+                                                var suffix = 0
+                                                val maxSuffix = minLen - prefix
+                                                while (suffix < maxSuffix &&
+                                                    chatDraft[chatDraft.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+                                                ) {
+                                                    suffix++
+                                                }
+                                                repeat(chatDraft.length - prefix - suffix) {
                                                     CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, true)
                                                     CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, false)
                                                 }
-                                                for (i in prefix until newText.length) {
+                                                for (i in prefix until newText.length - suffix) {
                                                     CallbackBridge.sendChar(newText[i])
                                                 }
                                             }
@@ -1086,7 +1169,10 @@ class GameActivity : ComponentActivity() {
                                         }
                                         SmallHudPill("Clear") {
                                             if (hostBridgeLoaded) {
-                                                repeat(chatDraft.length.coerceAtLeast(1)) {
+                                                // The focused field may already contain text the draft never saw
+                                                // (e.g. a server address typed earlier). Extra backspaces are
+                                                // no-ops in a text field, so clear generously.
+                                                repeat(256) {
                                                     CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, true)
                                                     CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, false)
                                                 }
@@ -1189,6 +1275,7 @@ class GameActivity : ComponentActivity() {
                             "attack" to "Attack / Mine",
                             "use" to "Use / Place",
                             "sprint" to "Sprint",
+                            "voice" to "Voice / Extra Key",
                             "offhand" to "Offhand (F)",
                             "topbar" to "Quick Bar"
                         )
@@ -1219,6 +1306,14 @@ class GameActivity : ComponentActivity() {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         SmallHudPill("Reset") {
                                             layoutConfig = ControlLayoutConfig()
+                                        }
+                                        SmallHudPill("Minimal") {
+                                            val hidden = setOf("crouch", "offhand", "sprint", "voice")
+                                            layoutConfig = layoutConfig.copy(
+                                                buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
+                                                    layoutConfig.slotFor(id).copy(visible = id !in hidden)
+                                                }
+                                            )
                                         }
                                         SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
                                             layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded)
@@ -1259,6 +1354,49 @@ class GameActivity : ComponentActivity() {
                                             },
                                             valueRange = 0.10f..1.0f
                                         )
+                                    }
+                                }
+                                if (selectedHudId != "topbar") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "${hudLabelMap[selectedHudId] ?: "Button"} Size ${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                                            color = Color(0xFF38BDF8),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                                            onValueChange = { newScale ->
+                                                val updated = selectedSlotCfg.copy(scale = newScale.coerceIn(0.5f, 1.6f))
+                                                layoutConfig = layoutConfig.copy(
+                                                    buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
+                                                )
+                                            },
+                                            valueRange = 0.5f..1.6f
+                                        )
+                                    }
+                                }
+                                if (selectedHudId in setOf("crouch", "offhand", "sprint", "voice")) {
+                                    SmallHudPill(
+                                        if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId] ?: selectedHudId}"
+                                        else "Show ${hudLabelMap[selectedHudId] ?: selectedHudId}"
+                                    ) {
+                                        val updated = selectedSlotCfg.copy(visible = !selectedSlotCfg.visible)
+                                        layoutConfig = layoutConfig.copy(
+                                            buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
+                                        )
+                                    }
+                                }
+                                if (selectedHudId == "voice") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf(
+                                            "V" to 86, "B" to 66, "G" to 71, "H" to 72,
+                                            "M" to 77, "N" to 78, "P" to 80, "T" to 84,
+                                            "Tab" to 258, "Enter" to 257
+                                        ).forEach { (label, code) ->
+                                            SmallHudPill(if (layoutConfig.customKeyCode == code) "•$label" else label) {
+                                                layoutConfig = layoutConfig.copy(customKeyCode = code)
+                                            }
+                                        }
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1307,6 +1445,9 @@ class GameActivity : ComponentActivity() {
                                             ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
                                         }
                                         layoutConfig = layoutConfig.copy(sprintMode = next)
+                                    }
+                                    SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
+                                        layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
                                     }
                                     Spacer(Modifier.weight(1f))
                                     SmallHudPill(
@@ -1371,7 +1512,7 @@ class GameActivity : ComponentActivity() {
                                 .then(hudDragModifier("joystick"))
                         ) {
                             BedrockJoystickPad(
-                                size = (98 * layoutConfig.buttonScale).dp,
+                                size = (98 * layoutConfig.buttonScale * joySlot.scale).dp,
                                 editMode = editMode,
                                 hostBridgeLoaded = hostBridgeLoaded,
                                 heldGlfwKeys = heldGlfwKeys,
@@ -1459,7 +1600,7 @@ class GameActivity : ComponentActivity() {
                             BedrockHoldAction(
                                 icon = Icons.Default.ArrowUpward,
                                 label = "Jump",
-                                size = btnSize,
+                                size = btnSize * jumpSlot.scale,
                                 enabled = !editMode,
                                 onPress = {
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true)
@@ -1487,8 +1628,8 @@ class GameActivity : ComponentActivity() {
                                 .alpha(crouchSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("crouch"))
                         ) {
-                            BedrockCrouchAction(
-                                size = secondaryBtnSize,
+                            if (editMode || crouchSlot.visible) BedrockCrouchAction(
+                                size = secondaryBtnSize * crouchSlot.scale,
                                 enabled = !editMode,
                                 locked = sneakLocked,
                                 onStartHold = {
@@ -1526,7 +1667,7 @@ class GameActivity : ComponentActivity() {
                             BedrockHoldAction(
                                 icon = Icons.Default.ControlCamera,
                                 label = "Use / Place",
-                                size = btnSize,
+                                size = btnSize * useSlot.scale,
                                 enabled = !editMode,
                                 onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, true) },
                                 onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false) }
@@ -1551,7 +1692,7 @@ class GameActivity : ComponentActivity() {
                             BedrockHoldAction(
                                 icon = Icons.Default.SportsEsports,
                                 label = "Attack / Mine",
-                                size = btnSize,
+                                size = btnSize * attackSlot.scale,
                                 enabled = !editMode,
                                 onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true) },
                                 onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false) }
@@ -1573,10 +1714,10 @@ class GameActivity : ComponentActivity() {
                                 .alpha(offhandSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("offhand"))
                         ) {
-                            BedrockSquareAction(
+                            if (editMode || offhandSlot.visible) BedrockSquareAction(
                                 icon = Icons.Default.SwapHoriz,
                                 label = "Offhand (F)",
-                                size = secondaryBtnSize,
+                                size = secondaryBtnSize * offhandSlot.scale,
                                 active = false,
                                 enabled = !editMode,
                                 onTapToggle = {
@@ -1604,11 +1745,11 @@ class GameActivity : ComponentActivity() {
                                     .alpha(sprintSlot.opacity.coerceIn(0.10f, 1.0f))
                                     .then(hudDragModifier("sprint"))
                             ) {
-                                when (layoutConfig.sprintMode) {
+                                if (editMode || sprintSlot.visible) when (layoutConfig.sprintMode) {
                                     ToggleMode.HOLD -> BedrockHoldAction(
                                         icon = Icons.Default.DoubleArrow,
                                         label = "Sprint",
-                                        size = secondaryBtnSize,
+                                        size = secondaryBtnSize * sprintSlot.scale,
                                         enabled = !editMode,
                                         onPress = {
                                             sprintLocked = true
@@ -1624,7 +1765,7 @@ class GameActivity : ComponentActivity() {
                                     ToggleMode.TOGGLE, ToggleMode.DOUBLE_TAP_FORWARD -> BedrockSquareAction(
                                         icon = Icons.Default.DoubleArrow,
                                         label = "Sprint",
-                                        size = secondaryBtnSize,
+                                        size = secondaryBtnSize * sprintSlot.scale,
                                         active = sprintLocked,
                                         enabled = !editMode,
                                         onTapToggle = {
@@ -1637,6 +1778,39 @@ class GameActivity : ComponentActivity() {
                                         }
                                     )
                                 }
+                            }
+                        }
+
+                        // Extra Key button (default V): opens Simple Voice Chat or any mod's key UI.
+                        // Fully customizable: position, size, opacity, visibility and the key itself.
+                        val voiceSlot = layoutConfig.slotFor("voice")
+                        if (editMode || voiceSlot.visible) {
+                            val (vDefX, vDefY) = defaultOffset(120f, -130f)
+                            Box(
+                                modifier = Modifier
+                                    .align(actionsAlignment)
+                                    .offset {
+                                        IntOffset(
+                                            (vDefX + voiceSlot.offsetX).roundToInt(),
+                                            (vDefY + voiceSlot.offsetY).roundToInt()
+                                        )
+                                    }
+                                    .alpha(voiceSlot.opacity.coerceIn(0.10f, 1.0f))
+                                    .then(hudDragModifier("voice"))
+                            ) {
+                                BedrockSquareAction(
+                                    icon = Icons.Default.Mic,
+                                    label = "Key (${glfwKeyLabel(layoutConfig.customKeyCode)})",
+                                    size = secondaryBtnSize * voiceSlot.scale,
+                                    active = false,
+                                    enabled = !editMode,
+                                    onTapToggle = {
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, true)
+                                            CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, false)
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -1737,6 +1911,10 @@ class GameActivity : ComponentActivity() {
                 return true
             }
         }
+
+        // While the Compose keyboard bar is open, hardware keys (typing, Backspace, Enter,
+        // arrows) must edit the focused text field instead of being swallowed by the game.
+        if (isTextInputOpen) return super.dispatchKeyEvent(event)
 
         val glfwCode = GlfwInputMapper.mapAndroidKeyToGlfw(event.keyCode)
         if (glfwCode != null) {

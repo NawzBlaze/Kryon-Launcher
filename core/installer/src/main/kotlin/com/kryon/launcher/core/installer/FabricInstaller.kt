@@ -44,22 +44,20 @@ class FabricInstaller(
             val loadersCacheFile = File(fabricCacheDir, "loader-$mcVersion.json")
             val profileCacheFile = File(fabricCacheDir, "profile-$mcVersion.json")
 
-            val loadersRaw = fetchTextWithCache(
+            val loaders = fetchJsonWithCache(
                 url = "$FABRIC_META_BASE/versions/loader/$mcVersion",
                 cacheFile = loadersCacheFile,
                 cacheDescription = "Fabric loader list for $mcVersion"
-            )
-            val loaders = json.decodeFromString<List<FabricLoaderMeta>>(loadersRaw)
+            ) { json.decodeFromString<List<FabricLoaderMeta>>(it) }
             val chosenLoader = loaders.firstOrNull { it.loader.stable }?.loader
                 ?: loaders.firstOrNull()?.loader
                 ?: error("No Fabric loader available for Minecraft $mcVersion.")
 
-            val profileRaw = fetchTextWithCache(
+            val profile = fetchJsonWithCache(
                 url = "$FABRIC_META_BASE/versions/loader/$mcVersion/${chosenLoader.version}/profile/json",
                 cacheFile = profileCacheFile,
                 cacheDescription = "Fabric ${chosenLoader.version} profile for $mcVersion"
-            )
-            val profile = json.decodeFromString<FabricProfileJson>(profileRaw)
+            ) { json.decodeFromString<FabricProfileJson>(it) }
 
             val fabricDownloadItems = profile.libraries.map { lib ->
                 val relPath = MojangInstaller.mavenCoordToPath(lib.name)
@@ -89,34 +87,39 @@ class FabricInstaller(
     }
 
     /**
-     * Fetches [url], falling back to [cacheFile] on network failure. The cache is rewritten
-     * on every successful fetch so it is at most one session stale. If neither network nor
-     * cache is available, throws an IOException with a clear, actionable message.
+     * Fetches [url] and parses it with [parse], falling back to [cacheFile] on network
+     * failure. The cache is only rewritten after the network body parsed successfully,
+     * so a bad response can never clobber a good offline cache.
      */
-    private fun fetchTextWithCache(url: String, cacheFile: File, cacheDescription: String): String {
-        return try {
-            val networkBody = fetchText(url)
-            writeAtomicText(cacheFile, networkBody)
-            networkBody
+    private fun <T> fetchJsonWithCache(
+        url: String,
+        cacheFile: File,
+        cacheDescription: String,
+        parse: (String) -> T
+    ): T {
+        val cachedBody = if (cacheFile.isFile && cacheFile.length() > 0L) {
+            runCatching { cacheFile.readText() }.getOrNull()
+        } else null
+        val networkBody = try {
+            fetchText(url)
         } catch (networkError: Exception) {
-            if (cacheFile.isFile && cacheFile.length() > 0L) {
-                runCatching { cacheFile.readText() }.getOrNull()
-                    ?: throw IOException(
-                        "Network unavailable and cached $cacheDescription is unreadable.",
-                        networkError
-                    )
-            } else {
-                throw IOException(
-                    "Network unavailable and no cached $cacheDescription found. " +
-                        "Connect to the internet at least once to install Fabric.",
-                    networkError
-                )
-            }
+            cachedBody ?: throw IOException(
+                "Network unavailable and no cached $cacheDescription found. " +
+                    "Connect to the internet at least once to install Fabric.",
+                networkError
+            )
         }
+        val parsed = runCatching { parse(networkBody) }.getOrNull()
+        if (parsed != null) {
+            if (networkBody != cachedBody) writeAtomicText(cacheFile, networkBody)
+            return parsed
+        }
+        cachedBody?.let { body -> runCatching { parse(body) }.getOrNull() }?.let { return it }
+        throw IOException("Network response and cached $cacheDescription are both unreadable.")
     }
 
     private fun fetchText(url: String): String {
-        val request = Request.Builder().url(url).header("User-Agent", "KryonLauncher/0.6.0").build()
+        val request = Request.Builder().url(url).header("User-Agent", "KryonLauncher/0.6.8").build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code} from Fabric Meta ($url)")
             return response.body?.string() ?: error("Empty response from Fabric Meta")

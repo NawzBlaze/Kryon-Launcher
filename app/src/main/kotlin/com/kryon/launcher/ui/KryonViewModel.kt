@@ -1,6 +1,7 @@
 package com.kryon.launcher.ui
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -44,6 +45,7 @@ import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -614,10 +616,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleInstalledMod(fileName: String) {
         val instance = _uiState.value.activeInstance ?: return
+        if (_uiState.value.isBusyOperation || operationMutex.isLocked) {
+            _uiState.update { it.copy(statusBanner = "Another operation is running. Try again in a moment.") }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
-            val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
-            _uiState.update { it.copy(instanceMods = updatedMods) }
+            // Renames mod JARs while installs/launches may be scanning the same directory:
+            // run under the shared operation lock so the file list can never be half-toggled.
+            operationMutex.withLock {
+                _uiState.update { it.copy(isBusyOperation = true) }
+                try {
+                    app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
+                    val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+                    _uiState.update { it.copy(instanceMods = updatedMods) }
+                } finally {
+                    _uiState.update { it.copy(isBusyOperation = false) }
+                }
+            }
         }
     }
 
@@ -1325,12 +1340,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addOfflineAccount(username: String) {
-        app.accountRepository.addOfflineAccount(username)
-        _uiState.update {
-            it.copy(
-                accounts = app.accountRepository.loadAccounts(),
-                statusBanner = "Offline profile '${username.trim().ifEmpty { "Player" }}' ready."
-            )
+        // Disk + Keystore writes: never on the main thread (ANR risk on 2 GB devices).
+        viewModelScope.launch(Dispatchers.IO) {
+            val account = app.accountRepository.addOfflineAccount(username)
+            _uiState.update {
+                it.copy(
+                    accounts = app.accountRepository.loadAccounts(),
+                    statusBanner = "Offline profile '${account.username}' ready."
+                )
+            }
         }
     }
 
@@ -1364,13 +1382,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAccount(accountId: String) {
-        val updated = app.accountRepository.selectAccount(accountId)
-        _uiState.update { it.copy(accounts = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(accounts = app.accountRepository.selectAccount(accountId)) }
+        }
     }
 
     fun removeAccount(accountId: String) {
-        val updated = app.accountRepository.removeAccount(accountId)
-        _uiState.update { it.copy(accounts = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(accounts = app.accountRepository.removeAccount(accountId)) }
+        }
     }
 
     fun fetchOnlineSkin(username: String, model: SkinModel = SkinModel.CLASSIC) {
@@ -1422,28 +1442,34 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLocalSkin(name: String, pngBytes: ByteArray, model: SkinModel) {
-        val res = app.skinRepository.importLocalPng(name, pngBytes, model)
-        _uiState.update { state ->
-            res.fold(
-                onSuccess = { profile ->
-                    state.copy(
-                        skins = app.skinRepository.loadSkins(),
-                        statusBanner = "Imported skin '${profile.name}'"
-                    )
-                },
-                onFailure = { err ->
-                    state.copy(statusBanner = err.message ?: "Invalid skin PNG")
-                }
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = app.skinRepository.importLocalPng(name, pngBytes, model)
+            _uiState.update { state ->
+                res.fold(
+                    onSuccess = { profile ->
+                        state.copy(
+                            skins = app.skinRepository.loadSkins(),
+                            statusBanner = "Imported skin '${profile.name}'"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(statusBanner = err.message ?: "Invalid skin PNG")
+                    }
+                )
+            }
         }
     }
 
     fun setActiveSkin(skinId: String) {
-        _uiState.update { it.copy(skins = app.skinRepository.setActiveSkin(skinId)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(skins = app.skinRepository.setActiveSkin(skinId)) }
+        }
     }
 
     fun deleteSkin(skinId: String) {
-        _uiState.update { it.copy(skins = app.skinRepository.deleteSkin(skinId)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(skins = app.skinRepository.deleteSkin(skinId)) }
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -1455,10 +1481,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         searchModrinth()
     }
 
+    /** Latest Modrinth search; a new query cancels the old one so stale results never win. */
+    private var modrinthSearchJob: Job? = null
+
     fun searchModrinth() {
         val state = _uiState.value
         val active = state.activeInstance
-        viewModelScope.launch(Dispatchers.IO) {
+        modrinthSearchJob?.cancel()
+        modrinthSearchJob = viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isSearchingMods = true) }
             val res = app.modrinthClient.search(
                 ModSearchQuery(
@@ -1828,8 +1858,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         return map
     }
 
+    /** Single-flight guard: ON_RESUME can fire repeatedly while a check is still running. */
+    private var crashCheckJob: Job? = null
+
     fun checkLastGameCrash() {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (crashCheckJob?.isActive == true) return
+        crashCheckJob = viewModelScope.launch(Dispatchers.IO) {
             val crashDir = File(app.filesDir, "crashes").apply { mkdirs() }
 
             app.instanceManager.listInstances().forEach { inst ->
@@ -1846,8 +1880,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
             // The game runs in :game. A native abort can kill that process without
             // executing Kotlin handlers, so recover its last durable launch checkpoint here.
+            // If :game is still alive (e.g. the launcher process was restarted by the LMK
+            // while the game kept running), the checkpoint is NOT a crash: keep it.
+            val gameProcessAlive = runCatching {
+                (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                    .runningAppProcesses?.any { it.processName.endsWith(":game") } == true
+            }.getOrDefault(false)
             val activeSession = File(app.filesDir, "active_game_session.txt")
-            if (activeSession.isFile && activeSession.length() > 0L) {
+            if (!gameProcessAlive && activeSession.isFile && activeSession.length() > 0L) {
                 runCatching {
                     val checkpoint = activeSession.readText()
                     fun field(name: String): String =
@@ -1906,8 +1946,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             displayedCrashFiles = files
 
             val latest = files.first()
+            val latestText = runCatching { latest.readText() }.getOrDefault("")
+            if (latestText.isBlank()) return@launch
             val formatted = formatCrashTextPreservingRootCause(
-                LaunchArgsBuilder.redactCrashReport(latest.readText())
+                LaunchArgsBuilder.redactCrashReport(latestText)
             )
             _crashReportText.value = formatted
         }

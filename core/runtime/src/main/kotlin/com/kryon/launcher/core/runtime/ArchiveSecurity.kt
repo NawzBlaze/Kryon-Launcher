@@ -134,11 +134,21 @@ object ArchiveSecurity {
                             createSymlink(entry.linkName, outFile.absolutePath)
                         }
                         entry.isLink -> {
-                            // Hard links inside tar must also resolve inside destDir
+                            // Hard links inside tar must also resolve inside destDir, and the
+                            // copied bytes MUST be charged against the archive budget: otherwise
+                            // one 256 MB file plus thousands of hard links writes unbounded data.
                             val targetFile = resolveSafeEntry(destDir, entry.linkName)
                             outFile.parentFile?.mkdirs()
                             if (targetFile.exists()) {
-                                targetFile.copyTo(outFile, overwrite = true)
+                                val written = targetFile.inputStream().use { input ->
+                                    copyBounded(
+                                        input = input,
+                                        outFile = outFile,
+                                        maxEntryBytes = maxEntryBytes,
+                                        remainingBudget = maxTotalBytes - totalBytes
+                                    )
+                                }
+                                totalBytes += written
                             }
                         }
                         else -> {

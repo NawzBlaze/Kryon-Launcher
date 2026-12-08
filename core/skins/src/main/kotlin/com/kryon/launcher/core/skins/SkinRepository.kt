@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.skins
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
 import kotlinx.coroutines.Dispatchers
@@ -39,12 +40,18 @@ class SkinRepository(
         if (!catalogFile.exists()) return emptyList()
         return runCatching {
             json.decodeFromString<List<SkinProfile>>(catalogFile.readText())
-        }.getOrDefault(emptyList())
+        }.getOrElse {
+            // Never silently discard a corrupt catalog: keep a copy for recovery.
+            runCatching {
+                catalogFile.copyTo(File(skinsDir, "skins.json.corrupt_${System.currentTimeMillis()}"), overwrite = true)
+            }
+            emptyList()
+        }
     }
 
     fun saveSkins(skins: List<SkinProfile>) {
         skinsDir.mkdirs()
-        catalogFile.writeText(json.encodeToString(skins))
+        AtomicFileWriter.writeText(catalogFile, json.encodeToString(skins), fsync = true)
     }
 
     fun importLocalPng(name: String, bytes: ByteArray, model: SkinModel): Result<SkinProfile> {
@@ -202,7 +209,7 @@ class SkinRepository(
     }
 
     companion object {
-        private const val USER_AGENT = "KryonLauncher/0.6.0"
+        private const val USER_AGENT = "KryonLauncher/0.6.8"
 
         /**
          * Sanitises [raw] into a filesystem-safe filename stem (no path separators, no parent

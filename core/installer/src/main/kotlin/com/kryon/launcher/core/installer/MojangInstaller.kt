@@ -52,19 +52,28 @@ class MojangInstaller(
     suspend fun fetchVersionManifest(): Result<VersionManifestV2> = withContext(Dispatchers.IO) {
         runCatching {
             val cacheFile = File(gameDataRoot, "version_manifest_v2.json")
-            val body = try {
-                val networkBody = downloadText(MANIFEST_V2_URL)
-                writeAtomicText(cacheFile, networkBody)
-                networkBody
+            val cachedBody = readCachedManifestBody(cacheFile)
+            val networkBody = try {
+                downloadText(MANIFEST_V2_URL)
             } catch (networkError: Exception) {
-                readCachedManifestBody(cacheFile)
-                    ?: throw IOException(
-                        "Network unavailable and no cached version manifest found. " +
-                            "Connect to the internet at least once to download Minecraft files.",
-                        networkError
-                    )
+                cachedBody ?: throw IOException(
+                    "Network unavailable and no cached version manifest found. " +
+                        "Connect to the internet at least once to download Minecraft files.",
+                    networkError
+                )
             }
-            json.decodeFromString<VersionManifestV2>(body)
+            // Parse BEFORE overwriting the cache: a 200 response carrying an HTML error
+            // page or truncated JSON must never destroy the last known-good manifest
+            // that the offline fallback depends on.
+            val parsed = runCatching { json.decodeFromString<VersionManifestV2>(networkBody) }.getOrNull()
+            if (parsed != null) {
+                if (networkBody != cachedBody) writeAtomicText(cacheFile, networkBody)
+                parsed
+            } else {
+                cachedBody?.let { body ->
+                    runCatching { json.decodeFromString<VersionManifestV2>(body) }.getOrNull()
+                } ?: error("Version manifest from the network is unreadable and no valid cache exists.")
+            }
         }
     }
 
@@ -251,7 +260,7 @@ class MojangInstaller(
     companion object {
         const val MANIFEST_V2_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val RESOURCES_BASE_URL = "https://resources.download.minecraft.net"
-        private const val USER_AGENT = "KryonLauncher/0.6.0"
+        private const val USER_AGENT = "KryonLauncher/0.6.8"
 
         fun isLibraryAllowedOnAndroid(library: MojangLibrary): Boolean {
             if (library.natives.isNotEmpty()) return false

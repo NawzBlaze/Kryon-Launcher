@@ -330,7 +330,7 @@ class ModrinthClient(
 
     companion object {
         private const val BASE_URL = "https://api.modrinth.com/v2"
-        private const val USER_AGENT = "KryonLauncher/0.6.0 (https://github.com/KryonLauncher)"
+        private const val USER_AGENT = "KryonLauncher/0.6.8 (https://github.com/KryonLauncher)"
 
         fun sanitizeFileName(rawName: String): String {
             val clean = rawName.substringAfterLast('/').substringAfterLast('\\').trim()

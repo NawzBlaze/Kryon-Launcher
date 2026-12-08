@@ -27,7 +27,7 @@ class AuthlibInjectorInstaller(
                     val downloaded = runCatching {
                         val request = Request.Builder()
                             .url(url)
-                            .header("User-Agent", "KryonLauncher/0.6.0")
+                            .header("User-Agent", "KryonLauncher/0.6.8")
                             .build()
                         httpClient.newCall(request).execute().use { response ->
                             if (!response.isSuccessful) {

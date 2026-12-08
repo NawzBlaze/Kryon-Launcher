@@ -150,7 +150,11 @@ enum class ToggleMode {
 data class HudButtonSlot(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
-    val opacity: Float = 0.78f
+    val opacity: Float = 0.78f,
+    /** Per-button size multiplier (1.0 = default), independent of the global [ControlLayoutConfig.buttonScale]. */
+    val scale: Float = 1.0f,
+    /** When false an optional button is hidden from the HUD (still selectable in Customize HUD). */
+    val visible: Boolean = true
 )
 
 @Serializable
@@ -185,7 +189,11 @@ data class ControlLayoutConfig(
     val profileName: String = "Default",
     /** Deprecated: kept for JSON backwards compatibility; native hotbar touch is always used. */
     val showHotbarWidget: Boolean = false,
-    /** Per-button individual position and opacity (0.10..1.0) for Customize HUD mode. */
+    /** When true, the in-game HUD shows a live FPS chip fed by the native frame counter. */
+    val showFps: Boolean = false,
+    /** GLFW key code fired by the extra "Key" HUD button (default 86 = V, Simple Voice Chat). */
+    val customKeyCode: Int = 86,
+    /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {
     fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(opacity = opacity)

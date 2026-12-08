@@ -318,7 +318,7 @@ class RuntimePackManager(
     companion object {
         private const val ZALITH_RUNTIMES_BASE =
             "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/2.9.2/ZalithLauncher/src/main/assets/runtimes"
-        private const val USER_AGENT = "KryonLauncher/0.6.0"
+        private const val USER_AGENT = "KryonLauncher/0.6.8"
 
         fun resolvePresetMajor(requiredMajor: Int): Int {
             require(requiredMajor <= 25) {

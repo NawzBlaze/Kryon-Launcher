@@ -80,10 +80,21 @@ class InstanceManager(private val instancesRootDir: File) {
     }
 
     fun deleteInstance(instanceId: String): Boolean {
-        return instanceDir(instanceId).deleteRecursively()
+        if (!isValidInstanceId(instanceId)) return false
+        return File(instancesRootDir, instanceId).deleteRecursively()
     }
 
-    fun instanceDir(instanceId: String): File = File(instancesRootDir, instanceId)
+    /**
+     * Instance ids come from kryon.json on disk, so never trust them for path building:
+     * a corrupted/tampered id like "../.." would otherwise escape the instances root.
+     */
+    private fun isValidInstanceId(id: String): Boolean =
+        id.isNotBlank() && id == File(id).name && id != "." && id != ".."
+
+    fun instanceDir(instanceId: String): File {
+        require(isValidInstanceId(instanceId)) { "Invalid instance id: '$instanceId'" }
+        return File(instancesRootDir, instanceId)
+    }
 
     fun resourceDir(instanceId: String, kind: ResourceKind): File {
         val dir = File(instanceDir(instanceId), kind.folderName)
