@@ -202,6 +202,26 @@ class GameActivity : ComponentActivity() {
     private var exitListenerHandled = false
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Wall-clock origin for startup stage measurements (Activity construction). */
+    private val bootStartedAtMs = android.os.SystemClock.elapsedRealtime()
+    private var bootLogFile: File? = null
+
+    /**
+     * Records one startup stage with elapsed milliseconds, to logcat and the Kryon log.
+     * Users reporting a slow boot can share these lines to show exactly where time goes.
+     */
+    @Synchronized
+    private fun bootMark(stage: String) {
+        val line = "BOOT[+${android.os.SystemClock.elapsedRealtime() - bootStartedAtMs}ms] $stage"
+        android.util.Log.i("KryonBoot", line)
+        runCatching {
+            bootLogFile?.let { file ->
+                file.parentFile?.mkdirs()
+                file.appendText(line + "\n")
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // KR-05: Ignore duplicate launch intents while a JVM is already active in :game.
@@ -315,6 +335,9 @@ class GameActivity : ComponentActivity() {
                 }
             }
         }
+
+        bootLogFile = logFile
+        bootMark("GameActivity.onCreate: launch config ready (preview=$previewRequested)")
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -474,6 +497,7 @@ class GameActivity : ComponentActivity() {
                             CallbackBridge.GraphicOutputListener {
                                 if (!firstFrameRendered) {
                                     firstFrameRendered = true
+                                    bootMark("Minecraft rendered its first frame")
                                     saveLaunchCheckpoint(config, "Minecraft rendered its first frame")
                                 }
                                 jvmStatus = "${config.instanceName} • Rendering"
@@ -574,6 +598,7 @@ class GameActivity : ComponentActivity() {
                                             )
                                             android.util.Log.e("KryonGame", "setupBridgeWindow failed", err)
                                         }
+                                        bootMark("game surface attached ${scaled.gameWidth}x${scaled.gameHeight}")
                                     }
 
                                     if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted && !jvmStartedProcessWide) {
@@ -582,6 +607,7 @@ class GameActivity : ComponentActivity() {
                                         jvmStartedProcessWide = true
                                         exitListenerHandled = false
                                         android.util.Log.e("KryonGame", "surfaceCreated: starting KryonJvmThread ${scaled.gameWidth}x${scaled.gameHeight}")
+                                        bootMark("starting KryonJvmThread")
                                         thread(name = "KryonJvmThread") {
                                             bootJvmThroughZalithBridge(
                                                 config = config,
@@ -2114,6 +2140,7 @@ class GameActivity : ComponentActivity() {
         val activeAbi = AbiUtils.activeProcessAbi()
         launchStage = "JVM boot started"
         saveLaunchCheckpoint(config, launchStage)
+        bootMark("JVM boot begin: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")
         log("ABI=$activeAbi | Java=${config.javaMajor} | Renderer=${config.rendererId} | POJAV_RENDERER=${config.environment["POJAV_RENDERER"]}")
@@ -2206,6 +2233,7 @@ class GameActivity : ComponentActivity() {
                 .joinToString(" ")
             launchStage = "Calling VMLauncher.launchJVM / JLI_Launch"
             saveLaunchCheckpoint(config, launchStage)
+            bootMark("calling VMLauncher.launchJVM (${config.launchArgs.size} args)")
             log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
             android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
 
