@@ -436,6 +436,16 @@ class GameActivity : ComponentActivity() {
                 else -> "Key"
             }
 
+            // Optional buttons start hidden so the default HUD stays clean. The mic/key
+            // button only matters with a voice-chat (or other key-driven) mod installed,
+            // and the user enables it from Customize HUD when needed.
+            val optionalHudIds = setOf("offhand", "voice")
+            fun hudSlot(id: String): HudButtonSlot {
+                layoutConfig.buttonSlots[id]?.let { return it }
+                val base = layoutConfig.slotFor(id)
+                return if (id in optionalHudIds) base.copy(visible = false) else base
+            }
+
             DisposableEffect(Unit) {
                 releaseAllInputsAction = ::releaseAllKeys
                 backAction = {
@@ -718,7 +728,15 @@ class GameActivity : ComponentActivity() {
                                             change.position.x, change.position.y, viewW, viewH, gameW, gameH
                                         )
                                         if (!change.pressed) {
-                                            CallbackBridge.sendCursorPos(cx, cy)
+                                            // A tap must click where the finger went DOWN. The lift
+                                            // point drifts a few pixels and used to land on the
+                                            // neighbouring inventory slot or text field
+                                            // ("tapped the 5th slot, the 4th activated").
+                                            if (!movedSignificantly) {
+                                                CallbackBridge.sendCursorPos(gx, gy)
+                                            } else {
+                                                CallbackBridge.sendCursorPos(cx, cy)
+                                            }
                                             if (!rightClickSent) {
                                                 if (!leftButtonDown) {
                                                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true)
@@ -874,16 +892,6 @@ class GameActivity : ComponentActivity() {
                                 if (!editMode && hostBridgeLoaded) {
                                     CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
                                     CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
-                                }
-                            }
-                            BedrockSquareIconBtn(
-                                icon = Icons.Default.SwapHoriz,
-                                contentDescription = "Swap Offhand (F)",
-                                alpha = 1f
-                            ) {
-                                if (!editMode && hostBridgeLoaded) {
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_F, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_F, false)
                                 }
                             }
                             BedrockSquareIconBtn(
@@ -1293,7 +1301,7 @@ class GameActivity : ComponentActivity() {
 
                     // Non-Blocking Customize HUD Panel (Top-Center; every button drags & sets opacity independently!)
                     if (editMode) {
-                        val selectedSlotCfg = layoutConfig.slotFor(selectedHudId)
+                        val selectedSlotCfg = hudSlot(selectedHudId)
                         val hudLabelMap = mapOf(
                             "joystick" to "Joystick",
                             "jump" to "Jump",
@@ -1726,7 +1734,7 @@ class GameActivity : ComponentActivity() {
                         }
 
                         // Offhand Swap (F key - torch/shield in left hand!)
-                        val offhandSlot = layoutConfig.slotFor("offhand")
+                        val offhandSlot = hudSlot("offhand")
                         val (oDefX, oDefY) = defaultOffset(20f, -130f)
                         Box(
                             modifier = Modifier
@@ -1809,7 +1817,7 @@ class GameActivity : ComponentActivity() {
 
                         // Extra Key button (default V): opens Simple Voice Chat or any mod's key UI.
                         // Fully customizable: position, size, opacity, visibility and the key itself.
-                        val voiceSlot = layoutConfig.slotFor("voice")
+                        val voiceSlot = hudSlot("voice")
                         if (editMode || voiceSlot.visible) {
                             val (vDefX, vDefY) = defaultOffset(120f, -130f)
                             Box(
