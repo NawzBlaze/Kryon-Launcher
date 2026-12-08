@@ -621,7 +621,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val clamped = guiScale.coerceIn(0, 4)
                 val updated = current.copy(settings = current.settings.copy(guiScale = clamped))
                 app.instanceManager.saveInstance(updated)
-                applyGuiScaleOption(updated)
+                applyInstanceOptions(updated)
                 _uiState.update {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
@@ -637,18 +637,44 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Writes ONLY the guiScale key into options.txt, preserving every other in-game
-     * setting. 0 means "leave Minecraft's own auto choice alone".
+     * Writes the launcher-managed display keys (guiScale, renderDistance,
+     * simulationDistance) into options.txt while preserving every other in-game
+     * setting. Called on every launch so launcher choices always win over stale files.
      */
-    private fun applyGuiScaleOption(instance: MinecraftInstance) {
-        val scale = instance.settings.guiScale
-        if (scale !in 1..4) return
+    private fun applyInstanceOptions(instance: MinecraftInstance) {
+        val settings = instance.settings
+        val scale = settings.guiScale
+        val renderDistance = settings.renderDistance.coerceIn(2, 16)
         runCatching {
             val file = File(app.instanceManager.instanceDir(instance.id), "options.txt")
             val lines = if (file.isFile) file.readLines().toMutableList() else mutableListOf()
-            val idx = lines.indexOfFirst { it.startsWith("guiScale:") }
-            if (idx >= 0) lines[idx] = "guiScale:$scale" else lines.add("guiScale:$scale")
+            fun put(key: String, value: String) {
+                val idx = lines.indexOfFirst { it.startsWith("$key:") }
+                if (idx >= 0) lines[idx] = "$key:$value" else lines.add("$key:$value")
+            }
+            if (scale in 1..4) put("guiScale", scale.toString())
+            put("renderDistance", renderDistance.toString())
+            // Simulation distance drives server-side ticking cost; never exceed the view.
+            put("simulationDistance", minOf(renderDistance, 8).toString())
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
+        }
+    }
+
+    fun updateInstanceRenderDistance(distance: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val clamped = distance.coerceIn(2, 16)
+                val updated = current.copy(settings = current.settings.copy(renderDistance = clamped))
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Render distance: $clamped chunks"
+                    )
+                }
+            }
         }
     }
 
@@ -701,8 +727,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
                     _installProgress.value = InstallProgress("Preparing ${instance.name}...", 0, 1)
-                    // Re-apply the launcher-managed GUI scale (inventory size) on every launch.
-                    applyGuiScaleOption(instance)
+                    // Re-apply launcher-managed display options (GUI scale, render distance)
+                    // on every launch so the configured values always reach the game.
+                    applyInstanceOptions(instance)
 
                     val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
                         _installProgress.value = prog

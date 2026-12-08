@@ -73,6 +73,7 @@ fun SettingsScreen(
     onRemoveAccount: (String) -> Unit,
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
     onUpdateGuiScale: (Int) -> Unit,
+    onUpdateRenderDistance: (Int) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -107,6 +108,9 @@ fun SettingsScreen(
     }
     var heapMb by remember(activeInstance?.id, activeInstance?.settings?.maxMemoryMb) {
         mutableFloatStateOf((activeInstance?.settings?.maxMemoryMb ?: 1024).coerceIn(384, maxHeapCeiling).toFloat())
+    }
+    var renderDistance by remember(activeInstance?.id, activeInstance?.settings?.renderDistance) {
+        mutableFloatStateOf((activeInstance?.settings?.renderDistance ?: 6).toFloat())
     }
     var selectedRenderer by remember(activeInstance?.id, activeInstance?.settings?.renderer) {
         mutableStateOf(activeInstance?.settings?.renderer ?: RendererBackend.AUTO)
@@ -358,6 +362,23 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    Text(
+                        "Render Distance: ${renderDistance.roundToInt()} chunks",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Lower it for more FPS on weak phones; raise it to see farther. Applied on the next launch.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = renderDistance,
+                        onValueChange = { renderDistance = it },
+                        onValueChangeFinished = { onUpdateRenderDistance(renderDistance.roundToInt()) },
+                        valueRange = 2f..16f,
+                        steps = 13
+                    )
                     Button(
                         onClick = {
                             val roundedHeap = ((heapMb.roundToInt() + 32) / 64) * 64
