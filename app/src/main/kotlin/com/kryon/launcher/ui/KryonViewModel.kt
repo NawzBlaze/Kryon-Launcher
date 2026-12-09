@@ -2030,10 +2030,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         return "$head\n\n... [middle ${raw.length - 5600} chars omitted] ...\n\n$tail"
     }
 
-    fun dismissCrashReport() {
+    fun dismissCrashReport(deleteLogs: Boolean = true) {
         val toClear = displayedCrashFiles
         displayedCrashFiles = emptyList()
         _crashReportText.value = null
+        if (!deleteLogs) return
         viewModelScope.launch(Dispatchers.IO) {
             toClear.forEach { runCatching { it.delete() } }
         }

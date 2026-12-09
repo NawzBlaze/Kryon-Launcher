@@ -1509,8 +1509,8 @@ class GameActivity : ComponentActivity() {
                         val stickAlignment = if (layoutConfig.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
                         val actionsAlignment = if (layoutConfig.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
                         val mirrorSign = if (layoutConfig.leftHanded) 1f else -1f
-                        val btnSize = (46 * layoutConfig.buttonScale).dp
-                        val secondaryBtnSize = (38 * layoutConfig.buttonScale).dp
+                        val btnSize = (50 * layoutConfig.buttonScale).dp
+                        val secondaryBtnSize = (42 * layoutConfig.buttonScale).dp
 
                         fun hudDragModifier(id: String): Modifier = if (editMode) {
                             Modifier
@@ -1553,7 +1553,7 @@ class GameActivity : ComponentActivity() {
                                 .then(hudDragModifier("joystick"))
                         ) {
                             BedrockJoystickPad(
-                                size = (98 * layoutConfig.buttonScale * joySlot.scale).dp,
+                                size = (104 * layoutConfig.buttonScale * joySlot.scale).dp,
                                 editMode = editMode,
                                 hostBridgeLoaded = hostBridgeLoaded,
                                 heldGlfwKeys = heldGlfwKeys,

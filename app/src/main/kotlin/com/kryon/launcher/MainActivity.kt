@@ -315,7 +315,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
 
         crashReport?.let { report ->
             AlertDialog(
-                onDismissRequest = {},
+                onDismissRequest = { viewModel.dismissCrashReport(deleteLogs = false) },
                 title = { Text(stringResource(R.string.crash_dialog_title), fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -353,8 +353,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     }) { Text("Copy & Clear") }
                 },
                 dismissButton = {
-                    TextButton(onClick = viewModel::dismissCrashReport) {
-                        Text(stringResource(R.string.crash_dialog_clear))
+                    TextButton(onClick = { viewModel.dismissCrashReport(deleteLogs = false) }) {
+                        Text("Keep & Close")
                     }
                 }
             )

@@ -314,21 +314,6 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Reduced launcher animations", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text("Uses fewer visual effects in the launcher; does not change game performance settings.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = state.reducedAnimations,
-                            onCheckedChange = onToggleReducedAnimations
-                        )
-                    }
-
                     Text("Profile Max Heap (-Xmx): ${(heapMb.roundToInt() / 64) * 64} MB (Device safe max: $maxHeapCeiling MB)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     Slider(
                         value = heapMb,
