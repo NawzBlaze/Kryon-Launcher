@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -18,20 +19,33 @@ class CdsArchiveManagerTest {
             File(this, "bin/java").writeText("#!/bin/sh\n")
         }
 
-    /** Creates the files the real JVM would create, based on the command it receives. */
+    private fun classList(dir: File, lines: Int = 1001): File =
+        File(dir, "classes.lst").apply {
+            writeText((1..lines).joinToString("\n") { "java/lang/Object$it" } + "\n")
+        }
+
+    /** Creates the archive the real `-Xshare:dump` would create. */
     private class FakingRunner : ProcessRunner {
         val calls = java.util.concurrent.atomic.AtomicInteger(0)
         override fun run(command: List<String>, workingDir: File): ProcessResult {
             calls.incrementAndGet()
-            command.firstOrNull { it.startsWith("-XX:DumpLoadedClassList=") }?.let {
-                File(it.substringAfter('=')).writeText("java/lang/Object\n")
-            }
             command.firstOrNull { it.startsWith("-XX:SharedArchiveFile=") }?.let {
                 File(it.substringAfter('=')).writeText("archive")
             }
             return ProcessResult(0, "ok")
         }
     }
+
+    private fun dump(manager: CdsArchiveManager, root: File, list: File): File? = manager.dump(
+        mcVersion = "1.21.1",
+        loader = "FABRIC",
+        loaderVersion = "0.16.0",
+        jrePath = File(root, "jre").absolutePath,
+        classList = list,
+        classpath = listOf(File(root, "game.jar")),
+        mainClass = "net.minecraft.client.main.Main",
+        workDir = File(root, "work")
+    )
 
     @Test
     fun `cache key is stable and changes with every input`() {
@@ -57,59 +71,34 @@ class CdsArchiveManagerTest {
     }
 
     @Test
-    fun `successful build caches the archive and later builds reuse it`() {
+    fun `successful dump caches the archive and later dumps reuse it`() {
         val root = tempDir()
-        val jre = fakeJre(root)
+        fakeJre(root)
+        val list = classList(root)
         val runner = FakingRunner()
         val manager = CdsArchiveManager(File(root, "cds"), runner)
 
-        val first = manager.build(
-            mcVersion = "1.21.1",
-            loader = "FABRIC",
-            loaderVersion = "0.16.0",
-            jrePath = jre.absolutePath,
-            classpath = listOf(File(root, "game.jar")),
-            mainClass = "net.minecraft.client.main.Main",
-            workDir = File(root, "work")
-        )
+        val first = dump(manager, root, list)
         assertNotNull(first)
         assertTrue(first!!.isFile)
-        assertEquals(2, runner.calls.get())
+        assertEquals(1, runner.calls.get())
 
-        val second = manager.build(
-            mcVersion = "1.21.1",
-            loader = "FABRIC",
-            loaderVersion = "0.16.0",
-            jrePath = jre.absolutePath,
-            classpath = listOf(File(root, "game.jar")),
-            mainClass = "net.minecraft.client.main.Main",
-            workDir = File(root, "work")
-        )
+        val second = dump(manager, root, list)
         assertEquals(first.absolutePath, second?.absolutePath)
         // Reused: no further process was started.
-        assertEquals(2, runner.calls.get())
+        assertEquals(1, runner.calls.get())
     }
 
     @Test
     fun `a failing dump returns null and leaves no archive behind`() {
         val root = tempDir()
-        val jre = fakeJre(root)
+        fakeJre(root)
         val manager = CdsArchiveManager(
             File(root, "cds"),
             ProcessRunner { _, _ -> ProcessResult(1, "boom") }
         )
 
-        assertNull(
-            manager.build(
-                mcVersion = "1.21.1",
-                loader = "FABRIC",
-                loaderVersion = "0.16.0",
-                jrePath = jre.absolutePath,
-                classpath = listOf(File(root, "game.jar")),
-                mainClass = "net.minecraft.client.main.Main",
-                workDir = File(root, "work")
-            )
-        )
+        assertNull(dump(manager, root, classList(root)))
         val leftovers = File(root, "cds").listFiles()?.filter { it.name.endsWith(".jsa") }.orEmpty()
         assertTrue(leftovers.isEmpty())
     }
@@ -120,24 +109,29 @@ class CdsArchiveManagerTest {
         val runner = FakingRunner()
         val manager = CdsArchiveManager(File(root, "cds"), runner)
 
-        assertNull(
-            manager.build(
-                mcVersion = "1.21.1",
-                loader = "FABRIC",
-                loaderVersion = "0.16.0",
-                jrePath = File(root, "missing-jre").absolutePath,
-                classpath = emptyList(),
-                mainClass = "net.minecraft.client.main.Main",
-                workDir = File(root, "work")
-            )
-        )
+        assertNull(dump(manager, root, classList(root)))
         assertEquals(0, runner.calls.get())
     }
 
     @Test
-    fun `two concurrent builds produce exactly one dump`() {
+    fun `a short class list is rejected without running anything`() {
         val root = tempDir()
-        val jre = fakeJre(root)
+        fakeJre(root)
+        val runner = FakingRunner()
+        val manager = CdsArchiveManager(File(root, "cds"), runner)
+
+        // 999 lines is a failed recording: the headless dump must not even start.
+        assertNull(dump(manager, root, classList(root, lines = 999)))
+        assertEquals(0, runner.calls.get())
+        assertFalse(manager.isUsableClassList(classList(root, lines = 999)))
+        assertTrue(manager.isUsableClassList(classList(root, lines = 1000)))
+    }
+
+    @Test
+    fun `two concurrent dumps produce exactly one process`() {
+        val root = tempDir()
+        fakeJre(root)
+        val list = classList(root)
         val runner = FakingRunner()
         val manager = CdsArchiveManager(File(root, "cds"), runner)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -145,15 +139,7 @@ class CdsArchiveManagerTest {
         val futures = (1..2).map {
             pool.submit<File?> {
                 start.await()
-                manager.build(
-                    mcVersion = "1.21.1",
-                    loader = "FABRIC",
-                    loaderVersion = "0.16.0",
-                    jrePath = jre.absolutePath,
-                    classpath = listOf(File(root, "game.jar")),
-                    mainClass = "net.minecraft.client.main.Main",
-                    workDir = File(root, "work")
-                )
+                dump(manager, root, list)
             }
         }
         start.countDown()
@@ -161,33 +147,30 @@ class CdsArchiveManagerTest {
         pool.shutdown()
 
         assertTrue(results.all { it != null })
-        // One class-list run + one dump, never doubled by the second caller.
-        assertEquals(2, runner.calls.get())
+        assertEquals(1, runner.calls.get())
     }
 
     @Test
-    fun `status is absent, then ready with a size, then stale for another identity`() {
+    fun `status is absent, then ready with a size, then stale for another identity or after invalidation`() {
         val root = tempDir()
-        val jre = fakeJre(root)
+        fakeJre(root)
+        val list = classList(root)
+        val jrePath = File(root, "jre").absolutePath
         val manager = CdsArchiveManager(File(root, "cds"), FakingRunner())
 
-        assertEquals(CdsState.ABSENT, manager.status("1.21.1", "FABRIC", "0.16.0", jre.absolutePath).state)
+        assertEquals(CdsState.ABSENT, manager.status("1.21.1", "FABRIC", "0.16.0", jrePath).state)
 
-        manager.build(
-            mcVersion = "1.21.1",
-            loader = "FABRIC",
-            loaderVersion = "0.16.0",
-            jrePath = jre.absolutePath,
-            classpath = emptyList(),
-            mainClass = "Main",
-            workDir = File(root, "work")
-        )
-        val ready = manager.status("1.21.1", "FABRIC", "0.16.0", jre.absolutePath)
+        assertNotNull(dump(manager, root, list))
+        val ready = manager.status("1.21.1", "FABRIC", "0.16.0", jrePath)
         assertEquals(CdsState.READY, ready.state)
         assertTrue(ready.sizeBytes > 0L)
 
-        // A different Minecraft version means the cached archive no longer matches.
-        assertEquals(CdsState.STALE, manager.status("1.21.2", "FABRIC", "0.16.0", jre.absolutePath).state)
+        // A different identity sees the archive as stale.
+        assertEquals(CdsState.STALE, manager.status("1.21.2", "FABRIC", "0.16.0", jrePath).state)
+
+        // Invalidation (e.g. a CDS error at exit) keeps it visible but unusable.
+        manager.invalidateAll()
+        assertEquals(CdsState.STALE, manager.status("1.21.1", "FABRIC", "0.16.0", jrePath).state)
+        assertNull(manager.archivePath("1.21.1", "FABRIC", "0.16.0", jrePath))
     }
 }
-

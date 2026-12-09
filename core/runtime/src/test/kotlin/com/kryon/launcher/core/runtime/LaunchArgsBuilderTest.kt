@@ -310,6 +310,43 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `recording the class list adds DumpLoadedClassList and Xshare off`() {
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "rec-1",
+                name = "Recorder",
+                minecraftVersion = "1.21.1",
+                modLoader = ModLoader.VANILLA,
+                settings = com.kryon.launcher.core.model.InstanceSettings(recordClassList = true)
+            ),
+            instanceDir = File("/data/instances/rec-1"),
+            account = Account("1", "Player", "00000000-0000-0000-0000-000000000002", AuthType.OFFLINE),
+            plan = basePlan(),
+            authlibInjectorJarPath = ""
+        )
+        assertTrue(spec.jvmArgs.contains("-Xshare:off"))
+        assertTrue(spec.jvmArgs.any { it.startsWith("-XX:DumpLoadedClassList=") && it.endsWith("classes.lst") })
+    }
+
+    @Test
+    fun `normal launches never record the class list`() {
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "plain-1",
+                name = "Plain",
+                minecraftVersion = "1.21.1",
+                modLoader = ModLoader.VANILLA
+            ),
+            instanceDir = File("/data/instances/plain-1"),
+            account = Account("1", "Player", "00000000-0000-0000-0000-000000000002", AuthType.OFFLINE),
+            plan = basePlan(),
+            authlibInjectorJarPath = ""
+        )
+        assertFalse(spec.jvmArgs.any { it.startsWith("-XX:DumpLoadedClassList=") })
+        assertFalse(spec.jvmArgs.contains("-Xshare:off"))
+    }
+
+    @Test
     fun `crash report redaction removes tokens that HotSpot writes into hs_err`() {
         // Real shape captured from a HotSpot hs_err log: the whole command line is recorded.
         val hsErr = """

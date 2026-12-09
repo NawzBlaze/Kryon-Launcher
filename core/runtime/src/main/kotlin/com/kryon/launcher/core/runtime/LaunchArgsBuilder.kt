@@ -227,6 +227,15 @@ object LaunchArgsBuilder {
             val tunedProcs = if (procs > 6) 6 else procs
             add("-XX:ActiveProcessorCount=$tunedProcs")
 
+            // Launch-cache recording: the NEXT real launch writes the classes the game
+            // actually loads. A headless run of the main class cannot work (it needs the
+            // full LWJGL/EGL environment), so the dump happens offline after exit.
+            if (instance.settings.recordClassList) {
+                val cdsDir = File(instanceDir, "cds")
+                add("-Xshare:off")
+                add("-XX:DumpLoadedClassList=${File(cdsDir, "classes.lst").absolutePath}")
+            }
+
             if (account.useAuthlibInjector) {
                 val target = when (account.authType) {
                     AuthType.ELY_BY -> "ely.by"

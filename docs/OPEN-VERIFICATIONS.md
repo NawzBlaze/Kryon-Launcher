@@ -137,3 +137,17 @@
 - Expected: it refuses with a message; no second game instance starts and the cache is not corrupted.
 - Result: _not run yet_
 
+## H-20 Launch cache from a real recording
+
+- Status: **open**
+- Command: tap "Speed up launch", play once, exit. Then launch again with `adb logcat -s KryonBoot`.
+- Expected: `kryon.jsa` exists after exit; the second launch's `BOOT[+Nms]` lines are faster than the first.
+- Result: _not run yet_
+
+## H-21 Corrupt launch archive
+
+- Status: **open**
+- Command: delete or corrupt `files/cds/kryon-*.jsa`, then launch.
+- Expected: the game still launches (`-Xshare:auto` falls back), no crash; the status becomes stale/absent.
+- Result: _not run yet_
+

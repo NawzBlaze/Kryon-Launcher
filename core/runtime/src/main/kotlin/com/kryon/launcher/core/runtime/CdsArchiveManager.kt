@@ -39,15 +39,18 @@ data class CdsStatus(
  *
  * The archive is keyed by (Minecraft version, loader, loader version, JRE path) because a
  * class-data archive is only valid for the exact class path and JVM it was dumped from.
- * The launch path is reuse-only ([archivePath]): generating a dump has to start the game
- * once, so it belongs to an explicit "Optimise instance" action ([build]), never a launch.
+ *
+ * Nothing here ever runs the game. During a normal launch the game records the classes it
+ * loads (`-XX:DumpLoadedClassList`, wired by LaunchArgsBuilder); after it exits, [dump] runs
+ * the offline `-Xshare:dump` on that list. A headless run of the game's main class cannot
+ * work: it needs the full LWJGL/EGL environment and would die at graphics init.
  */
 class CdsArchiveManager(
     private val cacheDir: File,
     private val processRunner: ProcessRunner = DefaultProcessRunner
 ) {
 
-    /** One lock per cache key so two concurrent optimise requests never both run a dump. */
+    /** One lock per cache key so two concurrent dumps never race. */
     private val buildLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     fun cacheKey(
@@ -74,8 +77,8 @@ class CdsArchiveManager(
 
     /**
      * Honest cache state for the UI. STALE means an archive exists but for a different
-     * (version, loader, JRE) identity - it must be rebuilt before it can be used.
-     * FAILED is carried by the caller, which knows about a failed build.
+     * identity (or was invalidated) - it must be rebuilt before it can be used.
+     * FAILED is carried by the caller, which knows about a failed recording or dump.
      */
     fun status(
         mcVersion: String,
@@ -88,88 +91,86 @@ class CdsArchiveManager(
             return CdsStatus(CdsState.READY, sizeBytes = it.length(), archivePath = it.absolutePath)
         }
         val hasAnyArchive = cacheDir.listFiles()?.any {
-            it.isFile && it.name.startsWith("kryon-") && it.name.endsWith(".jsa")
+            it.isFile && it.name.startsWith("kryon-") &&
+                (it.name.endsWith(".jsa") || it.name.endsWith(".jsa.stale"))
         } == true
         return CdsStatus(if (hasAnyArchive) CdsState.STALE else CdsState.ABSENT)
     }
 
+    /** A recorded class list is usable only when the game actually loaded enough classes. */
+    fun isUsableClassList(classList: File, minLines: Int = MIN_CLASS_LIST_LINES): Boolean {
+        if (!classList.isFile || classList.length() == 0L) return false
+        return runCatching { classList.useLines { lines -> lines.count() >= minLines } }
+            .getOrDefault(false)
+    }
+
+    /** Marks every cached archive stale so the next launch drops it (no retry loop). */
+    fun invalidateAll() {
+        cacheDir.listFiles { f -> f.isFile && f.name.startsWith("kryon-") && f.name.endsWith(".jsa") }
+            ?.forEach { it.renameTo(File(it.parentFile, it.name + ".stale")) }
+    }
+
     /**
-     * Generates the archive: one sacrificial run of [mainClass] to record the loaded class
-     * list, then a dump. Single-flight per cache key; returns null on failure (never throws).
+     * Runs ONLY the offline dump for an already recorded class list - no game code.
+     * Single-flight per cache key; returns null on failure (never throws).
      */
-    fun build(
+    fun dump(
         mcVersion: String,
         loader: String,
         loaderVersion: String,
         jrePath: String,
+        classList: File,
         classpath: List<File>,
         mainClass: String,
         workDir: File
     ): File? {
         val key = cacheKey(mcVersion, loader, loaderVersion, jrePath)
         cachedArchive(key)?.let { return it }
+        val java = File(jrePath, "bin/java")
+        if (!java.isFile || !isUsableClassList(classList)) return null
+
         val lock = buildLocks.getOrPut(key) { Any() }
         synchronized(lock) {
-            // A concurrent caller may have finished the build while we waited.
+            // A concurrent caller may have finished while we waited.
             cachedArchive(key)?.let { return it }
-            return generate(key, jrePath, classpath, mainClass, workDir)
-        }
-    }
 
-    private fun generate(
-        key: String,
-        jrePath: String,
-        classpath: List<File>,
-        mainClass: String,
-        workDir: File
-    ): File? {
-        val java = File(jrePath, "bin/java")
-        if (!java.isFile) return null
-        cacheDir.mkdirs()
-        workDir.mkdirs()
+            cacheDir.mkdirs()
+            workDir.mkdirs()
+            val archive = File(cacheDir, "kryon-$key.jsa")
+            val tmpArchive = File(cacheDir, "kryon-$key.jsa.tmp")
+            val classPathValue = classpath.joinToString(File.pathSeparator) { it.absolutePath }
 
-        val classList = File(workDir, "kryon.lst")
-        val archive = File(cacheDir, "kryon-$key.jsa")
-        val tmpArchive = File(cacheDir, "kryon-$key.jsa.tmp")
-        val classPathValue = classpath.joinToString(File.pathSeparator) { it.absolutePath }
-
-        return try {
-            runCatching {
-                val listRun = processRunner.run(
-                    listOf(
-                        java.absolutePath,
-                        "-Xshare:off",
-                        "-XX:DumpLoadedClassList=${classList.absolutePath}",
-                        "-cp", classPathValue,
-                        mainClass
-                    ),
-                    workDir
-                )
-                if (listRun.exitCode != 0 || !classList.isFile || classList.length() == 0L) {
-                    return@runCatching null
-                }
-
-                val dumpRun = processRunner.run(
+            return try {
+                val run = processRunner.run(
                     listOf(
                         java.absolutePath,
                         "-Xshare:dump",
                         "-XX:SharedClassListFile=${classList.absolutePath}",
                         "-XX:SharedArchiveFile=${tmpArchive.absolutePath}",
-                        "-cp", classPathValue
+                        "-cp", classPathValue,
+                        mainClass
                     ),
                     workDir
                 )
-                if (dumpRun.exitCode != 0 || !tmpArchive.isFile || tmpArchive.length() == 0L) {
-                    return@runCatching null
+                if (run.exitCode != 0 || !tmpArchive.isFile || tmpArchive.length() == 0L) {
+                    null
+                } else {
+                    if (!tmpArchive.renameTo(archive)) {
+                        tmpArchive.copyTo(archive, overwrite = true)
+                    }
+                    // A successful rebuild supersedes any invalidated archive.
+                    cacheDir.listFiles { f -> f.name.startsWith("kryon-") && f.name.endsWith(".jsa.stale") }
+                        ?.forEach { it.delete() }
+                    archive.takeIf { it.isFile && it.length() > 0L }
                 }
-                if (!tmpArchive.renameTo(archive)) {
-                    tmpArchive.copyTo(archive, overwrite = true)
-                }
-                archive.takeIf { it.isFile && it.length() > 0L }
-            }.getOrNull()
-        } finally {
-            classList.delete()
-            tmpArchive.delete()
+            } finally {
+                tmpArchive.delete()
+            }
         }
+    }
+
+    companion object {
+        /** A recorded list shorter than this is a failed recording, not a cache input. */
+        const val MIN_CLASS_LIST_LINES = 1000
     }
 }

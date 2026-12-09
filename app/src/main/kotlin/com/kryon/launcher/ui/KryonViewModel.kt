@@ -692,67 +692,96 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Builds the AppCDS launch cache for the selected instance (one-time, explicit action).
-     * Single-flight and mutually exclusive with launches: it refuses while a game runs and
-     * a second tap while it runs is a no-op.
+     * Requests launch-cache recording for the selected instance. The NEXT launch records the
+     * classes the game loads and the offline dump runs after exit; no game is started here.
      */
     fun optimiseInstance() {
         val instance = _uiState.value.activeInstance ?: return
-        if (_uiState.value.isOptimising) return
         if (isGameProcessRunning()) {
             _uiState.update { it.copy(statusBanner = "Close the running game before optimising.") }
             return
         }
-        if (operationMutex.isLocked || _uiState.value.isBusyOperation) {
-            _uiState.update { it.copy(statusBanner = "Another operation is running. Try again in a moment.") }
-            return
-        }
         viewModelScope.launch(Dispatchers.IO) {
             operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(recordClassList = true))
+                app.instanceManager.saveInstance(updated)
+                // The JVM writes the class list here on the next launch.
+                File(app.instanceManager.instanceDir(updated.id), "cds").mkdirs()
                 _uiState.update {
-                    it.copy(isOptimising = true, isBusyOperation = true, optimiseStatus = "Preparing launch cache…")
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        optimiseStatus = "Play once so Kryon can record what the game loads - the cache is built when you exit."
+                    )
                 }
+            }
+        }
+    }
+
+    /** Recomputes the launch-cache state shown in Settings (called when the screen opens). */
+    fun refreshCdsStatus() {
+        val instance = _uiState.value.activeInstance ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val requiredJava = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.requiredJavaMajor ?: 21
+            val jre = app.runtimePackManager.findBestJre(requiredJava) ?: return@launch
+            val status = app.cdsArchiveManager.status(
+                instance.minecraftVersion,
+                instance.modLoader.name,
+                instance.loaderVersion,
+                jre.rootDir.absolutePath
+            )
+            _uiState.update { it.copy(cdsStatus = status) }
+        }
+    }
+
+    /**
+     * After the game exits, finishes a requested launch-cache recording: clears the flag,
+     * validates the recorded class list and runs ONLY the offline dump (no game code).
+     */
+    private suspend fun finalizeCdsRecordingsIfIdle() {
+        if (isGameProcessRunning()) return
+        app.instanceManager.listInstances()
+            .filter { it.settings.recordClassList }
+            .forEach { instance ->
+                // Clear first: a failed dump must not run again on every resume.
+                app.instanceManager.saveInstance(instance.copy(settings = instance.settings.copy(recordClassList = false)))
+                val classList = File(app.instanceManager.instanceDir(instance.id), "cds/classes.lst")
+                if (!app.cdsArchiveManager.isUsableClassList(classList)) {
+                    _uiState.update {
+                        it.copy(
+                            cdsStatus = CdsStatus(CdsState.FAILED, error = "class list missing or too short"),
+                            optimiseStatus = "Launch cache failed: the game did not record enough classes. Play once more and try again."
+                        )
+                    }
+                    return@forEach
+                }
+                val requiredJava = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.requiredJavaMajor ?: 21
+                val jre = app.runtimePackManager.findBestJre(requiredJava)
+                if (jre == null) {
+                    _uiState.update {
+                        it.copy(cdsStatus = CdsStatus(CdsState.FAILED, error = "Java $requiredJava missing"))
+                    }
+                    return@forEach
+                }
+                _uiState.update { it.copy(isOptimising = true, optimiseStatus = "Building launch cache…") }
                 try {
-                    val requiredJava = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.requiredJavaMajor ?: 21
-                    val jre = app.runtimePackManager.findBestJre(requiredJava)
-                    if (jre == null) {
-                        _uiState.update {
-                            it.copy(
-                                optimiseStatus = "Install Java $requiredJava first.",
-                                cdsStatus = CdsStatus(CdsState.FAILED, error = "Java $requiredJava not installed")
-                            )
-                        }
-                        return@withLock
-                    }
-                    val vanilla = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
-                        _uiState.update { it.copy(optimiseStatus = prog.stage) }
-                    }
-                    if (vanilla.isFailure) {
-                        _uiState.update { it.copy(optimiseStatus = "Game files failed: ${vanilla.exceptionOrNull()?.message}") }
-                        return@withLock
-                    }
+                    val vanilla = app.mojangInstaller.installVanilla(instance.minecraftVersion)
+                    if (vanilla.isFailure) return@forEach
                     var files = vanilla.getOrThrow()
                     if (instance.modLoader == ModLoader.FABRIC) {
-                        val fabric = app.fabricInstaller.installFabric(files) { prog ->
-                            _uiState.update { it.copy(optimiseStatus = prog.stage) }
-                        }
-                        if (fabric.isFailure) {
-                            _uiState.update { it.copy(optimiseStatus = "Fabric setup failed: ${fabric.exceptionOrNull()?.message}") }
-                            return@withLock
-                        }
+                        val fabric = app.fabricInstaller.installFabric(files)
+                        if (fabric.isFailure) return@forEach
                         files = fabric.getOrThrow()
                     }
-                    _uiState.update {
-                        it.copy(optimiseStatus = "Building launch cache… (the game runs once in the background)")
-                    }
-                    val archive = app.cdsArchiveManager.build(
+                    val archive = app.cdsArchiveManager.dump(
                         mcVersion = instance.minecraftVersion,
                         loader = instance.modLoader.name,
                         loaderVersion = instance.loaderVersion,
                         jrePath = jre.rootDir.absolutePath,
+                        classList = classList,
                         classpath = files.classpathJars.map(::File),
                         mainClass = files.mainClass,
-                        workDir = File(app.instanceManager.instanceDir(instance.id), "cds-work")
+                        workDir = File(app.instanceManager.instanceDir(instance.id), "cds")
                     )
                     val status = if (archive != null) {
                         app.cdsArchiveManager.status(
@@ -762,12 +791,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             jre.rootDir.absolutePath
                         )
                     } else {
-                        CdsStatus(CdsState.FAILED, error = "Archive generation failed")
+                        CdsStatus(CdsState.FAILED, error = "dump failed")
                     }
                     _uiState.update {
                         it.copy(
                             cdsStatus = status,
-                            showOptimiseSuggestion = false,
                             optimiseStatus = if (archive != null) {
                                 "Launch cache ready (${status.sizeBytes / (1024 * 1024)} MB)."
                             } else {
@@ -783,12 +811,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } finally {
-                    _uiState.update { it.copy(isOptimising = false, isBusyOperation = false) }
+                    _uiState.update { it.copy(isOptimising = false) }
                 }
             }
-        }
     }
-
     private fun isGameProcessRunning(): Boolean = runCatching {
         (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
             .runningAppProcesses?.any { it.processName.endsWith(":game") } == true
@@ -991,6 +1017,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** CDS usage is logged once per process, not on every plan rebuild. */
+    private var cdsUsageLogged = false
+
     private fun planForInstance(
         device: DeviceProfile,
         tier: PerformanceTier,
@@ -1007,6 +1036,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 loader = instance.modLoader.name,
                 loaderVersion = instance.loaderVersion,
                 jrePath = it.rootDir.absolutePath
+            )
+        }
+        if (!cdsUsageLogged) {
+            cdsUsageLogged = true
+            android.util.Log.i(
+                "KryonCds",
+                if (cdsArchivePath != null) {
+                    "AppCDS archive in use: $cdsArchivePath"
+                } else {
+                    "No AppCDS archive for this instance; launching without it."
+                }
             )
         }
         val plan = PotatoOptimizer.buildPlanForTier(
@@ -2142,6 +2182,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             appendLine(runCatching { hsErr.readText().takeLast(6000) }.getOrDefault(""))
                         }
                     }
+                    // A mismatched/truncated shared archive can make the JVM bail out:
+                    // mark it stale so the next launch drops it. Never retry in a loop.
+                    if (recovered.contains("shared archive", ignoreCase = true) ||
+                        recovered.contains("CDS archive", ignoreCase = true)
+                    ) {
+                        app.cdsArchiveManager.invalidateAll()
+                        _uiState.update { it.copy(cdsStatus = CdsStatus(CdsState.STALE)) }
+                    }
                     val dest = File(crashDir, "recovered_game_${System.currentTimeMillis()}.txt")
                     dest.writeText(LaunchArgsBuilder.redactCrashReport(recovered))
                     activeSession.delete()
@@ -2156,6 +2204,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     legacyCrash.delete()
                 }
             }
+
+            // Finish any launch-cache recording now that the game process is gone.
+            finalizeCdsRecordingsIfIdle()
 
             val files = crashDir.listFiles()
                 ?.filter { it.isFile && it.length() > 0L }

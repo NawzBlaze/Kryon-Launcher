@@ -39,7 +39,12 @@ data class InstanceSettings(
      * (auto) choice, 1-4 = fixed scale. Essential on tablets and tall phones where
      * the default inventory is too small or too large.
      */
-    val guiScale: Int = 0
+    val guiScale: Int = 0,
+    /**
+     * When true the NEXT launch records the classes the game actually loads
+     * (`-XX:DumpLoadedClassList`); the launch cache is dumped offline after exit.
+     */
+    val recordClassList: Boolean = false
 )
 
 @Serializable

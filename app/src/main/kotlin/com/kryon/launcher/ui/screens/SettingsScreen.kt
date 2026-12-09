@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ fun SettingsScreen(
     onUpdateRenderDistance: (Int) -> Unit,
     onOptimiseInstance: () -> Unit,
     onDismissOptimiseSuggestion: () -> Unit,
+    onRefreshCdsStatus: () -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -103,6 +105,9 @@ fun SettingsScreen(
     var elyPassword by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(false) }
     var pendingRemoveAccountId by remember { mutableStateOf<String?>(null) }
+
+    // The launch-cache state depends on disk + the selected JRE: refresh it when the screen opens.
+    LaunchedEffect(Unit) { onRefreshCdsStatus() }
 
     val activeInstance = state.activeInstance
     val maxHeapCeiling = state.deviceProfile?.let { PotatoOptimizer.safeDeviceHeapCeilingMb(it) } ?: 3072
@@ -397,7 +402,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "A one-time optimisation that precompiles Minecraft's classes. It runs the game once in the background. The benefit is expected but unmeasured (see H-17/H-18).",
+                        "Play once so Kryon can record what the game loads - the cache is built when you exit. The benefit is expected but unmeasured (see H-17/H-18).",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
