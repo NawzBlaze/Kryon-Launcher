@@ -116,3 +116,10 @@
 - Expected: the image changes immediately with no black frame, no stretched HUD and no crash - tested on both GL4ES and MobileGlues.
 - Result: _not run yet_
 
+## H-17 Cold-start timeline after AppCDS
+
+- Status: **open**
+- Command: place a generated `kryon.jsa` (an "Optimise instance" action is not exposed in the UI yet), launch with the `KryonBoot` logcat filter, and compare `BOOT[+Nms]` lines against a run without the archive.
+- Expected: a shorter gap between `JVM boot begin` and `Minecraft rendered its first frame`, with no archive-mismatch warning in the log.
+- Result: _not run yet_
+
