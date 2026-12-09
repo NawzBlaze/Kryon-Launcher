@@ -364,6 +364,9 @@ class GameActivity : ComponentActivity() {
             SideEffect { isTextInputOpen = showChatIme }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
+            // Floating keyboard bar position (drag handle), remembered while the activity lives.
+            var keyboardBarOffsetX by remember { mutableStateOf(0f) }
+            var keyboardBarOffsetY by remember { mutableStateOf(0f) }
             var sneakLocked by remember { mutableStateOf(false) }
             var sprintLocked by remember { mutableStateOf(false) }
             var selectedSlot by remember { mutableIntStateOf(0) }
@@ -1080,14 +1083,37 @@ class GameActivity : ComponentActivity() {
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
+                                .offset {
+                                    IntOffset(keyboardBarOffsetX.roundToInt(), keyboardBarOffsetY.roundToInt())
+                                }
                                 .padding(top = 48.dp)
-                                .fillMaxWidth(0.82f)
+                                .fillMaxWidth(0.62f)
                                 .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                // Floating bar: drag this handle to move it anywhere on screen.
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { _, dragAmount ->
+                                                keyboardBarOffsetX += dragAmount.x
+                                                keyboardBarOffsetY += dragAmount.y
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text("⠿", color = Color(0xFF94A3B8), style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        "Drag to move • Type",
+                                        color = Color(0xFF94A3B8),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1505,7 +1531,11 @@ class GameActivity : ComponentActivity() {
                     }
 
                     // Clean, Separate Per-Button Controls Overlay
-                    if (showControls) {
+                    // Movement/action pads are only useful in-world. In menus (inventory,
+                    // server list, chat) the touch pointer handles everything, so showing
+                    // nine buttons there is exactly the complexity that makes it hard to play.
+                    // Edit mode shows everything so any button stays configurable.
+                    if (showControls && (isGrabbed || editMode)) {
                         val stickAlignment = if (layoutConfig.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
                         val actionsAlignment = if (layoutConfig.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
                         val mirrorSign = if (layoutConfig.leftHanded) 1f else -1f

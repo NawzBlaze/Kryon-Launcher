@@ -731,6 +731,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // on every launch so the configured values always reach the game.
                     applyInstanceOptions(instance)
 
+                    // Detect an expired session BEFORE booting the game, so the user gets an
+                    // actionable message instead of the cryptic in-game "invalid session".
+                    if (account.authType != AuthType.OFFLINE && account.accessToken.isNotBlank()) {
+                        if (!app.accountRepository.validateSession(account)) {
+                            _uiState.update {
+                                it.copy(
+                                    statusBanner = "Login session expired for '${account.username}'. Sign in again in Settings → Accounts, then press Play.",
+                                    launchBlockedReason = "Session expired. Re-authenticate the account, then press Play."
+                                )
+                            }
+                            return@withLock
+                        }
+                    }
+
                     val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
                         _installProgress.value = prog
                     }

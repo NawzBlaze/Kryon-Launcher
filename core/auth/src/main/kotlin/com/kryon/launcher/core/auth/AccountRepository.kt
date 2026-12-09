@@ -145,6 +145,29 @@ class AccountRepository(
         return account
     }
 
+    /**
+     * Best-effort session check against the account's auth server before launch.
+     * Returns false only when the server explicitly rejects the token (HTTP 403),
+     * so a flaky network never blocks an otherwise valid launch.
+     */
+    suspend fun validateSession(account: Account): Boolean = withContext(Dispatchers.IO) {
+        val base = account.authServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+            ?: return@withContext true
+        if (account.accessToken.isBlank()) return@withContext false
+        runCatching {
+            val payload = """{"accessToken":"${account.accessToken}"}"""
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            val request = Request.Builder()
+                .url("$base/auth/validate")
+                .post(payload)
+                .header("User-Agent", "KryonLauncher/0.6.9")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                response.code != 403
+            }
+        }.getOrDefault(true)
+    }
+
     suspend fun authenticateYggdrasil(
         authType: AuthType,
         authServerBaseUrl: String,
