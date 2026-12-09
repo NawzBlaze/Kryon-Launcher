@@ -871,70 +871,16 @@ class GameActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (!isGrabbed && !editMode) {
+                            if (!editMode) {
                                 BedrockSquareIconBtn(
                                     icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back (Esc)",
+                                    contentDescription = "Back / Pause (Esc)",
                                     alpha = 1f
                                 ) {
                                     if (hostBridgeLoaded) {
                                         CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
                                         CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
                                     }
-                                }
-                            }
-                            BedrockSquareIconBtn(
-                                icon = Icons.Default.Videocam,
-                                contentDescription = "Camera Perspective F5",
-                                alpha = 1f
-                            ) {
-                                if (!editMode && hostBridgeLoaded) {
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
-                                }
-                            }
-                            BedrockSquareIconBtn(
-                                icon = if (isGrabbed) Icons.Default.ChatBubbleOutline else Icons.Default.Keyboard,
-                                contentDescription = "Keyboard / Chat",
-                                alpha = 1f
-                            ) {
-                                if (!editMode) {
-                                    if (hostBridgeLoaded && !showChatIme && CallbackBridge.isGrabbing) {
-                                        CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
-                                        CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
-                                    }
-                                    chatDraft = ""
-                                    showChatIme = !showChatIme
-                                }
-                            }
-                            BedrockSquareIconBtn(
-                                icon = Icons.Default.MoreHoriz,
-                                contentDescription = "Inventory (E)",
-                                alpha = 1f
-                            ) {
-                                if (!editMode && hostBridgeLoaded) {
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
-                                }
-                            }
-                            BedrockSquareIconBtn(
-                                icon = Icons.Default.ArrowDropDown,
-                                contentDescription = "Drop Item (Q)",
-                                alpha = 1f
-                            ) {
-                                if (!editMode && hostBridgeLoaded) {
-                                    CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, true)
-                                    CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, false)
-                                }
-                            }
-                            BedrockSquareIconBtn(
-                                icon = Icons.Default.Menu,
-                                contentDescription = "Pause Menu",
-                                alpha = 1f
-                            ) {
-                                if (!editMode && hostBridgeLoaded) {
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
                                 }
                             }
                         }
@@ -1010,7 +956,7 @@ class GameActivity : ComponentActivity() {
                                 color = Color(0xEB0B0D14),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .width(188.dp)
+                                    .width(220.dp)
                                     .border(1.dp, Color(0x5564748B), RoundedCornerShape(14.dp))
                             ) {
                                 Column(
@@ -1030,6 +976,27 @@ class GameActivity : ComponentActivity() {
                                         showHudMenu = false
                                         chatDraft = ""
                                         showChatIme = true
+                                    }
+                                    HudMenuRow("Inventory (E)") {
+                                        showHudMenu = false
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
+                                        }
+                                    }
+                                    HudMenuRow("Drop Item (Q)") {
+                                        showHudMenu = false
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, true)
+                                            CallbackBridge.sendKeyPress(81 /* GLFW_KEY_Q */, false)
+                                        }
+                                    }
+                                    HudMenuRow("Perspective (F5)") {
+                                        showHudMenu = false
+                                        if (hostBridgeLoaded) {
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
+                                        }
                                     }
                                     HudMenuRow(if (showConsole) "Hide Console Logs" else "Console Logs") {
                                         showHudMenu = false
