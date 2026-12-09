@@ -195,6 +195,10 @@ data class ControlLayoutConfig(
     val customKeyCode: Int = 86,
     /** A short, still touch in the world performs one attack swing (MCPE-style). */
     val tapToAttack: Boolean = true,
+    /** Vibration feedback on HUD presses. */
+    val hapticsEnabled: Boolean = true,
+    /** Haptic strength 0..1; clamped when used. */
+    val hapticIntensity: Float = 0.6f,
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {
