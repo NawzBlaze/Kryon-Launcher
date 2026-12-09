@@ -85,3 +85,12 @@ Mods       : <installed>/<attempted>
 **Not measured.** No Android device is available in the development environment used so far, so the
 tables above are intentionally empty. A device run is required before any performance claim can be
 made or verified.
+
+## Expected but unmeasured
+
+- **AppCDS launch cache**: expected to cut JVM class-loading time. Unmeasured - see `H-17`/`H-18`.
+- **Baseline Profile**: expected to speed up startup. Unmeasured - see `docs/BASELINE-PROFILE.md`.
+- **Build time**: the 8m 17s `assembleDebug` right after adding `profileinstaller` was a one-off
+  (cold artifact download + full reconfiguration after the version-catalog change), not a permanent
+  regression. Measured on the same machine afterwards: **incremental 1m 51s**, **clean app module
+  (after `:app:clean`) 1m 29s**. Nothing to fix, and the Baseline Profile stays.

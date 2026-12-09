@@ -123,3 +123,17 @@
 - Expected: a shorter gap between `JVM boot begin` and `Minecraft rendered its first frame`, with no archive-mismatch warning in the log.
 - Result: _not run yet_
 
+## H-18 AppCDS cold-start A/B (UI trigger)
+
+- Status: **open**
+- Command: Settings → "Speed up launch (one-time)" once, then compare two cold launches' `BOOT[+Nms]` lines (before/after).
+- Expected: shorter JVM boot → first-frame time; paste both timelines side by side.
+- Result: _not run yet_
+
+## H-19 Optimise while a game is running
+
+- Status: **open**
+- Command: start a game, return to the launcher, tap "Speed up launch".
+- Expected: it refuses with a message; no second game instance starts and the cache is not corrupted.
+- Result: _not run yet_
+
