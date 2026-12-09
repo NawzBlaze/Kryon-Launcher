@@ -95,3 +95,24 @@
 - Expected: exactly one vibration per press (not twice), the crouch lock pulse is clearly longer/distinct, and nothing vibrates while editing the HUD.
 - Result: _not run yet_
 
+## H-14 Keyboard injection and Unicode
+
+- Status: **open**
+- Command: type a server IP with the keyboard bar and join it; then send one Devanagari and one Cyrillic string in chat.
+- Expected: the text lands in the focused field and the server joins; non-Latin text arrives correctly (clipboard injection, no tofu/scramble).
+- Result: _not run yet_
+
+## H-15 Clear on a pre-filled field
+
+- Status: **open**
+- Command: focus a field that already contains text, open the keyboard bar and tap Clear.
+- Expected: the field is empty, with no visible backspace storm.
+- Result: _not run yet_
+
+## H-16 Live render scale
+
+- Status: **open**
+- Command: in-game, HUD menu → Render scale `-`/`+`.
+- Expected: the image changes immediately with no black frame, no stretched HUD and no crash - tested on both GL4ES and MobileGlues.
+- Result: _not run yet_
+

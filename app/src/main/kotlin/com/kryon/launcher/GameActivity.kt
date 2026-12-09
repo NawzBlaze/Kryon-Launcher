@@ -103,6 +103,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -124,6 +125,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -476,6 +478,38 @@ class GameActivity : ComponentActivity() {
                 HudHaptics.perform(hapticView, layoutConfig.hapticIntensity, longPulse)
             }
 
+            /**
+             * Puts [text] on the clipboard and pastes it into the focused field as ONE
+             * atomic event: Unicode/IME-safe, cursor-aware, and it works in chat, signs,
+             * books and anvils - unlike replaying characters one by one.
+             */
+            fun injectTextFromClipboard(text: String): Boolean {
+                if (!hostBridgeLoaded) return false
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("KryonType", text))
+                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
+                    CallbackBridge.sendKeyPress(86 /* GLFW_KEY_V */, true)
+                    CallbackBridge.sendKeyPress(86 /* GLFW_KEY_V */, false)
+                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
+                    return true
+                }
+                // Clipboard unavailable: fall back to character replay.
+                text.forEach { CallbackBridge.sendChar(it) }
+                return text.isNotEmpty()
+            }
+
+            /** Select-all + delete instead of a storm of synthetic backspaces. */
+            fun clearFocusedField() {
+                if (!hostBridgeLoaded) return
+                CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
+                CallbackBridge.sendKeyPress(GLFW_KEY_A, true)
+                CallbackBridge.sendKeyPress(GLFW_KEY_A, false)
+                CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
+                CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, true)
+                CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, false)
+            }
+
             // Single effective accessor (defined in ControlLayoutConfig): optional buttons
             // stay hidden until enabled, and editing them never flips them visible.
             fun hudSlot(id: String): HudButtonSlot = layoutConfig.hudSlot(id)
@@ -607,22 +641,47 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
-            val scalePercent = config.scalePercent.coerceIn(50, 100)
+            // Live render scale: the surface plumbing already supports resizing, so the
+            // setting is no longer captured once per launch.
+            var liveScalePercent by remember { mutableIntStateOf(config.scalePercent.coerceIn(50, 100)) }
+            val scaleState = rememberUpdatedState(liveScalePercent)
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
+                var lastSetGameW by remember { mutableIntStateOf(-1) }
+                var lastSetGameH by remember { mutableIntStateOf(-1) }
+
+                /**
+                 * Resizes the live game surface: buffer size, bridge window size and the
+                 * native screen-size event all move together.
+                 */
+                fun applyLiveScale(percent: Int) {
+                    val clamped = percent.coerceIn(50, 100)
+                    liveScalePercent = clamped
+                    val surfaceView = gameSurfaceView ?: return
+                    val physW = surfaceView.width.coerceAtLeast(1)
+                    val physH = surfaceView.height.coerceAtLeast(1)
+                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, clamped)
+                    if (scaled.gameWidth == lastSetGameW && scaled.gameHeight == lastSetGameH) return
+                    lastSetGameW = scaled.gameWidth
+                    lastSetGameH = scaled.gameHeight
+                    surfaceView.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                    CallbackBridge.windowWidth = scaled.gameWidth
+                    CallbackBridge.windowHeight = scaled.gameHeight
+                    CallbackBridge.physicalWidth = physW
+                    CallbackBridge.physicalHeight = physH
+                    runCatching { CallbackBridge.nativeSendScreenSize(scaled.gameWidth, scaled.gameHeight) }
+                    bootMark("live scale $clamped% -> ${scaled.gameWidth}x${scaled.gameHeight}")
+                }
 
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
-                            var lastSetGameW = -1
-                            var lastSetGameH = -1
-
                             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                                 val physW = v.width
                                 val physH = v.height
                                 if (physW > 0 && physH > 0) {
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scaleState.value)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -637,7 +696,7 @@ class GameActivity : ComponentActivity() {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
                                     val physW = width.coerceAtLeast(1)
                                     val physH = height.coerceAtLeast(1)
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scaleState.value)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -1086,6 +1145,22 @@ class GameActivity : ComponentActivity() {
                                             CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
                                         }
                                     }
+                                    // Session-only for now: Phase 3 owns persisting the render scale.
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Render scale $liveScalePercent%",
+                                            color = Color(0xFFE2E8F0),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            SmallHudPill("-") { applyLiveScale(liveScalePercent - 5) }
+                                            SmallHudPill("+") { applyLiveScale(liveScalePercent + 5) }
+                                        }
+                                    }
                                     HudMenuRow(if (showConsole) "Hide Console Logs" else "Console Logs") {
                                         showHudMenu = false
                                         showConsole = !showConsole
@@ -1206,31 +1281,10 @@ class GameActivity : ComponentActivity() {
                                     OutlinedTextField(
                                         value = chatDraft,
                                         onValueChange = { newText ->
-                                            if (!isGrabbed && hostBridgeLoaded) {
-                                                // Live-forward edits to Minecraft text fields (Add Server, Search, World Name).
-                                                // Diff with BOTH a common prefix and a common suffix: a prefix-only diff
-                                                // re-appended the tail whenever the edit happened mid-field, which
-                                                // scrambled server addresses the user edited in the middle.
-                                                var prefix = 0
-                                                val minLen = minOf(chatDraft.length, newText.length)
-                                                while (prefix < minLen && chatDraft[prefix] == newText[prefix]) {
-                                                    prefix++
-                                                }
-                                                var suffix = 0
-                                                val maxSuffix = minLen - prefix
-                                                while (suffix < maxSuffix &&
-                                                    chatDraft[chatDraft.length - 1 - suffix] == newText[newText.length - 1 - suffix]
-                                                ) {
-                                                    suffix++
-                                                }
-                                                repeat(chatDraft.length - prefix - suffix) {
-                                                    CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, true)
-                                                    CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, false)
-                                                }
-                                                for (i in prefix until newText.length - suffix) {
-                                                    CallbackBridge.sendChar(newText[i])
-                                                }
-                                            }
+                                            // The bar is a scratchpad: nothing is forwarded
+                                            // char-by-char. Composing text is only read from the
+                                            // committed field value, and Send/Paste inject the
+                                            // final string atomically.
                                             chatDraft = newText
                                         },
                                         placeholder = {
@@ -1241,12 +1295,12 @@ class GameActivity : ComponentActivity() {
                                         },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.None,
                                             imeAction = if (isGrabbed) ImeAction.Send else ImeAction.Done
                                         ),
                                         keyboardActions = KeyboardActions(
                                             onSend = {
-                                                if (hostBridgeLoaded) {
-                                                    chatDraft.forEach { CallbackBridge.sendChar(it) }
+                                                if (injectTextFromClipboard(chatDraft)) {
                                                     CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
                                                     CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
                                                 }
@@ -1262,32 +1316,21 @@ class GameActivity : ComponentActivity() {
                                             .weight(1f)
                                             .focusRequester(focusRequester)
                                     )
-                                    if (isGrabbed) {
-                                        Button(onClick = {
-                                            if (hostBridgeLoaded) {
-                                                chatDraft.forEach { CallbackBridge.sendChar(it) }
-                                                CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
-                                                CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
-                                            }
-                                            chatDraft = ""
-                                            showChatIme = false
-                                        }) { Text("Send") }
-                                    } else {
-                                        SmallHudPill("Done", bgColor = Color(0xCC34D399), textColor = Color.Black) {
-                                            keyboardController?.hide()
-                                            showChatIme = false
+                                    Button(onClick = {
+                                        if (injectTextFromClipboard(chatDraft)) {
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
+                                            CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
                                         }
-                                    }
+                                        chatDraft = ""
+                                        showChatIme = false
+                                    }) { Text("Send") }
                                 }
                                 if (!isGrabbed) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         SmallHudPill("Paste") {
                                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                             val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                                            if (clip.isNotEmpty() && hostBridgeLoaded) {
-                                                clip.forEach { CallbackBridge.sendChar(it) }
-                                                chatDraft += clip
-                                            }
+                                            if (clip.isNotEmpty()) injectTextFromClipboard(clip)
                                         }
                                         SmallHudPill("Tab") {
                                             if (hostBridgeLoaded) {
@@ -1303,15 +1346,7 @@ class GameActivity : ComponentActivity() {
                                             }
                                         }
                                         SmallHudPill("Clear") {
-                                            if (hostBridgeLoaded) {
-                                                // The focused field may already contain text the draft never saw
-                                                // (e.g. a server address typed earlier). Extra backspaces are
-                                                // no-ops in a text field, so clear generously.
-                                                repeat(256) {
-                                                    CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, true)
-                                                    CallbackBridge.sendKeyPress(GLFW_KEY_BACKSPACE, false)
-                                                }
-                                            }
+                                            clearFocusedField()
                                             chatDraft = ""
                                         }
                                     }
