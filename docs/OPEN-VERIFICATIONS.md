@@ -45,3 +45,11 @@
 - Command: open the inventory and tap the 5th slot, then the 9th, then a text field in a menu.
 - Expected: exactly the tapped element activates (no off-by-one).
 - Result: _not run yet_
+
+## H-7 GL4ES texture-quality A/B (LIBGL_SHRINK=7 vs 0)
+
+- Status: **open**
+- Command: same world and seed, screenshot a stone wall from 8 blocks away once with `LIBGL_SHRINK=7` and once with `LIBGL_SHRINK=0`.
+- Expected: document the visible difference and decide whether 7 stays the Potato/Low default.
+- Result: _not run yet_
+
