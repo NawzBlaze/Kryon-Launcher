@@ -74,3 +74,24 @@
 - Expected: the double flick engages sprint; a long single hold does not engage it spuriously.
 - Result: _not run yet_
 
+## H-11 Default HUD on a 6" phone
+
+- Status: **open**
+- Command: launch a world on a 6" phone and inspect the default HUD.
+- Expected: no control overlaps, attack is reachable without moving the thumb, nothing hides under the notch or gesture bar.
+- Result: _not run yet_
+
+## H-12 Fade while looking
+
+- Status: **open**
+- Command: drag to look around for a few seconds and stop.
+- Expected: pads fade quickly and smoothly while looking and return after release; no flicker; Back/Menu stay fully visible.
+- Result: _not run yet_
+
+## H-13 Haptics
+
+- Status: **open**
+- Command: press/release buttons, lock crouch, change hotbar slots.
+- Expected: exactly one vibration per press (not twice), the crouch lock pulse is clearly longer/distinct, and nothing vibrates while editing the HUD.
+- Result: _not run yet_
+
