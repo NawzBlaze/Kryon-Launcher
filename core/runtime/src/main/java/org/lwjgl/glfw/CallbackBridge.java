@@ -41,6 +41,8 @@ public final class CallbackBridge {
     public static float mouseX, mouseY, deltaX, deltaY;
     public static volatile boolean isGrabbing = false;
     public static volatile boolean holdingAlt, holdingCapslock, holdingCtrl, holdingNumlock, holdingShift;
+    /** Last GLFW cursor shape requested by the game (e.g. I-beam over a text field). */
+    public static volatile int sCursorShape = 0;
 
     public static final ByteBuffer sGamepadButtonBuffer;
     public static final FloatBuffer sGamepadAxisBuffer;
@@ -220,7 +222,9 @@ public final class CallbackBridge {
 
     @Keep
     private static void onCursorShapeChanged(final int shape) {
-        // Optional cursor shape hint
+        // Minecraft sets an I-beam cursor when hovering text fields. Expose it so the
+        // launcher can open its keyboard bar automatically when a field is focused.
+        sCursorShape = shape;
     }
 
     @Keep

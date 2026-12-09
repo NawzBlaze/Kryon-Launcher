@@ -558,6 +558,25 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
+            // Auto-open the keyboard bar when the game focuses a text field. Minecraft
+            // signals this by switching to an I-beam cursor; we only react to the
+            // transition into I-beam so closing the bar does not immediately reopen it.
+            LaunchedEffect(isGrabbed, hostBridgeLoaded) {
+                if (isGrabbed || !hostBridgeLoaded) return@LaunchedEffect
+                var lastShape = runCatching { CallbackBridge.sCursorShape }.getOrDefault(0)
+                while (true) {
+                    val shape = runCatching { CallbackBridge.sCursorShape }.getOrDefault(0)
+                    if (shape != lastShape) {
+                        if (shape == GLFW_IBEAM_CURSOR && !showChatIme) {
+                            chatDraft = ""
+                            showChatIme = true
+                        }
+                        lastShape = shape
+                    }
+                    delay(250)
+                }
+            }
+
             val scalePercent = config.scalePercent.coerceIn(50, 100)
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -2550,6 +2569,8 @@ class GameActivity : ComponentActivity() {
         private const val GLFW_KEY_F5 = 294
         private const val GLFW_KEY_LEFT_SHIFT = 340
         private const val GLFW_KEY_LEFT_CONTROL = 341
+        /** GLFW I-beam cursor handle: Minecraft uses it when hovering text fields. */
+        private const val GLFW_IBEAM_CURSOR = 0x00036002
         private const val GLFW_MOUSE_BUTTON_LEFT = 0
         private const val GLFW_MOUSE_BUTTON_RIGHT = 1
         private const val GLFW_MOUSE_BUTTON_MIDDLE = 2
