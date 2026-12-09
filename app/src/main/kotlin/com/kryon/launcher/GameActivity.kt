@@ -122,8 +122,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.kryon.launcher.core.model.AxisHysteresis
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.HudButtonSlot
+import com.kryon.launcher.core.model.SprintFlickDetector
+import com.kryon.launcher.core.model.TouchInputPolicy
 import com.kryon.launcher.core.model.ToggleMode
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.GlfwInputMapper
@@ -448,15 +451,9 @@ class GameActivity : ComponentActivity() {
                 else -> "Key"
             }
 
-            // Optional buttons start hidden so the default HUD stays clean. The mic/key
-            // button only matters with a voice-chat (or other key-driven) mod installed,
-            // and the user enables it from Customize HUD when needed.
-            val optionalHudIds = setOf("offhand", "voice")
-            fun hudSlot(id: String): HudButtonSlot {
-                layoutConfig.buttonSlots[id]?.let { return it }
-                val base = layoutConfig.slotFor(id)
-                return if (id in optionalHudIds) base.copy(visible = false) else base
-            }
+            // Single effective accessor (defined in ControlLayoutConfig): optional buttons
+            // stay hidden until enabled, and editing them never flips them visible.
+            fun hudSlot(id: String): HudButtonSlot = layoutConfig.hudSlot(id)
 
             DisposableEffect(Unit) {
                 releaseAllInputsAction = ::releaseAllKeys
@@ -821,10 +818,15 @@ class GameActivity : ComponentActivity() {
                                     val sensitivity = layoutConfig.lookSensitivity.coerceIn(0.1f, 5.0f)
                                     val invert = layoutConfig.invertY
                                     var prevPos = down.position
+                                    val downAtMs = System.currentTimeMillis()
+                                    var travelPx = 0f
+                                    var lifted = false
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         if (event.type == PointerEventType.Move) {
                                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            travelPx += kotlin.math.abs(change.position.x - prevPos.x) +
+                                                kotlin.math.abs(change.position.y - prevPos.y)
                                             val rawDx = (change.position.x - prevPos.x) * (gameW / viewW)
                                             val rawDy = (change.position.y - prevPos.y) * (gameH / viewH)
                                             val dx = rawDx * sensitivity
@@ -836,7 +838,18 @@ class GameActivity : ComponentActivity() {
                                             change.consume()
                                         }
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) break
+                                        if (!change.pressed) {
+                                            lifted = true
+                                            break
+                                        }
+                                    }
+                                    // MCPE behaviour: a short, still touch in the world is one
+                                    // attack swing. Dragging to look never swings.
+                                    if (lifted && layoutConfig.tapToAttack &&
+                                        TouchInputPolicy.isAttackTap(travelPx, System.currentTimeMillis() - downAtMs)
+                                    ) {
+                                        CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true)
+                                        CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                                     }
                                 }
                             }
@@ -851,7 +864,7 @@ class GameActivity : ComponentActivity() {
                 ) {
                     // Top-Centre Quick Bar: a single Back/Pause (Esc) button. F5, Inventory,
                     // Drop and the keyboard live in the HUD menu to keep the screen clean.
-                    val topBarSlot = layoutConfig.slotFor("topbar")
+                    val topBarSlot = hudSlot("topbar")
                     Surface(
                         color = Color(0x880B0D14),
                         shape = RoundedCornerShape(16.dp),
@@ -873,7 +886,7 @@ class GameActivity : ComponentActivity() {
                                         detectDragGestures(
                                             onDragStart = { selectedHudId = "topbar" },
                                             onDrag = { _, dragAmount ->
-                                                val cur = layoutConfig.slotFor("topbar")
+                                                val cur = hudSlot("topbar")
                                                 val updated = cur.copy(
                                                     offsetX = cur.offsetX + dragAmount.x,
                                                     offsetY = cur.offsetY + dragAmount.y
@@ -1382,7 +1395,7 @@ class GameActivity : ComponentActivity() {
                                             val hidden = setOf("crouch", "offhand", "sprint", "voice")
                                             layoutConfig = layoutConfig.copy(
                                                 buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
-                                                    layoutConfig.slotFor(id).copy(visible = id !in hidden)
+                                                    layoutConfig.hudSlot(id).copy(visible = id !in hidden)
                                                 }
                                             )
                                         }
@@ -1571,7 +1584,7 @@ class GameActivity : ComponentActivity() {
                                     detectDragGestures(
                                         onDragStart = { selectedHudId = id },
                                         onDrag = { _, dragAmount ->
-                                            val cur = layoutConfig.slotFor(id)
+                                            val cur = hudSlot(id)
                                             val updated = cur.copy(
                                                 offsetX = cur.offsetX + dragAmount.x,
                                                 offsetY = cur.offsetY + dragAmount.y
@@ -1586,13 +1599,21 @@ class GameActivity : ComponentActivity() {
                         } else Modifier
 
                         // 1. Movement Joystick (independent slot)
-                        val joySlot = layoutConfig.slotFor("joystick")
+                        val joySlot = hudSlot("joystick")
                         Box(
                             modifier = Modifier
                                 .align(stickAlignment)
                                 .offset {
+                                    // Mirror the configured joystick offset like the action pads:
+                                    // in left-handed mode the stick lives on the right, so a
+                                    // "push right" offset must flip direction too.
+                                    val mirroredJoyX = if (layoutConfig.leftHanded) {
+                                        -layoutConfig.joystickOffsetX
+                                    } else {
+                                        layoutConfig.joystickOffsetX
+                                    }
                                     IntOffset(
-                                        (joySlot.offsetX + layoutConfig.joystickOffsetX).roundToInt(),
+                                        (joySlot.offsetX + mirroredJoyX).roundToInt(),
                                         (joySlot.offsetY + layoutConfig.joystickOffsetY).roundToInt()
                                     )
                                 }
@@ -1672,7 +1693,7 @@ class GameActivity : ComponentActivity() {
                             (dxDp * mirrorSign * densityPx) to (dyDp * densityPx)
 
                         // Jump
-                        val jumpSlot = layoutConfig.slotFor("jump")
+                        val jumpSlot = hudSlot("jump")
                         val (jDefX, jDefY) = defaultOffset(16f, -74f)
                         Box(
                             modifier = Modifier
@@ -1703,7 +1724,7 @@ class GameActivity : ComponentActivity() {
                         }
 
                         // Crouch / Descend: Hold = crouch/fly down, release = stand; Double-tap = lock crouch!
-                        val crouchSlot = layoutConfig.slotFor("crouch")
+                        val crouchSlot = hudSlot("crouch")
                         val (cDefX, cDefY) = defaultOffset(16f, -20f)
                         Box(
                             modifier = Modifier
@@ -1739,7 +1760,7 @@ class GameActivity : ComponentActivity() {
                         }
 
                         // Use / Place
-                        val useSlot = layoutConfig.slotFor("use")
+                        val useSlot = hudSlot("use")
                         val (uDefX, uDefY) = defaultOffset(72f, -20f)
                         Box(
                             modifier = Modifier
@@ -1764,7 +1785,7 @@ class GameActivity : ComponentActivity() {
                         }
 
                         // Attack / Mine
-                        val attackSlot = layoutConfig.slotFor("attack")
+                        val attackSlot = hudSlot("attack")
                         val (aDefX, aDefY) = defaultOffset(72f, -74f)
                         Box(
                             modifier = Modifier
@@ -1820,7 +1841,7 @@ class GameActivity : ComponentActivity() {
 
                         // Sprint (when not using double-tap-forward)
                         if (layoutConfig.sprintMode != ToggleMode.DOUBLE_TAP_FORWARD) {
-                            val sprintSlot = layoutConfig.slotFor("sprint")
+                            val sprintSlot = hudSlot("sprint")
                             val (sDefX, sDefY) = defaultOffset(76f, -130f)
                             Box(
                                 modifier = Modifier
@@ -2624,8 +2645,10 @@ private fun BedrockJoystickPad(
     val knobRadiusPx = with(density) { (knobSize / 2).toPx() }
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
     var activeMask by remember { mutableIntStateOf(0) }
-    // Double-tap-forward sprint tracking: two forward pushes within 300ms activates sprint.
-    var lastForwardTimeMs by remember { mutableStateOf(0L) }
+    // Deadzone hysteresis stops W/A/S/D flickering at the boundary; the flick detector
+    // implements retriggerable double-push-forward sprint.
+    val hysteresis = remember(deadzone) { AxisHysteresis(deadzone.coerceIn(0.05f, 0.5f)) }
+    val sprintFlick = remember { SprintFlickDetector() }
     var sprintFromDoubleTap by remember { mutableStateOf(false) }
 
     fun applyMask(newMask: Int) {
@@ -2659,6 +2682,7 @@ private fun BedrockJoystickPad(
     DisposableEffect(Unit) {
         onDispose {
             applyMask(0)
+            sprintFlick.reset()
         }
     }
 
@@ -2672,36 +2696,28 @@ private fun BedrockJoystickPad(
 
         val nx = clamped.x / maxMove
         val ny = clamped.y / maxMove
-        // Configurable deadzone (was hard-coded 0.25f before Phase 3). Clamped to [0.05, 0.5]
-        // so the joystick never becomes fully dead or fully hair-trigger.
-        val dz = deadzone.coerceIn(0.05f, 0.5f)
         var mask = 0
-        if (ny < -dz) mask = mask or 1
-        if (nx < -dz) mask = mask or 2
-        if (ny > dz) mask = mask or 4
-        if (nx > dz) mask = mask or 8
+        if (hysteresis.pressed(-ny, (activeMask and 1) != 0)) mask = mask or 1
+        if (hysteresis.pressed(-nx, (activeMask and 2) != 0)) mask = mask or 2
+        if (hysteresis.pressed(ny, (activeMask and 4) != 0)) mask = mask or 4
+        if (hysteresis.pressed(nx, (activeMask and 8) != 0)) mask = mask or 8
 
-        // Double-tap-forward sprint: when sprintMode is DOUBLE_TAP_FORWARD, two forward
-        // pushes within 300ms activate the sprint key (left control) until the joystick
-        // returns to center. This mirrors vanilla Minecraft's double-tap-W sprint mechanic.
-        val isForward = (mask and 1) != 0
-        if (sprintMode == ToggleMode.DOUBLE_TAP_FORWARD && isForward && (activeMask and 1) == 0) {
-            val now = System.currentTimeMillis()
-            if (now - lastForwardTimeMs < 300 && !sprintFromDoubleTap) {
+        // Double-flick-forward sprint: the detector re-arms when the thumb comes back.
+        val forwardDepth = (-ny).coerceIn(0f, 1f)
+        if (sprintMode == ToggleMode.DOUBLE_TAP_FORWARD) {
+            if (sprintFlick.onDepth(forwardDepth, System.currentTimeMillis())) {
                 sprintFromDoubleTap = true
                 if (hostBridgeLoaded) {
                     CallbackBridge.sendKeyPress(341, true)
                     heldGlfwKeys.add(341)
                 }
             }
-            lastForwardTimeMs = now
-        }
-        // Release double-tap sprint when the joystick returns to center or stops going forward.
-        if (sprintFromDoubleTap && !isForward) {
-            sprintFromDoubleTap = false
-            if (hostBridgeLoaded) {
-                CallbackBridge.sendKeyPress(341, false)
-                heldGlfwKeys.remove(341)
+            if (sprintFromDoubleTap && sprintFlick.shouldRelease(forwardDepth)) {
+                sprintFromDoubleTap = false
+                if (hostBridgeLoaded) {
+                    CallbackBridge.sendKeyPress(341, false)
+                    heldGlfwKeys.remove(341)
+                }
             }
         }
 
@@ -2741,6 +2757,7 @@ private fun BedrockJoystickPad(
                             }
                             knobOffset = Offset.Zero
                             applyMask(0)
+                            sprintFlick.reset()
                             // Release double-tap sprint on lift.
                             if (sprintFromDoubleTap) {
                                 sprintFromDoubleTap = false
