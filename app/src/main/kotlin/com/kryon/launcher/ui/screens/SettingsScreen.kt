@@ -76,6 +76,7 @@ fun SettingsScreen(
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
     onOptimiseInstance: () -> Unit,
+    onDismissOptimiseSuggestion: () -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -366,6 +367,25 @@ fun SettingsScreen(
                         valueRange = 2f..16f,
                         steps = 13
                     )
+                    if (state.showOptimiseSuggestion && state.cdsStatus.state != CdsState.READY) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Speed up your next launch", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Build the launch cache once. The game runs once in the background; the benefit is expected but unmeasured.",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = onOptimiseInstance, enabled = !state.isOptimising) { Text("Build now") }
+                                    TextButton(onClick = onDismissOptimiseSuggestion) { Text("Not now") }
+                                }
+                            }
+                        }
+                    }
                     Text(
                         "Launch cache: " + when (state.cdsStatus.state) {
                             CdsState.READY -> "ready (${state.cdsStatus.sizeBytes / (1024 * 1024)} MB)"

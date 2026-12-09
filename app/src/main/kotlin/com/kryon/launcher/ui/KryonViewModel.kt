@@ -92,6 +92,8 @@ data class KryonUiState(
     val isOptimising: Boolean = false,
     val optimiseStatus: String? = null,
     val cdsStatus: CdsStatus = CdsStatus(CdsState.ABSENT),
+    /** One-time, tappable suggestion after the first successful launch (never automatic). */
+    val showOptimiseSuggestion: Boolean = false,
     val statusBanner: String? = null,
     val preparedGameFiles: PreparedGameFiles? = null,
     val launchPreviewSpec: LaunchSpec? = null,
@@ -126,7 +128,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val operationMutex = Mutex()
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
-    private val _uiState = MutableStateFlow(KryonUiState())
+    private val _uiState = MutableStateFlow(
+        KryonUiState(
+            showOptimiseSuggestion = prefs.getBoolean("optimise_suggested", false) &&
+                !prefs.getBoolean("optimise_dismissed", false)
+        )
+    )
     val uiState: StateFlow<KryonUiState> = _uiState.asStateFlow()
 
     // Separate StateFlow so 200ms download ticks don't recompose the whole Play screen
@@ -760,6 +767,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             cdsStatus = status,
+                            showOptimiseSuggestion = false,
                             optimiseStatus = if (archive != null) {
                                 "Launch cache ready (${status.sizeBytes / (1024 * 1024)} MB)."
                             } else {
@@ -785,6 +793,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
             .runningAppProcesses?.any { it.processName.endsWith(":game") } == true
     }.getOrDefault(false)
+
+    fun dismissOptimiseSuggestion() {
+        prefs.edit().putBoolean("optimise_dismissed", true).apply()
+        _uiState.update { it.copy(showOptimiseSuggestion = false) }
+    }
 
     fun toggleInstalledMod(fileName: String) {
         val instance = _uiState.value.activeInstance ?: return
@@ -1341,6 +1354,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     dismissLaunchPreview()
                     context.startActivity(intent)
+                    // First successful launch: offer the one-time launch-cache optimisation.
+                    prefs.edit().putBoolean("optimise_suggested", true).apply()
+                    if (!prefs.getBoolean("optimise_dismissed", false)) {
+                        _uiState.update { it.copy(showOptimiseSuggestion = true) }
+                    }
                 }
                 kotlinx.coroutines.delay(1200)
             } catch (err: Throwable) {

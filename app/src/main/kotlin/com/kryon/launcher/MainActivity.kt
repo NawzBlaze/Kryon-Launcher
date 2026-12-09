@@ -304,6 +304,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onUpdateGuiScale = viewModel::updateInstanceGuiScale,
                         onUpdateRenderDistance = viewModel::updateInstanceRenderDistance,
                         onOptimiseInstance = viewModel::optimiseInstance,
+                        onDismissOptimiseSuggestion = viewModel::dismissOptimiseSuggestion,
                         onOpenControlsEditor = { viewModel.openTouchControlsEditor(context) },
                         onInstallRecommendedJre = viewModel::installRecommendedJre,
                         onImportLocalJreUri = viewModel::importLocalJreUri,
