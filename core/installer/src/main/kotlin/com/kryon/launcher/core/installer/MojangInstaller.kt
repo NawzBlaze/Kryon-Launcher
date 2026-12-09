@@ -21,9 +21,16 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class MojangInstaller(
     private val gameDataRoot: File,
-    private val httpClient: OkHttpClient = defaultClient()
+    private val httpClient: OkHttpClient = defaultClient(),
+    /** Escape hatch: true re-hashes every file instead of trusting the verification cache. */
+    val fullVerify: Boolean = false
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Per-file SHA-1 cache; skips re-hashing unchanged libraries and assets (P-7). */
+    private val verifyManifest: VerifyManifest by lazy {
+        VerifyManifest(File(gameDataRoot, "verification-manifest.json"))
+    }
 
     private val versionsDir: File get() = File(gameDataRoot, "versions")
     private val librariesDir: File get() = File(gameDataRoot, "libraries")
@@ -211,11 +218,14 @@ class MojangInstaller(
                 }
             }
         }.awaitAll()
+        verifyManifest.flush()
     }
 
     internal fun downloadWithSha1(url: String, target: File, expectedSha1: String) {
         if (target.exists() && target.length() > 0L) {
-            if (expectedSha1.isBlank() || sha1Hex(target).equals(expectedSha1, ignoreCase = true)) {
+            if (expectedSha1.isBlank() ||
+                verifyManifest.sha1For(target, fullVerify).equals(expectedSha1, ignoreCase = true)
+            ) {
                 return
             }
         }

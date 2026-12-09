@@ -122,6 +122,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
+    // Installs the bundled Baseline Profile on first run (API 28+ ships it via ART).
+    implementation(libs.androidx.profileinstaller)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
