@@ -22,6 +22,10 @@ on:
     branches: [ main ]
     paths:
       - '.github/releases/**'
+    # Test builds from feature branches are published by pushing a hudtest tag;
+    # push events use the workflow file from the pushed ref, so main is untouched.
+    tags:
+      - 'v*-hudtest.*'
 
 concurrency:
   group: release-${{ github.ref }}
