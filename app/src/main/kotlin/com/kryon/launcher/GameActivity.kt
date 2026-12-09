@@ -849,7 +849,8 @@ class GameActivity : ComponentActivity() {
                         .fillMaxSize()
                         .safeDrawingPadding()
                 ) {
-                    // Sleek Compact Top-Center Quick Bar (Back in menus | F5 | Keyboard | Inventory | Offhand F | Drop | Pause)
+                    // Top-Centre Quick Bar: a single Back/Pause (Esc) button. F5, Inventory,
+                    // Drop and the keyboard live in the HUD menu to keep the screen clean.
                     val topBarSlot = layoutConfig.slotFor("topbar")
                     Surface(
                         color = Color(0x880B0D14),

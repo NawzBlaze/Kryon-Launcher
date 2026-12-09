@@ -1,0 +1,47 @@
+# Open Verifications (Gate H)
+
+> Device-, GPU-, network- or human-judgement checks that the coding agent cannot run.
+> Each line: what, why, exact command, expected observation. Fill the result when a human runs it.
+> Nothing here blocks code work; see the gate policy in the project brief.
+
+## H-1 Cold start / time to first frame
+
+- Status: **open**
+- Command: follow `docs/BENCHMARKS.md` §1 on a real phone (`adb logcat -c` then `adb logcat -s KryonBoot:V`, launch the game).
+- Expected: a sequence of `BOOT[+Nms] …` lines ending with `Minecraft rendered its first frame`; paste all lines here.
+- Result: _not run yet_
+
+## H-2 Sustained FPS (60 s, potato-class device)
+
+- Status: **open**
+- Command: `docs/BENCHMARKS.md` §2 (fixed flat world/seed, 60 s walk, record chip every 5 s).
+- Expected: min / avg / max and 1% low, plus the settings used (scale, distance, cap, renderer).
+- Result: _not run yet_
+
+## H-3 Thermal behaviour (30-minute session)
+
+- Status: **open**
+- Command: `docs/BENCHMARKS.md` §4 (30 min continuous, FPS every minute, battery temperature).
+- Expected: no >30% FPS cliff without an explicit step-down; report the temperature curve.
+- Result: _not run yet_
+
+## H-4 Mod install success on device
+
+- Status: **open**
+- Command: `docs/BENCHMARKS.md` §5 (install → launch → enabled → game sees it), 10 popular mods on 2 devices.
+- Expected: ≥95% success; every failure with its exact error text.
+- Result: _not run yet_
+
+## H-5 Add Server typing (keyboard)
+
+- Status: **open**
+- Command: Multiplayer → Add Server; tap the address field and type an IP with the launcher keyboard.
+- Expected: text lands in the address field; the field stays visible above the IME.
+- Result: _not run yet_
+
+## H-6 Inventory touch accuracy
+
+- Status: **open**
+- Command: open the inventory and tap the 5th slot, then the 9th, then a text field in a menu.
+- Expected: exactly the tapped element activates (no off-by-one).
+- Result: _not run yet_
