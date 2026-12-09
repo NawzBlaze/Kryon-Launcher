@@ -23,6 +23,17 @@ object DefaultProcessRunner : ProcessRunner {
     }
 }
 
+/** Lifecycle of the AppCDS archive for one instance/JRE identity. */
+enum class CdsState { ABSENT, READY, STALE, FAILED }
+
+/** Derived cache state plus size for the settings UI. */
+data class CdsStatus(
+    val state: CdsState,
+    val sizeBytes: Long = 0L,
+    val archivePath: String? = null,
+    val error: String? = null
+)
+
 /**
  * Builds and caches AppCDS archives for Minecraft launches.
  *
@@ -35,6 +46,9 @@ class CdsArchiveManager(
     private val cacheDir: File,
     private val processRunner: ProcessRunner = DefaultProcessRunner
 ) {
+
+    /** One lock per cache key so two concurrent optimise requests never both run a dump. */
+    private val buildLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     fun cacheKey(
         mcVersion: String,
@@ -59,8 +73,29 @@ class CdsArchiveManager(
     ): String? = cachedArchive(cacheKey(mcVersion, loader, loaderVersion, jrePath))?.absolutePath
 
     /**
+     * Honest cache state for the UI. STALE means an archive exists but for a different
+     * (version, loader, JRE) identity - it must be rebuilt before it can be used.
+     * FAILED is carried by the caller, which knows about a failed build.
+     */
+    fun status(
+        mcVersion: String,
+        loader: String,
+        loaderVersion: String,
+        jrePath: String
+    ): CdsStatus {
+        val key = cacheKey(mcVersion, loader, loaderVersion, jrePath)
+        cachedArchive(key)?.let {
+            return CdsStatus(CdsState.READY, sizeBytes = it.length(), archivePath = it.absolutePath)
+        }
+        val hasAnyArchive = cacheDir.listFiles()?.any {
+            it.isFile && it.name.startsWith("kryon-") && it.name.endsWith(".jsa")
+        } == true
+        return CdsStatus(if (hasAnyArchive) CdsState.STALE else CdsState.ABSENT)
+    }
+
+    /**
      * Generates the archive: one sacrificial run of [mainClass] to record the loaded class
-     * list, then a dump. Returns the archive, or null on any failure (never throws).
+     * list, then a dump. Single-flight per cache key; returns null on failure (never throws).
      */
     fun build(
         mcVersion: String,
@@ -73,7 +108,21 @@ class CdsArchiveManager(
     ): File? {
         val key = cacheKey(mcVersion, loader, loaderVersion, jrePath)
         cachedArchive(key)?.let { return it }
+        val lock = buildLocks.getOrPut(key) { Any() }
+        synchronized(lock) {
+            // A concurrent caller may have finished the build while we waited.
+            cachedArchive(key)?.let { return it }
+            return generate(key, jrePath, classpath, mainClass, workDir)
+        }
+    }
 
+    private fun generate(
+        key: String,
+        jrePath: String,
+        classpath: List<File>,
+        mainClass: String,
+        workDir: File
+    ): File? {
         val java = File(jrePath, "bin/java")
         if (!java.isFile) return null
         cacheDir.mkdirs()

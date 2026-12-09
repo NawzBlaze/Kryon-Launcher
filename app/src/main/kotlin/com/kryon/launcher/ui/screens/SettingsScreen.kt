@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.runtime.CdsState
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
@@ -74,6 +75,7 @@ fun SettingsScreen(
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
+    onOptimiseInstance: () -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -364,6 +366,27 @@ fun SettingsScreen(
                         valueRange = 2f..16f,
                         steps = 13
                     )
+                    Text(
+                        "Launch cache: " + when (state.cdsStatus.state) {
+                            CdsState.READY -> "ready (${state.cdsStatus.sizeBytes / (1024 * 1024)} MB)"
+                            CdsState.STALE -> "outdated - rebuild"
+                            CdsState.FAILED -> "failed"
+                            CdsState.ABSENT -> "not built"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "A one-time optimisation that precompiles Minecraft's classes. It runs the game once in the background. The benefit is expected but unmeasured (see H-17/H-18).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(onClick = onOptimiseInstance, enabled = !state.isOptimising) {
+                        Text(if (state.isOptimising) "Building launch cache…" else "Speed up launch (one-time)")
+                    }
+                    state.optimiseStatus?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall)
+                    }
                     Button(
                         onClick = {
                             val roundedHeap = ((heapMb.roundToInt() + 32) / 64) * 64

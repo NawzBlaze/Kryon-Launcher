@@ -19,9 +19,10 @@ class CdsArchiveManagerTest {
         }
 
     /** Creates the files the real JVM would create, based on the command it receives. */
-    private class FakingRunner(var calls: Int = 0) : ProcessRunner {
+    private class FakingRunner : ProcessRunner {
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
         override fun run(command: List<String>, workingDir: File): ProcessResult {
-            calls++
+            calls.incrementAndGet()
             command.firstOrNull { it.startsWith("-XX:DumpLoadedClassList=") }?.let {
                 File(it.substringAfter('=')).writeText("java/lang/Object\n")
             }
@@ -52,7 +53,7 @@ class CdsArchiveManagerTest {
         val existing = File(cache, "kryon-$key.jsa").apply { writeText("archive") }
 
         assertEquals(existing.absolutePath, manager.archivePath("1.21.1", "FABRIC", "0.16.0", "/jre"))
-        assertEquals(0, runner.calls)
+        assertEquals(0, runner.calls.get())
     }
 
     @Test
@@ -73,7 +74,7 @@ class CdsArchiveManagerTest {
         )
         assertNotNull(first)
         assertTrue(first!!.isFile)
-        assertEquals(2, runner.calls)
+        assertEquals(2, runner.calls.get())
 
         val second = manager.build(
             mcVersion = "1.21.1",
@@ -86,7 +87,7 @@ class CdsArchiveManagerTest {
         )
         assertEquals(first.absolutePath, second?.absolutePath)
         // Reused: no further process was started.
-        assertEquals(2, runner.calls)
+        assertEquals(2, runner.calls.get())
     }
 
     @Test
@@ -130,6 +131,63 @@ class CdsArchiveManagerTest {
                 workDir = File(root, "work")
             )
         )
-        assertEquals(0, runner.calls)
+        assertEquals(0, runner.calls.get())
+    }
+
+    @Test
+    fun `two concurrent builds produce exactly one dump`() {
+        val root = tempDir()
+        val jre = fakeJre(root)
+        val runner = FakingRunner()
+        val manager = CdsArchiveManager(File(root, "cds"), runner)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val futures = (1..2).map {
+            pool.submit<File?> {
+                start.await()
+                manager.build(
+                    mcVersion = "1.21.1",
+                    loader = "FABRIC",
+                    loaderVersion = "0.16.0",
+                    jrePath = jre.absolutePath,
+                    classpath = listOf(File(root, "game.jar")),
+                    mainClass = "net.minecraft.client.main.Main",
+                    workDir = File(root, "work")
+                )
+            }
+        }
+        start.countDown()
+        val results = futures.map { it.get(60, java.util.concurrent.TimeUnit.SECONDS) }
+        pool.shutdown()
+
+        assertTrue(results.all { it != null })
+        // One class-list run + one dump, never doubled by the second caller.
+        assertEquals(2, runner.calls.get())
+    }
+
+    @Test
+    fun `status is absent, then ready with a size, then stale for another identity`() {
+        val root = tempDir()
+        val jre = fakeJre(root)
+        val manager = CdsArchiveManager(File(root, "cds"), FakingRunner())
+
+        assertEquals(CdsState.ABSENT, manager.status("1.21.1", "FABRIC", "0.16.0", jre.absolutePath).state)
+
+        manager.build(
+            mcVersion = "1.21.1",
+            loader = "FABRIC",
+            loaderVersion = "0.16.0",
+            jrePath = jre.absolutePath,
+            classpath = emptyList(),
+            mainClass = "Main",
+            workDir = File(root, "work")
+        )
+        val ready = manager.status("1.21.1", "FABRIC", "0.16.0", jre.absolutePath)
+        assertEquals(CdsState.READY, ready.state)
+        assertTrue(ready.sizeBytes > 0L)
+
+        // A different Minecraft version means the cached archive no longer matches.
+        assertEquals(CdsState.STALE, manager.status("1.21.2", "FABRIC", "0.16.0", jre.absolutePath).state)
     }
 }
+

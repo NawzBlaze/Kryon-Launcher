@@ -41,6 +41,8 @@ import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
+import com.kryon.launcher.core.runtime.CdsState
+import com.kryon.launcher.core.runtime.CdsStatus
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
@@ -86,6 +88,10 @@ data class KryonUiState(
     val isSearchingMods: Boolean = false,
     val isInstallingItem: Boolean = false,
     val isBusyAuthOrSkin: Boolean = false,
+    /** Launch-cache (AppCDS) optimisation state for the selected instance. */
+    val isOptimising: Boolean = false,
+    val optimiseStatus: String? = null,
+    val cdsStatus: CdsStatus = CdsStatus(CdsState.ABSENT),
     val statusBanner: String? = null,
     val preparedGameFiles: PreparedGameFiles? = null,
     val launchPreviewSpec: LaunchSpec? = null,
@@ -677,6 +683,108 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /**
+     * Builds the AppCDS launch cache for the selected instance (one-time, explicit action).
+     * Single-flight and mutually exclusive with launches: it refuses while a game runs and
+     * a second tap while it runs is a no-op.
+     */
+    fun optimiseInstance() {
+        val instance = _uiState.value.activeInstance ?: return
+        if (_uiState.value.isOptimising) return
+        if (isGameProcessRunning()) {
+            _uiState.update { it.copy(statusBanner = "Close the running game before optimising.") }
+            return
+        }
+        if (operationMutex.isLocked || _uiState.value.isBusyOperation) {
+            _uiState.update { it.copy(statusBanner = "Another operation is running. Try again in a moment.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            operationMutex.withLock {
+                _uiState.update {
+                    it.copy(isOptimising = true, isBusyOperation = true, optimiseStatus = "Preparing launch cache…")
+                }
+                try {
+                    val requiredJava = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.requiredJavaMajor ?: 21
+                    val jre = app.runtimePackManager.findBestJre(requiredJava)
+                    if (jre == null) {
+                        _uiState.update {
+                            it.copy(
+                                optimiseStatus = "Install Java $requiredJava first.",
+                                cdsStatus = CdsStatus(CdsState.FAILED, error = "Java $requiredJava not installed")
+                            )
+                        }
+                        return@withLock
+                    }
+                    val vanilla = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
+                        _uiState.update { it.copy(optimiseStatus = prog.stage) }
+                    }
+                    if (vanilla.isFailure) {
+                        _uiState.update { it.copy(optimiseStatus = "Game files failed: ${vanilla.exceptionOrNull()?.message}") }
+                        return@withLock
+                    }
+                    var files = vanilla.getOrThrow()
+                    if (instance.modLoader == ModLoader.FABRIC) {
+                        val fabric = app.fabricInstaller.installFabric(files) { prog ->
+                            _uiState.update { it.copy(optimiseStatus = prog.stage) }
+                        }
+                        if (fabric.isFailure) {
+                            _uiState.update { it.copy(optimiseStatus = "Fabric setup failed: ${fabric.exceptionOrNull()?.message}") }
+                            return@withLock
+                        }
+                        files = fabric.getOrThrow()
+                    }
+                    _uiState.update {
+                        it.copy(optimiseStatus = "Building launch cache… (the game runs once in the background)")
+                    }
+                    val archive = app.cdsArchiveManager.build(
+                        mcVersion = instance.minecraftVersion,
+                        loader = instance.modLoader.name,
+                        loaderVersion = instance.loaderVersion,
+                        jrePath = jre.rootDir.absolutePath,
+                        classpath = files.classpathJars.map(::File),
+                        mainClass = files.mainClass,
+                        workDir = File(app.instanceManager.instanceDir(instance.id), "cds-work")
+                    )
+                    val status = if (archive != null) {
+                        app.cdsArchiveManager.status(
+                            instance.minecraftVersion,
+                            instance.modLoader.name,
+                            instance.loaderVersion,
+                            jre.rootDir.absolutePath
+                        )
+                    } else {
+                        CdsStatus(CdsState.FAILED, error = "Archive generation failed")
+                    }
+                    _uiState.update {
+                        it.copy(
+                            cdsStatus = status,
+                            optimiseStatus = if (archive != null) {
+                                "Launch cache ready (${status.sizeBytes / (1024 * 1024)} MB)."
+                            } else {
+                                "Launch cache could not be built - launches keep working without it."
+                            }
+                        )
+                    }
+                } catch (err: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            cdsStatus = CdsStatus(CdsState.FAILED, error = err.message),
+                            optimiseStatus = "Launch cache failed: ${err.message}"
+                        )
+                    }
+                } finally {
+                    _uiState.update { it.copy(isOptimising = false, isBusyOperation = false) }
+                }
+            }
+        }
+    }
+
+    private fun isGameProcessRunning(): Boolean = runCatching {
+        (app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+            .runningAppProcesses?.any { it.processName.endsWith(":game") } == true
+    }.getOrDefault(false)
 
     fun toggleInstalledMod(fileName: String) {
         val instance = _uiState.value.activeInstance ?: return
