@@ -37,7 +37,8 @@ object PotatoOptimizer {
         device: DeviceProfile,
         tier: PerformanceTier,
         modLoader: ModLoader = ModLoader.FABRIC,
-        overrideMaxMemoryMb: Int? = null
+        overrideMaxMemoryMb: Int? = null,
+        sharedArchivePath: String? = null
     ): OptimizationPlan {
         // 2 GB-class 64-bit phones cannot afford the old 768 MB default: heap + metaspace +
         // code cache + EGL surfaces + the OS put them squarely in low-memory-killer territory.
@@ -125,7 +126,8 @@ object PotatoOptimizer {
         val jvmArgs = buildJvmArgs(
             heapMb = safeHeapMb,
             tier = tier,
-            cpuCores = device.cpuCores
+            cpuCores = device.cpuCores,
+            sharedArchivePath = sharedArchivePath
         )
 
         val tips = buildList {

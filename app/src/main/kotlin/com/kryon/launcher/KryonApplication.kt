@@ -14,6 +14,7 @@ import com.kryon.launcher.core.installer.FabricInstaller
 import com.kryon.launcher.core.installer.MojangInstaller
 import com.kryon.launcher.core.instances.InstanceManager
 import com.kryon.launcher.core.modplatform.ModrinthClient
+import com.kryon.launcher.core.runtime.CdsArchiveManager
 import com.kryon.launcher.core.runtime.RendererPackManager
 import com.kryon.launcher.core.runtime.RuntimePackManager
 import com.kryon.launcher.core.skins.SkinRepository
@@ -44,6 +45,9 @@ class KryonApplication : Application(), ImageLoaderFactory {
     }
     val authlibInjectorInstaller: AuthlibInjectorInstaller by lazy {
         AuthlibInjectorInstaller(File(filesDir, "runtimes"))
+    }
+    val cdsArchiveManager: CdsArchiveManager by lazy {
+        CdsArchiveManager(File(filesDir, "cds"))
     }
     val runtimePackManager: RuntimePackManager by lazy {
         RuntimePackManager(File(filesDir, "runtimes"))

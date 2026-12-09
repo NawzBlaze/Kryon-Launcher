@@ -876,11 +876,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         instance: MinecraftInstance
     ): OptimizationPlan {
         val settings = instance.settings
+        // Reuse an existing AppCDS archive for this exact (version, loader, JRE) identity.
+        // Generation is an explicit action; the launch path never starts a dump.
+        val requiredJava = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.requiredJavaMajor ?: 21
+        val jre = app.runtimePackManager.findBestJre(requiredJava)
+        val cdsArchivePath = jre?.let {
+            app.cdsArchiveManager.archivePath(
+                mcVersion = instance.minecraftVersion,
+                loader = instance.modLoader.name,
+                loaderVersion = instance.loaderVersion,
+                jrePath = it.rootDir.absolutePath
+            )
+        }
         val plan = PotatoOptimizer.buildPlanForTier(
             device = device,
             tier = tier,
             modLoader = instance.modLoader,
-            overrideMaxMemoryMb = settings.maxMemoryMb
+            overrideMaxMemoryMb = settings.maxMemoryMb,
+            sharedArchivePath = cdsArchivePath
         )
         return plan.copy(
             recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
