@@ -177,6 +177,9 @@ class GameActivity : ComponentActivity() {
 
     @Volatile
     private var jvmStarted = false
+    /** True while a valid game surface is attached; JVM boot aborts if it disappears. */
+    @Volatile
+    private var surfaceAlive = false
     @Volatile
     private var launchStage = "Game activity setup"
     @Volatile
@@ -619,9 +622,11 @@ class GameActivity : ComponentActivity() {
                                         holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                                     }
 
+                                    var surfaceAttached = false
                                     if (hostBridgeLoaded) {
                                         runCatching {
                                             ZLBridge.setupBridgeWindow(holder.surface)
+                                            surfaceAttached = true
                                             CallbackBridge.windowWidth = scaled.gameWidth
                                             CallbackBridge.windowHeight = scaled.gameHeight
                                             CallbackBridge.physicalWidth = physW
@@ -636,10 +641,11 @@ class GameActivity : ComponentActivity() {
                                             )
                                             android.util.Log.e("KryonGame", "setupBridgeWindow failed", err)
                                         }
-                                        bootMark("game surface attached ${scaled.gameWidth}x${scaled.gameHeight}")
+                                        bootMark("game surface ${if (surfaceAttached) "attached" else "attach FAILED"} ${scaled.gameWidth}x${scaled.gameHeight}")
                                     }
+                                    surfaceAlive = surfaceAttached
 
-                                    if (hostBridgeLoaded && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted && !jvmStartedProcessWide) {
+                                    if (hostBridgeLoaded && surfaceAlive && !isPreviewOnly && config.launchArgs.isNotEmpty() && !jvmStarted && !jvmStartedProcessWide) {
                                         saveLaunchCheckpoint(config, "Android surface ready; starting JVM")
                                         jvmStarted = true
                                         jvmStartedProcessWide = true
@@ -686,6 +692,7 @@ class GameActivity : ComponentActivity() {
                                 }
 
                                 override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    surfaceAlive = false
                                     releaseAllKeys()
                                     if (hostBridgeLoaded) {
                                         runCatching { ZLBridge.releaseBridgeWindow() }
@@ -2293,6 +2300,9 @@ class GameActivity : ComponentActivity() {
             launchStage = "Calling VMLauncher.launchJVM / JLI_Launch"
             saveLaunchCheckpoint(config, launchStage)
             bootMark("calling VMLauncher.launchJVM (${config.launchArgs.size} args)")
+            if (!surfaceAlive) {
+                error("Game surface was destroyed before the JVM finished booting; aborting instead of starting a windowless JVM.")
+            }
             log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
             android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
 
@@ -2532,6 +2542,16 @@ class GameActivity : ComponentActivity() {
         }
         finishAndRemoveTask()
         if (jvmStarted || jvmStartedProcessWide) {
+            // Ask the in-process JVM to shut down gracefully first: shutdown hooks flush
+            // logs and give Minecraft/mods a chance to save. Hard-kill only if it hangs.
+            Thread {
+                runCatching { System.exit(0) }
+                runCatching { Process.killProcess(Process.myPid()) }
+            }.start()
+            try {
+                Thread.sleep(4000)
+            } catch (_: InterruptedException) {
+            }
             Process.killProcess(Process.myPid())
             exitProcess(0)
         }

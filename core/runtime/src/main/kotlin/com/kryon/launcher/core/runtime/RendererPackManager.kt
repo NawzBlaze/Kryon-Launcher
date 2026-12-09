@@ -291,6 +291,17 @@ class RendererPackManager(
                 onStatus("Downloading Android GL4ES/MobileGlues + LWJGL engine ($abi)...")
                 downloadFile(apkUrl, tempApk)
 
+                val expectedSha256 = ENGINE_APK_SHA256[abi]
+                    ?: error("No pinned SHA-256 for engine ABI '$abi'; refusing to run an unverified engine.")
+                val actualSha256 = ArchiveSecurity.sha256Hex(tempApk)
+                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                    tempApk.delete()
+                    error(
+                        "Engine APK integrity check failed for $abi: expected $expectedSha256, " +
+                            "got $actualSha256. Refusing to extract and execute it."
+                    )
+                }
+
                 onStatus("Extracting & verifying native libraries, LWJGL & bridges...")
                 val libPrefix = "lib/$abi/"
                 val lwjgl333Prefix = "assets/app_runtime/lwjgl/3.3.3/"
@@ -519,6 +530,18 @@ class RendererPackManager(
     companion object {
         const val ZALITH_VERSION = "2.9.2"
         private const val USER_AGENT = "KryonLauncher/0.6.8"
+
+        /**
+         * SHA-256 of the upstream ZalithLauncher 2.9.2 ABI APKs, taken from the GitHub
+         * release digests. The engine's native code is extracted and executed in-process,
+         * so the download must be pinned: a moved tag or a compromised upstream account
+         * must not be able to inject a different engine.
+         */
+        private val ENGINE_APK_SHA256 = mapOf(
+            "arm64-v8a" to "2fc5f60690fe85e29d979df5ea7ccda5e58c83e2e0a5010191f01a54e1ec37c4",
+            "armeabi-v7a" to "4b213861c0028eef3bf0d22841ca5ef78b419f82ebe8e890b6d3aaaf5e4cacd9",
+            "x86_64" to "076e1908be47bbf33c135309747eaf64752bb575e12170fda6a24e26e378d39f"
+        )
 
         val REQUIRED_ENGINE_LIBS = setOf(
             "libbytehook.so",
