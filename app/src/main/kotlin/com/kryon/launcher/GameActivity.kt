@@ -191,6 +191,8 @@ class GameActivity : ComponentActivity() {
     private var backAction: (() -> Unit)? = null
     private var gamepadDirectEnabled = false
     private var lastPointerButtons = 0
+    /** Previous process crash handler, restored in [onDestroy] so recreation cannot stack handlers. */
+    private var previousUncaughtHandler: Thread.UncaughtExceptionHandler? = null
     /** Mirrors the Compose keyboard bar so dispatchKeyEvent can let text fields consume keys. */
     @Volatile
     private var isTextInputOpen = false
@@ -280,7 +282,7 @@ class GameActivity : ComponentActivity() {
             saveLaunchCheckpoint(config, "GameActivity opened; preparing Minecraft runtime")
         }
 
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler().also { previousUncaughtHandler = it }
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             writeCrashReport(
                 config = config,
@@ -722,6 +724,7 @@ class GameActivity : ComponentActivity() {
                                     var isScrolling = false
                                     var didMultiTouchScroll = false
 
+                                    try {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -794,6 +797,13 @@ class GameActivity : ComponentActivity() {
                                         if (change.position != prevPos) {
                                             CallbackBridge.sendCursorPos(cx, cy)
                                             prevPos = change.position
+                                        }
+                                    }
+                                    } finally {
+                                        // Pointer cancellation (edit mode, changed keys, surface loss)
+                                        // must not leave the game with the left button stuck down.
+                                        if (leftButtonDown) {
+                                            CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                                         }
                                     }
                                 } else {
@@ -1959,7 +1969,11 @@ class GameActivity : ComponentActivity() {
         ZLNativeInvoker.sLinkHandler = null
         if (hostBridgeLoaded) {
             CallbackBridge.setGraphicOutputListener(null)
+            // Drop the static log listener: it captures the composition, so leaving it
+            // installed leaks the whole Activity after every recreation.
+            runCatching { LoggerBridge.setListener(null) }
         }
+        previousUncaughtHandler?.let { Thread.setDefaultUncaughtExceptionHandler(it) }
         super.onDestroy()
         if (isExiting && jvmStarted) {
             Process.killProcess(Process.myPid())
