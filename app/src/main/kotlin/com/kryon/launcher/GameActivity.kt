@@ -22,6 +22,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ControlCamera
@@ -69,6 +72,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Videocam
@@ -79,6 +83,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -110,6 +115,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -125,8 +131,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.AxisHysteresis
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.HudButtonSlot
+import com.kryon.launcher.core.model.HudLayoutSpec
+import com.kryon.launcher.core.model.HudRect
 import com.kryon.launcher.core.model.SprintFlickDetector
 import com.kryon.launcher.core.model.TouchInputPolicy
+import com.kryon.launcher.ui.HudHaptics
 import com.kryon.launcher.core.model.ToggleMode
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.GlfwInputMapper
@@ -366,6 +375,14 @@ class GameActivity : ComponentActivity() {
             var selectedHudId by remember { mutableStateOf("joystick") }
             var showControls by remember { mutableStateOf(true) }
             var isGrabbed by remember { mutableStateOf(false) }
+            var lookPointerDown by remember { mutableStateOf(false) }
+            // Dim the pads while the player is actively looking so the world stays readable.
+            // The Back and Menu buttons are outside this alpha and never fade.
+            val hudFadeAlpha by animateFloatAsState(
+                targetValue = if (lookPointerDown && isGrabbed && !editMode) 0.25f else 1f,
+                animationSpec = tween(durationMillis = if (lookPointerDown) 120 else 150),
+                label = "hudFade"
+            )
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
@@ -449,6 +466,14 @@ class GameActivity : ComponentActivity() {
                 code == GLFW_KEY_ENTER -> "Enter"
                 code in GLFW_KEY_A..(GLFW_KEY_A + 25) -> ('A' + (code - GLFW_KEY_A)).toString()
                 else -> "Key"
+            }
+
+            val hapticView = LocalView.current
+            // Central haptic entry point: respects the user's toggle/intensity and never
+            // fires while editing the HUD.
+            fun haptic(longPulse: Boolean = false) {
+                if (!layoutConfig.hapticsEnabled || editMode) return
+                HudHaptics.perform(hapticView, layoutConfig.hapticIntensity, longPulse)
             }
 
             // Single effective accessor (defined in ControlLayoutConfig): optional buttons
@@ -821,6 +846,8 @@ class GameActivity : ComponentActivity() {
                                     val downAtMs = System.currentTimeMillis()
                                     var travelPx = 0f
                                     var lifted = false
+                                    lookPointerDown = true
+                                    try {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         if (event.type == PointerEventType.Move) {
@@ -842,6 +869,9 @@ class GameActivity : ComponentActivity() {
                                             lifted = true
                                             break
                                         }
+                                    }
+                                    } finally {
+                                        lookPointerDown = false
                                     }
                                     // MCPE behaviour: a short, still touch in the world is one
                                     // attack swing. Dragging to look never swings.
@@ -954,18 +984,42 @@ class GameActivity : ComponentActivity() {
                             }
 
                             if (editMode) {
-                                SmallHudPill(
-                                    label = "Done",
-                                    bgColor = Color(0xCC34D399),
-                                    textColor = Color.Black
+                                Surface(
+                                    onClick = {
+                                        releaseAllKeys()
+                                        ControlLayoutStore.save(filesDir, layoutConfig)
+                                        editMode = false
+                                    },
+                                    color = Color(0xCC34D399),
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    releaseAllKeys()
-                                    ControlLayoutStore.save(filesDir, layoutConfig)
-                                    editMode = false
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Done editing HUD",
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             } else {
-                                SmallHudPill(if (showHudMenu) "Close" else "Menu") {
-                                    showHudMenu = !showHudMenu
+                                Surface(
+                                    onClick = { showHudMenu = !showHudMenu },
+                                    color = Color(0x770B0D14),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .border(1.dp, Color(0x4494A3B8), CircleShape)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (showHudMenu) Icons.Default.Close else Icons.Default.Menu,
+                                            contentDescription = if (showHudMenu) "Close menu" else "Open game menu",
+                                            tint = Color(0xFFE2E8F0),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1532,6 +1586,22 @@ class GameActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Haptic Intensity ${(layoutConfig.hapticIntensity * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.hapticIntensity.coerceIn(0f, 1f),
+                                            onValueChange = {
+                                                layoutConfig = layoutConfig.copy(hapticIntensity = it.coerceIn(0f, 1f))
+                                            },
+                                            valueRange = 0f..1f
+                                        )
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
                                         layoutConfig = layoutConfig.copy(invertY = !layoutConfig.invertY)
@@ -1547,14 +1617,27 @@ class GameActivity : ComponentActivity() {
                                     SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
                                         layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
                                     }
+                                    SmallHudPill(if (layoutConfig.hapticsEnabled) "Haptics: On" else "Haptics: Off") {
+                                        layoutConfig = layoutConfig.copy(hapticsEnabled = !layoutConfig.hapticsEnabled)
+                                    }
                                     Spacer(Modifier.weight(1f))
-                                    SmallHudPill(
-                                        label = "Save",
-                                        bgColor = Color(0xCC34D399),
-                                        textColor = Color.Black
+                                    Surface(
+                                        onClick = {
+                                            ControlLayoutStore.save(filesDir, layoutConfig)
+                                            editMode = false
+                                        },
+                                        color = Color(0xCC34D399),
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(36.dp)
                                     ) {
-                                        ControlLayoutStore.save(filesDir, layoutConfig)
-                                        editMode = false
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.Save,
+                                                contentDescription = "Save HUD layout",
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1569,9 +1652,6 @@ class GameActivity : ComponentActivity() {
                     if (showControls && (isGrabbed || editMode)) {
                         val stickAlignment = if (layoutConfig.leftHanded) Alignment.BottomEnd else Alignment.BottomStart
                         val actionsAlignment = if (layoutConfig.leftHanded) Alignment.BottomStart else Alignment.BottomEnd
-                        val mirrorSign = if (layoutConfig.leftHanded) 1f else -1f
-                        val btnSize = (50 * layoutConfig.buttonScale).dp
-                        val secondaryBtnSize = (42 * layoutConfig.buttonScale).dp
 
                         fun hudDragModifier(id: String): Modifier = if (editMode) {
                             Modifier
@@ -1599,7 +1679,33 @@ class GameActivity : ComponentActivity() {
                         } else Modifier
 
                         // 1. Movement Joystick (independent slot)
+                        // Geometry comes from HudLayoutSpec (unit-tested); per-slot offsets stay
+                        // additive user adjustments on top of the computed default.
+                        val densityPx = LocalDensity.current.density
+                        val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
+                        val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
+                        val hudRects = HudLayoutSpec.rectsFor(
+                            HudLayoutSpec.anchors(layoutConfig.leftHanded, layoutConfig.buttonScale),
+                            screenWidthDp,
+                            screenHeightDp
+                        )
+                        val actionsAlignEnd = actionsAlignment == Alignment.BottomEnd
+                        val stickAlignEnd = stickAlignment == Alignment.BottomEnd
+
+                        /** Converts a spec rect (top-left, dp) into an offset from the Box's natural corner. */
+                        fun offsetFor(rect: HudRect, sizeDp: Float, alignEnd: Boolean): Pair<Float, Float> {
+                            val sizePx = sizeDp * densityPx
+                            val centerX = (rect.xDp + rect.widthDp / 2f) * densityPx
+                            val centerY = (rect.yDp + rect.heightDp / 2f) * densityPx
+                            val naturalLeft = if (alignEnd) screenWidthDp * densityPx - sizePx else 0f
+                            val naturalTop = screenHeightDp * densityPx - sizePx
+                            return (centerX - sizePx / 2f - naturalLeft) to (centerY - sizePx / 2f - naturalTop)
+                        }
+
                         val joySlot = hudSlot("joystick")
+                        val joyRect = hudRects.getValue("joystick")
+                        val joySizeDp = joyRect.widthDp * joySlot.scale
+                        val (joyDefX, joyDefY) = offsetFor(joyRect, joySizeDp, stickAlignEnd)
                         Box(
                             modifier = Modifier
                                 .align(stickAlignment)
@@ -1613,16 +1719,15 @@ class GameActivity : ComponentActivity() {
                                         layoutConfig.joystickOffsetX
                                     }
                                     IntOffset(
-                                        (joySlot.offsetX + mirroredJoyX).roundToInt(),
-                                        (joySlot.offsetY + layoutConfig.joystickOffsetY).roundToInt()
+                                        (joyDefX + joySlot.offsetX + mirroredJoyX).roundToInt(),
+                                        (joyDefY + joySlot.offsetY + layoutConfig.joystickOffsetY).roundToInt()
                                     )
                                 }
-                                .padding(16.dp)
-                                .alpha(joySlot.opacity.coerceIn(0.10f, 1.0f))
+                                .alpha(joySlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                 .then(hudDragModifier("joystick"))
                         ) {
                             BedrockJoystickPad(
-                                size = (104 * layoutConfig.buttonScale * joySlot.scale).dp,
+                                size = joySizeDp.dp,
                                 editMode = editMode,
                                 hostBridgeLoaded = hostBridgeLoaded,
                                 heldGlfwKeys = heldGlfwKeys,
@@ -1659,6 +1764,7 @@ class GameActivity : ComponentActivity() {
                                                         selectedSlot = slot
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, true)
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, false)
+                                                        haptic()
                                                     }
                                                     break
                                                 }
@@ -1672,12 +1778,14 @@ class GameActivity : ComponentActivity() {
                                                         selectedSlot = (selectedSlot + 1) % 9
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, true)
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, false)
+                                                        haptic()
                                                     }
                                                     while (totalDragX <= -stepPx) {
                                                         totalDragX += stepPx
                                                         selectedSlot = (selectedSlot + 8) % 9
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, true)
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, false)
+                                                        haptic()
                                                     }
                                                 }
                                                 change.consume()
@@ -1688,13 +1796,12 @@ class GameActivity : ComponentActivity() {
                         }
 
                         // 2. Separate, Individually Customizable Action Buttons
-                        val densityPx = LocalDensity.current.density
-                        fun defaultOffset(dxDp: Float, dyDp: Float): Pair<Float, Float> =
-                            (dxDp * mirrorSign * densityPx) to (dyDp * densityPx)
 
                         // Jump
                         val jumpSlot = hudSlot("jump")
-                        val (jDefX, jDefY) = defaultOffset(16f, -74f)
+                        val jumpRect = hudRects.getValue("jump")
+                        val jumpSizeDp = jumpRect.widthDp * jumpSlot.scale
+                        val (jDefX, jDefY) = offsetFor(jumpRect, jumpSizeDp, actionsAlignEnd)
                         Box(
                             modifier = Modifier
                                 .align(actionsAlignment)
@@ -1704,19 +1811,21 @@ class GameActivity : ComponentActivity() {
                                         (jDefY + jumpSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(jumpSlot.opacity.coerceIn(0.10f, 1.0f))
+                                .alpha(jumpSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                 .then(hudDragModifier("jump"))
                         ) {
                             BedrockHoldAction(
                                 icon = Icons.Default.ArrowUpward,
                                 label = "Jump",
-                                size = btnSize * jumpSlot.scale,
+                                size = jumpSizeDp.dp,
                                 enabled = !editMode,
                                 onPress = {
+                                    haptic()
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true)
                                     heldGlfwKeys.add(GLFW_KEY_SPACE)
                                 },
                                 onRelease = {
+                                    haptic()
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, false)
                                     heldGlfwKeys.remove(GLFW_KEY_SPACE)
                                 }
@@ -1725,7 +1834,9 @@ class GameActivity : ComponentActivity() {
 
                         // Crouch / Descend: Hold = crouch/fly down, release = stand; Double-tap = lock crouch!
                         val crouchSlot = hudSlot("crouch")
-                        val (cDefX, cDefY) = defaultOffset(16f, -20f)
+                        val crouchRect = hudRects.getValue("crouch")
+                        val crouchSizeDp = crouchRect.widthDp * crouchSlot.scale
+                        val (cDefX, cDefY) = offsetFor(crouchRect, crouchSizeDp, actionsAlignEnd)
                         Box(
                             modifier = Modifier
                                 .align(actionsAlignment)
@@ -1735,22 +1846,25 @@ class GameActivity : ComponentActivity() {
                                         (cDefY + crouchSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(crouchSlot.opacity.coerceIn(0.10f, 1.0f))
+                                .alpha(crouchSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                 .then(hudDragModifier("crouch"))
                         ) {
                             if (editMode || crouchSlot.visible) BedrockCrouchAction(
-                                size = secondaryBtnSize * crouchSlot.scale,
+                                size = crouchSizeDp.dp,
                                 enabled = !editMode,
                                 locked = sneakLocked,
                                 onStartHold = {
+                                    haptic()
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, true)
                                     heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
                                 },
                                 onEndHold = {
+                                    haptic()
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, false)
                                     heldGlfwKeys.remove(GLFW_KEY_LEFT_SHIFT)
                                 },
                                 onLockChanged = { isLocked ->
+                                    if (isLocked) haptic(longPulse = true) else haptic()
                                     sneakLocked = isLocked
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, isLocked)
                                     if (isLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
@@ -1761,7 +1875,9 @@ class GameActivity : ComponentActivity() {
 
                         // Use / Place
                         val useSlot = hudSlot("use")
-                        val (uDefX, uDefY) = defaultOffset(72f, -20f)
+                        val useRect = hudRects.getValue("use")
+                        val useSizeDp = useRect.widthDp * useSlot.scale
+                        val (uDefX, uDefY) = offsetFor(useRect, useSizeDp, actionsAlignEnd)
                         Box(
                             modifier = Modifier
                                 .align(actionsAlignment)
@@ -1771,22 +1887,30 @@ class GameActivity : ComponentActivity() {
                                         (uDefY + useSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(useSlot.opacity.coerceIn(0.10f, 1.0f))
+                                .alpha(useSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                 .then(hudDragModifier("use"))
                         ) {
                             BedrockHoldAction(
                                 icon = Icons.Default.ControlCamera,
                                 label = "Use / Place",
-                                size = btnSize * useSlot.scale,
+                                size = useSizeDp.dp,
                                 enabled = !editMode,
-                                onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, true) },
-                                onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false) }
+                                onPress = {
+                                    haptic()
+                                    if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, true)
+                                },
+                                onRelease = {
+                                    haptic()
+                                    if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
+                                }
                             )
                         }
 
                         // Attack / Mine
                         val attackSlot = hudSlot("attack")
-                        val (aDefX, aDefY) = defaultOffset(72f, -74f)
+                        val attackRect = hudRects.getValue("attack")
+                        val attackSizeDp = attackRect.widthDp * attackSlot.scale
+                        val (aDefX, aDefY) = offsetFor(attackRect, attackSizeDp, actionsAlignEnd)
                         Box(
                             modifier = Modifier
                                 .align(actionsAlignment)
@@ -1796,22 +1920,30 @@ class GameActivity : ComponentActivity() {
                                         (aDefY + attackSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(attackSlot.opacity.coerceIn(0.10f, 1.0f))
+                                .alpha(attackSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                 .then(hudDragModifier("attack"))
                         ) {
                             BedrockHoldAction(
                                 icon = Icons.Default.SportsEsports,
                                 label = "Attack / Mine",
-                                size = btnSize * attackSlot.scale,
+                                size = attackSizeDp.dp,
                                 enabled = !editMode,
-                                onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true) },
-                                onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false) }
+                                onPress = {
+                                    haptic()
+                                    if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true)
+                                },
+                                onRelease = {
+                                    haptic()
+                                    if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
+                                }
                             )
                         }
 
                         // Offhand Swap (F key - torch/shield in left hand!)
                         val offhandSlot = hudSlot("offhand")
-                        val (oDefX, oDefY) = defaultOffset(20f, -130f)
+                        val offhandRect = hudRects.getValue("offhand")
+                        val offhandSizeDp = offhandRect.widthDp * offhandSlot.scale
+                        val (oDefX, oDefY) = offsetFor(offhandRect, offhandSizeDp, actionsAlignEnd)
                         Box(
                             modifier = Modifier
                                 .align(actionsAlignment)
@@ -1821,16 +1953,17 @@ class GameActivity : ComponentActivity() {
                                         (oDefY + offhandSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(offhandSlot.opacity.coerceIn(0.10f, 1.0f))
+                                .alpha(offhandSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                 .then(hudDragModifier("offhand"))
                         ) {
                             if (editMode || offhandSlot.visible) BedrockSquareAction(
                                 icon = Icons.Default.SwapHoriz,
                                 label = "Offhand (F)",
-                                size = secondaryBtnSize * offhandSlot.scale,
+                                size = offhandSizeDp.dp,
                                 active = false,
                                 enabled = !editMode,
                                 onTapToggle = {
+                                    haptic()
                                     if (hostBridgeLoaded) {
                                         CallbackBridge.sendKeyPress(GLFW_KEY_F, true)
                                         CallbackBridge.sendKeyPress(GLFW_KEY_F, false)
@@ -1842,7 +1975,9 @@ class GameActivity : ComponentActivity() {
                         // Sprint (when not using double-tap-forward)
                         if (layoutConfig.sprintMode != ToggleMode.DOUBLE_TAP_FORWARD) {
                             val sprintSlot = hudSlot("sprint")
-                            val (sDefX, sDefY) = defaultOffset(76f, -130f)
+                            val sprintRect = hudRects.getValue("sprint")
+                            val sprintSizeDp = sprintRect.widthDp * sprintSlot.scale
+                            val (sDefX, sDefY) = offsetFor(sprintRect, sprintSizeDp, actionsAlignEnd)
                             Box(
                                 modifier = Modifier
                                     .align(actionsAlignment)
@@ -1852,21 +1987,23 @@ class GameActivity : ComponentActivity() {
                                             (sDefY + sprintSlot.offsetY).roundToInt()
                                         )
                                     }
-                                    .alpha(sprintSlot.opacity.coerceIn(0.10f, 1.0f))
+                                    .alpha(sprintSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                     .then(hudDragModifier("sprint"))
                             ) {
                                 if (editMode || sprintSlot.visible) when (layoutConfig.sprintMode) {
                                     ToggleMode.HOLD -> BedrockHoldAction(
                                         icon = Icons.Default.DoubleArrow,
                                         label = "Sprint",
-                                        size = secondaryBtnSize * sprintSlot.scale,
+                                        size = sprintSizeDp.dp,
                                         enabled = !editMode,
                                         onPress = {
+                                            haptic()
                                             sprintLocked = true
                                             if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
                                             heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
                                         },
                                         onRelease = {
+                                            haptic()
                                             sprintLocked = false
                                             if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
                                             heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
@@ -1875,10 +2012,11 @@ class GameActivity : ComponentActivity() {
                                     ToggleMode.TOGGLE, ToggleMode.DOUBLE_TAP_FORWARD -> BedrockSquareAction(
                                         icon = Icons.Default.DoubleArrow,
                                         label = "Sprint",
-                                        size = secondaryBtnSize * sprintSlot.scale,
+                                        size = sprintSizeDp.dp,
                                         active = sprintLocked,
                                         enabled = !editMode,
                                         onTapToggle = {
+                                            haptic()
                                             sprintLocked = !sprintLocked
                                             if (hostBridgeLoaded) {
                                                 CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
@@ -1895,7 +2033,9 @@ class GameActivity : ComponentActivity() {
                         // Fully customizable: position, size, opacity, visibility and the key itself.
                         val voiceSlot = hudSlot("voice")
                         if (editMode || voiceSlot.visible) {
-                            val (vDefX, vDefY) = defaultOffset(120f, -130f)
+                            val voiceRect = hudRects.getValue("voice")
+                            val voiceSizeDp = voiceRect.widthDp * voiceSlot.scale
+                            val (vDefX, vDefY) = offsetFor(voiceRect, voiceSizeDp, actionsAlignEnd)
                             Box(
                                 modifier = Modifier
                                     .align(actionsAlignment)
@@ -1905,16 +2045,17 @@ class GameActivity : ComponentActivity() {
                                             (vDefY + voiceSlot.offsetY).roundToInt()
                                         )
                                     }
-                                    .alpha(voiceSlot.opacity.coerceIn(0.10f, 1.0f))
+                                    .alpha(voiceSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
                                     .then(hudDragModifier("voice"))
                             ) {
                                 BedrockSquareAction(
                                     icon = Icons.Default.Mic,
                                     label = "Key (${glfwKeyLabel(layoutConfig.customKeyCode)})",
-                                    size = secondaryBtnSize * voiceSlot.scale,
+                                    size = voiceSizeDp.dp,
                                     active = false,
                                     enabled = !editMode,
                                     onTapToggle = {
+                                        haptic()
                                         if (hostBridgeLoaded) {
                                             CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, true)
                                             CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, false)
