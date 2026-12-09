@@ -53,3 +53,24 @@
 - Expected: document the visible difference and decide whether 7 stays the Potato/Low default.
 - Result: _not run yet_
 
+## H-8 Tap-to-attack
+
+- Status: **open**
+- Command: in survival, tap a block once; then drag to look 90°.
+- Expected: a single tap breaks/swings once; a look-drag never swings.
+- Result: _not run yet_
+
+## H-9 Deadzone hysteresis
+
+- Status: **open**
+- Command: rest a thumb exactly on the joystick deadzone edge for 5 s and watch logcat for key events.
+- Expected: no repeated W/A/S/D press/release flicker.
+- Result: _not run yet_
+
+## H-10 Sprint double-flick
+
+- Status: **open**
+- Command: double-flick the joystick forward; then hold forward for 10 s.
+- Expected: the double flick engages sprint; a long single hold does not engage it spuriously.
+- Result: _not run yet_
+
