@@ -183,7 +183,9 @@ object PotatoOptimizer {
     fun buildJvmArgs(
         heapMb: Int,
         tier: PerformanceTier,
-        cpuCores: Int
+        cpuCores: Int,
+        sharedArchivePath: String? = null,
+        fastBootOnly: Boolean = false
     ): List<String> {
         val xmsMb = minOf(256, heapMb)
         val base = mutableListOf(
@@ -201,18 +203,25 @@ object PotatoOptimizer {
             // decide when to run, eliminating the most common cause of mid-session frame spikes.
             "-XX:+DisableExplicitGC"
         )
+        if (!sharedArchivePath.isNullOrBlank()) {
+            // AppCDS: reuse a pre-built class-data archive to cut class-loading time at boot.
+            base.add("-XX:SharedArchiveFile=$sharedArchivePath")
+        }
 
         return when (tier) {
-            PerformanceTier.POTATO -> base + listOf(
+            PerformanceTier.POTATO -> base + listOfNotNull(
                 "-XX:+UseSerialGC",
-                // C1-only JIT and a single compiler thread: on 3-4 core SoCs the C2 compiler
-                // threads compete with the render loop exactly during startup world generation.
-                "-XX:TieredStopAtLevel=1",
+                // C1-only JIT speeds up boot but caps sustained JIT quality for the render
+                // thread and chunk builder, so it is opt-in (fastBootOnly), not the default.
+                if (fastBootOnly) "-XX:TieredStopAtLevel=1" else null,
                 "-XX:CICompilerCount=1",
                 // Metaspace/code-cache caps sized for vanilla + the Potato Boost mods; the old
                 // 384m/48m defaults just reserved RSS that 1-2 GB devices cannot spare.
                 "-XX:MaxMetaspaceSize=256m",
-                "-XX:ReservedCodeCacheSize=32m",
+                // 48m: 32m risks a code-cache sweep mid-session once full tiered compilation runs.
+                "-XX:ReservedCodeCacheSize=48m",
+                // Fixed young generation so SerialGC does not oversize eden on a tiny heap.
+                "-Xmn${(heapMb / 4).coerceIn(48, 192)}M",
                 // Let SerialGC shrink the heap after world switches and hand pages back to
                 // Android instead of squatting on the high-water mark.
                 "-XX:MinHeapFreeRatio=20",
@@ -220,13 +229,14 @@ object PotatoOptimizer {
                 "-XX:MaxTenuringThreshold=15",
                 "-XX:SurvivorRatio=8"
             )
-            PerformanceTier.LOW -> base + listOf(
+            PerformanceTier.LOW -> base + listOfNotNull(
                 "-XX:+UseSerialGC",
-                // C1-only JIT cuts JVM/mod-loader startup time dramatically on budget SoCs
-                "-XX:TieredStopAtLevel=1",
+                // C1-only JIT is a startup trade-off only; see the POTATO comment.
+                if (fastBootOnly) "-XX:TieredStopAtLevel=1" else null,
                 "-XX:CICompilerCount=1",
                 "-XX:MaxMetaspaceSize=320m",
-                "-XX:ReservedCodeCacheSize=40m",
+                "-XX:ReservedCodeCacheSize=48m",
+                "-Xmn${(heapMb / 4).coerceIn(64, 256)}M",
                 "-XX:MinHeapFreeRatio=20",
                 "-XX:MaxHeapFreeRatio=40",
                 "-XX:MaxTenuringThreshold=15",
