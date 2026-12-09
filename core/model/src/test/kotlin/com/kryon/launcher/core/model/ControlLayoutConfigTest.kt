@@ -144,4 +144,35 @@ class ControlLayoutConfigTest {
         )
         assertTrue(enabled.showHotbarWidget)
     }
+
+    @Test
+    fun `hidden optional button stays hidden when its offsets are edited`() {
+        val config = ControlLayoutConfig()
+        // Offhand and the extra-key button are optional: hidden until enabled explicitly.
+        assertFalse(config.hudSlot("voice").visible)
+        assertFalse(config.hudSlot("offhand").visible)
+        // Editing writes offsets onto the EFFECTIVE slot...
+        val edited = config.hudSlot("voice").copy(offsetX = 40f, offsetY = -20f)
+        // ...but must never flip it to visible as a side effect.
+        assertFalse(edited.visible)
+        assertEquals(40f, edited.offsetX, 0.001f)
+        // An explicit user choice wins over the default.
+        val enabled = ControlLayoutConfig(
+            buttonSlots = mapOf("voice" to HudButtonSlot(visible = true))
+        )
+        assertTrue(enabled.hudSlot("voice").visible)
+        // Primary controls are visible by default.
+        assertTrue(config.hudSlot("jump").visible)
+    }
+
+    @Test
+    fun `tap to attack defaults on and survives legacy configs`() {
+        assertTrue(ControlLayoutConfig().tapToAttack)
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacy = json.decodeFromString(
+            ControlLayoutConfig.serializer(),
+            """{"buttonScale":1.1}"""
+        )
+        assertTrue(legacy.tapToAttack)
+    }
 }

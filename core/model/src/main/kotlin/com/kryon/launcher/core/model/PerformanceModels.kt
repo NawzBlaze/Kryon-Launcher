@@ -193,8 +193,23 @@ data class ControlLayoutConfig(
     val showFps: Boolean = false,
     /** GLFW key code fired by the extra "Key" HUD button (default 86 = V, Simple Voice Chat). */
     val customKeyCode: Int = 86,
+    /** A short, still touch in the world performs one attack swing (MCPE-style). */
+    val tapToAttack: Boolean = true,
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {
     fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(opacity = opacity)
+
+    /**
+     * Single effective accessor for a HUD control. Optional buttons stay hidden until
+     * the user explicitly enables them, and editing a hidden button's offsets must not
+     * silently flip it to visible.
+     */
+    fun hudSlot(id: String): HudButtonSlot =
+        buttonSlots[id] ?: slotFor(id).copy(visible = id !in OPTIONAL_HUD_IDS)
+
+    companion object {
+        /** Buttons hidden by default to keep the touch HUD uncluttered. */
+        val OPTIONAL_HUD_IDS: Set<String> = setOf("offhand", "voice")
+    }
 }
