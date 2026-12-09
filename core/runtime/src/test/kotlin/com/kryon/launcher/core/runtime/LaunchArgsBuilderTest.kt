@@ -71,11 +71,14 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", gl4esSpec.environment["POJAV_RENDERER"])
         assertEquals("2", gl4esSpec.environment["LIBGL_ES"])
         assertEquals("1", gl4esSpec.environment["LIBGL_NOERROR"])
-        // Potato-tier GL4ES forces the largest mip level for maximum GPU bandwidth savings.
+        // POTATO disables mipmaps entirely (gl4es 3 = mipmap creation/use disabled).
         assertEquals("3", gl4esSpec.environment["LIBGL_MIPMAP"])
-        // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
-        // "2: only textures which one size > 512 are / 2").
-        assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
+        // 7 halves > 512 px textures exactly like 2, but also skips empty textures.
+        assertEquals("7", gl4esSpec.environment["LIBGL_SHRINK"])
+        // Stub/not-found logging is suppressed (pure overhead).
+        assertEquals("1", gl4esSpec.environment["LIBGL_SILENTSTUB"])
+        // LIBGL_VSYNC=0 is a documented gl4es no-op; swap interval is set by eglSwapInterval.
+        assertFalse(gl4esSpec.environment.containsKey("LIBGL_VSYNC"))
         assertTrue(gl4esSpec.jvmArgs.contains("-javaagent:/data/authlib-injector.jar=ely.by"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=/data/native_engine/libgl4es_114.so"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Xmx768M"))
@@ -104,6 +107,7 @@ class LaunchArgsBuilderTest {
         // gl4es knobs must never leak into the MobileGlues environment contract.
         assertFalse(mgSpec.environment.containsKey("LIBGL_SHRINK"))
         assertFalse(mgSpec.environment.containsKey("LIBGL_MIPMAP"))
+        assertFalse(mgSpec.environment.containsKey("LIBGL_SILENTSTUB"))
         // The instance request cannot exceed the active plan's safe heap budget.
         assertTrue(mgSpec.jvmArgs.contains("-Xmx768M"))
 
@@ -140,11 +144,11 @@ class LaunchArgsBuilderTest {
             authlibInjectorJarPath = ""
         )
         assertEquals("opengles2", spec.environment["POJAV_RENDERER"])
-        // Texture shrinking is a Minimal-tier trade-off only; Balanced keeps full textures.
+        // Texture shrinking is a Potato/Low trade-off only; Balanced keeps full textures.
         assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
-        // Balanced uses auto mipmap (1) instead of forcing the largest level (3) so textures
-        // are sharper on 4+ GB devices that have GPU headroom.
-        assertEquals("1", spec.environment["LIBGL_MIPMAP"])
+        // Non-potato tiers use gl4es' default (0): "1" would FORCE mipmap generation even
+        // though options.txt disables mipmaps.
+        assertEquals("0", spec.environment["LIBGL_MIPMAP"])
     }
 
     @Test
@@ -299,8 +303,10 @@ class LaunchArgsBuilderTest {
         assertEquals("3.4.1", spec.lwjglVersion)
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.sdl.libname=$engineDir/libSDL3.so"))
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared"))
-        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.Debug=true"))
-        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.DebugLoader=true"))
+        // Debug/debug-loader flags must never ship to users: they add logging overhead
+        // and slow down native loading on release devices.
+        assertFalse(spec.jvmArgs.contains("-Dorg.lwjgl.util.Debug=true"))
+        assertFalse(spec.jvmArgs.contains("-Dorg.lwjgl.util.DebugLoader=true"))
     }
 
     @Test

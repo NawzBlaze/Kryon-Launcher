@@ -39,18 +39,48 @@ class PotatoOptimizerTest {
         assertTrue(plan.enableReducedLauncherAnimations)
         assertTrue(plan.jvmArgs.contains("-Xms256M"))
         assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
-        // Lean potato JVM footprint: C1-only, one compiler thread, shrinkable heap.
-        assertTrue(plan.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
+        // C1-only JIT is a fast-boot opt-in now: by default full tiered compilation stays,
+        // so sustained render/chunk-builder performance is not capped.
+        assertFalse(plan.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
         assertTrue(plan.jvmArgs.contains("-XX:CICompilerCount=1"))
         assertTrue(plan.jvmArgs.contains("-XX:MinHeapFreeRatio=20"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxHeapFreeRatio=40"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxMetaspaceSize=256m"))
-        assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
+        assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=48m"))
         assertTrue(plan.jvmArgs.none { it.contains("AlwaysPreTouch") })
         // New: explicit-GC disable + tenuring/survivor tuning for SerialGC.
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
         assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
+    }
+
+    @Test
+    fun `buildJvmArgs gates C1-only JIT behind fastBootOnly and sizes code cache, young gen and AppCDS`() {
+        val potatoDefault = PotatoOptimizer.buildJvmArgs(heapMb = 1024, tier = PerformanceTier.POTATO, cpuCores = 4)
+        assertFalse(
+            "TieredStopAtLevel must be opt-in: it caps sustained JIT quality",
+            potatoDefault.contains("-XX:TieredStopAtLevel=1")
+        )
+        assertTrue(potatoDefault.contains("-XX:ReservedCodeCacheSize=48m"))
+        assertTrue("SerialGC tiers need an explicit young generation", potatoDefault.any { it.startsWith("-Xmn") })
+        assertTrue(potatoDefault.none { it.startsWith("-XX:SharedArchiveFile") })
+
+        val potatoFastBoot = PotatoOptimizer.buildJvmArgs(1024, PerformanceTier.POTATO, 4, fastBootOnly = true)
+        assertTrue(potatoFastBoot.contains("-XX:TieredStopAtLevel=1"))
+
+        val lowDefault = PotatoOptimizer.buildJvmArgs(1024, PerformanceTier.LOW, 4)
+        assertFalse(lowDefault.contains("-XX:TieredStopAtLevel=1"))
+        assertTrue(lowDefault.contains("-XX:ReservedCodeCacheSize=48m"))
+        assertTrue(lowDefault.any { it.startsWith("-Xmn") })
+        assertTrue(
+            PotatoOptimizer.buildJvmArgs(1024, PerformanceTier.LOW, 4, fastBootOnly = true)
+                .contains("-XX:TieredStopAtLevel=1")
+        )
+
+        val withCds = PotatoOptimizer.buildJvmArgs(
+            1024, PerformanceTier.POTATO, 4, sharedArchivePath = "/data/kryon-cds.jsa"
+        )
+        assertTrue(withCds.contains("-XX:SharedArchiveFile=/data/kryon-cds.jsa"))
     }
 
     @Test
