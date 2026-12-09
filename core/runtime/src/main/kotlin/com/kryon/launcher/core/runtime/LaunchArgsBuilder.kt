@@ -205,8 +205,6 @@ object LaunchArgsBuilder {
             if (lwjglVersion == "3.4.1") {
                 if (sdlPath != null) add("-Dorg.lwjgl.sdl.libname=$sdlPath")
                 add("-Dorg.lwjgl.spvc.libname=$spvcLibName")
-                add("-Dorg.lwjgl.util.Debug=true")
-                add("-Dorg.lwjgl.util.DebugLoader=true")
             }
             add("-Djava.security.egd=file:/dev/urandom")
             add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")
@@ -287,19 +285,28 @@ object LaunchArgsBuilder {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> {
                     put("POJAV_RENDERER", "opengles2")
                     put("LIBGL_ES", "2")
-                    // LIBGL_MIPMAP: 3 = force largest mip level (blurriest but fastest), 1 = auto
-                    // (let gl4es pick based on texture size). POTATO uses 3 for maximum GPU
-                    // bandwidth savings on 1-2 GB devices; BALANCED/HIGH use 1 for sharper textures
-                    // since the GPU has headroom. Before this fix, 3 was set for ALL GL4ES tiers,
-                    // degrading texture quality unnecessarily on non-potato devices.
-                    put("LIBGL_MIPMAP", if (plan.tier == PerformanceTier.POTATO) "3" else "1")
+                    // gl4es MIPMAP semantics (USAGE.md): 0 default / 1 AutoMipMap forced /
+                    // 2 guess / 3 mipmap creation and use fully disabled / 5 build all
+                    // sub-mipmaps once. POTATO disables mipmaps (bandwidth win on 1-2 GB
+                    // GPUs). Other tiers use 0 (default) instead of 1: "1" FORCES mipmap
+                    // generation even though options.txt sets mipmapLevels:0, wasting
+                    // memory and upload time for a feature the game disabled.
+                    put("LIBGL_MIPMAP", if (plan.tier == PerformanceTier.POTATO) "3" else "0")
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")
                     put("LIBGL_NOBANNER", "1")
-                    put("LIBGL_VSYNC", "0")
+                    // Suppresses per-call STUB/not-found logging, which is pure overhead.
+                    put("LIBGL_SILENTSTUB", "1")
+                    // Swap interval is controlled by the engine's eglSwapInterval and the
+                    // game's enableVsync option; gl4es documents LIBGL_VSYNC=0 as "default,
+                    // nothing special", so setting it was a no-op and is not done here.
                     if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
-                        put("LIBGL_SHRINK", "2")
+                        // 2 and 7 both halve every texture with a side > 512 px; 7 also skips
+                        // empty textures. Minecraft's block atlas is a single >= 1024 px
+                        // texture, so this DOES halve vanilla block textures (they look
+                        // softer) - never claim otherwise.
+                        put("LIBGL_SHRINK", "7")
                     }
                 }
                 RendererBackend.MOBILE_GLUES -> {
