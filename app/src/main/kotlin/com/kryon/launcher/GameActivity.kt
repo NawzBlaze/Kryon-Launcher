@@ -961,11 +961,11 @@ class GameActivity : ComponentActivity() {
                         color = Color(0x880B0D14),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
+                            .align(Alignment.TopEnd)
                             .offset {
                                 IntOffset(topBarSlot.offsetX.roundToInt(), topBarSlot.offsetY.roundToInt())
                             }
-                            .padding(top = 6.dp)
+                            .padding(top = 6.dp, end = 56.dp)
                             .alpha(topBarSlot.opacity.coerceIn(0.10f, 1.0f))
                             .border(
                                 width = if (editMode && selectedHudId == "topbar") 2.dp else 1.dp,
@@ -1102,11 +1102,13 @@ class GameActivity : ComponentActivity() {
                         }
 
                         if (showHudMenu && !editMode) {
+                            // Left-side sheet: never covers x > 0.60 of the screen.
                             Surface(
                                 color = Color(0xEB0B0D14),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
-                                    .width(220.dp)
+                                    .align(Alignment.Start)
+                                    .fillMaxWidth(0.58f)
                                     .border(1.dp, Color(0x5564748B), RoundedCornerShape(14.dp))
                             ) {
                                 Column(

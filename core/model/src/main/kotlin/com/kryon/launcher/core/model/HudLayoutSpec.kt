@@ -1,15 +1,14 @@
 package com.kryon.launcher.core.model
 
 /**
- * One HUD control's anchor: its touch-target size and the position of its CENTRE,
- * measured in dp from a screen edge.
+ * One HUD control's anchor as fractions of the safe area, with its touch-target size in dp
+ * at scale 1.0. Fractions (not absolute dp) keep the same thumb-relative layout on a
+ * 6" phone and a tablet.
  */
 data class HudAnchor(
-    val sizeDp: Float,
-    val centerXDp: Float,
-    val centerYDp: Float,
-    /** true = [centerXDp] is measured from the RIGHT edge, false = from the LEFT edge. */
-    val fromRight: Boolean
+    val xFraction: Float,
+    val yFraction: Float,
+    val baseSizeDp: Float
 )
 
 /** Top-left based rectangle in dp. */
@@ -26,52 +25,46 @@ data class HudRect(
  */
 object HudLayoutSpec {
 
-    /** Accessibility floor for every touch target, even at buttonScale 0.6. */
-    const val MIN_TOUCH_DP = 56f
-
-    /** The attack button is the thumb rest: it never drops below its 64 dp base. */
-    const val MIN_ATTACK_DP = 64f
+    const val MIN_SCALE = 0.60f
+    const val MAX_SCALE = 1.15f
 
     private val BASE: Map<String, HudAnchor> = mapOf(
-        "joystick" to HudAnchor(112f, 96f, 96f, fromRight = false),
-        "attack" to HudAnchor(64f, 56f, 58f, fromRight = true),
-        "jump" to HudAnchor(58f, 54f, 150f, fromRight = true),
-        "use" to HudAnchor(58f, 150f, 66f, fromRight = true),
-        "crouch" to HudAnchor(50f, 154f, 154f, fromRight = true),
-        // Optional buttons keep their previous placement and stay hidden by default.
-        "offhand" to HudAnchor(42f, 41f, 151f, fromRight = true),
-        "sprint" to HudAnchor(42f, 97f, 151f, fromRight = true),
-        "voice" to HudAnchor(42f, 141f, 151f, fromRight = true)
+        "joystick" to HudAnchor(0.17f, 0.62f, 100f),
+        "crouch" to HudAnchor(0.07f, 0.87f, 52f),
+        "sprint" to HudAnchor(0.27f, 0.87f, 52f),
+        "use" to HudAnchor(0.73f, 0.86f, 56f),
+        // Largest right-side control: the right thumb rests here.
+        "attack" to HudAnchor(0.90f, 0.66f, 72f),
+        "jump" to HudAnchor(0.90f, 0.87f, 56f),
+        // Optional extras keep their previous positions; they are hidden by default.
+        "offhand" to HudAnchor(0.73f, 0.68f, 48f),
+        "voice" to HudAnchor(0.55f, 0.50f, 48f)
     )
 
-    /**
-     * Anchors for the current orientation of the thumb.
-     * [buttonScale] multiplies sizes only (never the centres), with an accessibility
-     * floor; [leftHanded] mirrors every anchor to the opposite screen edge.
-     */
+    /** Scales sizes only, clamped to 60..115%; mirrors x fractions for left-handed play. */
     fun anchors(leftHanded: Boolean, buttonScale: Float): Map<String, HudAnchor> {
-        val scale = buttonScale.coerceIn(0.6f, 1.35f)
-        return BASE.mapValues { (id, anchor) ->
-            val floor = if (id == "attack") MIN_ATTACK_DP else MIN_TOUCH_DP
-            val size = (anchor.sizeDp * scale).coerceAtLeast(floor)
-            if (leftHanded) anchor.copy(sizeDp = size, fromRight = !anchor.fromRight)
-            else anchor.copy(sizeDp = size)
+        val scale = buttonScale.coerceIn(MIN_SCALE, MAX_SCALE)
+        return BASE.mapValues { (_, anchor) ->
+            HudAnchor(
+                xFraction = if (leftHanded) 1f - anchor.xFraction else anchor.xFraction,
+                yFraction = anchor.yFraction,
+                baseSizeDp = anchor.baseSizeDp * scale
+            )
         }
     }
 
-    /** Converts anchors into top-left rectangles for a screen of the given dp size. */
+    /** Converts fractional anchors into top-left rectangles for a screen of the given dp size. */
     fun rectsFor(
         anchors: Map<String, HudAnchor>,
         screenWidthDp: Float,
         screenHeightDp: Float
     ): Map<String, HudRect> = anchors.mapValues { (_, anchor) ->
-        val centerX = if (anchor.fromRight) screenWidthDp - anchor.centerXDp else anchor.centerXDp
-        val centerY = screenHeightDp - anchor.centerYDp
+        val size = anchor.baseSizeDp
         HudRect(
-            xDp = centerX - anchor.sizeDp / 2f,
-            yDp = centerY - anchor.sizeDp / 2f,
-            widthDp = anchor.sizeDp,
-            heightDp = anchor.sizeDp
+            xDp = anchor.xFraction * screenWidthDp - size / 2f,
+            yDp = anchor.yFraction * screenHeightDp - size / 2f,
+            widthDp = size,
+            heightDp = size
         )
     }
 }
