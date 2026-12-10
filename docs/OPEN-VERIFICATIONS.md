@@ -76,23 +76,23 @@
 
 ## H-11 Default HUD on a 6" phone
 
-- Status: **open**
+- Status: **open - RECHECK after HOTFIX-1** (fractional anchors, pads under panels)
 - Command: launch a world on a 6" phone and inspect the default HUD.
-- Expected: no control overlaps, attack is reachable without moving the thumb, nothing hides under the notch or gesture bar.
+- Expected: no control overlaps, attack is reachable without moving the thumb, nothing hides under the notch or gesture bar; the HUD menu is a left-side sheet and never covers the right 40%.
 - Result: _not run yet_
 
 ## H-12 Fade while looking
 
-- Status: **open**
-- Command: drag to look around for a few seconds and stop.
-- Expected: pads fade quickly and smoothly while looking and return after release; no flicker; Back/Menu stay fully visible.
+- Status: **open - RECHECK after HOTFIX-1** (only chrome fades, 0.45 floor)
+- Command: drag to look around for a few seconds and stop; also open the HUD menu while looking.
+- Expected: only optional chrome dims to 45%; joystick/attack/jump/use/crouch/sprint/hotbar stay fully visible; no fade while a menu or text field is open; no flicker.
 - Result: _not run yet_
 
 ## H-13 Haptics
 
-- Status: **open**
+- Status: **open - RECHECK after HOTFIX-1** (VIBRATE permission + per-button throttle)
 - Command: press/release buttons, lock crouch, change hotbar slots.
-- Expected: exactly one vibration per press (not twice), the crouch lock pulse is clearly longer/distinct, and nothing vibrates while editing the HUD.
+- Expected: app does not crash on the first press; exactly one vibration per press (not twice), crouch lock pulse longer; hotbar slot changes do NOT vibrate; nothing vibrates while editing the HUD.
 - Result: _not run yet_
 
 ## H-14 Keyboard injection and Unicode
