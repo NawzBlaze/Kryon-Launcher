@@ -1390,6 +1390,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     putExtra(GameActivity.EXTRA_CONFIG_PATH, File(app.filesDir, "pending_launch.json").absolutePath)
+                    // The extra-key button only exists when a voice-chat mod is installed.
+                    putExtra(
+                        GameActivity.EXTRA_VOICE_CHAT_PRESENT,
+                        app.instanceManager.listResources(active.id, ResourceKind.MOD).any { mod ->
+                            val name = "${mod.title} ${mod.fileName}".lowercase()
+                            name.contains("voicechat") || name.contains("voice-chat") || name.contains("voice_chat")
+                        }
+                    )
                 }
                 withContext(Dispatchers.Main) {
                     dismissLaunchPreview()

@@ -202,6 +202,8 @@ class GameActivity : ComponentActivity() {
     private val processJliBlockers = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var relaunchOnExit = false
     private var hostBridgeLoaded = false
+    /** The extra-key button is removed entirely unless a voice-chat mod is installed. */
+    private var voiceChatModPresent = false
     /** Native engine directory actually used this session; falls back when the config value is blank. */
     private var resolvedEngineDir: String = ""
     private var releaseAllInputsAction: (() -> Unit)? = null
@@ -262,6 +264,7 @@ class GameActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         val previewRequested = intent.getBooleanExtra(EXTRA_PREVIEW_ONLY, false)
+        voiceChatModPresent = intent.getBooleanExtra(EXTRA_VOICE_CHAT_PRESENT, false)
         val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
         var config = if (previewRequested) {
             PendingLaunchConfig()
@@ -1827,7 +1830,7 @@ class GameActivity : ComponentActivity() {
                         // Extra Key button (default V): opens Simple Voice Chat or any mod's key UI.
                         // Fully customizable: position, size, opacity, visibility and the key itself.
                         val voiceSlot = hudSlot("voice")
-                        if (editMode || voiceSlot.visible) {
+                        if (voiceChatModPresent && (editMode || voiceSlot.visible)) {
                             val voiceRect = hudRects.getValue("voice")
                             val voiceSizeDp = voiceRect.widthDp * voiceSlot.scale
                             val (vDefX, vDefY) = offsetFor(voiceRect, voiceSizeDp, actionsAlignEnd)
@@ -2779,6 +2782,8 @@ class GameActivity : ComponentActivity() {
     companion object {
         const val EXTRA_CONFIG_PATH = "config_path"
         const val EXTRA_PREVIEW_ONLY = "preview_only"
+        /** True only when a voice-chat mod is present in this instance. */
+        const val EXTRA_VOICE_CHAT_PRESENT = "voice_chat_present"
 
         @Volatile
         private var activeLaunchConfig: PendingLaunchConfig? = null
