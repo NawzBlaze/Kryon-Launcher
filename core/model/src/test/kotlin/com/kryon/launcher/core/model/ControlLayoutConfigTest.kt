@@ -19,7 +19,7 @@ class ControlLayoutConfigTest {
         val config = ControlLayoutConfig()
         assertTrue(config.useJoystick)
         assertEquals(1.0f, config.buttonScale, 0.001f)
-        assertEquals(0.78f, config.opacity, 0.001f)
+        assertEquals(1.0f, config.opacity, 0.001f)
         assertFalse(config.leftHanded)
         assertEquals(0f, config.joystickOffsetX, 0.001f)
         assertEquals(0f, config.joystickOffsetY, 0.001f)
@@ -143,6 +143,22 @@ class ControlLayoutConfigTest {
             """{"buttonScale":1.1,"showHotbarWidget":true}"""
         )
         assertTrue(enabled.showHotbarWidget)
+    }
+
+    @Test
+    fun `new layouts start at 100 percent size and 100 percent opacity`() {
+        val config = ControlLayoutConfig()
+        assertEquals(1.0f, config.buttonScale, 0.001f)
+        assertEquals(1.0f, config.opacity, 0.001f)
+        assertEquals(1.0f, config.hudSlot("attack").opacity, 0.001f)
+        assertEquals(1.0f, config.hudSlot("attack").scale, 0.001f)
+        // A legacy layout with a scaled-down global opacity still honours the saved value.
+        val legacy = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(
+            ControlLayoutConfig.serializer(),
+            """{"buttonScale":1.24,"opacity":0.78}"""
+        )
+        assertEquals(1.24f, legacy.buttonScale, 0.001f)
+        assertEquals(0.78f, legacy.hudSlot("attack").opacity, 0.001f)
     }
 
     @Test

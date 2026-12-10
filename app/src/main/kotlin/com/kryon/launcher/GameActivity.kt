@@ -1946,9 +1946,9 @@ class GameActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         Slider(
-                                            value = layoutConfig.buttonScale,
-                                            onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
-                                            valueRange = 0.6f..1.35f
+                                            value = layoutConfig.buttonScale.coerceIn(HudLayoutSpec.MIN_SCALE, HudLayoutSpec.MAX_SCALE),
+                                            onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it.coerceIn(HudLayoutSpec.MIN_SCALE, HudLayoutSpec.MAX_SCALE)) },
+                                            valueRange = HudLayoutSpec.MIN_SCALE..HudLayoutSpec.MAX_SCALE
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {

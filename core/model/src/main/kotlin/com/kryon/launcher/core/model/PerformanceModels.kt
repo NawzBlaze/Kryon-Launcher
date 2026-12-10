@@ -150,7 +150,8 @@ enum class ToggleMode {
 data class HudButtonSlot(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
-    val opacity: Float = 0.78f,
+    /** 100% by default: no control inherits a dimmed value. */
+    val opacity: Float = 1.0f,
     /** Per-button size multiplier (1.0 = default), independent of the global [ControlLayoutConfig.buttonScale]. */
     val scale: Float = 1.0f,
     /** When false an optional button is hidden from the HUD (still selectable in Customize HUD). */
@@ -161,7 +162,8 @@ data class HudButtonSlot(
 data class ControlLayoutConfig(
     val useJoystick: Boolean = true,
     val buttonScale: Float = 1.0f,
-    val opacity: Float = 0.78f,
+    /** 100% by default: saved layouts must not inherit 78%/124% from an old profile. */
+    val opacity: Float = 1.0f,
     val leftHanded: Boolean = false,
     val joystickOffsetX: Float = 0f,
     val joystickOffsetY: Float = 0f,
