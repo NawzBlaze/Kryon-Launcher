@@ -378,15 +378,15 @@ class GameActivity : ComponentActivity() {
             var showControls by remember { mutableStateOf(true) }
             var isGrabbed by remember { mutableStateOf(false) }
             var lookPointerDown by remember { mutableStateOf(false) }
-            // Dim the pads while the player is actively looking so the world stays readable.
-            // The Back and Menu buttons are outside this alpha and never fade.
-            val hudFadeAlpha by animateFloatAsState(
-                targetValue = if (lookPointerDown && isGrabbed && !editMode) 0.25f else 1f,
-                animationSpec = tween(durationMillis = if (lookPointerDown) 120 else 150),
-                label = "hudFade"
-            )
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
+            // Only optional chrome may dim while looking; primary controls NEVER fade.
+            // Floored at 0.45 and disabled when a menu, the editor or a text field is open.
+            val hudFadeAlpha by animateFloatAsState(
+                targetValue = if (lookPointerDown && isGrabbed && !editMode && !showHudMenu && !isTextInputOpen) 0.45f else 1f,
+                animationSpec = tween(durationMillis = 120),
+                label = "hudFade"
+            )
             var showChatIme by remember { mutableStateOf(false) }
             SideEffect { isTextInputOpen = showChatIme }
             var showExitConfirm by remember { mutableStateOf(false) }
@@ -1758,7 +1758,7 @@ class GameActivity : ComponentActivity() {
                                         (joyDefY + joySlot.offsetY + layoutConfig.joystickOffsetY).roundToInt()
                                     )
                                 }
-                                .alpha(joySlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                .alpha(joySlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("joystick"))
                         ) {
                             BedrockJoystickPad(
@@ -1843,7 +1843,7 @@ class GameActivity : ComponentActivity() {
                                         (jDefY + jumpSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(jumpSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                .alpha(jumpSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("jump"))
                         ) {
                             BedrockHoldAction(
@@ -1878,7 +1878,7 @@ class GameActivity : ComponentActivity() {
                                         (cDefY + crouchSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(crouchSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                .alpha(crouchSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("crouch"))
                         ) {
                             if (editMode || crouchSlot.visible) BedrockCrouchAction(
@@ -1919,7 +1919,7 @@ class GameActivity : ComponentActivity() {
                                         (uDefY + useSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(useSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                .alpha(useSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("use"))
                         ) {
                             BedrockHoldAction(
@@ -1952,7 +1952,7 @@ class GameActivity : ComponentActivity() {
                                         (aDefY + attackSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(attackSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                .alpha(attackSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("attack"))
                         ) {
                             BedrockHoldAction(
@@ -1985,7 +1985,7 @@ class GameActivity : ComponentActivity() {
                                         (oDefY + offhandSlot.offsetY).roundToInt()
                                     )
                                 }
-                                .alpha(offhandSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                .alpha(offhandSlot.opacity.coerceIn(0.10f, 1.0f))
                                 .then(hudDragModifier("offhand"))
                         ) {
                             if (editMode || offhandSlot.visible) BedrockSquareAction(
@@ -2019,7 +2019,7 @@ class GameActivity : ComponentActivity() {
                                             (sDefY + sprintSlot.offsetY).roundToInt()
                                         )
                                     }
-                                    .alpha(sprintSlot.opacity.coerceIn(0.10f, 1.0f) * hudFadeAlpha)
+                                    .alpha(sprintSlot.opacity.coerceIn(0.10f, 1.0f))
                                     .then(hudDragModifier("sprint"))
                             ) {
                                 if (editMode || sprintSlot.visible) when (layoutConfig.sprintMode) {

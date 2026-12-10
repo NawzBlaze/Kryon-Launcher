@@ -215,5 +215,16 @@ data class ControlLayoutConfig(
     companion object {
         /** Buttons hidden by default to keep the touch HUD uncluttered. */
         val OPTIONAL_HUD_IDS: Set<String> = setOf("offhand", "voice")
+
+        /**
+         * Only chrome that can obscure the world may fade while the player looks around.
+         * Movement/action controls must NEVER fade - that is what made the pads disappear
+         * during play in v0.6.11-hudtest.1.
+         */
+        val FADES_WHILE_LOOKING: Set<String> = setOf(
+            "voice", "keyboard", "perspective", "eye", "screenshot", "chat", "topbar"
+        )
+
+        fun fadesWhileLooking(id: String): Boolean = id in FADES_WHILE_LOOKING
     }
 }
