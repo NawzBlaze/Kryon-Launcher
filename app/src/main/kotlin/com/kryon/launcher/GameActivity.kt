@@ -473,9 +473,9 @@ class GameActivity : ComponentActivity() {
             val hapticView = LocalView.current
             // Central haptic entry point: respects the user's toggle/intensity and never
             // fires while editing the HUD.
-            fun haptic(longPulse: Boolean = false) {
+            fun haptic(key: String, longPulse: Boolean = false) {
                 if (!layoutConfig.hapticsEnabled || editMode) return
-                HudHaptics.perform(hapticView, layoutConfig.hapticIntensity, longPulse)
+                HudHaptics.perform(hapticView, key, layoutConfig.hapticIntensity, longPulse)
             }
 
             /**
@@ -1799,7 +1799,6 @@ class GameActivity : ComponentActivity() {
                                                         selectedSlot = slot
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, true)
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, false)
-                                                        haptic()
                                                     }
                                                     break
                                                 }
@@ -1813,14 +1812,12 @@ class GameActivity : ComponentActivity() {
                                                         selectedSlot = (selectedSlot + 1) % 9
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, true)
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, false)
-                                                        haptic()
                                                     }
                                                     while (totalDragX <= -stepPx) {
                                                         totalDragX += stepPx
                                                         selectedSlot = (selectedSlot + 8) % 9
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, true)
                                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + selectedSlot, false)
-                                                        haptic()
                                                     }
                                                 }
                                                 change.consume()
@@ -1855,12 +1852,12 @@ class GameActivity : ComponentActivity() {
                                 size = jumpSizeDp.dp,
                                 enabled = !editMode,
                                 onPress = {
-                                    haptic()
+                                    haptic("jump")
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true)
                                     heldGlfwKeys.add(GLFW_KEY_SPACE)
                                 },
                                 onRelease = {
-                                    haptic()
+                                    haptic("jump")
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, false)
                                     heldGlfwKeys.remove(GLFW_KEY_SPACE)
                                 }
@@ -1889,17 +1886,17 @@ class GameActivity : ComponentActivity() {
                                 enabled = !editMode,
                                 locked = sneakLocked,
                                 onStartHold = {
-                                    haptic()
+                                    haptic("crouch")
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, true)
                                     heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
                                 },
                                 onEndHold = {
-                                    haptic()
+                                    haptic("crouch")
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, false)
                                     heldGlfwKeys.remove(GLFW_KEY_LEFT_SHIFT)
                                 },
                                 onLockChanged = { isLocked ->
-                                    if (isLocked) haptic(longPulse = true) else haptic()
+                                    if (isLocked) haptic("crouch", longPulse = true) else haptic("crouch")
                                     sneakLocked = isLocked
                                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, isLocked)
                                     if (isLocked) heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
@@ -1931,11 +1928,11 @@ class GameActivity : ComponentActivity() {
                                 size = useSizeDp.dp,
                                 enabled = !editMode,
                                 onPress = {
-                                    haptic()
+                                    haptic("use")
                                     if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, true)
                                 },
                                 onRelease = {
-                                    haptic()
+                                    haptic("use")
                                     if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
                                 }
                             )
@@ -1964,11 +1961,11 @@ class GameActivity : ComponentActivity() {
                                 size = attackSizeDp.dp,
                                 enabled = !editMode,
                                 onPress = {
-                                    haptic()
+                                    haptic("attack")
                                     if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, true)
                                 },
                                 onRelease = {
-                                    haptic()
+                                    haptic("attack")
                                     if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                                 }
                             )
@@ -1998,7 +1995,7 @@ class GameActivity : ComponentActivity() {
                                 active = false,
                                 enabled = !editMode,
                                 onTapToggle = {
-                                    haptic()
+                                    haptic("offhand")
                                     if (hostBridgeLoaded) {
                                         CallbackBridge.sendKeyPress(GLFW_KEY_F, true)
                                         CallbackBridge.sendKeyPress(GLFW_KEY_F, false)
@@ -2032,13 +2029,13 @@ class GameActivity : ComponentActivity() {
                                         size = sprintSizeDp.dp,
                                         enabled = !editMode,
                                         onPress = {
-                                            haptic()
+                                            haptic("sprint")
                                             sprintLocked = true
                                             if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
                                             heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
                                         },
                                         onRelease = {
-                                            haptic()
+                                            haptic("sprint")
                                             sprintLocked = false
                                             if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
                                             heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
@@ -2051,7 +2048,7 @@ class GameActivity : ComponentActivity() {
                                         active = sprintLocked,
                                         enabled = !editMode,
                                         onTapToggle = {
-                                            haptic()
+                                            haptic("sprint")
                                             sprintLocked = !sprintLocked
                                             if (hostBridgeLoaded) {
                                                 CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, sprintLocked)
@@ -2090,7 +2087,7 @@ class GameActivity : ComponentActivity() {
                                     active = false,
                                     enabled = !editMode,
                                     onTapToggle = {
-                                        haptic()
+                                        haptic("voice")
                                         if (hostBridgeLoaded) {
                                             CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, true)
                                             CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, false)
