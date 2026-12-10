@@ -389,6 +389,9 @@ class GameActivity : ComponentActivity() {
             )
             var showChatIme by remember { mutableStateOf(false) }
             SideEffect { isTextInputOpen = showChatIme }
+            // One flag: while any HUD panel or the keyboard bar is open, gameplay pads
+            // must not consume touches (they are drawn UNDER the panel).
+            val hudInteractive = !showHudMenu && !showChatIme
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
             // Floating keyboard bar position (drag handle), remembered while the activity lives.
@@ -1436,249 +1439,6 @@ class GameActivity : ComponentActivity() {
                     }
 
                     // Non-Blocking Customize HUD Panel (Top-Center; every button drags & sets opacity independently!)
-                    if (editMode) {
-                        val selectedSlotCfg = hudSlot(selectedHudId)
-                        val hudLabelMap = mapOf(
-                            "joystick" to "Joystick",
-                            "jump" to "Jump",
-                            "crouch" to "Crouch / Down",
-                            "attack" to "Attack / Mine",
-                            "use" to "Use / Place",
-                            "sprint" to "Sprint",
-                            "voice" to "Voice / Extra Key",
-                            "offhand" to "Offhand (F)",
-                            "topbar" to "Quick Bar"
-                        )
-                        Surface(
-                            color = Color(0xEB0B0D14),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 48.dp)
-                                .fillMaxWidth(0.76f)
-                                .heightIn(max = 300.dp)
-                                .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .padding(12.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Customize HUD • ${hudLabelMap[selectedHudId] ?: selectedHudId}",
-                                        color = Color(0xFFF1F5F9),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        SmallHudPill("Reset") {
-                                            layoutConfig = ControlLayoutConfig()
-                                        }
-                                        SmallHudPill("Minimal") {
-                                            val hidden = setOf("crouch", "offhand", "sprint", "voice")
-                                            layoutConfig = layoutConfig.copy(
-                                                buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
-                                                    layoutConfig.hudSlot(id).copy(visible = id !in hidden)
-                                                }
-                                            )
-                                        }
-                                        SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
-                                            layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded)
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = "Drag any button individually to move it, or tap one to set its opacity (min 10%).",
-                                    color = Color(0xFF94A3B8),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                // Direct selector: every control can be picked by name, including
-                                // ones that are currently hidden on the HUD.
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    hudLabelMap.forEach { (id, label) ->
-                                        SmallHudPill(
-                                            label = label,
-                                            bgColor = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x5533475F),
-                                            textColor = if (selectedHudId == id) Color.Black else Color(0xFFE2E8F0)
-                                        ) { selectedHudId = id }
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Global Size ${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                                            color = Color(0xFFA8B3CF),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Slider(
-                                            value = layoutConfig.buttonScale,
-                                            onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
-                                            valueRange = 0.6f..1.35f
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${hudLabelMap[selectedHudId] ?: "Button"} Opacity ${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                                            color = Color(0xFF38BDF8),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Slider(
-                                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
-                                            onValueChange = { newAlpha ->
-                                                val updated = selectedSlotCfg.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f))
-                                                layoutConfig = layoutConfig.copy(
-                                                    buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
-                                                )
-                                            },
-                                            valueRange = 0.10f..1.0f
-                                        )
-                                    }
-                                }
-                                if (selectedHudId != "topbar") {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        Text(
-                                            text = "${hudLabelMap[selectedHudId] ?: "Button"} Size ${(selectedSlotCfg.scale * 100).roundToInt()}%",
-                                            color = Color(0xFF38BDF8),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Slider(
-                                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
-                                            onValueChange = { newScale ->
-                                                val updated = selectedSlotCfg.copy(scale = newScale.coerceIn(0.5f, 1.6f))
-                                                layoutConfig = layoutConfig.copy(
-                                                    buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
-                                                )
-                                            },
-                                            valueRange = 0.5f..1.6f
-                                        )
-                                    }
-                                }
-                                if (selectedHudId in setOf("crouch", "offhand", "sprint", "voice")) {
-                                    SmallHudPill(
-                                        if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId] ?: selectedHudId}"
-                                        else "Show ${hudLabelMap[selectedHudId] ?: selectedHudId}"
-                                    ) {
-                                        val updated = selectedSlotCfg.copy(visible = !selectedSlotCfg.visible)
-                                        layoutConfig = layoutConfig.copy(
-                                            buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
-                                        )
-                                    }
-                                }
-                                if (selectedHudId == "voice") {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        listOf(
-                                            "V" to 86, "B" to 66, "G" to 71, "H" to 72,
-                                            "M" to 77, "N" to 78, "P" to 80, "T" to 84,
-                                            "Tab" to 258, "Enter" to 257
-                                        ).forEach { (label, code) ->
-                                            SmallHudPill(if (layoutConfig.customKeyCode == code) "•$label" else label) {
-                                                layoutConfig = layoutConfig.copy(customKeyCode = code)
-                                            }
-                                        }
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
-                                            color = Color(0xFFA8B3CF),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Slider(
-                                            value = layoutConfig.lookSensitivity,
-                                            onValueChange = { layoutConfig = layoutConfig.copy(lookSensitivity = it) },
-                                            valueRange = 0.3f..3.0f
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "All Opacity ${(layoutConfig.opacity * 100).roundToInt()}%",
-                                            color = Color(0xFFA8B3CF),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Slider(
-                                            value = layoutConfig.opacity.coerceIn(0.10f, 1.0f),
-                                            onValueChange = { allAlpha ->
-                                                val clamped = allAlpha.coerceIn(0.10f, 1.0f)
-                                                val updatedSlots = layoutConfig.buttonSlots.mapValues { (_, s) ->
-                                                    s.copy(opacity = clamped)
-                                                }
-                                                layoutConfig = layoutConfig.copy(
-                                                    opacity = clamped,
-                                                    buttonSlots = updatedSlots
-                                                )
-                                            },
-                                            valueRange = 0.10f..1.0f
-                                        )
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Haptic Intensity ${(layoutConfig.hapticIntensity * 100).roundToInt()}%",
-                                            color = Color(0xFFA8B3CF),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Slider(
-                                            value = layoutConfig.hapticIntensity.coerceIn(0f, 1f),
-                                            onValueChange = {
-                                                layoutConfig = layoutConfig.copy(hapticIntensity = it.coerceIn(0f, 1f))
-                                            },
-                                            valueRange = 0f..1f
-                                        )
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
-                                        layoutConfig = layoutConfig.copy(invertY = !layoutConfig.invertY)
-                                    }
-                                    SmallHudPill("Sprint: ${layoutConfig.sprintMode.name.take(6)}") {
-                                        val next = when (layoutConfig.sprintMode) {
-                                            ToggleMode.HOLD -> ToggleMode.TOGGLE
-                                            ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
-                                            ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
-                                        }
-                                        layoutConfig = layoutConfig.copy(sprintMode = next)
-                                    }
-                                    SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
-                                        layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
-                                    }
-                                    SmallHudPill(if (layoutConfig.hapticsEnabled) "Haptics: On" else "Haptics: Off") {
-                                        layoutConfig = layoutConfig.copy(hapticsEnabled = !layoutConfig.hapticsEnabled)
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Surface(
-                                        onClick = {
-                                            ControlLayoutStore.save(filesDir, layoutConfig)
-                                            editMode = false
-                                        },
-                                        color = Color(0xCC34D399),
-                                        shape = CircleShape,
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                Icons.Default.Save,
-                                                contentDescription = "Save HUD layout",
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Clean, Separate Per-Button Controls Overlay
                     // Movement/action pads are only useful in-world. In menus (inventory,
                     // server list, chat) the touch pointer handles everything, so showing
@@ -1767,14 +1527,15 @@ class GameActivity : ComponentActivity() {
                                 hostBridgeLoaded = hostBridgeLoaded,
                                 heldGlfwKeys = heldGlfwKeys,
                                 deadzone = layoutConfig.joystickDeadzone,
-                                sprintMode = layoutConfig.sprintMode
+                                sprintMode = layoutConfig.sprintMode,
+                                 interactive = hudInteractive
                             )
                         }
 
                         // Native hotbar touch strip (no overlay widget clutter):
                         // In-world (isGrabbed), taps on Minecraft's own hotbar select slots 1-9
                         // and horizontal swipes cycle slots cleanly.
-                        if (!editMode && hostBridgeLoaded && isGrabbed) {
+                        if (!editMode && hostBridgeLoaded && isGrabbed && hudInteractive) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -2094,6 +1855,250 @@ class GameActivity : ComponentActivity() {
                                         }
                                     }
                                 )
+                            }
+                        }
+                    }
+
+
+                    if (editMode) {
+                        val selectedSlotCfg = hudSlot(selectedHudId)
+                        val hudLabelMap = mapOf(
+                            "joystick" to "Joystick",
+                            "jump" to "Jump",
+                            "crouch" to "Crouch / Down",
+                            "attack" to "Attack / Mine",
+                            "use" to "Use / Place",
+                            "sprint" to "Sprint",
+                            "voice" to "Voice / Extra Key",
+                            "offhand" to "Offhand (F)",
+                            "topbar" to "Quick Bar"
+                        )
+                        Surface(
+                            color = Color(0xEB0B0D14),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 48.dp)
+                                .fillMaxWidth(0.76f)
+                                .heightIn(max = 300.dp)
+                                .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Customize HUD • ${hudLabelMap[selectedHudId] ?: selectedHudId}",
+                                        color = Color(0xFFF1F5F9),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        SmallHudPill("Reset") {
+                                            layoutConfig = ControlLayoutConfig()
+                                        }
+                                        SmallHudPill("Minimal") {
+                                            val hidden = setOf("crouch", "offhand", "sprint", "voice")
+                                            layoutConfig = layoutConfig.copy(
+                                                buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
+                                                    layoutConfig.hudSlot(id).copy(visible = id !in hidden)
+                                                }
+                                            )
+                                        }
+                                        SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
+                                            layoutConfig = layoutConfig.copy(leftHanded = !layoutConfig.leftHanded)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "Drag any button individually to move it, or tap one to set its opacity (min 10%).",
+                                    color = Color(0xFF94A3B8),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                // Direct selector: every control can be picked by name, including
+                                // ones that are currently hidden on the HUD.
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    hudLabelMap.forEach { (id, label) ->
+                                        SmallHudPill(
+                                            label = label,
+                                            bgColor = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x5533475F),
+                                            textColor = if (selectedHudId == id) Color.Black else Color(0xFFE2E8F0)
+                                        ) { selectedHudId = id }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Global Size ${(layoutConfig.buttonScale * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.buttonScale,
+                                            onValueChange = { layoutConfig = layoutConfig.copy(buttonScale = it) },
+                                            valueRange = 0.6f..1.35f
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${hudLabelMap[selectedHudId] ?: "Button"} Opacity ${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                                            color = Color(0xFF38BDF8),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                                            onValueChange = { newAlpha ->
+                                                val updated = selectedSlotCfg.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f))
+                                                layoutConfig = layoutConfig.copy(
+                                                    buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
+                                                )
+                                            },
+                                            valueRange = 0.10f..1.0f
+                                        )
+                                    }
+                                }
+                                if (selectedHudId != "topbar") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "${hudLabelMap[selectedHudId] ?: "Button"} Size ${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                                            color = Color(0xFF38BDF8),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                                            onValueChange = { newScale ->
+                                                val updated = selectedSlotCfg.copy(scale = newScale.coerceIn(0.5f, 1.6f))
+                                                layoutConfig = layoutConfig.copy(
+                                                    buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
+                                                )
+                                            },
+                                            valueRange = 0.5f..1.6f
+                                        )
+                                    }
+                                }
+                                if (selectedHudId in setOf("crouch", "offhand", "sprint", "voice")) {
+                                    SmallHudPill(
+                                        if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId] ?: selectedHudId}"
+                                        else "Show ${hudLabelMap[selectedHudId] ?: selectedHudId}"
+                                    ) {
+                                        val updated = selectedSlotCfg.copy(visible = !selectedSlotCfg.visible)
+                                        layoutConfig = layoutConfig.copy(
+                                            buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)
+                                        )
+                                    }
+                                }
+                                if (selectedHudId == "voice") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf(
+                                            "V" to 86, "B" to 66, "G" to 71, "H" to 72,
+                                            "M" to 77, "N" to 78, "P" to 80, "T" to 84,
+                                            "Tab" to 258, "Enter" to 257
+                                        ).forEach { (label, code) ->
+                                            SmallHudPill(if (layoutConfig.customKeyCode == code) "•$label" else label) {
+                                                layoutConfig = layoutConfig.copy(customKeyCode = code)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.lookSensitivity,
+                                            onValueChange = { layoutConfig = layoutConfig.copy(lookSensitivity = it) },
+                                            valueRange = 0.3f..3.0f
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "All Opacity ${(layoutConfig.opacity * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.opacity.coerceIn(0.10f, 1.0f),
+                                            onValueChange = { allAlpha ->
+                                                val clamped = allAlpha.coerceIn(0.10f, 1.0f)
+                                                val updatedSlots = layoutConfig.buttonSlots.mapValues { (_, s) ->
+                                                    s.copy(opacity = clamped)
+                                                }
+                                                layoutConfig = layoutConfig.copy(
+                                                    opacity = clamped,
+                                                    buttonSlots = updatedSlots
+                                                )
+                                            },
+                                            valueRange = 0.10f..1.0f
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Haptic Intensity ${(layoutConfig.hapticIntensity * 100).roundToInt()}%",
+                                            color = Color(0xFFA8B3CF),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Slider(
+                                            value = layoutConfig.hapticIntensity.coerceIn(0f, 1f),
+                                            onValueChange = {
+                                                layoutConfig = layoutConfig.copy(hapticIntensity = it.coerceIn(0f, 1f))
+                                            },
+                                            valueRange = 0f..1f
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
+                                        layoutConfig = layoutConfig.copy(invertY = !layoutConfig.invertY)
+                                    }
+                                    SmallHudPill("Sprint: ${layoutConfig.sprintMode.name.take(6)}") {
+                                        val next = when (layoutConfig.sprintMode) {
+                                            ToggleMode.HOLD -> ToggleMode.TOGGLE
+                                            ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
+                                            ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
+                                        }
+                                        layoutConfig = layoutConfig.copy(sprintMode = next)
+                                    }
+                                    SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
+                                        layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
+                                    }
+                                    SmallHudPill(if (layoutConfig.hapticsEnabled) "Haptics: On" else "Haptics: Off") {
+                                        layoutConfig = layoutConfig.copy(hapticsEnabled = !layoutConfig.hapticsEnabled)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Surface(
+                                        onClick = {
+                                            ControlLayoutStore.save(filesDir, layoutConfig)
+                                            editMode = false
+                                        },
+                                        color = Color(0xCC34D399),
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.Save,
+                                                contentDescription = "Save HUD layout",
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -2810,7 +2815,9 @@ private fun BedrockJoystickPad(
     hostBridgeLoaded: Boolean,
     heldGlfwKeys: MutableSet<Int>,
     deadzone: Float = 0.25f,
-    sprintMode: ToggleMode = ToggleMode.TOGGLE
+    sprintMode: ToggleMode = ToggleMode.TOGGLE,
+    /** False while a panel/keyboard is open: gameplay touches must not reach the stick. */
+    interactive: Boolean = true
 ) {
     val density = LocalDensity.current
     val radiusPx = with(density) { (size / 2).toPx() }
@@ -2919,7 +2926,7 @@ private fun BedrockJoystickPad(
             )
             .semantics { contentDescription = "Movement Joystick" }
             .then(
-                if (!editMode) {
+                if (!editMode && interactive) {
                     Modifier.pointerInput("stick") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
