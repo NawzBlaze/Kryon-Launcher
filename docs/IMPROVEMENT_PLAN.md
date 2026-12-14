@@ -194,8 +194,8 @@ Legend: `[x]` fixed in v0.6.8 · `[ ]` open · severity P0 critical, P1 high, P2
 ### 4.7 Build, CI, release & docs
 
 - [ ] **KRY-R1 (P1)** CI never runs lint or the minified release build on PRs. Add `lintDebug assembleRelease`.
-- [ ] **KRY-R2 (P1)** Actions are pinned to mutable tags. Pin to commit SHAs. **Prepared, pending apply:** the full SHA map is resolved from the upstream tag lists (checkout v5.1.0, setup-java v5.7.0, setup-android v4.0.4, cache v5.1.0, upload-artifact v5.0.0, configure-pages v5.0.0, upload-pages-artifact v3.0.1, deploy-pages v4.0.5) and the three workflow patches are written; they cannot be pushed through the GitHub App integration until it is granted the `workflows` permission, so apply them locally or re-scope the App.
-- [ ] **KRY-R3 (P1)** `android-ci.yml` has no `permissions:` block. Add `contents: read`. **Prepared, pending apply:** the least-privilege block is written and queued with the R2 patch (same `workflows`-permission blocker).
+- [x] **KRY-R2 (P1)** Actions are pinned to mutable tags. Pin to commit SHAs. **Fixed in this PR:** all eight third-party actions pinned to full commit SHAs across `android-ci.yml`, `pages.yml` and `release.yml`, each annotated with its matching version tag (checkout v5.1.0, setup-java v5.7.0, setup-android v4.0.4, cache v5.1.0, upload-artifact v5.0.0, configure-pages v5.0.0, upload-pages-artifact v3.0.1, deploy-pages v4.0.5).
+- [x] **KRY-R3 (P1)** `android-ci.yml` has no `permissions:` block. Add `contents: read`. **Fixed in this PR:** top-level least-privilege `permissions:` blocks added to all three workflows - `contents: read` for `android-ci.yml`; `contents: read, pages: write, id-token: write` for `pages.yml` (the minimum the `deploy-pages` action requires); `contents: write` for `release.yml` (tag/APK publish).
 - [ ] **KRY-R4 (P2)** Version identity duplicated in Gradle, marker JSON, tag and site. Single source + CI assertions.
 - [x] **KRY-R5** Release keystore path resolved against `app/` instead of the repo root. Fixed.
 - [ ] **KRY-R6 (P2)** Release `curl` calls have no retries and the tag is created before the APK upload. Harden ordering/retries.
@@ -322,12 +322,11 @@ install):
 ### Current position
 
 Phase 1 is essentially complete: v0.6.8 shipped the first 20+ fixes, and v0.6.9-0.6.11 plus the
-`dream-launcher` branch landed most of the rest (S6 scrub, C17/C18/C24/C26/C28/C31, P1 boot timeline,
-U7 GUI scale). Remaining concrete actions, in order:
-1. Land the queued R2/R3 CI patch - three workflow files are ready but blocked on the GitHub App gaining the `workflows` permission (apply locally meanwhile).
-2. Keyboard/IME device fixes (KRY-U8) - still the top reproducible complaint on real hardware.
-3. Remaining P1 security items (KRY-S2/S3 upstream hash pinning).
-4. Phase 2 performance work, using the now-shipped `BOOT[+ms]` timeline as its data source.
+`dream-launcher` branch landed the rest (S6 scrub, C17/C18/C24/C26/C28/C31, P1 boot timeline,
+U7 GUI scale, R2/R3 CI hardening). Remaining concrete actions, in order:
+1. Keyboard/IME device fixes (KRY-U8) - still the top reproducible complaint on real hardware.
+2. Remaining P1 security items (KRY-S2/S3 upstream hash pinning).
+3. Phase 2 performance work, using the now-shipped `BOOT[+ms]` timeline as its data source.
 
 ---
 
