@@ -5,8 +5,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.kryon.launcher.core.model.ThemePreset
+
+/**
+ * KRY-C28: true when the user asked for "Reduced Launcher Animations". Screens read this
+ * to skip motion (crossfades, animated content swaps) so the toggle has a real effect -
+ * and so potato-tier devices spend less time and GPU on UI transitions.
+ */
+val LocalReducedAnimations = staticCompositionLocalOf { false }
 
 // Kryon's signature palette: deep botanical neutrals, soft sage and a restrained
 // amber accent. It stays readable without the familiar neon-blue gamer aesthetic.
@@ -66,6 +75,7 @@ private val RosePineColors = darkColorScheme(
     secondaryContainer = Color(0xFF2D4650),
     onSecondaryContainer = Color(0xFFD5F2F5),
     tertiary = Color(0xFFC4A7E7),
+    onTertiary = Color(0xFF351E18),
     background = Color(0xFF14121E),
     onBackground = Color(0xFFE0DEF4),
     surface = Color(0xFF1C1A2A),
@@ -84,6 +94,7 @@ private val FluentDarkColors = darkColorScheme(
     secondary = Color(0xFFDBB47C),
     onSecondary = Color(0xFF34250F),
     tertiary = Color(0xFFB9C8D9),
+    onTertiary = Color(0xFF351E18),
     background = Color(0xFF151715),
     onBackground = Color(0xFFF1F2EC),
     surface = Color(0xFF20231F),
@@ -102,6 +113,7 @@ private val AmoledPotatoColors = darkColorScheme(
     secondary = Color(0xFFE5BD7C),
     onSecondary = Color(0xFF1E1608),
     tertiary = Color(0xFFD6A19A),
+    onTertiary = Color(0xFF351E18),
     background = Color(0xFF000000),
     onBackground = Color(0xFFF4F3EC),
     surface = Color(0xFF090C09),
@@ -123,10 +135,15 @@ fun ThemePreset.toColorScheme(): ColorScheme = when (this) {
 @Composable
 fun KryonTheme(
     preset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
+    reducedAnimations: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
         colorScheme = preset.toColorScheme(),
-        content = content
+        content = {
+            CompositionLocalProvider(LocalReducedAnimations provides reducedAnimations) {
+                content()
+            }
+        }
     )
 }

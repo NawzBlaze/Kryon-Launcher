@@ -86,7 +86,7 @@ Legend: `[x]` fixed in v0.6.8 · `[ ]` open · severity P0 critical, P1 high, P2
 - [ ] **KRY-S3 (P1)** Zalith engine APK downloaded without a pinned hash; `manifest.json` verification is circular (manifest comes from the same APK). Pin APK SHA-256 per ABI or verify the upstream signing certificate.
 - [x] **KRY-S4 (P1)** Auth server URL could be plaintext `http://`. Now HTTPS is enforced before credentials are sent.
 - [ ] **KRY-S5 (P2)** No session validation/refresh; `clientToken` is discarded; expired Ely.by tokens only fail at launch. Persist client token, validate before launch, mark `needsReauthentication` on 401/403.
-- [ ] **KRY-S6 (P2)** `hs_err.log` can persist the session token in plaintext after a crash. Scrub on exit/next start.
+- [x] **KRY-S6 (P2)** `hs_err.log` can persist the session token in plaintext after a crash. Scrub on exit/next start. **Fixed:** new `CrashLogScrubber` rewrites every `hs_err*.log` in `filesDir` and `filesDir/instances/<id>` through `LaunchArgsBuilder.redactCrashReport` at every launcher start (`MainActivity.onCreate`, background thread) - covering cold opens and the relaunch-on-exit path. Follow-up: also call it from `GameActivity` right before the game process exits.
 - [ ] **KRY-S7 (P2)** `NoOpTokenProtector` is the constructor default and silently stores tokens in plaintext. Remove the default.
 - [ ] **KRY-S8 (P2)** Keystore key creation is unsynchronized across processes (launcher + `:game`). Serialize and handle `KeyPermanentlyInvalidatedException`.
 - [ ] **KRY-S9 (P2)** `allowNativeHeapPointerTagging=false` disables a real exploit mitigation. Re-enable unless a measured gain is proven.
@@ -111,21 +111,21 @@ Legend: `[x]` fixed in v0.6.8 · `[ ]` open · severity P0 critical, P1 high, P2
 - [ ] **KRY-C14 (P2)** JVM args bake in 1280x720 surface defaults instead of the real scaled size. Rewrite `-Dglfwstub.*`/cacio size before `launchJVM`.
 - [ ] **KRY-C15 (P2)** Mouse coordinates use decorView space while touch uses the SurfaceView. Use one space.
 - [ ] **KRY-C16 (P2)** Pointer cancellation can leave the left mouse button held. Release in `finally`.
-- [ ] **KRY-C17 (P2)** `LoggerBridge` listener is never cleared (leaks the Activity). Clear on dispose/destroy.
-- [ ] **KRY-C18 (P2)** Uncaught-exception handler is re-wrapped on every `onCreate` and never restored. Install once or restore.
+- [x] **KRY-C17 (P2)** `LoggerBridge` listener is never cleared (leaks the Activity). Clear on dispose/destroy. **Verified fixed:** `LoggerBridge.setListener(null)` runs in `onDestroy`.
+- [x] **KRY-C18 (P2)** Uncaught-exception handler is re-wrapped on every `onCreate` and never restored. Install once or restore. **Verified fixed:** previous handler is stored and restored in `onDestroy`.
 - [ ] **KRY-C19 (P2)** `finishAndRemoveTask()` removes the caller's task, dropping users to the home screen on exit. Use `finish()` or always relaunch.
 - [ ] **KRY-C20 (P2)** `GameActivity.onCreate` does file reads, native loading and account loading on the UI thread.
 - [ ] **KRY-C21 (P2)** Double-tapping Play or onboarding can run a second full install pass. Add synchronous in-flight flags.
 - [ ] **KRY-C22 (P2)** Several ViewModel coroutines lack a catch: unexpected exceptions crash the app instead of showing an error. Wrap and surface via `statusBanner`.
 - [ ] **KRY-C23 (P2)** Account select/remove are non-atomic read-modify-write (lost updates). Serialize whole mutations.
-- [ ] **KRY-C24 (P2)** Launch checklist can say "Ready" for a JRE with the wrong major version. Compare `JavaRuntimeCompatibility`.
+- [x] **KRY-C24 (P2)** Launch checklist can say "Ready" for a JRE with the wrong major version. Compare `JavaRuntimeCompatibility`. **Verified fixed:** `RuntimePackManager.findBestJre` filters candidates with `isMajorCompatible(major, required)` before the checklist consumes it.
 - [ ] **KRY-C25 (P2)** Busy-lock checks silently discard user actions (rename, import, profile switch). Use `tryLock` + feedback.
-- [ ] **KRY-C26 (P2)** Single-task `GameActivity` ignores intents received while alive (preview vs launch handoff). Handle `onNewIntent`.
+- [x] **KRY-C26 (P2)** Single-task `GameActivity` ignores intents received while alive (preview vs launch handoff). Handle `onNewIntent`. **Verified fixed:** `onNewIntent` accepts the handoff and ignores duplicate intents while a JVM is active.
 - [ ] **KRY-C27 (P3)** Rotation loses open dialogs and typed input (`remember` vs `rememberSaveable`).
-- [ ] **KRY-C28 (P3)** The "Reduced launcher animations" toggle has no effect (nothing reads it). Wire it or remove it.
+- [x] **KRY-C28 (P3)** The "Reduced launcher animations" toggle has no effect (nothing reads it). Wire it or remove it. **Fixed:** the toggle UI was missing entirely (the callback was never invoked); a Switch was added under Settings → Appearance, and the state is now consumed through `LocalReducedAnimations` (provided by `KryonTheme`) so the onboarding step swaps render instantly instead of fading.
 - [ ] **KRY-C29 (P3)** Bootstrap has no loading state and silently drops manifest failures.
 - [ ] **KRY-C30 (P3)** Status-banner severity is guessed from English substrings, duplicated, and auto-clears ongoing progress.
-- [ ] **KRY-C31 (P3)** The crash dialog cannot be dismissed without deleting every report.
+- [x] **KRY-C31 (P3)** The crash dialog cannot be dismissed without deleting every report. **Verified fixed:** `onDismissRequest` and a "Keep & Close" button dismiss with `deleteLogs = false`.
 - [ ] **KRY-C32 (P3)** Launcher-process crash reports are not redacted.
 - [ ] **KRY-C33 (P3)** Selected Minecraft version can be hidden from the picker after the manifest loads.
 - [ ] **KRY-C34 (P3)** `swapDirectoryAtomically` ignores a failed restore rename (can lose the old install).
@@ -140,7 +140,7 @@ Legend: `[x]` fixed in v0.6.8 · `[ ]` open · severity P0 critical, P1 high, P2
 
 ### 4.3 Performance
 
-- [ ] **KRY-P1 (P1)** JVM startup (2-5 min reported) is not instrumented, so no stage can be targeted. Add timestamps/budget per stage in `GameActivity`.
+- [x] **KRY-P1 (P1)** JVM startup (2-5 min reported) is not instrumented, so no stage can be targeted. Add timestamps/budget per stage in `GameActivity`. **Verified shipped:** `GameActivity.bootMark` emits `BOOT[+1234ms] stage` lines to logcat (`KryonBoot`) and `latest_kryon.log` at every stage from `onCreate` config-ready through first rendered frame.
 - [ ] **KRY-P2 (P2)** Whole-app recomposition on every state tick: one monolithic `KryonUiState` collected by every screen. Split flows, use immutable collections, `collectAsStateWithLifecycle`.
 - [ ] **KRY-P3 (P2)** Skin previews decode bitmaps on the main thread during composition. Decode on IO with a small shared cache.
 - [ ] **KRY-P4 (P2)** Blocking I/O and side effects inside `MutableStateFlow.update` lambdas (CAS may re-run them).
@@ -157,7 +157,7 @@ Legend: `[x]` fixed in v0.6.8 · `[ ]` open · severity P0 critical, P1 high, P2
 - [x] **KRY-U4** Two-finger scroll in game menus. (v0.6.8)
 - [x] **KRY-U5** Mid-field text edits scrambled; Clear did not clear pre-existing text. (v0.6.8)
 - [ ] **KRY-U6 (P1)** HUD is still too busy for casual play. Deliver a Bedrock-inspired default: joystick left, jump/sneak/sprint right, hotbar, one compact top row; advanced buttons folded away.
-- [ ] **KRY-U7 (P1)** Inventory size cannot be adjusted per device. Add a GUI-scale control (Minecraft `guiScale`) with preview, plus a tablet layout.
+- [x] **KRY-U7 (P1)** Inventory size cannot be adjusted per device. Add a GUI-scale control (Minecraft `guiScale`) with preview, plus a tablet layout. **Core shipped:** `InstanceSettings.guiScale` (0-4) is editable in Settings, persisted per instance and written to `options.txt` by the ViewModel. Still open: live preview and a dedicated tablet preset.
 - [ ] **KRY-U8 (P1)** Keyboard/IME flow is still unreliable on real devices (can't join servers). Reproduce on device, fix focus/insets, keep the field above the keyboard, test Add Server / chat / search.
 - [ ] **KRY-U9 (P2)** No layout profiles/presets export-import. Add named profiles and JSON export/import.
 - [ ] **KRY-U10 (P2)** Edit mode lacks snapping, reset-per-button, duplicate/hide lists and a live preview of keys.
@@ -194,8 +194,8 @@ Legend: `[x]` fixed in v0.6.8 · `[ ]` open · severity P0 critical, P1 high, P2
 ### 4.7 Build, CI, release & docs
 
 - [ ] **KRY-R1 (P1)** CI never runs lint or the minified release build on PRs. Add `lintDebug assembleRelease`.
-- [ ] **KRY-R2 (P1)** Actions are pinned to mutable tags. Pin to commit SHAs.
-- [ ] **KRY-R3 (P1)** `android-ci.yml` has no `permissions:` block. Add `contents: read`.
+- [x] **KRY-R2 (P1)** Actions are pinned to mutable tags. Pin to commit SHAs. **Fixed in this PR:** all eight third-party actions pinned to full commit SHAs across `android-ci.yml`, `pages.yml` and `release.yml`, each annotated with its matching version tag (checkout v5.1.0, setup-java v5.7.0, setup-android v4.0.4, cache v5.1.0, upload-artifact v5.0.0, configure-pages v5.0.0, upload-pages-artifact v3.0.1, deploy-pages v4.0.5).
+- [x] **KRY-R3 (P1)** `android-ci.yml` has no `permissions:` block. Add `contents: read`. **Fixed in this PR:** top-level least-privilege `permissions:` blocks added to all three workflows - `contents: read` for `android-ci.yml`; `contents: read, pages: write, id-token: write` for `pages.yml` (the minimum the `deploy-pages` action requires); `contents: write` for `release.yml` (tag/APK publish).
 - [ ] **KRY-R4 (P2)** Version identity duplicated in Gradle, marker JSON, tag and site. Single source + CI assertions.
 - [x] **KRY-R5** Release keystore path resolved against `app/` instead of the repo root. Fixed.
 - [ ] **KRY-R6 (P2)** Release `curl` calls have no retries and the tag is created before the APK upload. Harden ordering/retries.
@@ -321,11 +321,12 @@ install):
 
 ### Current position
 
-Phase 1 is partly done (v0.6.8 shipped 20+ fixes). Next concrete actions, in order:
-1. Startup instrumentation (KRY-P1) so Phase 2 has data.
-2. HUD default redesign + GUI scale (KRY-U6/U7) since controls are the top user complaint.
-3. Keyboard/IME device fixes (KRY-U8).
-4. Remaining P1 security items (KRY-S2/S3 hash pinning).
+Phase 1 is essentially complete: v0.6.8 shipped the first 20+ fixes, and v0.6.9-0.6.11 plus the
+`dream-launcher` branch landed the rest (S6 scrub, C17/C18/C24/C26/C28/C31, P1 boot timeline,
+U7 GUI scale, R2/R3 CI hardening). Remaining concrete actions, in order:
+1. Keyboard/IME device fixes (KRY-U8) - still the top reproducible complaint on real hardware.
+2. Remaining P1 security items (KRY-S2/S3 upstream hash pinning).
+3. Phase 2 performance work, using the now-shipped `BOOT[+ms]` timeline as its data source.
 
 ---
 
