@@ -305,6 +305,36 @@ fun SettingsScreen(
             }
         }
 
+        // KRY-C28: the reduced-animations preference. Persisted via KryonViewModel
+        // ("reduced_anim") and consumed through LocalReducedAnimations by the shell,
+        // so the toggle has a real, visible effect on potato devices.
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Reduced Launcher Animations", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Skip screen transitions; saves GPU work on slow devices",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = state.reducedAnimations,
+                        onCheckedChange = { onToggleReducedAnimations(it) }
+                    )
+                }
+            }
+        }
+
         // Smooth UI, Memory & Resolution
         item {
             Surface(
