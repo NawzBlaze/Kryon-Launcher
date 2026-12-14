@@ -81,6 +81,12 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // KRY-S6: a previous JVM crash can leave hs_err*.log holding the session token
+        // verbatim (HotSpot records the java_command line). Scrub at every launcher start
+        // so nothing shareable persists on disk (covers cold start and relaunch-on-exit).
+        Thread { CrashLogScrubber.scrubAppStorage(filesDir) }.start()
+
         enableEdgeToEdge()
         // Keep the app canvas continuous behind camera cutouts and gesture navigation.
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -147,7 +153,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
         }
     }
 
-    KryonTheme(preset = state.themePreset) {
+    KryonTheme(preset = state.themePreset, reducedAnimations = state.reducedAnimations) {
         // Phase 4: show the onboarding wizard on first run instead of the main UI.
         // The wizard collects instance name, Minecraft version, and performance tier from
         // the user, then calls completeOnboarding() to create the first instance.
