@@ -1,6 +1,8 @@
 package com.kryon.launcher.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -60,6 +62,7 @@ import com.kryon.launcher.R
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.ui.theme.LocalReducedAnimations
 
 /**
  * First-run onboarding wizard shown when [KryonUiState.needsOnboarding] is true.
@@ -85,6 +88,7 @@ fun OnboardingScreen(
     onSkip: () -> Unit
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
+    val reducedAnimations = LocalReducedAnimations.current
     val recommendedTier = optimizationPlan?.tier ?: PerformanceTier.BALANCED
     val recommendedVersion = optimizationPlan?.suggestedMcVersion ?: "1.21.1"
     var playerName by rememberSaveable { mutableStateOf("") }
@@ -140,9 +144,17 @@ fun OnboardingScreen(
                 }
             }
 
+            // KRY-C28: when "Reduced Launcher Animations" is enabled, swap steps instantly
+            // instead of fading - visible feedback, zero motion cost on weak devices.
             AnimatedContent(
                 targetState = step,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    if (reducedAnimations) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn() togetherWith fadeOut()
+                    }
+                },
                 label = "onboardingStep"
             ) { currentStep ->
                 when (currentStep) {
