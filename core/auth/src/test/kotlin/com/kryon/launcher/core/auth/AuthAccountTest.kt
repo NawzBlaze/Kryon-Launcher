@@ -26,7 +26,7 @@ class AuthAccountTest {
 
     @Test
     fun `ely by account builds automatic authlib injector flag`() {
-        val repo = AccountRepository(tempFolder.newFile("accounts.json"))
+        val repo = AccountRepository(tempFolder.newFile("accounts.json"), tokenProtector = NoOpTokenProtector)
         val account = repo.addQuickElyByProfile("KryonTester")
 
         val agentArg = AuthlibJvmConfigurator.buildJavaAgentArg(account, "/data/authlib-injector.jar")
@@ -36,7 +36,7 @@ class AuthAccountTest {
 
     @Test
     fun `offline account does not emit authlib agent`() {
-        val repo = AccountRepository(tempFolder.newFile("accounts.json"))
+        val repo = AccountRepository(tempFolder.newFile("accounts.json"), tokenProtector = NoOpTokenProtector)
         val account = repo.addOfflineAccount("PotatoPlayer")
 
         assertNull(AuthlibJvmConfigurator.buildJavaAgentArg(account, "/data/authlib-injector.jar"))
@@ -107,9 +107,28 @@ class AuthAccountTest {
 
     @Test
     fun `missing session marking is persisted and offline accounts stay usable`() {
-        val repo = AccountRepository(tempFolder.newFile("mixed_accounts.json"))
+        val repo = AccountRepository(tempFolder.newFile("mixed_accounts.json"), tokenProtector = NoOpTokenProtector)
         val offline = repo.addOfflineAccount("LanPlayer")
         assertFalse(offline.needsReauthentication)
         assertTrue(repo.loadAccounts().any { it.username == "LanPlayer" && !it.needsReauthentication })
+    }
+
+    @Test
+    fun `markSessionInvalid persists the stale-session flag and keeps other accounts intact`() {
+        val repo = AccountRepository(tempFolder.newFile("session_flag.json"), tokenProtector = NoOpTokenProtector)
+        val stale = repo.addQuickElyByProfile("StaleUser")
+        val healthy = repo.addOfflineAccount("HealthyUser")
+
+        repo.markSessionInvalid(stale.id)
+
+        val reloaded = repo.loadAccounts()
+        val marked = reloaded.first { it.id == stale.id }
+        assertTrue(marked.needsReauthentication)
+        assertTrue(marked.accessToken.isBlank())
+        val untouched = reloaded.first { it.id == healthy.id }
+        assertFalse(untouched.needsReauthentication)
+        // The flag must survive another save/load round trip.
+        repo.selectAccount(healthy.id)
+        assertTrue(repo.loadAccounts().first { it.id == stale.id }.needsReauthentication)
     }
 }
