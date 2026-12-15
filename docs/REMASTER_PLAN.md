@@ -37,7 +37,7 @@ Verified against current `main` before this plan was written:
 | Wave | Theme | Items (KRY-*) | Primary files | Verification |
 | --- | --- | --- | --- | --- |
 | **A** | Supply-chain trust | **S2** (done, commit 1), **S3 re-verified** (commit 2), **S10** (done, commit 4), **S9** (decision documented, commit 4; device gate in Wave D) | `RuntimePackManager.kt`, `RendererPackManager.kt`, `AndroidManifest.xml`, `core/runtime/cpp/kryon_bridge.c` | New pin tests; CI test+build |
-| **B** | Auth & session health | **S5** (persist client token, validate before launch, `needsReauthentication` on 401/403), **S7** (remove `NoOpTokenProtector` default), **S8** (serialize Keystore creation, handle invalidation) | `core/auth/*`, `app/.../AndroidKeystoreTokenProtector.kt`, `KryonViewModel.kt` (call sites) | Unit tests for session states |
+| **B** | Auth & session health | **S5** (done: 401/403 handling, persisted stale-session flag, client token stored), **S7** (done: protector is now required), **S8** (done: in-process + cross-process key lock, race retry, invalidation handling) | `core/auth/*`, `app/.../AndroidKeystoreTokenProtector.kt`, `KryonApplication.kt` | Unit tests for session states |
 | **C** | ViewModel stability batch | **C21** (in-flight install flags), **C22** (catch-all coroutines → `statusBanner`), **C23** (atomic account mutations), **C25** (`tryLock` + user feedback), **C29/C30** (bootstrap loading + banner severity), **C32** (redact launcher crash reports) | `KryonViewModel.kt`, `MainActivity.kt` | Unit tests; CI build |
 | **D** | GameActivity wave (data-API) | **C10/C11** (surface generation + `surfaceReady` gating), **C12** (graceful JVM shutdown), **C13** (re-read `pending_launch.json`), **C14** (real surface size in JVM args), **C15** (one coordinate space), **C16** (pointer cancel release), **C19** (`finish()` not `finishAndRemoveTask`), **C20** (move onCreate I/O off UI thread), S6 follow-up (scrub before game-process exit), **U8** (IME/insets focus fixes) | `GameActivity.kt` | Full CI + manual smoke list in PR |
 | **E** | Performance | **P3** (skin decode off-main + cache), **P4** (no I/O inside `update{}`), **P6** (verification cache keyed by size+mtime), **P2** (split `KryonUiState` per screen), **P5** (engine load off UI thread), **P7** (semantic JNA version compare), **P8** (frame/mem telemetry into boot log) | `KryonViewModel.kt`, `SkinsScreen.kt`, `core/performance/*`, new `VerificationCache.kt` | Boot-timeline before/after numbers in PR |
@@ -54,9 +54,9 @@ after A–C are merged so reverts stay cheap.
 
 ---
 
-## 2. Wave A details (this branch)
+## 2. Wave A details (merged via PR #17)
 
-1. **S2 — runtime archive pinning** (commit 1):
+1. **S2 — runtime archive pinning** (commit 1, merged):
    - `ZALITH_RUNTIMES_COMMIT = ea0a8a64cc2127be605c49117eeb33fbaaf9a49b` (tag 2.9.2
      resolved 2026-12-15; raw URLs at a commit are immutable).
    - `ARCHIVE_SHA256`: 19 pins covering every `presetForDevice` URL for majors
@@ -93,4 +93,35 @@ after A–C are merged so reverts stay cheap.
    recorded as an XML comment in `AndroidManifest.xml`. Device verification itself rides
    with the Wave D on-device smoke list.
 
-**Wave A is complete after commit 4.**
+**Wave A is complete and merged (PR #17).**
+
+---
+
+## 3. Wave B details (this branch)
+
+1. **S7 — token protector is required** (commit 5): `AccountRepository` no longer accepts
+   a silent `NoOpTokenProtector` default. How tokens are stored at rest is now an explicit
+   decision at every call site (production passes `AndroidKeystoreTokenProtector`, unit
+   tests pass `NoOpTokenProtector` explicitly).
+2. **S5 — session health** (commit 5):
+   - `validateSession` now treats HTTP 401 **and** 403 as rejection (previously only 403).
+   - A rejection persists `needsReauthentication = true` on the stored account through the
+     new `markSessionInvalid(accountId)`, which reuses the KR-08 protected-blob retention
+     so the ciphertext stays recoverable while the plaintext token is cleared.
+   - The Yggdrasil `clientToken` minted at authenticate time is now stored on `Account`
+     (`Account.clientToken`) instead of being discarded.
+   - Auth failures surface precise messages for 401 (bad credentials) vs 403 (rejected).
+   - `User-Agent` synced to `KryonLauncher/0.6.11` in both auth endpoints.
+3. **S8 — Keystore key creation serialized** (commits 5-6):
+   - In-process lock around key creation.
+   - Cross-process `FileLock` (lock file under `filesDir/keystore/`) so the launcher and
+     `:game` processes cannot race `generateKey` on the same alias — a raced regeneration
+     would silently invalidate the other process's ciphertext.
+   - Generation race healed by re-reading the existing key; a permanently invalidated key
+     is deleted and regenerated once on encryption failure.
+   - `KryonApplication` passes `lockDir` to opt into the cross-process lock (commit 6).
+4. Tests: three `AuthAccountTest` constructions updated to pass `NoOpTokenProtector`
+   explicitly; new `markSessionInvalid persists the stale-session flag...` test covers
+   flag persistence, token clearing, sibling isolation and save/load round trips.
+
+**Wave B is complete after commit 6.**

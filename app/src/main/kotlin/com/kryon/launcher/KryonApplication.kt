@@ -24,7 +24,9 @@ class KryonApplication : Application(), ImageLoaderFactory {
     val accountRepository: AccountRepository by lazy {
         AccountRepository(
             storageFile = File(filesDir, "accounts/accounts.json"),
-            tokenProtector = AndroidKeystoreTokenProtector()
+            // KRY-S8: lockDir enables the cross-process Keystore file lock so the launcher
+            // and :game processes cannot race token-key creation on the same alias.
+            tokenProtector = AndroidKeystoreTokenProtector(lockDir = File(filesDir, "keystore"))
         )
     }
     val skinRepository: SkinRepository by lazy {
