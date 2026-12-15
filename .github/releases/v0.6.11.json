@@ -2,5 +2,6 @@
   "version": "0.6.11",
   "tag": "v0.6.11",
   "title": "Kryon Launcher v0.6.11 — Crash-Log Privacy, Working Reduced-Animations & Hardened CI",
-  "notes": "docs/RELEASE_NOTES_v0.6.11.md"
+  "notes": "docs/RELEASE_NOTES_v0.6.11.md",
+  "queuedAt": "2026-12-15"
 }
