@@ -121,6 +121,25 @@ class RuntimePackManager(
                         archiveFile.outputStream().use { out -> body.copyTo(out) }
                     }
 
+                    // KRY-S2: the JRE is extracted and executed in-process, so every archive
+                    // must match its pinned SHA-256 before extraction. The pin set covers all
+                    // archives published at the pinned commit; an unknown or mismatched
+                    // archive fails closed instead of running unverified native code.
+                    val pinKey = url.substringAfter("/runtimes/", missingDelimiterValue = "")
+                    val expectedSha256 = ARCHIVE_SHA256[pinKey]
+                        ?: error(
+                            "No pinned SHA-256 for runtime archive '$pinKey'. " +
+                                "Refusing to download and execute unverified code."
+                        )
+                    val actualSha256 = ArchiveSecurity.sha256Hex(archiveFile)
+                    if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                        error(
+                            "Runtime archive integrity check failed for $pinKey: " +
+                                "expected $expectedSha256, got $actualSha256. " +
+                                "The archive was not extracted."
+                        )
+                    }
+
                     onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
                     archiveFile.inputStream().use { fis ->
                         ArchiveSecurity.extractTarXzSafe(fis, stagingDir)
@@ -316,9 +335,48 @@ class RuntimePackManager(
     }
 
     companion object {
-        private const val ZALITH_RUNTIMES_BASE =
-            "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/2.9.2/ZalithLauncher/src/main/assets/runtimes"
-        private const val USER_AGENT = "KryonLauncher/0.6.8"
+        /**
+         * KRY-S2: the upstream tag (e.g. 2.9.2) is mutable; a moved or overwritten tag would
+         * silently change the code we download and execute. Every runtime download therefore
+         * goes through this immutable commit of ZalithLauncher2 (tag 2.9.2 resolved on
+         * 2026-12-15). Upgrading runtimes means re-resolving the tag, re-computing the pins
+         * in [ARCHIVE_SHA256], and updating this constant in one reviewed commit.
+         */
+        internal const val ZALITH_RUNTIMES_COMMIT = "ea0a8a64cc2127be605c49117eeb33fbaaf9a49b"
+
+        internal const val ZALITH_RUNTIMES_BASE =
+            "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/$ZALITH_RUNTIMES_COMMIT/ZalithLauncher/src/main/assets/runtimes"
+
+        private const val USER_AGENT = "KryonLauncher/0.6.11"
+
+        /**
+         * KRY-S2: SHA-256 of every Zalith 2.9.2 runtime archive, computed from the immutable
+         * commit [ZALITH_RUNTIMES_COMMIT] on 2026-12-15 (each file verified as a real xz
+         * stream). Downloads are hashed before extraction; a mismatch or an unpinned archive
+         * aborts the install instead of executing unverified code. `jre-25/bin-x86.tar.xz`
+         * does not exist upstream (Java 25 is not published for 32-bit x86).
+         */
+        internal val ARCHIVE_SHA256 = mapOf(
+            "jre-8/universal.tar.xz" to "514d75a012914d25d153579216d9210f32f91089a30d1fd1af23d33c62e1fe01",
+            "jre-8/bin-arm64.tar.xz" to "49af1a4193d03d0b190e5e1992768046df1d02d5df258224ef02564d901010df",
+            "jre-8/bin-arm.tar.xz" to "606c1deddbd13401e1a2da782ee2c0abd579beef74543054067eb1d34b755cdd",
+            "jre-8/bin-x86.tar.xz" to "c97c82178ea86d487c9398a900742c2249dd81556208c83c2e4663ff4d79329b",
+            "jre-8/bin-x86_64.tar.xz" to "0c63f9523db9b7e03b0fd3e13f9a3c62737b60e2fabf17ec005c199a734bf870",
+            "jre-17/universal.tar.xz" to "8c82167918ee78e84ea9903245fc7bf3dbd340404b9e0c0fad9a2644666912a5",
+            "jre-17/bin-arm64.tar.xz" to "4e987ad08352e170ec047a19cb32dba959c3de681687ec44d08d5a8f074326dd",
+            "jre-17/bin-arm.tar.xz" to "77b1c8058b6b7a2b08a8e1d199cc41a864cfcce57be061df5a542d0831e9473d",
+            "jre-17/bin-x86.tar.xz" to "36808cb750d244b12f572ffb49508e853e23ad143393f9b35c448c771f0c4743",
+            "jre-17/bin-x86_64.tar.xz" to "fa55999abf2aacae10d067c8d0fdcbdb6cdc9c0750b77d3ac58a98a78fe629ba",
+            "jre-21/universal.tar.xz" to "7ceefa93f4db3bd3b7019e60cd8bffa8e0a91eef1dedd317d8032682bdbbc1dd",
+            "jre-21/bin-arm64.tar.xz" to "e303d71affaa3d6fa215588f75928534c5358a2cf3f201143991d06b95cd4d5b",
+            "jre-21/bin-arm.tar.xz" to "0ecd1baea0e74aed67df7b7baa6435c5a9688075fa63e9d86873c80027080c41",
+            "jre-21/bin-x86.tar.xz" to "02cab015d8fc7d97db63831e538c00859c9a2f9400d6237e381e5332f812f929",
+            "jre-21/bin-x86_64.tar.xz" to "7c20f22f60dc5df59a36b1b16b7947b57f5862ddb614662113399623b967745e",
+            "jre-25/universal.tar.xz" to "8e6471a849f73b4ece16191fab24b00a83d5ad34bcd65a34139811a8f0d541cb",
+            "jre-25/bin-arm64.tar.xz" to "c64de04c6fc45ec381962c92ac4f72579e0818d2812cabe6f9920c5cb51dcfaf",
+            "jre-25/bin-arm.tar.xz" to "4ae746946b8fba9640d28b8220995a1bf3bf3b1b9d87a234df0a17ab16455b12",
+            "jre-25/bin-x86_64.tar.xz" to "0e3fe8d4970b2047e33ab8d355aba02d21d2c9508e0842f87a55beb8d15d17a2"
+        )
 
         fun resolvePresetMajor(requiredMajor: Int): Int {
             require(requiredMajor <= 25) {

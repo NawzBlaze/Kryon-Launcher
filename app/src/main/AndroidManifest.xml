@@ -4,6 +4,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!--
+        KRY-S9 decision record (2026-12-15): allowNativeHeapPointerTagging stays disabled.
+        Re-enabling would restore a real exploit mitigation (ARM64 tagged pointers), but the
+        embedded Pojav/Zalith engine chain (libpojavexec, GL4ES, MobileGlues, the JVM launcher)
+        relies on untagged malloc pointers and is known upstream to crash under tagged heaps.
+        Kryon executes that engine in-process, so this remains a hard compatibility
+        requirement, not a performance hack. Re-evaluate only with a device test matrix
+        (arm64 flagship + 32-bit potato tier) that proves the game boots and plays; track in
+        docs/REMASTER_PLAN.md Wave A / Wave D.
+    -->
     <application
         android:name=".KryonApplication"
         android:allowBackup="false"

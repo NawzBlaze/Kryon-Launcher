@@ -480,35 +480,23 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeLaunchJvm(
     return (jint)exitCode;
 }
 
-/* Fallback JNI hooks for org.lwjgl.glfw.CallbackBridge when Kryon bridge is active */
-JNIEXPORT void JNICALL
-Java_org_lwjgl_glfw_CallbackBridge_nativeSendData(
-    JNIEnv* env, jclass clazz, jboolean isAndroid, jint type, jstring data) {
-    (void)env; (void)clazz; (void)isAndroid; (void)type; (void)data;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_org_lwjgl_glfw_CallbackBridge_nativeSetInputReady(
-    JNIEnv* env, jclass clazz, jboolean ready) {
-    (void)env; (void)clazz;
-    return ready;
-}
-
-JNIEXPORT jstring JNICALL
-Java_org_lwjgl_glfw_CallbackBridge_nativeClipboard(
-    JNIEnv* env, jclass clazz, jint action, jbyteArray copy) {
-    (void)env; (void)clazz; (void)action; (void)copy;
-    return (*env)->NewStringUTF(env, "");
-}
-
-JNIEXPORT void JNICALL
-Java_org_lwjgl_glfw_CallbackBridge_nativeSetGrabbing(
-    JNIEnv* env, jclass clazz, jboolean grab) {
-    (void)env; (void)clazz; (void)grab;
-}
-
-JNIEXPORT void JNICALL
-Java_org_lwjgl_glfw_CallbackBridge_nativeSetCursorShape(
-    JNIEnv* env, jclass clazz, jint shape) {
-    (void)env; (void)clazz; (void)shape;
-}
+/*
+ * KRY-S10: legacy Pojav-ABI shadow exports removed.
+ *
+ * This file previously exported no-op JNI stubs named
+ * Java_org_lwjgl_glfw_CallbackBridge_{nativeSendData, nativeSetInputReady,
+ * nativeClipboard, nativeSetGrabbing, nativeSetCursorShape}. Four of those
+ * names have no declaration in the bundled CallbackBridge.java at all, and
+ * nativeSetGrabbing(boolean) duplicates a method whose real implementation
+ * lives in the engine's libpojavexec.so. Because ART resolves JNI symbols by
+ * searching every System.loadLibrary'd .so in load order, a same-named no-op
+ * in libkryon_bridge.so could hijack the call and silently disable mouse
+ * grabbing (perspective lock) depending on library load order.
+ *
+ * With the stubs gone, CallbackBridge native methods bind to the engine's
+ * real implementation; if the engine pack is missing, the calls throw an
+ * UnsatisfiedLinkError, which every call site in CallbackBridge.java already
+ * catches. If Kryon ever fully replaces the Zalith input bridge, register its
+ * implementations with RegisterNatives under Kryon-owned classes instead of
+ * shadowing upstream JNI names.
+ */
