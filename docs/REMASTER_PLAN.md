@@ -36,7 +36,7 @@ Verified against current `main` before this plan was written:
 
 | Wave | Theme | Items (KRY-*) | Primary files | Verification |
 | --- | --- | --- | --- | --- |
-| **A** | Supply-chain trust | **S2** (done in this commit), **S3 re-verified** (digests match), S9 (re-enable pointer tagging unless measured), S10 (namespace shadow natives) | `RuntimePackManager.kt`, `RendererPackManager.kt`, `AndroidManifest.xml`, `core/runtime/cpp/kryon_bridge.c` | New pin tests; CI test+build |
+| **A** | Supply-chain trust | **S2** (done, commit 1), **S3 re-verified** (commit 2), **S10** (done, commit 4), **S9** (decision documented, commit 4; device gate in Wave D) | `RuntimePackManager.kt`, `RendererPackManager.kt`, `AndroidManifest.xml`, `core/runtime/cpp/kryon_bridge.c` | New pin tests; CI test+build |
 | **B** | Auth & session health | **S5** (persist client token, validate before launch, `needsReauthentication` on 401/403), **S7** (remove `NoOpTokenProtector` default), **S8** (serialize Keystore creation, handle invalidation) | `core/auth/*`, `app/.../AndroidKeystoreTokenProtector.kt`, `KryonViewModel.kt` (call sites) | Unit tests for session states |
 | **C** | ViewModel stability batch | **C21** (in-flight install flags), **C22** (catch-all coroutines → `statusBanner`), **C23** (atomic account mutations), **C25** (`tryLock` + user feedback), **C29/C30** (bootstrap loading + banner severity), **C32** (redact launcher crash reports) | `KryonViewModel.kt`, `MainActivity.kt` | Unit tests; CI build |
 | **D** | GameActivity wave (data-API) | **C10/C11** (surface generation + `surfaceReady` gating), **C12** (graceful JVM shutdown), **C13** (re-read `pending_launch.json`), **C14** (real surface size in JVM args), **C15** (one coordinate space), **C16** (pointer cancel release), **C19** (`finish()` not `finishAndRemoveTask`), **C20** (move onCreate I/O off UI thread), S6 follow-up (scrub before game-process exit), **U8** (IME/insets focus fixes) | `GameActivity.kt` | Full CI + manual smoke list in PR |
@@ -76,4 +76,21 @@ after A–C are merged so reverts stay cheap.
    - `armeabi-v7a`: `4b213861c0028eef3bf0d22841ca5ef78b419f82ebe8e890b6d3aaaf5e4cacd9` ✓
    - `x86_64`: `076e1908be47bbf33c135309747eaf64752bb575e12170fda6a24e26e378d39f` ✓
    Sizes: 183,827,988 / 175,863,773 / 189,694,616 bytes. S3 is closed.
-3. **S9/S10** follow in subsequent Wave A commits.
+3. **S10 — shadow JNI exports removed** (commit 4): `kryon_bridge.c` exported five
+   no-op `Java_org_lwjgl_glfw_CallbackBridge_*` stubs on the legacy Pojav ABI. Four of
+   those names have no declaration in the bundled `CallbackBridge.java`; the fifth
+   (`nativeSetGrabbing`) duplicates a method whose real implementation lives in the
+   engine's `libpojavexec.so` — ART resolves JNI symbols across all loaded `.so` files,
+   so a same-named no-op could silently hijack mouse grabbing depending on load order.
+   All five are removed with an explanatory comment; binding now falls through to the
+   engine's real implementation (and every `CallbackBridge` call site already catches
+   `UnsatisfiedLinkError` when the engine pack is absent).
+4. **S9 — pointer tagging decision documented** (commit 4): `allowNativeHeapPointerTagging="false"`
+   stays. Re-enabling restores a real ARM64 exploit mitigation, but the embedded
+   Pojav/Zalith engine chain is known upstream to require untagged heap pointers; Kryon
+   runs that engine in-process, so this is a compatibility requirement. The rationale and
+   the re-evaluation gate (device test matrix: arm64 flagship + 32-bit potato tier) are
+   recorded as an XML comment in `AndroidManifest.xml`. Device verification itself rides
+   with the Wave D on-device smoke list.
+
+**Wave A is complete after commit 4.**
