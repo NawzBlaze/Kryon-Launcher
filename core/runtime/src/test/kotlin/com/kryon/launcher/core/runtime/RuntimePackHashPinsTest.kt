@@ -20,7 +20,9 @@ class RuntimePackHashPinsTest {
 
     private fun managerFor(abi: String): RuntimePackManager =
         RuntimePackManager(
-            runtimesRootDir = tempFolder.newFolder("runtimes-$abi"),
+            // presetForDevice is pure logic and never touches this directory; a single shared
+            // root avoids TemporaryFolder.newFolder clashing across the (major, abi) matrix.
+            runtimesRootDir = tempFolder.root,
             activeAbiProvider = { abi }
         )
 
