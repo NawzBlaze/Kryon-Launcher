@@ -16,8 +16,9 @@ Verified against current `main` before this plan was written:
   Zalith 2.9.2 engine APK SHA-256 per ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`), fails
   closed on mismatch, verifies every extracted file against the in-APK manifest SHA-1 +
   size, and validates ELF ABI. The improvement plan's "open" status was stale.
-  *Follow-up in Wave A:* re-compute and confirm those three pinned digests from the
-  upstream release assets (independent trust anchor).
+  *Follow-up in Wave A:* ~~re-compute and confirm those three pinned digests from the
+  upstream release assets~~ **done 2026-12-15: all three upstream APK digests match the
+  pins exactly (see §2).**
 - **KRY-S2 (JRE archives) was the real open hole** — archives were downloaded from the
   mutable `2.9.2` tag with zero integrity verification and then executed. **Fixed in
   Wave A commit 1**: source pinned to immutable commit `ea0a8a6…`, SHA-256 pins for all
@@ -35,7 +36,7 @@ Verified against current `main` before this plan was written:
 
 | Wave | Theme | Items (KRY-*) | Primary files | Verification |
 | --- | --- | --- | --- | --- |
-| **A** | Supply-chain trust | **S2** (done in this commit), S3 re-verify digests, S9 (re-enable pointer tagging unless measured), S10 (namespace shadow natives) | `RuntimePackManager.kt`, `RendererPackManager.kt`, `AndroidManifest.xml`, `core/runtime/cpp/kryon_bridge.c` | New pin tests; CI test+build |
+| **A** | Supply-chain trust | **S2** (done in this commit), **S3 re-verified** (digests match), S9 (re-enable pointer tagging unless measured), S10 (namespace shadow natives) | `RuntimePackManager.kt`, `RendererPackManager.kt`, `AndroidManifest.xml`, `core/runtime/cpp/kryon_bridge.c` | New pin tests; CI test+build |
 | **B** | Auth & session health | **S5** (persist client token, validate before launch, `needsReauthentication` on 401/403), **S7** (remove `NoOpTokenProtector` default), **S8** (serialize Keystore creation, handle invalidation) | `core/auth/*`, `app/.../AndroidKeystoreTokenProtector.kt`, `KryonViewModel.kt` (call sites) | Unit tests for session states |
 | **C** | ViewModel stability batch | **C21** (in-flight install flags), **C22** (catch-all coroutines → `statusBanner`), **C23** (atomic account mutations), **C25** (`tryLock` + user feedback), **C29/C30** (bootstrap loading + banner severity), **C32** (redact launcher crash reports) | `KryonViewModel.kt`, `MainActivity.kt` | Unit tests; CI build |
 | **D** | GameActivity wave (data-API) | **C10/C11** (surface generation + `surfaceReady` gating), **C12** (graceful JVM shutdown), **C13** (re-read `pending_launch.json`), **C14** (real surface size in JVM args), **C15** (one coordinate space), **C16** (pointer cancel release), **C19** (`finish()` not `finishAndRemoveTask`), **C20** (move onCreate I/O off UI thread), S6 follow-up (scrub before game-process exit), **U8** (IME/insets focus fixes) | `GameActivity.kt` | Full CI + manual smoke list in PR |
@@ -55,7 +56,7 @@ after A–C are merged so reverts stay cheap.
 
 ## 2. Wave A details (this branch)
 
-1. **S2 — runtime archive pinning** (this commit):
+1. **S2 — runtime archive pinning** (commit 1):
    - `ZALITH_RUNTIMES_COMMIT = ea0a8a64cc2127be605c49117eeb33fbaaf9a49b` (tag 2.9.2
      resolved 2026-12-15; raw URLs at a commit are immutable).
    - `ARCHIVE_SHA256`: 19 pins covering every `presetForDevice` URL for majors
@@ -68,6 +69,11 @@ after A–C are merged so reverts stay cheap.
    - `RuntimePackHashPinsTest` locks the matrix (30 preset URLs ↔ 19 pins, digest shape,
      commit-pinned base, no mutable tag).
    - `USER_AGENT` synced to `KryonLauncher/0.6.11` (KRY-R8 hygiene).
-2. **S3 digest re-verification** (next commit): download the three upstream engine APKs,
-   confirm the existing pins, record results here.
+2. **S3 digest re-verification** — DONE (commit 2): the three upstream ZalithLauncher
+   2.9.2 engine APKs were re-downloaded from the GitHub release on 2026-12-15 and
+   hashed; all three match `ENGINE_APK_SHA256` in `RendererPackManager` exactly:
+   - `arm64-v8a`: `2fc5f60690fe85e29d979df5ea7ccda5e58c83e2e0a5010191f01a54e1ec37c4` ✓
+   - `armeabi-v7a`: `4b213861c0028eef3bf0d22841ca5ef78b419f82ebe8e890b6d3aaaf5e4cacd9` ✓
+   - `x86_64`: `076e1908be47bbf33c135309747eaf64752bb575e12170fda6a24e26e378d39f` ✓
+   Sizes: 183,827,988 / 175,863,773 / 189,694,616 bytes. S3 is closed.
 3. **S9/S10** follow in subsequent Wave A commits.
