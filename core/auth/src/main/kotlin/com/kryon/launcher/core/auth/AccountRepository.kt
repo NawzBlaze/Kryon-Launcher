@@ -52,7 +52,13 @@ private data class YggdrasilAuthResponse(
 class AccountRepository(
     private val storageFile: File,
     private val httpClient: OkHttpClient = defaultHttpClient(),
-    private val tokenProtector: TokenProtector = NoOpTokenProtector
+    /**
+     * KRY-S7: the token protector is a required parameter. How tokens are stored at rest
+     * is a security decision that callers must make explicitly (Android production:
+     * [com.kryon.launcher.AndroidKeystoreTokenProtector]; unit tests: an explicit
+     * [NoOpTokenProtector]). There is deliberately no silent plaintext default.
+     */
+    private val tokenProtector: TokenProtector
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -147,8 +153,10 @@ class AccountRepository(
 
     /**
      * Best-effort session check against the account's auth server before launch.
-     * Returns false only when the server explicitly rejects the token (HTTP 403),
-     * so a flaky network never blocks an otherwise valid launch.
+     * Returns false only when the server explicitly rejects the token (HTTP 401 or 403,
+     * KRY-S5), so a flaky network never blocks an otherwise valid launch. A rejection
+     * also persists `needsReauthentication` on the stored account so the accounts UI
+     * can surface the stale session immediately.
      */
     suspend fun validateSession(account: Account): Boolean = withContext(Dispatchers.IO) {
         val base = account.authServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
@@ -160,12 +168,34 @@ class AccountRepository(
             val request = Request.Builder()
                 .url("$base/auth/validate")
                 .post(payload)
-                .header("User-Agent", "KryonLauncher/0.6.9")
+                .header("User-Agent", USER_AGENT)
                 .build()
             httpClient.newCall(request).execute().use { response ->
-                response.code != 403
+                when (response.code) {
+                    401, 403 -> {
+                        // KRY-S5: the server rejected this session - mark the stored account
+                        // so the user sees the stale state even before the next launch.
+                        markSessionInvalid(account.id)
+                        false
+                    }
+                    else -> true
+                }
             }
         }.getOrDefault(true)
+    }
+
+    /**
+     * KRY-S5: persists the stale-session state for [accountId]. Token decryption already
+     * preserves the encrypted blob via [preservedProtectedTokens] (KR-08), so clearing
+     * the plaintext token here keeps the stored ciphertext recoverable while
+     * `needsReauthentication=true` drives the sign-in-again UI.
+     */
+    @Synchronized
+    fun markSessionInvalid(accountId: String) {
+        val updated = loadAccounts().map { acc ->
+            if (acc.id == accountId) acc.copy(needsReauthentication = true, accessToken = "") else acc
+        }
+        saveAccounts(updated)
     }
 
     suspend fun authenticateYggdrasil(
@@ -182,10 +212,11 @@ class AccountRepository(
                 "Authentication server must use HTTPS: $baseUrl"
             }
             val endpoint = "$baseUrl/auth/authenticate"
+            val clientToken = UUID.randomUUID().toString()
             val payload = YggdrasilAuthRequest(
                 username = login.trim(),
                 password = password,
-                clientToken = UUID.randomUUID().toString()
+                clientToken = clientToken
             )
             val body = json.encodeToString(payload)
                 .toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -193,13 +224,19 @@ class AccountRepository(
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body)
-                .header("User-Agent", "KryonLauncher/0.6.8")
+                .header("User-Agent", USER_AGENT)
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    error("Auth failed (HTTP ${response.code})")
+                    error(
+                        when (response.code) {
+                            401 -> "Auth failed (HTTP 401): wrong username or password."
+                            403 -> "Auth failed (HTTP 403): the auth server rejected this account."
+                            else -> "Auth failed (HTTP ${response.code})"
+                        }
+                    )
                 }
                 val parsed = json.decodeFromString<YggdrasilAuthResponse>(raw)
                 val profile = parsed.selectedProfile
@@ -211,6 +248,8 @@ class AccountRepository(
                     uuid = formatUuid(profile.id),
                     authType = authType,
                     accessToken = parsed.accessToken,
+                    // KRY-S5: persist the client token with the account for session continuity.
+                    clientToken = clientToken,
                     authServerUrl = authServerBaseUrl.trimEnd('/'),
                     skinUrl = if (authType == AuthType.ELY_BY) {
                         "https://skinsystem.ely.by/skins/${profile.name}.png"
@@ -264,6 +303,7 @@ class AccountRepository(
 
     companion object {
         const val ELY_BY_AUTH_URL = "https://authserver.ely.by"
+        private const val USER_AGENT = "KryonLauncher/0.6.11"
 
         fun offlineUuid(username: String): String {
             return UUID.nameUUIDFromBytes("OfflinePlayer:$username".toByteArray(StandardCharsets.UTF_8)).toString()
