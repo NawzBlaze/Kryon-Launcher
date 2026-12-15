@@ -14,6 +14,7 @@ import com.kryon.launcher.core.installer.FabricInstaller
 import com.kryon.launcher.core.installer.MojangInstaller
 import com.kryon.launcher.core.instances.InstanceManager
 import com.kryon.launcher.core.modplatform.ModrinthClient
+import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.RendererPackManager
 import com.kryon.launcher.core.runtime.RuntimePackManager
 import com.kryon.launcher.core.skins.SkinRepository
@@ -96,7 +97,9 @@ class KryonApplication : Application(), ImageLoaderFactory {
                     }
                 }
                 val crashDir = File(filesDir, "crashes").apply { mkdirs() }
-                File(crashDir, "launcher_$stamp.txt").writeText(report)
+                // KRY-C32: apply the same redaction used for game crash logs so launcher
+                // reports can never persist a live session token either.
+                File(crashDir, "launcher_$stamp.txt").writeText(LaunchArgsBuilder.redactCrashReport(report))
                 // Cap stored launcher reports at 10 files so a recurring crash cannot fill storage.
                 crashDir.listFiles()
                     ?.filter { it.name.startsWith("launcher_") && it.isFile }

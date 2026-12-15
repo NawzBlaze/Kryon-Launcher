@@ -279,12 +279,16 @@ class AccountRepository(
         return account
     }
 
+    /** KRY-C23: whole select mutation is atomic; concurrent select/remove calls cannot lose updates. */
+    @Synchronized
     fun selectAccount(accountId: String): List<Account> {
         val updated = loadAccounts().map { it.copy(isSelected = it.id == accountId) }
         saveAccounts(updated)
         return updated
     }
 
+    /** KRY-C23: whole remove mutation is atomic; concurrent select/remove calls cannot lose updates. */
+    @Synchronized
     fun removeAccount(accountId: String): List<Account> {
         val remaining = loadAccounts().filterNot { it.id == accountId }
         val normalized = if (remaining.isNotEmpty() && remaining.none { it.isSelected }) {
@@ -294,6 +298,8 @@ class AccountRepository(
         return normalized
     }
 
+    /** KRY-C23: upsert-then-select runs as one atomic read-modify-write. */
+    @Synchronized
     private fun upsertAndSelect(newAccount: Account) {
         val existing = loadAccounts()
             .filterNot { it.username.equals(newAccount.username, ignoreCase = true) && it.authType == newAccount.authType }
