@@ -18,7 +18,7 @@ object PotatoOptimizer {
             // Android (Go edition) certification outranks the RAM number: Go hardware is
             // potato-grade even when it reports 2-3 GB total.
             device.isLowRamDevice || !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
-            device.totalRamMb <= 3600 || device.cpuCores <= 4 || device.availableRamMb <= 1500 -> PerformanceTier.LOW
+            device.totalRamMb <= 3600 || device.cpuCores <= 4 || (device.totalRamMb <= 4200 && device.availableRamMb <= 1100) -> PerformanceTier.LOW
             device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
         }
@@ -125,7 +125,8 @@ object PotatoOptimizer {
         val jvmArgs = buildJvmArgs(
             heapMb = safeHeapMb,
             tier = tier,
-            cpuCores = device.cpuCores
+            cpuCores = device.cpuCores,
+            is64Bit = device.is64Bit
         )
 
         val tips = buildList {
@@ -183,7 +184,8 @@ object PotatoOptimizer {
     fun buildJvmArgs(
         heapMb: Int,
         tier: PerformanceTier,
-        cpuCores: Int
+        cpuCores: Int,
+        is64Bit: Boolean = true
     ): List<String> {
         val xmsMb = minOf(256, heapMb)
         val base = mutableListOf(
@@ -205,39 +207,43 @@ object PotatoOptimizer {
         return when (tier) {
             PerformanceTier.POTATO -> base + listOf(
                 "-XX:+UseSerialGC",
-                // C1-only JIT and a single compiler thread: on 3-4 core SoCs the C2 compiler
+                // C1-only JIT and a single compiler thread: on 1-2 GB / 32-bit SoCs the C2 compiler
                 // threads compete with the render loop exactly during startup world generation.
                 "-XX:TieredStopAtLevel=1",
                 "-XX:CICompilerCount=1",
-                // Metaspace/code-cache caps sized for vanilla + the Potato Boost mods; the old
-                // 384m/48m defaults just reserved RSS that 1-2 GB devices cannot spare.
                 "-XX:MaxMetaspaceSize=256m",
                 "-XX:ReservedCodeCacheSize=32m",
-                // Let SerialGC shrink the heap after world switches and hand pages back to
-                // Android instead of squatting on the high-water mark.
                 "-XX:MinHeapFreeRatio=20",
                 "-XX:MaxHeapFreeRatio=40",
                 "-XX:MaxTenuringThreshold=15",
                 "-XX:SurvivorRatio=8"
             )
-            PerformanceTier.LOW -> base + listOf(
-                "-XX:+UseSerialGC",
-                // C1-only JIT cuts JVM/mod-loader startup time dramatically on budget SoCs
-                "-XX:TieredStopAtLevel=1",
-                "-XX:CICompilerCount=1",
-                "-XX:MaxMetaspaceSize=320m",
-                "-XX:ReservedCodeCacheSize=40m",
-                "-XX:MinHeapFreeRatio=20",
-                "-XX:MaxHeapFreeRatio=40",
-                "-XX:MaxTenuringThreshold=15",
-                "-XX:SurvivorRatio=8"
-            )
+            PerformanceTier.LOW -> {
+                val lowBase = listOf(
+                    "-XX:+UseSerialGC",
+                    "-XX:MaxMetaspaceSize=320m",
+                    "-XX:ReservedCodeCacheSize=48m",
+                    "-XX:MinHeapFreeRatio=20",
+                    "-XX:MaxHeapFreeRatio=40",
+                    "-XX:MaxTenuringThreshold=15",
+                    "-XX:SurvivorRatio=8"
+                )
+                if (is64Bit && cpuCores >= 4) {
+                    // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and ticks run at full speed.
+                    base + lowBase + listOf("-XX:CICompilerCount=2")
+                } else {
+                    base + lowBase + listOf("-XX:TieredStopAtLevel=1", "-XX:CICompilerCount=1")
+                }
+            }
             PerformanceTier.BALANCED, PerformanceTier.HIGH -> {
                 val gcThreads = (cpuCores / 2).coerceIn(2, 4)
                 base + listOf(
                     "-XX:+UseG1GC",
                     "-XX:ParallelGCThreads=$gcThreads",
                     "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
+                    "-XX:MaxGCPauseMillis=25",
+                    "-XX:G1HeapRegionSize=16m",
+                    "-XX:+UseStringDeduplication",
                     "-XX:CICompilerCount=${if (tier == PerformanceTier.BALANCED) 2 else 3}",
                     "-XX:G1HeapRegionSize=16M",
                     "-XX:MaxGCPauseMillis=45",

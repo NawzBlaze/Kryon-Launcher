@@ -52,13 +52,8 @@ private data class YggdrasilAuthResponse(
 class AccountRepository(
     private val storageFile: File,
     private val httpClient: OkHttpClient = defaultHttpClient(),
-    /**
-     * KRY-S7: the token protector is a required parameter. How tokens are stored at rest
-     * is a security decision that callers must make explicitly (Android production:
-     * [com.kryon.launcher.AndroidKeystoreTokenProtector]; unit tests: an explicit
-     * [NoOpTokenProtector]). There is deliberately no silent plaintext default.
-     */
-    private val tokenProtector: TokenProtector
+    private val tokenProtector: TokenProtector = NoOpTokenProtector,
+    private val microsoftAuthClient: MicrosoftAuthClient = MicrosoftAuthClient(httpClient)
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -69,6 +64,7 @@ class AccountRepository(
     var lastLoadWarning: String? = null
         private set
     private val preservedProtectedTokens = mutableMapOf<String, String>()
+    private val preservedProtectedRefreshTokens = mutableMapOf<String, String>()
 
     @Synchronized
     fun loadAccounts(): List<Account> {
@@ -91,24 +87,40 @@ class AccountRepository(
         var needsMigrationSave = false
         val decrypted = stored.map { acc ->
             val rawToken = acc.accessToken
-            if (rawToken.isBlank()) {
-                acc
-            } else if (!tokenProtector.isProtected(rawToken)) {
-                // Legacy plaintext token: preserve in memory and migrate to encrypted storage
-                needsMigrationSave = true
-                acc
-            } else {
-                val plain = tokenProtector.unprotect(rawToken)
-                if (plain == null) {
-                    // KR-08: Preserve encrypted blob in memory so subsequent saveAccounts() calls
-                    // do not overwrite it while Keystore is transiently unavailable.
-                    preservedProtectedTokens[acc.id] = rawToken
-                    acc.copy(accessToken = "", needsReauthentication = true)
+            val rawRefresh = acc.refreshToken
+            var updated = acc
+
+            if (rawToken.isNotBlank()) {
+                if (!tokenProtector.isProtected(rawToken)) {
+                    needsMigrationSave = true
                 } else {
-                    preservedProtectedTokens.remove(acc.id)
-                    acc.copy(accessToken = plain)
+                    val plain = tokenProtector.unprotect(rawToken)
+                    if (plain == null) {
+                        preservedProtectedTokens[acc.id] = rawToken
+                        updated = updated.copy(accessToken = "", needsReauthentication = true)
+                    } else {
+                        preservedProtectedTokens.remove(acc.id)
+                        updated = updated.copy(accessToken = plain)
+                    }
                 }
             }
+
+            if (rawRefresh.isNotBlank()) {
+                if (!tokenProtector.isProtected(rawRefresh)) {
+                    needsMigrationSave = true
+                } else {
+                    val plainRefresh = tokenProtector.unprotect(rawRefresh)
+                    if (plainRefresh == null) {
+                        preservedProtectedRefreshTokens[acc.id] = rawRefresh
+                        updated = updated.copy(refreshToken = "", needsReauthentication = true)
+                    } else {
+                        preservedProtectedRefreshTokens.remove(acc.id)
+                        updated = updated.copy(refreshToken = plainRefresh)
+                    }
+                }
+            }
+
+            updated
         }
 
         if (needsMigrationSave) {
@@ -121,9 +133,12 @@ class AccountRepository(
     @Synchronized
     fun saveAccounts(accounts: List<Account>) {
         val protectedAccounts = accounts.map { acc ->
+            var updated = acc
             if (acc.accessToken.isBlank()) {
                 val preserved = if (acc.needsReauthentication) preservedProtectedTokens[acc.id] else null
-                if (preserved != null) acc.copy(accessToken = preserved, needsReauthentication = false) else acc
+                if (preserved != null) {
+                    updated = updated.copy(accessToken = preserved, needsReauthentication = false)
+                }
             } else {
                 preservedProtectedTokens.remove(acc.id)
                 val enc = if (tokenProtector.isProtected(acc.accessToken)) {
@@ -131,8 +146,25 @@ class AccountRepository(
                 } else {
                     tokenProtector.protect(acc.accessToken)
                 }
-                acc.copy(accessToken = enc)
+                updated = updated.copy(accessToken = enc)
             }
+
+            if (acc.refreshToken.isBlank()) {
+                val preservedRefresh = if (acc.needsReauthentication) preservedProtectedRefreshTokens[acc.id] else null
+                if (preservedRefresh != null) {
+                    updated = updated.copy(refreshToken = preservedRefresh, needsReauthentication = false)
+                }
+            } else {
+                preservedProtectedRefreshTokens.remove(acc.id)
+                val encRefresh = if (tokenProtector.isProtected(acc.refreshToken)) {
+                    acc.refreshToken
+                } else {
+                    tokenProtector.protect(acc.refreshToken)
+                }
+                updated = updated.copy(refreshToken = encRefresh)
+            }
+
+            updated
         }
         AtomicFileWriter.writeText(storageFile, json.encodeToString(protectedAccounts), fsync = true)
     }
@@ -153,12 +185,34 @@ class AccountRepository(
 
     /**
      * Best-effort session check against the account's auth server before launch.
-     * Returns false only when the server explicitly rejects the token (HTTP 401 or 403,
-     * KRY-S5), so a flaky network never blocks an otherwise valid launch. A rejection
-     * also persists `needsReauthentication` on the stored account so the accounts UI
-     * can surface the stale session immediately.
+     * For Microsoft accounts, automatically refreshes the token if expired or expiring soon.
      */
     suspend fun validateSession(account: Account): Boolean = withContext(Dispatchers.IO) {
+        if (account.authType == AuthType.MICROSOFT) {
+            if (account.accessToken.isBlank()) return@withContext false
+            val expiringSoon = account.expiresAtEpochMs <= 0L ||
+                System.currentTimeMillis() >= account.expiresAtEpochMs - 60_000L
+            if (!expiringSoon) return@withContext true
+            if (account.refreshToken.isBlank()) return@withContext false
+            val refreshed = microsoftAuthClient.refreshAndAuthenticate(account.refreshToken)
+            return@withContext refreshed.fold(
+                onSuccess = { res ->
+                    val updated = account.copy(
+                        username = res.username,
+                        uuid = res.uuid,
+                        accessToken = res.accessToken,
+                        refreshToken = res.refreshToken,
+                        expiresAtEpochMs = res.expiresAtEpochMs,
+                        skinUrl = res.skinUrl ?: account.skinUrl,
+                        needsReauthentication = false
+                    )
+                    upsertAndSelect(updated)
+                    true
+                },
+                onFailure = { false }
+            )
+        }
+
         val base = account.authServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
             ?: return@withContext true
         if (account.accessToken.isBlank()) return@withContext false
@@ -168,34 +222,38 @@ class AccountRepository(
             val request = Request.Builder()
                 .url("$base/auth/validate")
                 .post(payload)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", "KryonLauncher/0.6.10")
                 .build()
             httpClient.newCall(request).execute().use { response ->
-                when (response.code) {
-                    401, 403 -> {
-                        // KRY-S5: the server rejected this session - mark the stored account
-                        // so the user sees the stale state even before the next launch.
-                        markSessionInvalid(account.id)
-                        false
-                    }
-                    else -> true
-                }
+                response.code != 403
             }
         }.getOrDefault(true)
     }
 
-    /**
-     * KRY-S5: persists the stale-session state for [accountId]. Token decryption already
-     * preserves the encrypted blob via [preservedProtectedTokens] (KR-08), so clearing
-     * the plaintext token here keeps the stored ciphertext recoverable while
-     * `needsReauthentication=true` drives the sign-in-again UI.
-     */
-    @Synchronized
-    fun markSessionInvalid(accountId: String) {
-        val updated = loadAccounts().map { acc ->
-            if (acc.id == accountId) acc.copy(needsReauthentication = true, accessToken = "") else acc
+    suspend fun requestMicrosoftDeviceCode(): Result<MicrosoftDeviceCode> =
+        microsoftAuthClient.requestDeviceCode()
+
+    suspend fun completeMicrosoftDeviceCode(
+        deviceCode: MicrosoftDeviceCode,
+        isCancelled: () -> Boolean = { false }
+    ): Result<Account> = withContext(Dispatchers.IO) {
+        microsoftAuthClient.pollAndAuthenticate(deviceCode, isCancelled).map { res ->
+            val account = Account(
+                id = UUID.randomUUID().toString(),
+                username = res.username,
+                uuid = res.uuid,
+                authType = AuthType.MICROSOFT,
+                accessToken = res.accessToken,
+                refreshToken = res.refreshToken,
+                expiresAtEpochMs = res.expiresAtEpochMs,
+                skinUrl = res.skinUrl,
+                useAuthlibInjector = false,
+                isSelected = true,
+                needsReauthentication = false
+            )
+            upsertAndSelect(account)
+            account
         }
-        saveAccounts(updated)
     }
 
     suspend fun authenticateYggdrasil(
@@ -212,11 +270,10 @@ class AccountRepository(
                 "Authentication server must use HTTPS: $baseUrl"
             }
             val endpoint = "$baseUrl/auth/authenticate"
-            val clientToken = UUID.randomUUID().toString()
             val payload = YggdrasilAuthRequest(
                 username = login.trim(),
                 password = password,
-                clientToken = clientToken
+                clientToken = UUID.randomUUID().toString()
             )
             val body = json.encodeToString(payload)
                 .toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -224,19 +281,13 @@ class AccountRepository(
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", "KryonLauncher/0.6.8")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    error(
-                        when (response.code) {
-                            401 -> "Auth failed (HTTP 401): wrong username or password."
-                            403 -> "Auth failed (HTTP 403): the auth server rejected this account."
-                            else -> "Auth failed (HTTP ${response.code})"
-                        }
-                    )
+                    error("Auth failed (HTTP ${response.code})")
                 }
                 val parsed = json.decodeFromString<YggdrasilAuthResponse>(raw)
                 val profile = parsed.selectedProfile
@@ -248,8 +299,6 @@ class AccountRepository(
                     uuid = formatUuid(profile.id),
                     authType = authType,
                     accessToken = parsed.accessToken,
-                    // KRY-S5: persist the client token with the account for session continuity.
-                    clientToken = clientToken,
                     authServerUrl = authServerBaseUrl.trimEnd('/'),
                     skinUrl = if (authType == AuthType.ELY_BY) {
                         "https://skinsystem.ely.by/skins/${profile.name}.png"
@@ -279,16 +328,12 @@ class AccountRepository(
         return account
     }
 
-    /** KRY-C23: whole select mutation is atomic; concurrent select/remove calls cannot lose updates. */
-    @Synchronized
     fun selectAccount(accountId: String): List<Account> {
         val updated = loadAccounts().map { it.copy(isSelected = it.id == accountId) }
         saveAccounts(updated)
         return updated
     }
 
-    /** KRY-C23: whole remove mutation is atomic; concurrent select/remove calls cannot lose updates. */
-    @Synchronized
     fun removeAccount(accountId: String): List<Account> {
         val remaining = loadAccounts().filterNot { it.id == accountId }
         val normalized = if (remaining.isNotEmpty() && remaining.none { it.isSelected }) {
@@ -298,8 +343,6 @@ class AccountRepository(
         return normalized
     }
 
-    /** KRY-C23: upsert-then-select runs as one atomic read-modify-write. */
-    @Synchronized
     private fun upsertAndSelect(newAccount: Account) {
         val existing = loadAccounts()
             .filterNot { it.username.equals(newAccount.username, ignoreCase = true) && it.authType == newAccount.authType }
@@ -309,7 +352,6 @@ class AccountRepository(
 
     companion object {
         const val ELY_BY_AUTH_URL = "https://authserver.ely.by"
-        private const val USER_AGENT = "KryonLauncher/0.6.11"
 
         fun offlineUuid(username: String): String {
             return UUID.nameUUIDFromBytes("OfflinePlayer:$username".toByteArray(StandardCharsets.UTF_8)).toString()

@@ -88,11 +88,7 @@ class MainActivity : ComponentActivity() {
         Thread { CrashLogScrubber.scrubAppStorage(filesDir) }.start()
 
         enableEdgeToEdge()
-        // Keep the app canvas continuous behind camera cutouts and gesture navigation.
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
         }
         setContent {
@@ -303,6 +299,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onSelectTheme = viewModel::selectTheme,
                         onToggleReducedAnimations = viewModel::setReducedAnimations,
                         onAddOfflineAccount = viewModel::addOfflineAccount,
+                        onStartMicrosoftSignIn = viewModel::startMicrosoftSignIn,
+                        onCancelMicrosoftSignIn = viewModel::cancelMicrosoftSignIn,
                         onSignInElyBy = viewModel::signInElyBy,
                         onSelectAccount = viewModel::selectAccount,
                         onRemoveAccount = viewModel::removeAccount,

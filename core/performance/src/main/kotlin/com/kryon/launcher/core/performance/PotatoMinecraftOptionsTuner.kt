@@ -89,6 +89,7 @@ object PotatoMinecraftOptionsTuner {
                 put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")
+                put("pauseOnLostFocus", "true")
             }
             PerformanceTier.LOW -> buildMap {
                 put("renderDistance", "4")
@@ -114,6 +115,7 @@ object PotatoMinecraftOptionsTuner {
                 put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")
+                put("pauseOnLostFocus", "true")
             }
             PerformanceTier.BALANCED -> buildMap {
                 put("renderDistance", "6")
@@ -137,6 +139,7 @@ object PotatoMinecraftOptionsTuner {
                 put("attackIndicator", "0")
                 put("narrator", "0")
                 put("tutorialStep", "none")
+                put("pauseOnLostFocus", "true")
             }
             PerformanceTier.HIGH -> buildMap {
                 put("renderDistance", "12")
@@ -151,6 +154,7 @@ object PotatoMinecraftOptionsTuner {
                 put("maxFps", (maxFpsOverride ?: 120).toString())
                 put("narrator", "0")
                 put("tutorialStep", "none")
+                put("pauseOnLostFocus", "true")
             }
         }
 

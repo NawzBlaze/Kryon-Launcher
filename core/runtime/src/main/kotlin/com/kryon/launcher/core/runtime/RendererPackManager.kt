@@ -288,8 +288,17 @@ class RendererPackManager(
             val stagedJna = File(stagingRoot, "jna").apply { mkdirs() }
 
             try {
-                onStatus("Downloading Android GL4ES/MobileGlues + LWJGL engine ($abi)...")
-                downloadFile(apkUrl, tempApk)
+                onStatus("Downloading engine ($abi)...")
+                downloadFile(apkUrl, tempApk) { downloaded, total ->
+                    val mbDone = "%.1f".format(downloaded / (1024.0 * 1024.0))
+                    if (total > 0L) {
+                        val mbTotal = "%.1f".format(total / (1024.0 * 1024.0))
+                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                        onStatus("Downloading engine ($abi): $mbDone / $mbTotal MB ($pct%)")
+                    } else {
+                        onStatus("Downloading engine ($abi): $mbDone MB")
+                    }
+                }
 
                 val expectedSha256 = ENGINE_APK_SHA256[abi]
                     ?: error("No pinned SHA-256 for engine ABI '$abi'; refusing to run an unverified engine.")
@@ -508,15 +517,38 @@ class RendererPackManager(
         }
     }
 
-    private fun downloadFile(url: String, target: File) {
+    private fun downloadFile(
+        url: String,
+        target: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ) {
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.dl")
         try {
             val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code} downloading ${target.name}")
-                val body = response.body?.byteStream() ?: error("Empty response for ${target.name}")
-                temp.outputStream().use { out -> body.copyTo(out) }
+                val body = response.body ?: error("Empty response for ${target.name}")
+                val totalBytes = body.contentLength()
+                val buf = ByteArray(65536)
+                var downloaded = 0L
+                var lastReportMs = 0L
+                body.byteStream().use { input ->
+                    temp.outputStream().buffered(65536).use { out ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            out.write(buf, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 400L) {
+                                lastReportMs = now
+                                onProgress(downloaded, totalBytes)
+                            }
+                        }
+                    }
+                }
+                onProgress(downloaded, totalBytes)
             }
             if (target.exists()) target.delete()
             if (!temp.renameTo(target)) {

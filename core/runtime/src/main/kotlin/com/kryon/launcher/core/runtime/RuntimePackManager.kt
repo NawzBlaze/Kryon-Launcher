@@ -117,8 +117,28 @@ class RuntimePackManager(
                         if (!response.isSuccessful) {
                             error("Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}")
                         }
-                        val body = response.body?.byteStream() ?: error("Empty JRE stream")
-                        archiveFile.outputStream().use { out -> body.copyTo(out) }
+                        val body = response.body ?: error("Empty JRE stream")
+                        val totalBytes = body.contentLength()
+                        val buf = ByteArray(65536)
+                        var downloaded = 0L
+                        var lastReportMs = 0L
+                        body.byteStream().use { input ->
+                            archiveFile.outputStream().buffered(65536).use { out ->
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read < 0) break
+                                    out.write(buf, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportMs >= 400L) {
+                                        lastReportMs = now
+                                        val mb = "%.1f".format(downloaded / (1024.0 * 1024.0))
+                                        val pct = if (totalBytes > 0L) " (${((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)}%)" else ""
+                                        onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size}): $mb MB$pct")
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // KRY-S2: the JRE is extracted and executed in-process, so every archive
@@ -141,7 +161,7 @@ class RuntimePackManager(
                     }
 
                     onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
-                    archiveFile.inputStream().use { fis ->
+                    archiveFile.inputStream().buffered(65536).use { fis ->
                         ArchiveSecurity.extractTarXzSafe(fis, stagingDir)
                     }
                     archiveFile.delete()

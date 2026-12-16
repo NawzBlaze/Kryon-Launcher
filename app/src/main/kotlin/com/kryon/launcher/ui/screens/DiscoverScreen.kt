@@ -136,6 +136,29 @@ fun DiscoverScreen(
 
         Spacer(Modifier.height(8.dp))
 
+        if (active?.modLoader == com.kryon.launcher.core.model.ModLoader.VANILLA &&
+            (state.searchResourceKind == ResourceKind.MOD || state.searchResourceKind == ResourceKind.SHADER)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Text(
+                    text = if (state.searchResourceKind == ResourceKind.MOD) {
+                        "Active instance '${active.name}' is Vanilla. Create a Fabric instance to run mods."
+                    } else {
+                        "Active instance '${active.name}' is Vanilla. Shaders require a Fabric instance with Iris."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
         // Quick Search Presets for Easy Discovery
         val quickQueries = listOf(
             "FPS Boost" to "sodium",

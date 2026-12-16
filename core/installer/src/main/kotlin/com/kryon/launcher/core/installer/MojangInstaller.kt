@@ -138,7 +138,7 @@ class MojangInstaller(
             downloadBatch(
                 stageName = "Downloading libraries",
                 items = libArtifacts.map { (url, triple) -> Triple(url, triple.first, triple.second) },
-                concurrency = 3,
+                concurrency = 6,
                 onProgress = onProgress
             )
 
@@ -163,7 +163,7 @@ class MojangInstaller(
                 downloadBatch(
                     stageName = "Downloading game assets",
                     items = assetDownloads,
-                    concurrency = 10,
+                    concurrency = 16,
                     onProgress = onProgress
                 )
             }

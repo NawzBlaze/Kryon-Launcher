@@ -86,6 +86,9 @@ data class KryonUiState(
     val isSearchingMods: Boolean = false,
     val isInstallingItem: Boolean = false,
     val isBusyAuthOrSkin: Boolean = false,
+    val microsoftDeviceCode: String? = null,
+    val microsoftVerificationUrl: String? = null,
+    val isWaitingForMicrosoftLogin: Boolean = false,
     val statusBanner: String? = null,
     val preparedGameFiles: PreparedGameFiles? = null,
     val launchPreviewSpec: LaunchSpec? = null,
@@ -733,16 +736,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Detect an expired session BEFORE booting the game, so the user gets an
                     // actionable message instead of the cryptic in-game "invalid session".
-                    if (account.authType != AuthType.OFFLINE && account.accessToken.isNotBlank()) {
-                        if (!app.accountRepository.validateSession(account)) {
+                    var activeAccount = account
+                    if (activeAccount.authType != AuthType.OFFLINE) {
+                        if (activeAccount.accessToken.isBlank() || !app.accountRepository.validateSession(activeAccount)) {
                             _uiState.update {
                                 it.copy(
-                                    statusBanner = "Login session expired for '${account.username}'. Sign in again in Settings → Accounts, then press Play.",
+                                    statusBanner = "Login session expired for '${activeAccount.username}'. Sign in again in Settings → Accounts, then press Play.",
                                     launchBlockedReason = "Session expired. Re-authenticate the account, then press Play."
                                 )
                             }
                             return@withLock
                         }
+                        // Reload in case validateSession refreshed the Microsoft token on disk.
+                        activeAccount = app.accountRepository.loadAccounts()
+                            .find { it.id == activeAccount.id }
+                            ?: activeAccount
+                        _uiState.update { it.copy(accounts = app.accountRepository.loadAccounts()) }
                     }
 
                     val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
@@ -813,7 +822,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    val authlibPath = if (account.useAuthlibInjector) {
+                    val authlibPath = if (activeAccount.useAuthlibInjector) {
                         _installProgress.value = InstallProgress("Verifying authlib-injector...", 0, 1)
                         app.authlibInjectorInstaller.ensureInstalled().fold(
                             onSuccess = { it.absolutePath },
@@ -828,8 +837,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                     val activeInstance = app.instanceManager.listInstances().find { it.id == instance.id } ?: instance
                     val activePlan = planForInstance(state.deviceProfile ?: DeviceProfile(), plan.tier, activeInstance)
-                    syncActiveSkinResourcePack(activeInstance, account, state.activeSkin)
-                    val spec = buildSpecForInstance(activeInstance, account, activePlan, authlibPath, preparedFiles)
+                    syncActiveSkinResourcePack(activeInstance, activeAccount, state.activeSkin)
+                    val spec = buildSpecForInstance(activeInstance, activeAccount, activePlan, authlibPath, preparedFiles)
                     val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
                     val engineDiag = app.rendererPackManager.diagnoseEngine()
                     val lwjglReady = app.rendererPackManager.isLwjglVersionReady(spec.lwjglVersion)
@@ -1013,19 +1022,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
             packDir.mkdirs()
             File(packDir, "pack.mcmeta").writeText(
-                """{"pack":{"pack_format":$packFormat,"description":"Kryon Active Skin"}}"""
+                """{"pack":{"pack_format":$packFormat,"supported_formats":[4,99],"description":"Kryon Active Skin"}}"""
             )
-            val targets = listOf(
-                File(packDir, "assets/minecraft/textures/entity/player/wide/steve.png"),
-                File(packDir, "assets/minecraft/textures/entity/player/slim/alex.png"),
-                File(packDir, "assets/minecraft/textures/entity/steve.png"),
-                File(packDir, "assets/minecraft/textures/entity/alex.png")
-            )
+            // MC 1.19.3+ hashes offline UUIDs across 9 default skins; cover all wide + slim + legacy paths.
+            val defaultSkinNames = listOf("alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri")
+            val targets = buildList {
+                defaultSkinNames.forEach { name ->
+                    add(File(packDir, "assets/minecraft/textures/entity/player/wide/$name.png"))
+                    add(File(packDir, "assets/minecraft/textures/entity/player/slim/$name.png"))
+                }
+                add(File(packDir, "assets/minecraft/textures/entity/steve.png"))
+                add(File(packDir, "assets/minecraft/textures/entity/alex.png"))
+            }
             targets.forEach { dest ->
                 dest.parentFile?.mkdirs()
                 skinFile.copyTo(dest, overwrite = true)
             }
 
+            enableResourcePackInOptions(instance.id, "KryonSkinPack")
+        }
+    }
+
+    private fun enableResourcePackInOptions(instanceId: String, packFileName: String) {
+        runCatching {
+            val instanceDir = app.instanceManager.instanceDir(instanceId)
+            val optionsFile = File(instanceDir, "options.txt")
+            val packEntry = "\"file/$packFileName\""
             instanceDir.mkdirs()
             val lines = if (optionsFile.isFile) optionsFile.readLines().toMutableList() else mutableListOf()
             val rpIdx = lines.indexOfFirst { it.startsWith("resourcePacks:") }
@@ -1061,7 +1083,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val engineDiagBefore = app.rendererPackManager.diagnoseEngine()
                     if (!engineDiagBefore.isReady) {
+                        _installProgress.value = InstallProgress("Setting up graphics engine...", 0, 2)
                         val engineRes = app.rendererPackManager.downloadCompleteEnginePack { status ->
+                            _installProgress.value = InstallProgress(status, 0, 2)
                             _uiState.update { it.copy(statusBanner = status) }
                         }
                         if (engineRes.isFailure) {
@@ -1088,10 +1112,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                                 return@withLock
                             }
+                        _installProgress.value = InstallProgress("Setting up Java $requiredMajor...", 1, 2)
                         val jreRes = app.runtimePackManager.downloadAndInstallJre(
                             preset = preset,
                             engineDir = app.rendererPackManager.nativeEngineDir
                         ) { status ->
+                            _installProgress.value = InstallProgress(status, 1, 2)
                             _uiState.update { it.copy(statusBanner = status) }
                         }
                         if (jreRes.isFailure) {
@@ -1141,6 +1167,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } finally {
+                    _installProgress.value = null
                     _uiState.update { it.copy(isDownloadingRuntime = false, isBusyOperation = false) }
                 }
             }
@@ -1290,6 +1317,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } finally {
+                    _installProgress.value = null
                     _uiState.update { it.copy(isDownloadingRuntime = false, isBusyOperation = false) }
                 }
             }
@@ -1326,6 +1354,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } finally {
+                    _installProgress.value = null
                     _uiState.update { it.copy(isDownloadingRuntime = false, isBusyOperation = false) }
                 }
             }
@@ -1430,6 +1459,81 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     statusBanner = "Offline profile '${account.username}' ready."
                 )
             }
+        }
+    }
+
+    private var microsoftLoginJob: Job? = null
+
+    fun startMicrosoftSignIn() {
+        microsoftLoginJob?.cancel()
+        microsoftLoginJob = viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    isBusyAuthOrSkin = true,
+                    isWaitingForMicrosoftLogin = true,
+                    microsoftDeviceCode = null,
+                    microsoftVerificationUrl = null,
+                    statusBanner = "Requesting Microsoft sign-in code..."
+                )
+            }
+            val codeResult = app.accountRepository.requestMicrosoftDeviceCode()
+            val deviceCode = codeResult.getOrElse { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusyAuthOrSkin = false,
+                        isWaitingForMicrosoftLogin = false,
+                        statusBanner = "Microsoft sign-in failed: ${err.message}"
+                    )
+                }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    microsoftDeviceCode = deviceCode.userCode,
+                    microsoftVerificationUrl = deviceCode.verificationUri,
+                    statusBanner = "Enter code ${deviceCode.userCode} at ${deviceCode.verificationUri}"
+                )
+            }
+            val authResult = app.accountRepository.completeMicrosoftDeviceCode(deviceCode) {
+                microsoftLoginJob?.isActive != true
+            }
+            _uiState.update { state ->
+                authResult.fold(
+                    onSuccess = { acc ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            isWaitingForMicrosoftLogin = false,
+                            microsoftDeviceCode = null,
+                            microsoftVerificationUrl = null,
+                            accounts = app.accountRepository.loadAccounts(),
+                            statusBanner = "Signed into Microsoft as ${acc.username}!"
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isBusyAuthOrSkin = false,
+                            isWaitingForMicrosoftLogin = false,
+                            microsoftDeviceCode = null,
+                            microsoftVerificationUrl = null,
+                            statusBanner = "Microsoft sign-in failed: ${err.message}"
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun cancelMicrosoftSignIn() {
+        microsoftLoginJob?.cancel()
+        microsoftLoginJob = null
+        _uiState.update {
+            it.copy(
+                isBusyAuthOrSkin = false,
+                isWaitingForMicrosoftLogin = false,
+                microsoftDeviceCode = null,
+                microsoftVerificationUrl = null,
+                statusBanner = "Microsoft sign-in cancelled."
+            )
         }
     }
 
@@ -1592,6 +1696,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installModrinthProject(project: ModProject) {
         val instance = _uiState.value.activeInstance ?: return
+        if (project.resourceKind == ResourceKind.MOD && instance.modLoader == ModLoader.VANILLA) {
+            _uiState.update {
+                it.copy(
+                    statusBanner = "${instance.name} uses Vanilla. Create a Fabric instance to run mods."
+                )
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
@@ -1622,14 +1734,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
+                    var setupNote = ""
+                    var latestInstance = instance
+
+                    // Auto-activate installed resource packs in options.txt so they work immediately in-game.
+                    if (project.resourceKind == ResourceKind.RESOURCE_PACK && outcome.installed.isNotEmpty()) {
+                        outcome.installed.forEach { item ->
+                            enableResourcePackInOptions(instance.id, item.fileName)
+                        }
+                        setupNote += " (activated in options.txt)"
+                    }
+
+                    // Sodium / Iris require MobileGlues (OpenGL 3.2+); GL4ES crashes or fails to render.
+                    val installedSlugsNow = outcome.installed.map { it.slug.lowercase() }.toSet()
+                    val needsMobileGlues = project.resourceKind == ResourceKind.SHADER ||
+                        installedSlugsNow.any { it in setOf("sodium", "sodium-extra", "iris") }
+
                     // Shaders require Iris (on Fabric) + MobileGlues renderer to actually render in-game.
-                    var shaderSetupNote = ""
                     if (project.resourceKind == ResourceKind.SHADER && outcome.installed.isNotEmpty()) {
                         val shaderFileName = outcome.installed.first().fileName
                         val configDir = File(app.instanceManager.instanceDir(instance.id), "config").apply { mkdirs() }
                         File(configDir, "iris.properties").writeText("shaderPack=$shaderFileName\nenableShaders=true\n")
 
-                        if (instance.modLoader == ModLoader.FABRIC && "iris" !in existing) {
+                        if (instance.modLoader != ModLoader.FABRIC) {
+                            setupNote += " (requires Fabric + Iris to render)"
+                        } else if ("iris" !in existing) {
                             val modsDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
                             val irisOutcome = modCoordinator.installBatch(
                                 targets = listOf("iris" to "Iris Shaders"),
@@ -1653,24 +1782,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                             if (irisOutcome.installed.isNotEmpty()) {
-                                shaderSetupNote = " + Iris/Sodium enabled"
+                                setupNote += " + Iris/Sodium enabled"
                             }
                         }
+                    }
 
-                        if (instance.settings.renderer != RendererBackend.MOBILE_GLUES) {
-                            val updatedInst = instance.copy(
-                                settings = instance.settings.copy(renderer = RendererBackend.MOBILE_GLUES)
-                            )
-                            app.instanceManager.saveInstance(updatedInst)
-                            shaderSetupNote += " (switched to MobileGlues)"
-                        }
+                    if (needsMobileGlues && outcome.installed.isNotEmpty() &&
+                        latestInstance.settings.renderer != RendererBackend.MOBILE_GLUES
+                    ) {
+                        latestInstance = latestInstance.copy(
+                            settings = latestInstance.settings.copy(renderer = RendererBackend.MOBILE_GLUES)
+                        )
+                        app.instanceManager.saveInstance(latestInstance)
+                        setupNote += " (switched to MobileGlues)"
                     }
 
                     val msg = when {
                         outcome.installed.isNotEmpty() -> {
                             val deps = (outcome.installed.size - 1).coerceAtLeast(0)
-                            if (deps > 0) "Installed ${project.title} (+$deps dependency)$shaderSetupNote."
-                            else "Installed ${project.title}$shaderSetupNote!"
+                            if (deps > 0) "Installed ${project.title} (+$deps dependency)$setupNote."
+                            else "Installed ${project.title}$setupNote!"
                         }
                         outcome.skipped.isNotEmpty() -> "${project.title}: ${outcome.skipped.first().second}"
                         outcome.failed.isNotEmpty() -> "${project.title} failed: ${outcome.failed.first().second}"
@@ -1683,6 +1814,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                     _uiState.update {
                         it.copy(
+                            instances = app.instanceManager.listInstances(),
                             instanceMods = updatedMods,
                             installedSlugs = trackedSlugs,
                             statusBanner = msg

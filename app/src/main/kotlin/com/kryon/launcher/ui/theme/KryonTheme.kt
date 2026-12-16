@@ -5,41 +5,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.kryon.launcher.core.model.ThemePreset
 
-/**
- * KRY-C28: true when the user asked for "Reduced Launcher Animations". Screens read this
- * to skip motion (crossfades, animated content swaps) so the toggle has a real effect -
- * and so potato-tier devices spend less time and GPU on UI transitions.
- */
-val LocalReducedAnimations = staticCompositionLocalOf { false }
-
-// Kryon's signature palette: deep botanical neutrals, soft sage and a restrained
-// amber accent. It stays readable without the familiar neon-blue gamer aesthetic.
+// Kryon's modern dark game-launcher palette: deep obsidian surfaces, crisp emerald
+// primary actions, and sky-blue secondary accents for high contrast and zero visual mud.
 private val KryonSignatureColors = darkColorScheme(
-    primary = Color(0xFFB8D4A7),
-    onPrimary = Color(0xFF1D291A),
-    primaryContainer = Color(0xFF30412D),
-    onPrimaryContainer = Color(0xFFE1EED7),
-    secondary = Color(0xFFE2B978),
-    onSecondary = Color(0xFF34230B),
-    secondaryContainer = Color(0xFF594323),
-    onSecondaryContainer = Color(0xFFF6E1BB),
-    tertiary = Color(0xFFCE9F92),
-    onTertiary = Color(0xFF351E18),
-    background = Color(0xFF111511),
-    onBackground = Color(0xFFEAEDE4),
-    surface = Color(0xFF191F19),
-    onSurface = Color(0xFFEAEDE4),
-    surfaceVariant = Color(0xFF252D25),
-    onSurfaceVariant = Color(0xFFB9C3B4),
-    outline = Color(0xFF414D40),
-    error = Color(0xFFFFB4A8),
-    errorContainer = Color(0xFF7D2E25),
-    onErrorContainer = Color(0xFFFFDAD4)
+    primary = Color(0xFF4ADE80),
+    onPrimary = Color(0xFF062111),
+    primaryContainer = Color(0xFF143824),
+    onPrimaryContainer = Color(0xFFD1FAE5),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF082332),
+    secondaryContainer = Color(0xFF13364B),
+    onSecondaryContainer = Color(0xFFD9F2FF),
+    tertiary = Color(0xFFF59E0B),
+    onTertiary = Color(0xFF2B1900),
+    background = Color(0xFF0B0F14),
+    onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF131922),
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF1E2633),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    outline = Color(0xFF334155),
+    error = Color(0xFFFB7185),
+    errorContainer = Color(0xFF5C1925),
+    onErrorContainer = Color(0xFFFFD9DF)
 )
 
 private val CatppuccinLatteColors = lightColorScheme(
@@ -75,7 +66,6 @@ private val RosePineColors = darkColorScheme(
     secondaryContainer = Color(0xFF2D4650),
     onSecondaryContainer = Color(0xFFD5F2F5),
     tertiary = Color(0xFFC4A7E7),
-    onTertiary = Color(0xFF351E18),
     background = Color(0xFF14121E),
     onBackground = Color(0xFFE0DEF4),
     surface = Color(0xFF1C1A2A),
@@ -94,7 +84,6 @@ private val FluentDarkColors = darkColorScheme(
     secondary = Color(0xFFDBB47C),
     onSecondary = Color(0xFF34250F),
     tertiary = Color(0xFFB9C8D9),
-    onTertiary = Color(0xFF351E18),
     background = Color(0xFF151715),
     onBackground = Color(0xFFF1F2EC),
     surface = Color(0xFF20231F),
@@ -113,7 +102,6 @@ private val AmoledPotatoColors = darkColorScheme(
     secondary = Color(0xFFE5BD7C),
     onSecondary = Color(0xFF1E1608),
     tertiary = Color(0xFFD6A19A),
-    onTertiary = Color(0xFF351E18),
     background = Color(0xFF000000),
     onBackground = Color(0xFFF4F3EC),
     surface = Color(0xFF090C09),
@@ -135,15 +123,10 @@ fun ThemePreset.toColorScheme(): ColorScheme = when (this) {
 @Composable
 fun KryonTheme(
     preset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
-    reducedAnimations: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
         colorScheme = preset.toColorScheme(),
-        content = {
-            CompositionLocalProvider(LocalReducedAnimations provides reducedAnimations) {
-                content()
-            }
-        }
+        content = content
     )
 }

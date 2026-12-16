@@ -34,12 +34,8 @@ data class Account(
     val uuid: String,
     val authType: AuthType,
     val accessToken: String = "",
-    /**
-     * KRY-S5: Yggdrasil client token issued at authenticate time. Persisted so session
-     * refresh and future re-auth flows can reuse the same client identity instead of
-     * minting a fresh UUID on every login (some auth servers track client tokens).
-     */
-    val clientToken: String? = null,
+    val refreshToken: String = "",
+    val expiresAtEpochMs: Long = 0L,
     val authServerUrl: String? = null,
     val skinUrl: String? = null,
     val skinModel: SkinModel = SkinModel.CLASSIC,

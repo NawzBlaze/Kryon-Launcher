@@ -196,5 +196,8 @@ data class ControlLayoutConfig(
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {
-    fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(opacity = opacity)
+    fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(
+        opacity = opacity,
+        visible = id !in setOf("voice", "offhand")
+    )
 }
