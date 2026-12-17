@@ -105,6 +105,7 @@ class MojangInstaller(
 
             val versionFolder = File(versionsDir, minecraftVersion).apply { mkdirs() }
             val versionJsonFile = File(versionFolder, "$minecraftVersion.json")
+            val verifiedMarkerFile = File(versionFolder, "$minecraftVersion.verified")
             val versionJsonText = if (
                 versionJsonFile.isFile &&
                 summary.sha1.isNotBlank() &&
@@ -114,6 +115,9 @@ class MojangInstaller(
             } else {
                 downloadText(summary.url).also { writeAtomicText(versionJsonFile, it) }
             }
+            val expectedVerifyStamp = summary.sha1.ifBlank { "verified" }
+            val fastVerifyExisting = verifiedMarkerFile.isFile &&
+                runCatching { verifiedMarkerFile.readText().trim() == expectedVerifyStamp }.getOrDefault(false)
 
             val details = json.decodeFromString<MojangVersionDetails>(versionJsonText)
 
@@ -121,8 +125,8 @@ class MojangInstaller(
             val clientArtifact = details.downloads.client
                 ?: error("Missing client download in $minecraftVersion.json")
             val clientJar = File(versionFolder, "$minecraftVersion.jar")
-            onProgress(InstallProgress("Downloading client $minecraftVersion.jar...", 0, 1))
-            downloadWithSha1(clientArtifact.url, clientJar, clientArtifact.sha1)
+            onProgress(InstallProgress("Verifying client $minecraftVersion.jar...", 0, 1))
+            downloadWithSha1(clientArtifact.url, clientJar, clientArtifact.sha1, verifyExistingSha1 = !fastVerifyExisting)
 
             // 2. Libraries (filtered for Android/Java non-desktop-native jars)
             val usableLibs = details.libraries.filter { isLibraryAllowedOnAndroid(it) }
@@ -136,9 +140,10 @@ class MojangInstaller(
             }
 
             downloadBatch(
-                stageName = "Downloading libraries",
+                stageName = if (fastVerifyExisting) "Checking libraries" else "Downloading libraries",
                 items = libArtifacts.map { (url, triple) -> Triple(url, triple.first, triple.second) },
                 concurrency = 6,
+                verifyExistingSha1 = !fastVerifyExisting,
                 onProgress = onProgress
             )
 
@@ -150,7 +155,7 @@ class MojangInstaller(
             if (assetInfo != null) {
                 val indexesDir = File(assetsDir, "indexes").apply { mkdirs() }
                 val indexFile = File(indexesDir, "${assetInfo.id}.json")
-                downloadWithSha1(assetInfo.url, indexFile, assetInfo.sha1)
+                downloadWithSha1(assetInfo.url, indexFile, assetInfo.sha1, verifyExistingSha1 = !fastVerifyExisting)
 
                 val assetIndex = json.decodeFromString<MojangAssetIndex>(indexFile.readText())
                 val objectsDir = File(assetsDir, "objects").apply { mkdirs() }
@@ -161,11 +166,16 @@ class MojangInstaller(
                 }
 
                 downloadBatch(
-                    stageName = "Downloading game assets",
+                    stageName = if (fastVerifyExisting) "Checking game assets" else "Downloading game assets",
                     items = assetDownloads,
                     concurrency = 16,
+                    verifyExistingSha1 = !fastVerifyExisting,
                     onProgress = onProgress
                 )
+            }
+
+            if (!fastVerifyExisting) {
+                writeAtomicText(verifiedMarkerFile, expectedVerifyStamp)
             }
 
             val requiredJava = details.javaVersion?.majorVersion
@@ -189,6 +199,7 @@ class MojangInstaller(
         stageName: String,
         items: List<Triple<String, File, String>>,
         concurrency: Int,
+        verifyExistingSha1: Boolean = true,
         onProgress: (InstallProgress) -> Unit
     ) = coroutineScope {
         if (items.isEmpty()) return@coroutineScope
@@ -201,7 +212,7 @@ class MojangInstaller(
         items.map { (url, file, sha1) ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
-                    downloadWithSha1(url, file, sha1)
+                    downloadWithSha1(url, file, sha1, verifyExistingSha1 = verifyExistingSha1)
                     val completed = doneCount.incrementAndGet()
                     val now = System.currentTimeMillis()
                     val prev = lastEmitMs.get()
@@ -213,9 +224,14 @@ class MojangInstaller(
         }.awaitAll()
     }
 
-    internal fun downloadWithSha1(url: String, target: File, expectedSha1: String) {
+    internal fun downloadWithSha1(
+        url: String,
+        target: File,
+        expectedSha1: String,
+        verifyExistingSha1: Boolean = true
+    ) {
         if (target.exists() && target.length() > 0L) {
-            if (expectedSha1.isBlank() || sha1Hex(target).equals(expectedSha1, ignoreCase = true)) {
+            if (!verifyExistingSha1 || expectedSha1.isBlank() || sha1Hex(target).equals(expectedSha1, ignoreCase = true)) {
                 return
             }
         }

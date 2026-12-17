@@ -328,12 +328,27 @@ class AccountRepository(
         return account
     }
 
+    @Synchronized
     fun selectAccount(accountId: String): List<Account> {
         val updated = loadAccounts().map { it.copy(isSelected = it.id == accountId) }
         saveAccounts(updated)
         return updated
     }
 
+    @Synchronized
+    fun markSessionInvalid(accountId: String): List<Account> {
+        preservedProtectedTokens.remove(accountId)
+        preservedProtectedRefreshTokens.remove(accountId)
+        val updated = loadAccounts().map { acc ->
+            if (acc.id == accountId) {
+                acc.copy(accessToken = "", refreshToken = "", needsReauthentication = true)
+            } else acc
+        }
+        saveAccounts(updated)
+        return updated
+    }
+
+    @Synchronized
     fun removeAccount(accountId: String): List<Account> {
         val remaining = loadAccounts().filterNot { it.id == accountId }
         val normalized = if (remaining.isNotEmpty() && remaining.none { it.isSelected }) {

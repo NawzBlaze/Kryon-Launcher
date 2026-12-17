@@ -1,6 +1,7 @@
 package com.kryon.launcher.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,7 +14,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,18 +27,45 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.SkinModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
+private object SkinBitmapCache {
+    private val cache = LruCache<String, ImageBitmap>(24)
+
+    fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        synchronized(cache) { cache.put(key, bitmap) }
+    }
+}
+
 @Composable
 private fun rememberSkinBitmap(localFilePath: String?): ImageBitmap? {
-    return remember(localFilePath) {
-        if (localFilePath.isNullOrBlank()) null
-        else runCatching {
-            val file = File(localFilePath)
-            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
-        }.getOrNull()
+    val initial = localFilePath?.takeIf { it.isNotBlank() }?.let { SkinBitmapCache.get(it) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = initial, key1 = localFilePath) {
+        if (localFilePath.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        SkinBitmapCache.get(localFilePath)?.let {
+            value = it
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(localFilePath)
+                if (file.isFile) {
+                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.also {
+                        SkinBitmapCache.put(localFilePath, it)
+                    }
+                } else null
+            }.getOrNull()
+        }
     }
+    return bitmap
 }
 
 /**

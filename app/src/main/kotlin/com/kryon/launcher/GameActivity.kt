@@ -1344,20 +1344,28 @@ class GameActivity : ComponentActivity() {
 
             CallbackBridge.nativeSetUseInputStackQueue(true)
 
-            val safeSummary = LaunchArgsBuilder.redactSensitiveArgs(config.launchArgs)
+            val scaledLaunchArgs = config.launchArgs.map { arg ->
+                when {
+                    arg.startsWith("-Dglfwstub.windowWidth=") -> "-Dglfwstub.windowWidth=$width"
+                    arg.startsWith("-Dglfwstub.windowHeight=") -> "-Dglfwstub.windowHeight=$height"
+                    arg.startsWith("-Dcacio.managed.screensize=") -> "-Dcacio.managed.screensize=${width}x$height"
+                    else -> arg
+                }
+            }
+            val safeSummary = LaunchArgsBuilder.redactSensitiveArgs(scaledLaunchArgs)
                 .filterNot { it.startsWith("-cp") || it.endsWith(".jar") }
                 .take(20)
                 .joinToString(" ")
             launchStage = "Calling VMLauncher.launchJVM / JLI_Launch"
             saveLaunchCheckpoint(config, launchStage)
-            bootMark("calling VMLauncher.launchJVM (${config.launchArgs.size} args)")
+            bootMark("calling VMLauncher.launchJVM (${scaledLaunchArgs.size} args, ${width}x$height)")
             if (!surfaceAlive) {
                 error("Game surface was destroyed before the JVM finished booting; aborting instead of starting a windowless JVM.")
             }
-            log("Phase 5/5: Launching JVM (${config.launchArgs.size} args): $safeSummary ...")
-            android.util.Log.e("KryonGame", "Phase 5/5 args(${config.launchArgs.size}): $safeSummary")
+            log("Phase 5/5: Launching JVM (${scaledLaunchArgs.size} args, ${width}x$height): $safeSummary ...")
+            android.util.Log.e("KryonGame", "Phase 5/5 args(${scaledLaunchArgs.size}): $safeSummary")
 
-            val code = VMLauncher.launchJVM(config.launchArgs.toTypedArray())
+            val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
             if (code == 0 || exitListenerHandled) clearLaunchCheckpoint() else saveLaunchCheckpoint(config, launchStage)
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
@@ -1590,8 +1598,10 @@ class GameActivity : ComponentActivity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             startActivity(intent)
+            finishAndRemoveTask()
+        } else {
+            finish()
         }
-        finishAndRemoveTask()
         if (jvmStarted || jvmStartedProcessWide) {
             // Ask the in-process JVM to shut down gracefully first: shutdown hooks flush
             // logs and give Minecraft/mods a chance to save. Hard-kill only if it hangs.

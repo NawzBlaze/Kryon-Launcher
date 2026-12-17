@@ -178,10 +178,15 @@ class RendererPackManager(
             val specific = File(jnaRootDir, jnaVersion)
             if (File(specific, "libjnidispatch.so").isFile) return specific
         }
-        // Fallback: latest extracted JNA or nativeEngineDir's libjnidispatch.so
+        // Fallback: highest numeric JNA version (so 5.13.0 beats 5.9.0) or nativeEngineDir's libjnidispatch.so
         val latest = jnaRootDir.listFiles()
             ?.filter { it.isDirectory && File(it, "libjnidispatch.so").isFile }
-            ?.maxByOrNull { it.name }
+            ?.maxWithOrNull(compareBy<File> { dir ->
+                val parts = dir.name.split('.').map { it.toIntOrNull() ?: 0 }
+                (parts.getOrElse(0) { 0 } * 1_000_000L) +
+                    (parts.getOrElse(1) { 0 } * 1_000L) +
+                    parts.getOrElse(2) { 0 }
+            }.thenBy { it.name })
         return latest ?: nativeEngineDir.takeIf { File(it, "libjnidispatch.so").isFile }
     }
 

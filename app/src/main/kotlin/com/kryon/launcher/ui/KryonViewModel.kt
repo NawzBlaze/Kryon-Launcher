@@ -1,4 +1,4 @@
-package com.kryon.launcher.ui
+﻿package com.kryon.launcher.ui
 
 import android.app.Activity
 import android.app.ActivityManager
@@ -44,6 +44,8 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -137,8 +139,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
     private var displayedCrashFiles: List<File> = emptyList()
 
+    private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.e("KryonLauncher", "Unhandled background error", throwable)
+        _installProgress.value = null
+        _uiState.update {
+            it.copy(
+                isBusyOperation = false,
+                isDownloadingRuntime = false,
+                isInstallingItem = false,
+                isBusyAuthOrSkin = false,
+                isSearchingMods = false,
+                isWaitingForMicrosoftLogin = false,
+                statusBanner = "Unexpected error: ${throwable.message ?: throwable.javaClass.simpleName}"
+            )
+        }
+    }
+
     init {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             runCatching { bootstrap() }.onFailure { err ->
                 android.util.Log.e("KryonLauncher", "Bootstrap failed", err)
                 _uiState.update {
@@ -181,7 +199,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // Phase 4 first-run onboarding: if the user has never completed setup AND has no
         // instances, show the onboarding wizard instead of auto-creating a default instance.
         // The old code silently created a "Survival <version>" instance (later just
-        // "Minecraft <version>") with no user input — the user never got to name their
+        // "Minecraft <version>") with no user input â€” the user never got to name their
         // instance, pick a version, or choose a performance tier. Now the wizard collects
         // those three choices and calls completeOnboarding() to create the instance.
         val shouldShowOnboarding = instances.isEmpty() && !onboardingCompleted
@@ -318,7 +336,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val cleanPlayer = playerName.trim().take(16).ifEmpty { "Player" }
                 val existingAccounts = app.accountRepository.loadAccounts()
@@ -415,7 +433,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 val current = app.instanceManager.listInstances().firstOrNull { it.id == instanceId }
@@ -433,7 +451,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectInstance(instanceId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 val instances = app.instanceManager.listInstances()
@@ -475,7 +493,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBanner = parsed.unsupportedReason()) }
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val plan = _uiState.value.optimizationPlan
                 val created = app.instanceManager.createInstance(
@@ -514,7 +532,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteInstance(instanceId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 app.instanceManager.deleteInstance(instanceId)
                 val remaining = app.instanceManager.listInstances()
@@ -542,7 +560,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyPerformancePreset(tier: PerformanceTier) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance
@@ -585,7 +603,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateInstanceRenderer(renderer: RendererBackend, scalePercent: Int, maxMemoryMb: Int? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val device = _uiState.value.deviceProfile
@@ -610,7 +628,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
                         optimizationPlan = updatedPlan ?: it.optimizationPlan,
-                        statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% • ${safeMem} MB heap"
+                        statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% â€¢ ${safeMem} MB heap"
                     )
                 }
             }
@@ -618,7 +636,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateInstanceGuiScale(guiScale: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val clamped = guiScale.coerceIn(0, 4)
@@ -664,7 +682,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateInstanceRenderDistance(distance: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val clamped = distance.coerceIn(2, 16)
@@ -687,7 +705,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBanner = "Another operation is running. Try again in a moment.") }
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             // Renames mod JARs while installs/launches may be scanning the same directory:
             // run under the shared operation lock so the file list can never be half-toggled.
             operationMutex.withLock {
@@ -725,7 +743,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
@@ -741,7 +759,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (activeAccount.accessToken.isBlank() || !app.accountRepository.validateSession(activeAccount)) {
                             _uiState.update {
                                 it.copy(
-                                    statusBanner = "Login session expired for '${activeAccount.username}'. Sign in again in Settings → Accounts, then press Play.",
+                                    statusBanner = "Login session expired for '${activeAccount.username}'. Sign in again in Settings â†’ Accounts, then press Play.",
                                     launchBlockedReason = "Session expired. Re-authenticate the account, then press Play."
                                 )
                             }
@@ -974,7 +992,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Generates a lightweight local resource pack for offline accounts so the user's selected
-     * skin actually appears in-game on all supported Minecraft versions (1.13–26.x).
+     * skin actually appears in-game on all supported Minecraft versions (1.13â€“26.x).
      */
     private fun syncActiveSkinResourcePack(
         instance: MinecraftInstance,
@@ -1076,7 +1094,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun installCompleteRuntime(requiredMajor: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Setting up Java & Graphics Engine...") }
@@ -1196,7 +1214,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         launchDispatchInProgress = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             try {
                 // KR-15: Re-profile live free RAM immediately before launch.
                 val freshDevice = DeviceProfiler.inspect(app)
@@ -1286,7 +1304,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun installRecommendedJre(requiredMajor: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Downloading Java $requiredMajor...") }
@@ -1325,7 +1343,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLocalJreUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Validating & importing Java archive...") }
@@ -1362,7 +1380,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importRendererZipUri(backend: RendererBackend, uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
@@ -1394,7 +1412,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLwjglZipUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
@@ -1451,7 +1469,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addOfflineAccount(username: String) {
         // Disk + Keystore writes: never on the main thread (ANR risk on 2 GB devices).
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val account = app.accountRepository.addOfflineAccount(username)
             _uiState.update {
                 it.copy(
@@ -1466,7 +1484,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startMicrosoftSignIn() {
         microsoftLoginJob?.cancel()
-        microsoftLoginJob = viewModelScope.launch(Dispatchers.IO) {
+        microsoftLoginJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update {
                 it.copy(
                     isBusyAuthOrSkin = true,
@@ -1538,7 +1556,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signInElyBy(login: String, password: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val result = app.accountRepository.authenticateYggdrasil(
                 authType = AuthType.ELY_BY,
@@ -1567,19 +1585,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAccount(accountId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(accounts = app.accountRepository.selectAccount(accountId)) }
         }
     }
 
     fun removeAccount(accountId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(accounts = app.accountRepository.removeAccount(accountId)) }
         }
     }
 
     fun fetchOnlineSkin(username: String, model: SkinModel = SkinModel.CLASSIC) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchOnlineSkin(username, model)
             _uiState.update { state ->
@@ -1603,7 +1621,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun fetchElyBySkin(username: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchFromElyBy(username)
             _uiState.update { state ->
@@ -1627,7 +1645,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLocalSkin(name: String, pngBytes: ByteArray, model: SkinModel) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val res = app.skinRepository.importLocalPng(name, pngBytes, model)
             _uiState.update { state ->
                 res.fold(
@@ -1646,13 +1664,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setActiveSkin(skinId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(skins = app.skinRepository.setActiveSkin(skinId)) }
         }
     }
 
     fun deleteSkin(skinId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(skins = app.skinRepository.deleteSkin(skinId)) }
         }
     }
@@ -1673,7 +1691,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val active = state.activeInstance
         modrinthSearchJob?.cancel()
-        modrinthSearchJob = viewModelScope.launch(Dispatchers.IO) {
+        modrinthSearchJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isSearchingMods = true) }
             val res = app.modrinthClient.search(
                 ModSearchQuery(
@@ -1704,7 +1722,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Installing ${project.title}...") }
@@ -1843,7 +1861,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val result = app.modrinthClient.getCompatibleVersions(
                 projectIdOrSlug = projectId,
                 minecraftVersion = instance.minecraftVersion,
@@ -1897,7 +1915,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val projectId = resource.modrinthProjectId ?: return
         if (_uiState.value.availableModVersions.none { it.id == versionId }) return
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update {
@@ -1979,7 +1997,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) return@launch
             operationMutex.withLock {
                 _uiState.update { it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Checking & installing Potato Boost mods...") }
@@ -2076,7 +2094,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkLastGameCrash() {
         if (crashCheckJob?.isActive == true) return
-        crashCheckJob = viewModelScope.launch(Dispatchers.IO) {
+        crashCheckJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val crashDir = File(app.filesDir, "crashes").apply { mkdirs() }
 
             app.instanceManager.listInstances().forEach { inst ->
@@ -2181,7 +2199,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         displayedCrashFiles = emptyList()
         _crashReportText.value = null
         if (!deleteLogs) return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             toClear.forEach { runCatching { it.delete() } }
         }
     }
