@@ -981,6 +981,7 @@ private fun BedrockHoldAction(
     onRelease: () -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     DisposableEffect(Unit) {
         onDispose {
@@ -995,11 +996,16 @@ private fun BedrockHoldAction(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
+            .graphicsLayer {
+                val s = if (pressed) 0.92f else 1f
+                scaleX = s
+                scaleY = s
+            }
             .clip(CircleShape)
-            .background(if (pressed) Color(0xCC38BDF8) else Color(0x66121722))
+            .background(if (pressed) Color(0xD938BDF8) else Color(0x8A0E1420))
             .border(
-                width = 1.5.dp,
-                color = if (pressed) Color(0xFFE2E8F0) else Color(0x6694A3B8),
+                width = if (pressed) 2.dp else 1.2.dp,
+                color = if (pressed) Color(0xFFF8FAFC) else Color(0x77CBD5E1),
                 shape = CircleShape
             )
             .semantics {
@@ -1012,6 +1018,7 @@ private fun BedrockHoldAction(
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             pressed = true
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPress()
                             try {
                                 waitForUpOrCancellation()
@@ -1027,7 +1034,7 @@ private fun BedrockHoldAction(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (pressed) Color.Black else Color(0xFFF1F5F9),
+            tint = if (pressed) Color.Black else Color(0xFFF8FAFC),
             modifier = Modifier.size(size * 0.48f)
         )
     }
@@ -1042,27 +1049,35 @@ private fun BedrockSquareAction(
     enabled: Boolean,
     onTapToggle: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (active) Color(0xCC34D399) else Color(0x66121722))
+            .background(if (active) Color(0xD934D399) else Color(0x8A0E1420))
             .border(
-                width = 1.5.dp,
-                color = if (active) Color(0xFFE2E8F0) else Color(0x6694A3B8),
+                width = if (active) 2.dp else 1.2.dp,
+                color = if (active) Color(0xFFF8FAFC) else Color(0x77CBD5E1),
                 shape = CircleShape
             )
             .semantics {
                 contentDescription = label
                 role = Role.Button
             }
-            .then(if (enabled) Modifier.clickable { onTapToggle() } else Modifier)
+            .then(
+                if (enabled) {
+                    Modifier.clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTapToggle()
+                    }
+                } else Modifier
+            )
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (active) Color.Black else Color(0xFFF1F5F9),
+            tint = if (active) Color.Black else Color(0xFFF8FAFC),
             modifier = Modifier.size(size * 0.46f)
         )
     }

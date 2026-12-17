@@ -452,7 +452,8 @@ class ModInstallCoordinator(
                     if (depId !in activeProjectFiles) {
                         installRecursive(depId, depTitle, depth + 1)
                     } else if (!dep.versionId.isNullOrBlank()) {
-                        // Ensure the exact required dependency version is installed (e.g. Iris -> Sodium).
+                        // Only install the exact pinned dependency version if no newer/existing
+                        // file is already installed, or if the existing file is older.
                         val exactVersions = api.getCompatibleVersions(
                             projectIdOrSlug = depId,
                             minecraftVersion = minecraftVersion,
@@ -460,8 +461,16 @@ class ModInstallCoordinator(
                             resourceKind = resourceKind
                         ).getOrDefault(emptyList())
                         val exactVer = exactVersions.firstOrNull { it.id == dep.versionId }
+                        val existingVerIdx = exactVersions.indexOfFirst { v ->
+                            v.files.any { it.fileName == activeProjectFiles[depId] }
+                        }
+                        val exactVerIdx = exactVersions.indexOfFirst { it.id == dep.versionId }
+                        // Modrinth returns newest first: smaller index = newer version.
+                        // Never downgrade an already-installed newer dependency (e.g. Sodium 0.8.15
+                        // required by Sodium Extra when Iris pins Sodium 0.8.13).
+                        val shouldReplace = existingVerIdx == -1 || (exactVerIdx != -1 && exactVerIdx < existingVerIdx)
                         val exactArtifact = exactVer?.files?.firstOrNull { it.primary } ?: exactVer?.files?.firstOrNull()
-                        if (exactArtifact != null && activeProjectFiles[depId] != exactArtifact.fileName) {
+                        if (shouldReplace && exactArtifact != null && activeProjectFiles[depId] != exactArtifact.fileName) {
                             val dlDep = api.downloadArtifact(exactArtifact, destinationDir)
                             if (dlDep.isSuccess) {
                                 val oldName = activeProjectFiles[depId]

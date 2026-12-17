@@ -1,0 +1,668 @@
+package com.kryon.launcher.game
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.lwjgl.glfw.CallbackBridge
+import kotlin.math.roundToInt
+
+private const val KEY_ESCAPE = 256
+private const val KEY_ENTER = 257
+private const val KEY_TAB = 258
+private const val KEY_BACKSPACE = 259
+private const val KEY_RIGHT = 262
+private const val KEY_LEFT = 263
+private const val KEY_DOWN = 264
+private const val KEY_UP = 265
+private const val KEY_A = 65
+private const val KEY_V = 86
+private const val KEY_F1 = 290
+private const val KEY_F3 = 292
+private const val KEY_LEFT_CONTROL = 341
+
+private enum class KeyboardShiftState {
+    OFF,
+    ONCE,
+    CAPS_LOCK
+}
+
+private enum class KeyboardLayer {
+    ALPHA,
+    SYMBOLS
+}
+
+private object GlfwKeyboardDispatcher {
+    fun tapKey(hostBridgeLoaded: Boolean, glfwKey: Int) {
+        if (!hostBridgeLoaded) return
+        CallbackBridge.sendKeyPress(glfwKey, true)
+        CallbackBridge.sendKeyPress(glfwKey, false)
+    }
+
+    fun sendChar(hostBridgeLoaded: Boolean, ch: Char) {
+        if (!hostBridgeLoaded) return
+        CallbackBridge.sendChar(ch)
+    }
+
+    fun selectAllAndClear(hostBridgeLoaded: Boolean, onClearDraft: () -> Unit) {
+        if (hostBridgeLoaded) {
+            CallbackBridge.sendKeyPress(KEY_LEFT_CONTROL, true)
+            CallbackBridge.sendKeyPress(KEY_A, true)
+            CallbackBridge.sendKeyPress(KEY_A, false)
+            CallbackBridge.sendKeyPress(KEY_LEFT_CONTROL, false)
+            tapKey(true, KEY_BACKSPACE)
+        }
+        onClearDraft()
+    }
+
+    fun pasteClipboard(
+        ctx: Context,
+        hostBridgeLoaded: Boolean,
+        sendLiveChars: Boolean,
+        currentDraft: String,
+        onDraftChange: (String) -> Unit
+    ) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
+            ?.replace("\r", "")
+            ?.replace("\n", " ")
+            .orEmpty()
+        if (clip.isEmpty()) return
+        if (hostBridgeLoaded && sendLiveChars) {
+            clip.forEach { ch -> CallbackBridge.sendChar(ch) }
+        }
+        onDraftChange(currentDraft + clip)
+    }
+
+    fun pasteShortcut(hostBridgeLoaded: Boolean) {
+        if (!hostBridgeLoaded) return
+        CallbackBridge.sendKeyPress(KEY_LEFT_CONTROL, true)
+        CallbackBridge.sendKeyPress(KEY_V, true)
+        CallbackBridge.sendKeyPress(KEY_V, false)
+        CallbackBridge.sendKeyPress(KEY_LEFT_CONTROL, false)
+    }
+}
+
+/**
+ * Dual-mode keyboard architecture for Minecraft Java on Android:
+ * - In menus (`!isGrabbed && !useSystemIme`): responsive built-in soft keyboard with 3-state Shift,
+ *   symbol layer, haptic feedback, and hold-to-repeat Backspace / Arrow keys.
+ * - In-world chat or System IME mode: sleek draggable glass bar with live diff/send, `/` command
+ *   shortcut, clipboard paste, and quick utility keys.
+ */
+@Composable
+fun BoxScope.GameKeyboardBar(
+    chatDraft: String,
+    offsetX: Float,
+    offsetY: Float,
+    isGrabbed: Boolean,
+    hostBridgeLoaded: Boolean,
+    onDraftChange: (String) -> Unit,
+    onDragOffset: (Float, Float) -> Unit,
+    onClose: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var showExtraKeys by remember { mutableStateOf(false) }
+    var useSystemIme by remember(isGrabbed) { mutableStateOf(isGrabbed) }
+    var shiftState by remember { mutableStateOf(KeyboardShiftState.OFF) }
+    var layer by remember { mutableStateOf(KeyboardLayer.ALPHA) }
+
+    LaunchedEffect(useSystemIme) {
+        if (useSystemIme) {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
+
+    fun submitInput() {
+        if (hostBridgeLoaded && isGrabbed) {
+            chatDraft.forEach { ch -> CallbackBridge.sendChar(ch) }
+            GlfwKeyboardDispatcher.tapKey(true, KEY_ENTER)
+        }
+        onDraftChange("")
+        keyboardController?.hide()
+        onClose()
+    }
+
+    if (!isGrabbed && !useSystemIme) {
+        ProBuiltInSoftKeyboard(
+            offsetX = offsetX,
+            offsetY = offsetY,
+            shiftState = shiftState,
+            layer = layer,
+            onChar = { ch ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                GlfwKeyboardDispatcher.sendChar(hostBridgeLoaded, ch)
+                if (shiftState == KeyboardShiftState.ONCE && ch.isLetter()) {
+                    shiftState = KeyboardShiftState.OFF
+                }
+            },
+            onTapKey = { key ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, key)
+            },
+            onCycleShift = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                shiftState = when (shiftState) {
+                    KeyboardShiftState.OFF -> KeyboardShiftState.ONCE
+                    KeyboardShiftState.ONCE -> KeyboardShiftState.CAPS_LOCK
+                    KeyboardShiftState.CAPS_LOCK -> KeyboardShiftState.OFF
+                }
+            },
+            onToggleLayer = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                layer = if (layer == KeyboardLayer.ALPHA) KeyboardLayer.SYMBOLS else KeyboardLayer.ALPHA
+            },
+            onClearAll = {
+                GlfwKeyboardDispatcher.selectAllAndClear(hostBridgeLoaded) { onDraftChange("") }
+            },
+            onPaste = {
+                GlfwKeyboardDispatcher.pasteClipboard(
+                    ctx = ctx,
+                    hostBridgeLoaded = hostBridgeLoaded,
+                    sendLiveChars = true,
+                    currentDraft = chatDraft,
+                    onDraftChange = onDraftChange
+                )
+            },
+            onSwitchToSystemIme = { useSystemIme = true },
+            onDragOffset = onDragOffset,
+            onClose = onClose
+        )
+        return
+    }
+
+    Surface(
+        color = Color(0xEC0B0F17),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+            .padding(top = 8.dp, start = 10.dp)
+            .fillMaxWidth(0.54f)
+            .widthIn(min = 300.dp, max = 480.dp)
+            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "⠿",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .pointerInput(Unit) {
+                            detectDragGestures { _, dragAmount ->
+                                onDragOffset(dragAmount.x, dragAmount.y)
+                            }
+                        }
+                        .padding(horizontal = 2.dp)
+                )
+
+                if (isGrabbed) {
+                    SmallHudPill("/", bgColor = Color(0x661E3A5F)) {
+                        if (!chatDraft.startsWith("/")) {
+                            onDraftChange("/$chatDraft")
+                        }
+                    }
+                }
+
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF151E2C))
+                        .border(1.dp, Color(0x4494A3B8), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp)
+                ) {
+                    if (chatDraft.isEmpty()) {
+                        Text(
+                            text = if (isGrabbed) "Chat or /command..." else "Type text...",
+                            color = Color(0xFF64748B),
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                    BasicTextField(
+                        value = chatDraft,
+                        onValueChange = { newText ->
+                            if (!isGrabbed && hostBridgeLoaded) {
+                                var prefix = 0
+                                val minLen = minOf(chatDraft.length, newText.length)
+                                while (prefix < minLen && chatDraft[prefix] == newText[prefix]) prefix++
+                                var suffix = 0
+                                val maxSuffix = minLen - prefix
+                                while (suffix < maxSuffix &&
+                                    chatDraft[chatDraft.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+                                ) suffix++
+                                repeat(chatDraft.length - prefix - suffix) {
+                                    GlfwKeyboardDispatcher.tapKey(true, KEY_BACKSPACE)
+                                }
+                                for (i in prefix until newText.length - suffix) {
+                                    CallbackBridge.sendChar(newText[i])
+                                }
+                            }
+                            onDraftChange(newText)
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color(0xFFF1F5F9), fontSize = 13.sp),
+                        cursorBrush = SolidColor(Color(0xFF38BDF8)),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+                }
+
+                CompactBarIconBtn(Icons.Default.ContentPaste, "Paste") {
+                    GlfwKeyboardDispatcher.pasteClipboard(
+                        ctx = ctx,
+                        hostBridgeLoaded = hostBridgeLoaded,
+                        sendLiveChars = !isGrabbed,
+                        currentDraft = chatDraft,
+                        onDraftChange = onDraftChange
+                    )
+                }
+                CompactBarIconBtn(
+                    icon = if (isGrabbed) Icons.AutoMirrored.Filled.Send else Icons.Default.Check,
+                    contentDescription = if (isGrabbed) "Send" else "Done",
+                    bgColor = Color(0xCC34D399),
+                    tint = Color.Black
+                ) { submitInput() }
+                if (!isGrabbed) {
+                    SmallHudPill("Mini") { useSystemIme = false }
+                }
+                CompactBarIconBtn(Icons.Default.MoreHoriz, "More Keys") {
+                    showExtraKeys = !showExtraKeys
+                }
+                CompactBarIconBtn(Icons.Default.Close, "Close") {
+                    keyboardController?.hide()
+                    onClose()
+                }
+            }
+
+            if (showExtraKeys) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    SmallHudPill("Enter") {
+                        GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_ENTER)
+                        onDraftChange("")
+                        keyboardController?.hide()
+                        onClose()
+                    }
+                    SmallHudPill("Esc") {
+                        GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_ESCAPE)
+                        onDraftChange("")
+                        keyboardController?.hide()
+                        onClose()
+                    }
+                    SmallHudPill("Tab") {
+                        GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_TAB)
+                    }
+                    SmallHudPill("Ctrl+V") {
+                        GlfwKeyboardDispatcher.pasteShortcut(hostBridgeLoaded)
+                    }
+                    SmallHudPill("↑") { GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_UP) }
+                    SmallHudPill("↓") { GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_DOWN) }
+                    SmallHudPill("F3") { GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_F3) }
+                    SmallHudPill("F1") { GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_F1) }
+                    SmallHudPill("Clear") {
+                        GlfwKeyboardDispatcher.selectAllAndClear(hostBridgeLoaded) { onDraftChange("") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ProBuiltInSoftKeyboard(
+    offsetX: Float,
+    offsetY: Float,
+    shiftState: KeyboardShiftState,
+    layer: KeyboardLayer,
+    onChar: (Char) -> Unit,
+    onTapKey: (Int) -> Unit,
+    onCycleShift: () -> Unit,
+    onToggleLayer: () -> Unit,
+    onClearAll: () -> Unit,
+    onPaste: () -> Unit,
+    onSwitchToSystemIme: () -> Unit,
+    onDragOffset: (Float, Float) -> Unit,
+    onClose: () -> Unit
+) {
+    val upper = shiftState != KeyboardShiftState.OFF
+    Surface(
+        color = Color(0xEC0B0F17),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+            .padding(bottom = 8.dp)
+            .fillMaxWidth(0.76f)
+            .widthIn(min = 340.dp, max = 540.dp)
+            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectDragGestures { _, dragAmount ->
+                            onDragOffset(dragAmount.x, dragAmount.y)
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = "⠿ Kryon Pro Keyboard",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                SmallHudPill("Clear All", bgColor = Color(0x667F1D1D), textColor = Color(0xFFFECACA), onClick = onClearAll)
+                SmallHudPill("Paste", bgColor = Color(0x661E3A5F), onClick = onPaste)
+                SmallHudPill("Sys IME", bgColor = Color(0x55334155), onClick = onSwitchToSystemIme)
+                SmallHudPill("Done", bgColor = Color(0xCC34D399), textColor = Color.Black, onClick = onClose)
+            }
+
+            if (layer == KeyboardLayer.ALPHA) {
+                val row1 = if (upper) {
+                    listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", ":")
+                } else {
+                    listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":", "-")
+                }
+                KeyRow(row1, onChar)
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p").forEach { key ->
+                        val ch = if (upper) key.uppercase()[0] else key[0]
+                        MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                    }
+                    RepeatableKeyButton(
+                        label = "⌫",
+                        bgColor = Color(0x887F1D1D),
+                        modifier = Modifier.weight(1.45f),
+                        onRepeat = { onTapKey(KEY_BACKSPACE) }
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "/").forEach { key ->
+                        val ch = if (upper && key[0].isLetter()) key.uppercase()[0] else key[0]
+                        MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val shiftLabel = when (shiftState) {
+                        KeyboardShiftState.OFF -> "⇧"
+                        KeyboardShiftState.ONCE -> "⇧ 1"
+                        KeyboardShiftState.CAPS_LOCK -> "⇪ CAPS"
+                    }
+                    MiniKeyButton(
+                        label = shiftLabel,
+                        bgColor = if (upper) Color(0xCC38BDF8) else Color(0x66334155),
+                        textColor = if (upper) Color.Black else Color(0xFFF1F5F9),
+                        modifier = Modifier.weight(1.45f),
+                        onClick = onCycleShift
+                    )
+                    listOf("z", "x", "c", "v", "b", "n", "m", "_").forEach { key ->
+                        val ch = if (upper && key[0].isLetter()) key.uppercase()[0] else key[0]
+                        MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                    }
+                    MiniKeyButton(
+                        label = "Tab",
+                        bgColor = Color(0x661E3A5F),
+                        modifier = Modifier.weight(1.3f),
+                        onClick = { onTapKey(KEY_TAB) }
+                    )
+                }
+            } else {
+                KeyRow(listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_"), onChar)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("-", "+", "=", "/", "\\", "|", "~", "`", "?", "!").forEach { key ->
+                        MiniKeyButton(key, Modifier.weight(1f)) { onChar(key[0]) }
+                    }
+                    RepeatableKeyButton(
+                        label = "⌫",
+                        bgColor = Color(0x887F1D1D),
+                        modifier = Modifier.weight(1.45f),
+                        onRepeat = { onTapKey(KEY_BACKSPACE) }
+                    )
+                }
+                KeyRow(listOf("[", "]", "{", "}", "<", ">", ";", ":", "'", "\""), onChar)
+                KeyRow(listOf(",", ".", "/", ":", "-", "_", "@", "#", "*", "+"), onChar)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MiniKeyButton(
+                    label = if (layer == KeyboardLayer.ALPHA) "?123" else "ABC",
+                    bgColor = Color(0x661E3A5F),
+                    modifier = Modifier.weight(1.35f),
+                    onClick = onToggleLayer
+                )
+                MiniKeyButton(
+                    label = "Esc",
+                    bgColor = Color(0x66334155),
+                    modifier = Modifier.weight(1.1f),
+                    onClick = {
+                        onTapKey(KEY_ESCAPE)
+                        onClose()
+                    }
+                )
+                RepeatableKeyButton(
+                    label = "←",
+                    bgColor = Color(0x66334155),
+                    modifier = Modifier.weight(1f),
+                    onRepeat = { onTapKey(KEY_LEFT) }
+                )
+                MiniKeyButton(
+                    label = "Space",
+                    modifier = Modifier.weight(3.2f),
+                    onClick = { onChar(' ') }
+                )
+                RepeatableKeyButton(
+                    label = "→",
+                    bgColor = Color(0x66334155),
+                    modifier = Modifier.weight(1f),
+                    onRepeat = { onTapKey(KEY_RIGHT) }
+                )
+                MiniKeyButton(
+                    label = "Enter",
+                    bgColor = Color(0xCC34D399),
+                    textColor = Color.Black,
+                    modifier = Modifier.weight(1.55f),
+                    onClick = {
+                        onTapKey(KEY_ENTER)
+                        onClose()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyRow(keys: List<String>, onChar: (Char) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        keys.forEach { key ->
+            MiniKeyButton(key, Modifier.weight(1f)) { onChar(key[0]) }
+        }
+    }
+}
+
+@Composable
+private fun MiniKeyButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    bgColor: Color = Color(0xB31E293B),
+    textColor: Color = Color(0xFFF1F5F9),
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(33.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(bgColor)
+            .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun RepeatableKeyButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    bgColor: Color = Color(0xB31E293B),
+    textColor: Color = Color(0xFFF1F5F9),
+    onRepeat: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(33.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (pressed) Color(0xFF475569) else bgColor)
+            .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    onRepeat()
+                    val job = scope.launch {
+                        delay(340L)
+                        while (true) {
+                            onRepeat()
+                            delay(55L)
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    job.cancel()
+                    pressed = false
+                }
+            }
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CompactBarIconBtn(
+    icon: ImageVector,
+    contentDescription: String,
+    bgColor: Color = Color(0x66334155),
+    tint: Color = Color(0xFFF1F5F9),
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(16.dp))
+    }
+}

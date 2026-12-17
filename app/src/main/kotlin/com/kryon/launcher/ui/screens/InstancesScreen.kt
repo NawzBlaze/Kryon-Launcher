@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -146,12 +147,20 @@ fun InstancesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.surface,
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            )
+                        )
+                    )
                     .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                        RoundedCornerShape(22.dp)
+                        1.2.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        RoundedCornerShape(24.dp)
                     )
                     .padding(18.dp)
             ) {

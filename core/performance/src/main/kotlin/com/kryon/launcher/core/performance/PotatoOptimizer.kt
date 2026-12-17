@@ -235,18 +235,21 @@ object PotatoOptimizer {
                 val gcThreads = (cpuCores / 2).coerceIn(2, 4)
                 base + listOf(
                     "-XX:+UseG1GC",
+                    "-XX:+ParallelRefProcEnabled",
                     "-XX:ParallelGCThreads=$gcThreads",
                     "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
-                    "-XX:MaxGCPauseMillis=25",
-                    "-XX:G1HeapRegionSize=16m",
-                    "-XX:+UseStringDeduplication",
-                    "-XX:CICompilerCount=${if (tier == PerformanceTier.BALANCED) 2 else 3}",
+                    "-XX:MaxGCPauseMillis=35",
                     "-XX:G1HeapRegionSize=16M",
-                    "-XX:MaxGCPauseMillis=45",
                     "-XX:G1ReservePercent=20",
+                    "-XX:InitiatingHeapOccupancyPercent=35",
+                    "-XX:+UseStringDeduplication",
+                    // Defer heavy C2 JIT compilation until hot loops are established so
+                    // Minecraft's DataFixerUpper & classloading boot much faster on mobile CPUs.
+                    "-XX:Tier3CompileThreshold=2000",
+                    "-XX:Tier4InvocationThreshold=10000",
+                    "-XX:CICompilerCount=${if (tier == PerformanceTier.BALANCED) 2 else 3}",
                     "-XX:MaxMetaspaceSize=384m",
-                    "-XX:ReservedCodeCacheSize=48m",
-                    "-XX:+UseStringDeduplication"
+                    "-XX:ReservedCodeCacheSize=48m"
                 )
             }
         }

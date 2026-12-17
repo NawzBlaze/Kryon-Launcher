@@ -71,7 +71,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            // Keep canonical com.kryon.launcher package ID across debug and release builds
         }
     }
 

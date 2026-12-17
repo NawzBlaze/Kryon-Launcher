@@ -971,6 +971,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val resolvFile = ensureResolvConf()
         val mobileGluesDir = File(app.filesDir, "mobileglues").apply { mkdirs() }
         val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
+        runCatching {
+            val enableTimerQuery = gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE"
+            File(mobileGluesDir, "config.json").writeText(
+                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":128,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":0,"hideMGEnvLevel":0}"""
+            )
+        }
 
         val baseSpec = LaunchArgsBuilder.build(
             instance = effectiveInstance,

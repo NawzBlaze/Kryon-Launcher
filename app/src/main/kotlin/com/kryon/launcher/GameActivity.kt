@@ -319,6 +319,21 @@ class GameActivity : ComponentActivity() {
         resolvedEngineDir = config.nativeEngineDir.ifBlank {
             File(filesDir, "runtimes/native_engine").absolutePath
         }
+        // Ensure MobileGlues config.json is written BEFORE NativeLibraryLoader.ensureLoaded()
+        // using the exact MobileGlues 2.0.1 types (booleans for enable*, ints for numeric settings).
+        config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
+            runCatching {
+                val mgDir = File(mgPath)
+                mgDir.mkdirs()
+                val mgConfig = File(mgDir, "config.json")
+                val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
+                val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                mgConfig.writeText(
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":128,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":0,"hideMGEnvLevel":0}"""
+                )
+            }
+        }
+
         if (config.libJliPath.isNotBlank()) {
             NativeLibraryLoader.configureEngineDir(resolvedEngineDir)
             hostBridgeLoaded = NativeLibraryLoader.ensureLoaded()
@@ -535,7 +550,10 @@ class GameActivity : ComponentActivity() {
                                 if (!firstFrameRendered) {
                                     firstFrameRendered = true
                                     bootMark("Minecraft rendered its first frame")
-                                    saveLaunchCheckpoint(config, "Minecraft rendered its first frame")
+                                    // Launch succeeded once the first frame is on screen; clear the
+                                    // launch checkpoint so normal Android background kills later
+                                    // don't falsely report a startup failure.
+                                    clearLaunchCheckpoint()
                                 }
                                 jvmStatus = "${config.instanceName} â€¢ Rendering"
                             }
@@ -1290,7 +1308,7 @@ class GameActivity : ComponentActivity() {
                 error("Unsafe LD_LIBRARY_PATH includes the JRE lib/server directory; refusing JLI re-exec from app-private storage.")
             }
 
-            // Ensure MobileGlues directory exists and tune config per GPU vendor
+            // Keep MobileGlues config.json in sync with the exact 2.0.1 schema.
             config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
                 val mgDir = File(mgPath)
                 mgDir.mkdirs()
@@ -1298,7 +1316,7 @@ class GameActivity : ComponentActivity() {
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
                 val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
                 mgConfig.writeText(
-                    """{"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"maxGlslCacheSize":64}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":128,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":0,"hideMGEnvLevel":0}"""
                 )
             }
 
