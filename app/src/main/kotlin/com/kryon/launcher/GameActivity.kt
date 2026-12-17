@@ -179,7 +179,9 @@ data class PendingLaunchConfig(
     /** Account identity used to re-read the token at launch time; tokens are never written here. */
     val accountId: String = "",
     /** True when the launch needs a Microsoft/Ely.by session token from the account store. */
-    val needsSessionToken: Boolean = false
+    val needsSessionToken: Boolean = false,
+    /** True only when a voice-chat mod (Simple Voice Chat / Plasmo) is active on this instance. */
+    val hasVoiceMod: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -728,12 +730,15 @@ class GameActivity : ComponentActivity() {
                             onMenuTapCompleted = {
                                 if (!isGrabbed && hostBridgeLoaded) {
                                     uiScope.launch {
-                                        delay(90)
-                                        if (!isGrabbed && !showChatIme &&
-                                            runCatching { CallbackBridge.sCursorShape }.getOrDefault(0) == GLFW_IBEAM_CURSOR
-                                        ) {
-                                            chatDraft = ""
-                                            showChatIme = true
+                                        for (waitMs in longArrayOf(60L, 120L)) {
+                                            delay(waitMs)
+                                            if (!isGrabbed && !showChatIme &&
+                                                runCatching { CallbackBridge.sCursorShape }.getOrDefault(0) == GLFW_IBEAM_CURSOR
+                                            ) {
+                                                chatDraft = ""
+                                                showChatIme = true
+                                                break
+                                            }
                                         }
                                     }
                                 }
@@ -913,6 +918,7 @@ class GameActivity : ComponentActivity() {
                             sprintLocked = sprintLocked,
                             selectedHotbarSlot = selectedSlot,
                             configuredGuiScale = configuredGuiScale,
+                            hasVoiceMod = config.hasVoiceMod,
                             onSelectHudId = { selectedHudId = it },
                             onUpdateLayout = { layoutConfig = it },
                             onSneakLockChanged = { sneakLocked = it },
@@ -980,10 +986,17 @@ class GameActivity : ComponentActivity() {
 
     override fun onPause() {
         releaseAllInputsAction?.invoke()
-        setBackgroundAudioMuted(true)
         if (hostBridgeLoaded) {
+            // Auto-open Minecraft's pause menu when switching apps or pressing Home so gameplay & world audio pause.
+            if (CallbackBridge.isGrabbing) {
+                runCatching {
+                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
+                    CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
+                }
+            }
             runCatching { CallbackBridge.nativeSetWindowAttrib(CallbackBridge.GLFW_FOCUSED, 0) }
         }
+        setBackgroundAudioMuted(true)
         super.onPause()
     }
 

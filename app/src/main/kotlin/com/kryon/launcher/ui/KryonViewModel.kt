@@ -1224,6 +1224,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedInstance = active.copy(lastPlayedEpochMs = System.currentTimeMillis())
                 app.instanceManager.saveInstance(updatedInstance)
 
+                val hasVoiceMod = app.instanceManager.listResources(active.id, ResourceKind.MOD).any { mod ->
+                    mod.enabled && (
+                        mod.fileName.contains("voicechat", ignoreCase = true) ||
+                            mod.fileName.contains("plasmo", ignoreCase = true)
+                        )
+                }
+
                 val config = PendingLaunchConfig(
                     instanceId = active.id,
                     instanceName = active.name,
@@ -1242,7 +1249,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     launchArgs = spec.jvmArgs + spec.gameArgs,
                     environment = spec.environment,
                     accountId = spec.accountId,
-                    needsSessionToken = spec.needsSessionToken
+                    needsSessionToken = spec.needsSessionToken,
+                    hasVoiceMod = hasVoiceMod
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {

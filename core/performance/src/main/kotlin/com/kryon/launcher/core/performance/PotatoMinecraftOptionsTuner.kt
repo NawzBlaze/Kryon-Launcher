@@ -124,10 +124,10 @@ object PotatoMinecraftOptionsTuner {
                 put("ao", if (modern) "false" else "0")
                 if (modern) put("biomeBlendRadius", "0")
                 put("renderClouds", "\"false\"")
-                put("particles", "1")
+                put("particles", "2")
                 put("entityShadows", "false")
                 put("mipmapLevels", "0")
-                if (modern) put("entityDistanceScaling", "0.75")
+                if (modern) put("entityDistanceScaling", "0.65")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 60).toString())
                 // Chunk rebuilds pre-empting frames is the #1 stutter source on 3-4 core CPUs

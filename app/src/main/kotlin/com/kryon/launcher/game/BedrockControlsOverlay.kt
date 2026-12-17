@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +112,7 @@ fun BedrockControlsOverlay(
     sprintLocked: Boolean,
     selectedHotbarSlot: Int,
     configuredGuiScale: Int = 0,
+    hasVoiceMod: Boolean = false,
     onSelectHudId: (String) -> Unit,
     onUpdateLayout: (ControlLayoutConfig) -> Unit,
     onSneakLockChanged: (Boolean) -> Unit,
@@ -515,35 +517,37 @@ fun BedrockControlsOverlay(
             }
         }
 
-        // Optional Custom Key (hidden by default so no unwanted Mic button clutters the HUD)
-        val voiceSlot = layoutConfig.slotFor("voice")
-        if (editMode || voiceSlot.visible) {
-            val (vDefX, vDefY) = defaultOffset(132f, -150f)
-            Box(
-                modifier = Modifier
-                    .align(actionsAlignment)
-                    .offset {
-                        IntOffset(
-                            (vDefX + voiceSlot.offsetX).roundToInt(),
-                            (vDefY + voiceSlot.offsetY).roundToInt()
-                        )
-                    }
-                    .alpha(voiceSlot.opacity.coerceIn(0.10f, 1.0f))
-                    .then(hudDragModifier("voice"))
-            ) {
-                BedrockSquareAction(
-                    icon = Icons.Default.Mic,
-                    label = "Custom Key",
-                    size = secondaryBtnSize * voiceSlot.scale,
-                    active = false,
-                    enabled = !editMode,
-                    onTapToggle = {
-                        if (hostBridgeLoaded) {
-                            CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, true)
-                            CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, false)
+        // Optional Custom Key: ONLY shown when a voice-chat mod is actually installed on this instance
+        if (hasVoiceMod) {
+            val voiceSlot = layoutConfig.slotFor("voice")
+            if (editMode || voiceSlot.visible) {
+                val (vDefX, vDefY) = defaultOffset(132f, -150f)
+                Box(
+                    modifier = Modifier
+                        .align(actionsAlignment)
+                        .offset {
+                            IntOffset(
+                                (vDefX + voiceSlot.offsetX).roundToInt(),
+                                (vDefY + voiceSlot.offsetY).roundToInt()
+                            )
                         }
-                    }
-                )
+                        .alpha(voiceSlot.opacity.coerceIn(0.10f, 1.0f))
+                        .then(hudDragModifier("voice"))
+                ) {
+                    BedrockSquareAction(
+                        icon = Icons.Default.Mic,
+                        label = "Voice Key",
+                        size = secondaryBtnSize * voiceSlot.scale,
+                        active = false,
+                        enabled = !editMode,
+                        onTapToggle = {
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, true)
+                                CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, false)
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -565,6 +569,7 @@ private fun BedrockDPad(
     val totalSize = tileSize * 3
     val tileSizePx = with(LocalDensity.current) { tileSize.toPx() }
     var activeMask by remember { mutableIntStateOf(0) }
+    val currentSneakLocked by rememberUpdatedState(sneakLocked)
 
     fun applyMask(newMask: Int) {
         if (newMask == activeMask) return
@@ -618,7 +623,7 @@ private fun BedrockDPad(
                             val startRow = (down.position.y / tileSizePx).toInt().coerceIn(0, 2)
                             if (startCol == 1 && startRow == 1) {
                                 waitForUpOrCancellation()
-                                val next = !sneakLocked
+                                val next = !currentSneakLocked
                                 onSneakLockChanged(next)
                                 if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, next)
                                 if (next) heldGlfwKeys.add(GLFW_KEY_LEFT_SHIFT)
@@ -800,31 +805,12 @@ private fun BedrockJoystickPad(
             }
         }
 
-        // Smooth Sprint Lock: only lock sprint after holding forward at the top rim (>= 88%) for 380ms
-        if (sprintMode != ToggleMode.DOUBLE_TAP_FORWARD) {
-            val inTopSprintZone = ny < -0.88f && abs(nx) < 0.55f
-            if (inTopSprintZone) {
-                val now = System.currentTimeMillis()
-                if (rimHoldStartMs == 0L) {
-                    rimHoldStartMs = now
-                } else if (!sprintLockedByRim && now - rimHoldStartMs >= 380L) {
-                    sprintLockedByRim = true
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
-            } else {
-                rimHoldStartMs = 0L
-                if (!isForward) {
-                    sprintLockedByRim = false
-                }
-            }
-            if (sprintLockedByRim && isForward) {
-                mask = mask or 16
-            }
-        }
+        // Walk at normal speed by default; only sprint on double-tap forward (when enabled)
+        // or via the explicit Sprint button so player movement never feels uncontrollably fast.
         applyMask(mask)
     }
 
-    val sprintActive = sprintFromDoubleTap || sprintLockedByRim || (activeMask and 16) != 0
+    val sprintActive = sprintFromDoubleTap || (activeMask and 16) != 0
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -911,8 +897,9 @@ private fun BedrockCrouchAction(
 ) {
     var pressed by remember { mutableStateOf(false) }
     var lastTapMs by remember { mutableStateOf(0L) }
+    val currentLocked by rememberUpdatedState(locked)
     val haptic = LocalHapticFeedback.current
-    val active = pressed || locked
+    val active = pressed || currentLocked
 
     DisposableEffect(Unit) {
         onDispose {
@@ -950,7 +937,7 @@ private fun BedrockCrouchAction(
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             val now = System.currentTimeMillis()
-                            if (locked) {
+                            if (currentLocked) {
                                 onLockChanged(false)
                                 waitForUpOrCancellation()
                                 lastTapMs = 0L

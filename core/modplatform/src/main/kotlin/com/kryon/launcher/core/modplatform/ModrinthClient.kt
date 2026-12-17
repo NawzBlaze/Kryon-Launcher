@@ -440,21 +440,42 @@ class ModInstallCoordinator(
 
             // Resolve required dependencies for both fresh and already-installed targets. Do not
             // claim a mod is ready when dependency lookup/download failed or hit the depth limit.
-            // Modrinth also marks a version dependency as "required"; those are satisfied by any
-            // installed version of the parent project, so only project-scoped deps can be resolved here.
-            val requiredDependencyIds = chosen.dependencies
+            // If Modrinth specifies a required versionId (e.g. Iris requiring a specific Sodium
+            // build), install that exact version even if another version is already present.
+            val requiredDeps = chosen.dependencies
                 .filter { it.dependencyType == "required" && it.projectId != null }
-                .mapNotNull { it.projectId }
-                .distinct()
+                .distinctBy { it.projectId }
             if (depth < maxDepth) {
-                for (depId in requiredDependencyIds) {
+                for (dep in requiredDeps) {
+                    val depId = dep.projectId!!
+                    val depTitle = api.getProject(depId).getOrNull()?.title ?: depId
                     if (depId !in activeProjectFiles) {
-                        val depTitle = api.getProject(depId).getOrNull()?.title ?: depId
                         installRecursive(depId, depTitle, depth + 1)
+                    } else if (!dep.versionId.isNullOrBlank()) {
+                        // Ensure the exact required dependency version is installed (e.g. Iris -> Sodium).
+                        val exactVersions = api.getCompatibleVersions(
+                            projectIdOrSlug = depId,
+                            minecraftVersion = minecraftVersion,
+                            modLoader = modLoader,
+                            resourceKind = resourceKind
+                        ).getOrDefault(emptyList())
+                        val exactVer = exactVersions.firstOrNull { it.id == dep.versionId }
+                        val exactArtifact = exactVer?.files?.firstOrNull { it.primary } ?: exactVer?.files?.firstOrNull()
+                        if (exactArtifact != null && activeProjectFiles[depId] != exactArtifact.fileName) {
+                            val dlDep = api.downloadArtifact(exactArtifact, destinationDir)
+                            if (dlDep.isSuccess) {
+                                val oldName = activeProjectFiles[depId]
+                                if (oldName != null && oldName != exactArtifact.fileName) {
+                                    File(destinationDir, oldName).takeIf { it.isFile }?.delete()
+                                    File(destinationDir, "$oldName.disabled").takeIf { it.isFile }?.delete()
+                                }
+                                activeProjectFiles[depId] = exactArtifact.fileName
+                            }
+                        }
                     }
                 }
             }
-            val unresolvedDependencies = requiredDependencyIds.filterNot { it in activeProjectFiles }
+            val unresolvedDependencies = requiredDeps.mapNotNull { it.projectId }.filterNot { it in activeProjectFiles }
             if (unresolvedDependencies.isNotEmpty()) {
                 failed.add(
                     label to if (depth >= maxDepth) {

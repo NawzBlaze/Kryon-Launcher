@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Gamepad
@@ -679,8 +680,8 @@ fun BoxScope.GameKeyboardBar(
         if (hostBridgeLoaded) {
             if (isGrabbed) {
                 chatDraft.forEach { ch -> CallbackBridge.sendChar(ch) }
+                tapKey(GLFW_KEY_ENTER)
             }
-            tapKey(GLFW_KEY_ENTER)
         }
         onDraftChange("")
         keyboardController?.hide()
@@ -688,14 +689,14 @@ fun BoxScope.GameKeyboardBar(
     }
 
     Surface(
-        color = Color(0xE80B0F17),
+        color = Color(0xF00B0F17),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
-            .align(Alignment.TopCenter)
+            .align(Alignment.TopStart)
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-            .padding(top = 46.dp)
-            .fillMaxWidth(0.50f)
-            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(14.dp))
+            .padding(top = 6.dp, start = 8.dp)
+            .fillMaxWidth(0.42f)
+            .border(1.dp, Color(0x7738BDF8), RoundedCornerShape(14.dp))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -772,10 +773,10 @@ fun BoxScope.GameKeyboardBar(
 
                 // Paste icon button
                 CompactBarIconBtn(Icons.Default.ContentPaste, "Paste") { pasteIntoGame() }
-                // Send / Enter icon button
+                // Send (in-game chat) or Done (menu text box, without closing the Minecraft dialog)
                 CompactBarIconBtn(
-                    icon = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Enter / Send",
+                    icon = if (isGrabbed) Icons.AutoMirrored.Filled.Send else Icons.Default.Check,
+                    contentDescription = if (isGrabbed) "Send" else "Done",
                     bgColor = Color(0xCC34D399),
                     tint = Color.Black
                 ) { submitInput() }
@@ -795,6 +796,12 @@ fun BoxScope.GameKeyboardBar(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    SmallHudPill("Enter") {
+                        tapKey(GLFW_KEY_ENTER)
+                        onDraftChange("")
+                        keyboardController?.hide()
+                        onClose()
+                    }
                     SmallHudPill("Esc") {
                         tapKey(GLFW_KEY_ESCAPE)
                         onDraftChange("")
