@@ -924,11 +924,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         preparedFiles: PreparedGameFiles?
     ): LaunchSpec {
         val dir = app.instanceManager.instanceDir(instance.id)
-        val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
-            plan.recommendedRenderer
-        } else {
-            instance.settings.renderer
+        val hasGl3Mod = app.instanceManager.listResources(instance.id, ResourceKind.MOD).any { mod ->
+            mod.enabled && (
+                mod.fileName.contains("sodium", ignoreCase = true) ||
+                    mod.fileName.contains("iris", ignoreCase = true)
+                )
         }
+        val effectiveRenderer = when {
+            hasGl3Mod -> RendererBackend.MOBILE_GLUES
+            instance.settings.renderer == RendererBackend.AUTO -> plan.recommendedRenderer
+            else -> instance.settings.renderer
+        }
+        val effectiveInstance = if (effectiveRenderer != instance.settings.renderer) {
+            instance.copy(settings = instance.settings.copy(renderer = effectiveRenderer))
+        } else instance
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         val reqJava = preparedFiles?.requiredJavaMajor ?: parsedMc?.requiredJavaMajor ?: 21
         val lwjglVer = parsedMc?.lwjglComponentVersion ?: "3.3.3"
@@ -964,7 +973,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
 
         val baseSpec = LaunchArgsBuilder.build(
-            instance = instance,
+            instance = effectiveInstance,
             instanceDir = dir,
             account = account,
             plan = plan,

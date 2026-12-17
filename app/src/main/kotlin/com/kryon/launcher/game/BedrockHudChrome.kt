@@ -102,8 +102,11 @@ private const val GLFW_KEY_ESCAPE = 256
 private const val GLFW_KEY_ENTER = 257
 private const val GLFW_KEY_TAB = 258
 private const val GLFW_KEY_BACKSPACE = 259
+private const val GLFW_KEY_RIGHT = 262
+private const val GLFW_KEY_LEFT = 263
 private const val GLFW_KEY_DOWN = 264
 private const val GLFW_KEY_UP = 265
+private const val GLFW_KEY_A = 65
 private const val GLFW_KEY_F = 70
 private const val GLFW_KEY_Q = 81
 private const val GLFW_KEY_T = 84
@@ -631,7 +634,11 @@ fun BoxScope.BedrockHudEditorPanel(
 }
 
 /**
- * Ultra-compact, draggable floating keyboard bar so the game & server dialogs stay visible.
+ * Compact, draggable floating keyboard:
+ * - In menus (`!isGrabbed`, e.g. Edit Server Info / Add Server / Search): opens a dedicated,
+ *   compact Built-in Mini Keyboard that sends every character, Backspace, Clear All (Ctrl+A+Del),
+ *   Tab, and Paste directly to Minecraft without Android IME glitches.
+ * - In-world (`isGrabbed`): opens the slim top-left chat bar with the system keyboard.
  */
 @Composable
 fun BoxScope.GameKeyboardBar(
@@ -648,16 +655,37 @@ fun BoxScope.GameKeyboardBar(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var showExtraKeys by remember { mutableStateOf(false) }
+    var useSystemIme by remember(isGrabbed) { mutableStateOf(isGrabbed) }
+    var shiftOn by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboardController?.show()
+    LaunchedEffect(useSystemIme) {
+        if (useSystemIme) {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
     }
 
     fun tapKey(glfwKey: Int) {
         if (!hostBridgeLoaded) return
         CallbackBridge.sendKeyPress(glfwKey, true)
         CallbackBridge.sendKeyPress(glfwKey, false)
+    }
+
+    fun sendCharDirect(ch: Char) {
+        if (!hostBridgeLoaded) return
+        CallbackBridge.sendChar(ch)
+    }
+
+    fun selectAllAndClear() {
+        if (!hostBridgeLoaded) return
+        CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
+        CallbackBridge.sendKeyPress(GLFW_KEY_A, true)
+        CallbackBridge.sendKeyPress(GLFW_KEY_A, false)
+        CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
+        tapKey(GLFW_KEY_BACKSPACE)
+        onDraftChange("")
     }
 
     fun pasteIntoGame() {
@@ -669,7 +697,6 @@ fun BoxScope.GameKeyboardBar(
         if (clip.isEmpty()) return
         if (hostBridgeLoaded) {
             if (!isGrabbed) {
-                // Send directly as chars AND sync draft so server addresses / names paste reliably
                 clip.forEach { ch -> CallbackBridge.sendChar(ch) }
             }
             onDraftChange(chatDraft + clip)
@@ -677,15 +704,195 @@ fun BoxScope.GameKeyboardBar(
     }
 
     fun submitInput() {
-        if (hostBridgeLoaded) {
-            if (isGrabbed) {
-                chatDraft.forEach { ch -> CallbackBridge.sendChar(ch) }
-                tapKey(GLFW_KEY_ENTER)
-            }
+        if (hostBridgeLoaded && isGrabbed) {
+            chatDraft.forEach { ch -> CallbackBridge.sendChar(ch) }
+            tapKey(GLFW_KEY_ENTER)
         }
         onDraftChange("")
         keyboardController?.hide()
         onClose()
+    }
+
+    if (!isGrabbed && !useSystemIme) {
+        // Dedicated Compact Built-in Mini Keyboard for Server Name / Server Address / Menus
+        Surface(
+            color = Color(0xEC0B0F17),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .padding(bottom = 8.dp)
+                .width(420.dp)
+                .border(1.dp, Color(0x7738BDF8), RoundedCornerShape(16.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Header bar: Drag handle + quick actions (Clear All, Paste, Sys IME, Close)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            detectDragGestures { _, dragAmount ->
+                                onDragOffset(dragAmount.x, dragAmount.y)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "⠿ Server / Text Keyboard",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SmallHudPill("Clear All", bgColor = Color(0x667F1D1D), textColor = Color(0xFFFECACA)) {
+                        selectAllAndClear()
+                    }
+                    SmallHudPill("Paste", bgColor = Color(0x661E3A5F)) {
+                        pasteIntoGame()
+                    }
+                    SmallHudPill("Sys", bgColor = Color(0x55334155)) {
+                        useSystemIme = true
+                    }
+                    SmallHudPill("Done", bgColor = Color(0xCC34D399), textColor = Color.Black) {
+                        onClose()
+                    }
+                }
+
+                // Row 1: Numbers & Server Address symbols (. : - _)
+                val row1 = if (shiftOn) {
+                    listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", ":")
+                } else {
+                    listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":", "-")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    row1.forEach { key ->
+                        MiniKeyButton(
+                            label = key,
+                            modifier = Modifier.weight(1f),
+                            onClick = { sendCharDirect(key[0]) }
+                        )
+                    }
+                }
+
+                // Row 2: QWERTYUIOP + Backspace
+                val row2 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    row2.forEach { key ->
+                        val ch = if (shiftOn) key.uppercase()[0] else key[0]
+                        MiniKeyButton(
+                            label = ch.toString(),
+                            modifier = Modifier.weight(1f),
+                            onClick = { sendCharDirect(ch) }
+                        )
+                    }
+                    MiniKeyButton(
+                        label = "⌫",
+                        bgColor = Color(0x887F1D1D),
+                        modifier = Modifier.weight(1.4f),
+                        onClick = { tapKey(GLFW_KEY_BACKSPACE) }
+                    )
+                }
+
+                // Row 3: ASDFGHJKL + /
+                val row3 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "/")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    row3.forEach { key ->
+                        val ch = if (shiftOn && key[0].isLetter()) key.uppercase()[0] else key[0]
+                        MiniKeyButton(
+                            label = ch.toString(),
+                            modifier = Modifier.weight(1f),
+                            onClick = { sendCharDirect(ch) }
+                        )
+                    }
+                }
+
+                // Row 4: Shift + ZXCVBNM + _ + Tab
+                val row4 = listOf("z", "x", "c", "v", "b", "n", "m", "_")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    MiniKeyButton(
+                        label = if (shiftOn) "⇧ ON" else "⇧",
+                        bgColor = if (shiftOn) Color(0xCC38BDF8) else Color(0x66334155),
+                        textColor = if (shiftOn) Color.Black else Color(0xFFF1F5F9),
+                        modifier = Modifier.weight(1.4f),
+                        onClick = { shiftOn = !shiftOn }
+                    )
+                    row4.forEach { key ->
+                        val ch = if (shiftOn && key[0].isLetter()) key.uppercase()[0] else key[0]
+                        MiniKeyButton(
+                            label = ch.toString(),
+                            modifier = Modifier.weight(1f),
+                            onClick = { sendCharDirect(ch) }
+                        )
+                    }
+                    MiniKeyButton(
+                        label = "Tab",
+                        bgColor = Color(0x661E3A5F),
+                        modifier = Modifier.weight(1.3f),
+                        onClick = { tapKey(GLFW_KEY_TAB) }
+                    )
+                }
+
+                // Row 5: Esc + Left/Right + Space + Enter
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    MiniKeyButton(
+                        label = "Esc",
+                        bgColor = Color(0x66334155),
+                        modifier = Modifier.weight(1.2f),
+                        onClick = {
+                            tapKey(GLFW_KEY_ESCAPE)
+                            onClose()
+                        }
+                    )
+                    MiniKeyButton(
+                        label = "←",
+                        bgColor = Color(0x66334155),
+                        modifier = Modifier.weight(1f),
+                        onClick = { tapKey(GLFW_KEY_LEFT) }
+                    )
+                    MiniKeyButton(
+                        label = "Space",
+                        modifier = Modifier.weight(3.5f),
+                        onClick = { sendCharDirect(' ') }
+                    )
+                    MiniKeyButton(
+                        label = "→",
+                        bgColor = Color(0x66334155),
+                        modifier = Modifier.weight(1f),
+                        onClick = { tapKey(GLFW_KEY_RIGHT) }
+                    )
+                    MiniKeyButton(
+                        label = "Enter",
+                        bgColor = Color(0xCC34D399),
+                        textColor = Color.Black,
+                        modifier = Modifier.weight(1.6f),
+                        onClick = {
+                            tapKey(GLFW_KEY_ENTER)
+                            onClose()
+                        }
+                    )
+                }
+            }
+        }
+        return
     }
 
     Surface(
@@ -720,7 +927,7 @@ fun BoxScope.GameKeyboardBar(
                         .padding(horizontal = 2.dp)
                 )
 
-                // Slim BasicTextField (no bulky Material OutlinedTextField padding)
+                // Slim BasicTextField
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
@@ -773,13 +980,17 @@ fun BoxScope.GameKeyboardBar(
 
                 // Paste icon button
                 CompactBarIconBtn(Icons.Default.ContentPaste, "Paste") { pasteIntoGame() }
-                // Send (in-game chat) or Done (menu text box, without closing the Minecraft dialog)
+                // Send (in-game chat) or Done
                 CompactBarIconBtn(
                     icon = if (isGrabbed) Icons.AutoMirrored.Filled.Send else Icons.Default.Check,
                     contentDescription = if (isGrabbed) "Send" else "Done",
                     bgColor = Color(0xCC34D399),
                     tint = Color.Black
                 ) { submitInput() }
+                // Switch back to Mini keyboard in menus
+                if (!isGrabbed) {
+                    SmallHudPill("Mini") { useSystemIme = false }
+                }
                 // More keys toggle
                 CompactBarIconBtn(Icons.Default.MoreHoriz, "More Keys") {
                     showExtraKeys = !showExtraKeys
@@ -824,15 +1035,37 @@ fun BoxScope.GameKeyboardBar(
                     SmallHudPill("↓") { tapKey(GLFW_KEY_DOWN) }
                     SmallHudPill("F3") { tapKey(GLFW_KEY_F3) }
                     SmallHudPill("F1") { tapKey(GLFW_KEY_F1) }
-                    SmallHudPill("Clear") {
-                        if (hostBridgeLoaded && !isGrabbed) {
-                            repeat(256) { tapKey(GLFW_KEY_BACKSPACE) }
-                        }
-                        onDraftChange("")
-                    }
+                    SmallHudPill("Clear") { selectAllAndClear() }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MiniKeyButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    bgColor: Color = Color(0xAA1E293B),
+    textColor: Color = Color(0xFFF1F5F9),
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(bgColor)
+            .border(0.5.dp, Color(0x4494A3B8), RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 

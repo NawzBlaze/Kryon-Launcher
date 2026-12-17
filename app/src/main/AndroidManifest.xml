@@ -41,7 +41,7 @@
             android:launchMode="singleTask"
             android:process=":game"
             android:screenOrientation="sensorLandscape"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="adjustNothing"
             android:theme="@style/Theme.KryonLauncher" />
     </application>
 </manifest>

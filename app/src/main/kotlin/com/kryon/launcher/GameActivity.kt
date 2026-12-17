@@ -1297,7 +1297,9 @@ class GameActivity : ComponentActivity() {
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
                 val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
-                mgConfig.writeText("""{"enableExtTimerQuery":$enableTimerQuery,"maxGlslCacheSize":64}""")
+                mgConfig.writeText(
+                    """{"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"maxGlslCacheSize":64}"""
+                )
             }
 
             launchStage = "Applying process environment"

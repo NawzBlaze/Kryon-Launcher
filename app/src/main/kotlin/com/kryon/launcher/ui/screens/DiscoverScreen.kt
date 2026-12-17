@@ -162,9 +162,9 @@ fun DiscoverScreen(
         // Quick Search Presets for Easy Discovery
         val quickQueries = listOf(
             "FPS Boost" to "sodium",
+            "Mobile Shader" to "makeup-ultra-fast",
             "Bedrock Touch" to "touchcontroller",
             "MiniMap" to "minimap",
-            "Inventory" to "jei",
             "Dynamic Lights" to "lambdynamiclights"
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
