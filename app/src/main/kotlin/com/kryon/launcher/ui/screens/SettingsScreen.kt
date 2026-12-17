@@ -595,12 +595,78 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Compatibility & Limitations", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64); device/runtime combinations are not broadly verified. " +
-                            "Minecraft versions below 1.13 (LWJGL 2), Forge/NeoForge, and Microsoft OAuth are not supported. " +
+                        text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ (plus Microsoft OAuth, Ely.by, and Offline accounts) and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64). " +
+                            "Minecraft versions below 1.13 (LWJGL 2) and Forge/NeoForge are not supported. " +
                             "Graphics and shader compatibility depend on device drivers.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Developer & Open-Source Credits
+        item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                        RoundedCornerShape(16.dp)
+                    )
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Developer & Credits",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "v${com.kryon.launcher.BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Created & Developed by Shahnawaz Hussain (NawzBlaze)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Built with Kotlin & Jetpack Compose. Powered by ZalithLauncher 2, PojavLauncher, GL4ES, MobileGlues, and authlib-injector (GPL-3.0).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://github.com/NawzBlaze/Kryon-Launcher")
+                            )
+                            runCatching { ctx.startActivity(intent) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("GitHub · NawzBlaze/Kryon-Launcher")
+                    }
                 }
             }
         }
