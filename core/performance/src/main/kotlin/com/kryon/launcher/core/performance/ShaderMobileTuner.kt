@@ -20,10 +20,39 @@ object ShaderMobileTuner {
         val activePack = readActiveShaderPack(configDir)
         if (!activePack.isNullOrBlank()) {
             tuneIris(configDir, activePack)
+            tuneOptionsForActiveShaders(instanceDir)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically.
         tuneAllShaderPacks(shaderpacksDir, activePack)
+    }
+
+    private fun tuneOptionsForActiveShaders(instanceDir: File) {
+        val optionsFile = File(instanceDir, "options.txt")
+        if (!optionsFile.isFile) return
+        runCatching {
+            val lines = optionsFile.readLines().toMutableList()
+            val overrides = mapOf(
+                "renderDistance" to "4",
+                "simulationDistance" to "4",
+                "entityDistanceScaling" to "0.5",
+                "particles" to "2",
+                "entityShadows" to "false"
+            )
+            val seen = mutableSetOf<String>()
+            for (i in lines.indices) {
+                val idx = lines[i].indexOf(':')
+                if (idx > 0) {
+                    val key = lines[i].substring(0, idx).trim()
+                    overrides[key]?.let { v ->
+                        lines[i] = "$key:$v"
+                        seen.add(key)
+                    }
+                }
+            }
+            overrides.forEach { (k, v) -> if (k !in seen) lines.add("$k:$v") }
+            optionsFile.writeText(lines.joinToString("\n") + "\n")
+        }
     }
 
     fun hasActiveShaderPack(instanceDir: File): Boolean {
@@ -138,25 +167,33 @@ object ShaderMobileTuner {
         if (settingsFile.isFile) return // Keep user's custom shaderpack settings if they edited them
         val fastMobileOverrides = """
             # Kryon Mobile Extreme-FPS Shader Profile
+            profile=LOW
+            SHADOW_QUALITY=0
+            SHADOW_FILTER=false
             shadowMapResolution=512
             SHADOW_RES=512
             shadowDistance=48.0
             SHADOW_DIST=48.0
             CLOUDS=0
+            CLOUD_QUALITY=0
             CLOUD_SHADOW=false
             VOLUMETRIC_LIGHT=false
             LIGHT_SHAFT=false
+            LIGHT_SHAFT_QUALITY=0
             BLOOM=false
+            BLOOM_QUALITY=0
             DOF=false
             MOTION_BLUR=false
             AO=false
             SSAO=false
             PARALLAX=false
             POM=false
+            WATER_QUALITY=0
             WATER_PARALLAX=false
             WATER_REFRACTION=false
             REFLECTION=0
             TAA=false
+            TAA_ENABLED=false
             FXAA=false
             FXAA_ENABLED=false
             OUTLINE=0
