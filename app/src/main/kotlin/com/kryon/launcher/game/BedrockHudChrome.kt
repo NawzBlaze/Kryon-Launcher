@@ -680,6 +680,9 @@ fun BoxScope.BedrockHudEditorPanel(
                 SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
                     onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
                 }
+                SmallHudPill(if (layoutConfig.showButtonLabels) "Labels: On" else "Labels: Off") {
+                    onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
+                }
                 Spacer(Modifier.weight(1f))
                 SmallHudPill(
                     label = "Save",

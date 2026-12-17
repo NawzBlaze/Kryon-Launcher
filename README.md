@@ -19,6 +19,17 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/assets/screenshots/01_home.png" width="22%" alt="Home & World Profile" />
+  <img src="docs/assets/screenshots/02_explore.png" width="22%" alt="Discover Mods & Shaders" />
+  <img src="docs/assets/screenshots/03_skins.png" width="22%" alt="Character & Skins" />
+  <img src="docs/assets/screenshots/04_settings.png" width="22%" alt="Launcher Settings" />
+</p>
+
+---
+
 ## Supported Compatibility Matrix
 
 | Dimension | Supported | Unsupported / Notes |

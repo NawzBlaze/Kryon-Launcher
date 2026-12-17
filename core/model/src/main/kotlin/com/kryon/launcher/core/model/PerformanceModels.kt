@@ -193,6 +193,10 @@ data class ControlLayoutConfig(
     val showFps: Boolean = false,
     /** GLFW key code fired by the extra "Key" HUD button (default 86 = V, Simple Voice Chat). */
     val customKeyCode: Int = 86,
+    /** User-adjustable scale for the in-game soft keyboard (0.70..1.35). */
+    val keyboardScale: Float = 1.0f,
+    /** Shows clear micro-labels (ATK, USE, JMP, SNK, etc.) on HUD action buttons. */
+    val showButtonLabels: Boolean = true,
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {

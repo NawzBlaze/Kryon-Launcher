@@ -328,8 +328,9 @@ class GameActivity : ComponentActivity() {
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
                 val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
                 mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":128,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":0,"hideMGEnvLevel":0}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
                 )
             }
         }
@@ -894,12 +895,18 @@ class GameActivity : ComponentActivity() {
                             chatDraft = chatDraft,
                             offsetX = keyboardBarOffsetX,
                             offsetY = keyboardBarOffsetY,
+                            keyboardScale = layoutConfig.keyboardScale,
                             isGrabbed = isGrabbed,
                             hostBridgeLoaded = hostBridgeLoaded,
                             onDraftChange = { chatDraft = it },
                             onDragOffset = { dx, dy ->
                                 keyboardBarOffsetX += dx
                                 keyboardBarOffsetY += dy
+                            },
+                            onResizeKeyboard = { newScale ->
+                                val updated = layoutConfig.copy(keyboardScale = newScale)
+                                layoutConfig = updated
+                                ControlLayoutStore.save(filesDir, updated)
                             },
                             onClose = { showChatIme = false }
                         )
@@ -1315,8 +1322,9 @@ class GameActivity : ComponentActivity() {
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
                 val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
                 mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":128,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":0,"hideMGEnvLevel":0}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
                 )
             }
 

@@ -39,6 +39,7 @@ import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
@@ -971,10 +972,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val resolvFile = ensureResolvConf()
         val mobileGluesDir = File(app.filesDir, "mobileglues").apply { mkdirs() }
         val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
+        val cpuCores = _uiState.value.deviceProfile?.cpuCores ?: 4
+        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores)
+        val shadersActive = ShaderMobileTuner.hasActiveShaderPack(dir)
+        val fsr1Setting = if (shadersActive) 1 else 0
         runCatching {
             val enableTimerQuery = gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE"
             File(mobileGluesDir, "config.json").writeText(
-                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":128,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":0,"hideMGEnvLevel":0}"""
+                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1Setting,"hideMGEnvLevel":0}"""
             )
         }
 
@@ -1001,7 +1006,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         )
         return baseSpec.copy(
             runtimeLibraryPath = runtimeLibraryPath,
-            environment = baseSpec.environment + ("KRYON_GPU_VENDOR" to gpuVendorName)
+            environment = baseSpec.environment + mapOf(
+                "KRYON_GPU_VENDOR" to gpuVendorName,
+                "KRYON_FSR1" to fsr1Setting.toString()
+            )
         )
     }
 
@@ -1246,6 +1254,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                 }
 
+                val shadersActive = ShaderMobileTuner.hasActiveShaderPack(spec.workingDir)
+                val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
+                val effectiveScalePercent = if (shadersActive && deviceRamMb < 7500) {
+                    minOf(active.settings.resolutionScalePercent, 55)
+                } else {
+                    active.settings.resolutionScalePercent
+                }
+
                 val config = PendingLaunchConfig(
                     instanceId = active.id,
                     instanceName = active.name,
@@ -1253,7 +1269,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     javaMajor = matchedJre.majorVersion,
                     rendererId = spec.activeRenderer.id,
                     rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
-                    scalePercent = active.settings.resolutionScalePercent,
+                    scalePercent = effectiveScalePercent,
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,
                     libJliPath = libJliPath,

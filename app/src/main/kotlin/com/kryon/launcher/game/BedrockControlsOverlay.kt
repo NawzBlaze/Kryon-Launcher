@@ -971,12 +971,24 @@ private fun BedrockCrouchAction(
     }
 }
 
+private fun shortHudLabel(label: String): String = when {
+    label.startsWith("Attack", ignoreCase = true) -> "ATK"
+    label.startsWith("Use", ignoreCase = true) -> "USE"
+    label.startsWith("Jump", ignoreCase = true) -> "JMP"
+    label.startsWith("Sneak", ignoreCase = true) -> "SNK"
+    label.startsWith("Sprint", ignoreCase = true) -> "RUN"
+    label.startsWith("Offhand", ignoreCase = true) -> "SWAP"
+    label.startsWith("Voice", ignoreCase = true) -> "MIC"
+    else -> label.take(4).uppercase()
+}
+
 @Composable
 private fun BedrockHoldAction(
     icon: ImageVector,
     label: String,
     size: Dp,
     enabled: Boolean,
+    showLabel: Boolean = true,
     onPress: () -> Unit,
     onRelease: () -> Unit
 ) {
@@ -1031,12 +1043,26 @@ private fun BedrockHoldAction(
                 } else Modifier
             )
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (pressed) Color.Black else Color(0xFFF8FAFC),
-            modifier = Modifier.size(size * 0.48f)
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (pressed) Color.Black else Color(0xFFF8FAFC),
+                modifier = Modifier.size(size * if (showLabel) 0.40f else 0.48f)
+            )
+            if (showLabel) {
+                Text(
+                    text = shortHudLabel(label),
+                    color = if (pressed) Color.Black else Color(0xFFCBD5E1),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 9.sp
+                )
+            }
+        }
     }
 }
 
@@ -1047,6 +1073,7 @@ private fun BedrockSquareAction(
     size: Dp,
     active: Boolean,
     enabled: Boolean,
+    showLabel: Boolean = true,
     onTapToggle: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1074,11 +1101,25 @@ private fun BedrockSquareAction(
                 } else Modifier
             )
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (active) Color.Black else Color(0xFFF8FAFC),
-            modifier = Modifier.size(size * 0.46f)
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) Color.Black else Color(0xFFF8FAFC),
+                modifier = Modifier.size(size * if (showLabel) 0.38f else 0.46f)
+            )
+            if (showLabel) {
+                Text(
+                    text = shortHudLabel(label),
+                    color = if (active) Color.Black else Color(0xFFCBD5E1),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 9.sp
+                )
+            }
+        }
     }
 }

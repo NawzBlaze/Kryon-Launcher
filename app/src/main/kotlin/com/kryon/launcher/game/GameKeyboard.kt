@@ -36,7 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,10 +156,12 @@ fun BoxScope.GameKeyboardBar(
     chatDraft: String,
     offsetX: Float,
     offsetY: Float,
+    keyboardScale: Float = 1.0f,
     isGrabbed: Boolean,
     hostBridgeLoaded: Boolean,
     onDraftChange: (String) -> Unit,
     onDragOffset: (Float, Float) -> Unit,
+    onResizeKeyboard: (Float) -> Unit = {},
     onClose: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -192,8 +196,10 @@ fun BoxScope.GameKeyboardBar(
         ProBuiltInSoftKeyboard(
             offsetX = offsetX,
             offsetY = offsetY,
+            keyboardScale = keyboardScale.coerceIn(0.70f, 1.35f),
             shiftState = shiftState,
             layer = layer,
+            onResizeKeyboard = onResizeKeyboard,
             onChar = { ch ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 GlfwKeyboardDispatcher.sendChar(hostBridgeLoaded, ch)
@@ -389,12 +395,16 @@ fun BoxScope.GameKeyboardBar(
     }
 }
 
+private val LocalKeyboardKeyHeightDp = compositionLocalOf { 33f }
+
 @Composable
 private fun BoxScope.ProBuiltInSoftKeyboard(
     offsetX: Float,
     offsetY: Float,
+    keyboardScale: Float,
     shiftState: KeyboardShiftState,
     layer: KeyboardLayer,
+    onResizeKeyboard: (Float) -> Unit,
     onChar: (Char) -> Unit,
     onTapKey: (Int) -> Unit,
     onCycleShift: () -> Unit,
@@ -406,6 +416,9 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
     onClose: () -> Unit
 ) {
     val upper = shiftState != KeyboardShiftState.OFF
+    val widthFraction = (0.76f * keyboardScale).coerceIn(0.56f, 0.96f)
+    val keyHeight = (33f * keyboardScale).coerceIn(25f, 44f)
+    CompositionLocalProvider(LocalKeyboardKeyHeightDp provides keyHeight) {
     Surface(
         color = Color(0xEC0B0F17),
         shape = RoundedCornerShape(18.dp),
@@ -413,8 +426,8 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             .align(Alignment.BottomCenter)
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
             .padding(bottom = 8.dp)
-            .fillMaxWidth(0.76f)
-            .widthIn(min = 340.dp, max = 540.dp)
+            .fillMaxWidth(widthFraction)
+            .widthIn(min = 310.dp, max = 660.dp)
             .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(18.dp))
     ) {
         Column(
@@ -430,18 +443,30 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                         }
                     },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "⠿ Kryon Pro Keyboard",
+                    text = "⠿ Keyboard",
                     color = Color(0xFF94A3B8),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                SmallHudPill("Clear All", bgColor = Color(0x667F1D1D), textColor = Color(0xFFFECACA), onClick = onClearAll)
+                SmallHudPill("A-", bgColor = Color(0x55334155)) {
+                    onResizeKeyboard((keyboardScale - 0.10f).coerceIn(0.70f, 1.35f))
+                }
+                Text(
+                    text = "${(keyboardScale * 100).roundToInt()}%",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                SmallHudPill("A+", bgColor = Color(0x55334155)) {
+                    onResizeKeyboard((keyboardScale + 0.10f).coerceIn(0.70f, 1.35f))
+                }
+                SmallHudPill("Clear", bgColor = Color(0x667F1D1D), textColor = Color(0xFFFECACA), onClick = onClearAll)
                 SmallHudPill("Paste", bgColor = Color(0x661E3A5F), onClick = onPaste)
-                SmallHudPill("Sys IME", bgColor = Color(0x55334155), onClick = onSwitchToSystemIme)
+                SmallHudPill("Sys", bgColor = Color(0x55334155), onClick = onSwitchToSystemIme)
                 SmallHudPill("Done", bgColor = Color(0xCC34D399), textColor = Color.Black, onClick = onClose)
             }
 
@@ -560,6 +585,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -582,10 +608,11 @@ private fun MiniKeyButton(
     textColor: Color = Color(0xFFF1F5F9),
     onClick: () -> Unit
 ) {
+    val keyHeight = LocalKeyboardKeyHeightDp.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(33.dp)
+            .height(keyHeight.dp)
             .clip(RoundedCornerShape(7.dp))
             .background(bgColor)
             .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))
@@ -612,10 +639,11 @@ private fun RepeatableKeyButton(
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
 
+    val keyHeight = LocalKeyboardKeyHeightDp.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(33.dp)
+            .height(keyHeight.dp)
             .clip(RoundedCornerShape(7.dp))
             .background(if (pressed) Color(0xFF475569) else bgColor)
             .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))

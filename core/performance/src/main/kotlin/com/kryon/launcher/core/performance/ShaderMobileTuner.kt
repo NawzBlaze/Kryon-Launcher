@@ -1,0 +1,149 @@
+package com.kryon.launcher.core.performance
+
+import java.io.File
+
+/**
+ * Extreme mobile FPS tuner for Iris Shaders, Sodium, and ModernFix.
+ * - Tunes `iris.properties` (`maxShadowRenderDistance=4`) to cut shadow-pass geometry by ~80%.
+ * - Tunes active shaderpack `.txt` overrides (512px shadows, 48-block shadow distance, disables
+ *   heavy volumetric clouds, bloom, DOF, motion blur, parallax, and TAA) so mobile GPUs like
+ *   Adreno 610 / Mali hit smooth playable FPS while keeping dynamic lighting & water.
+ * - Tunes `sodium-options.json` and `modernfix-mixins.properties` for maximum FPS & faster boot.
+ */
+object ShaderMobileTuner {
+
+    fun tuneForExtremePerformance(instanceDir: File, cpuCores: Int) {
+        val configDir = File(instanceDir, "config").apply { mkdirs() }
+        tuneModernFix(configDir)
+        tuneSodium(configDir, cpuCores)
+        val activePack = readActiveShaderPack(configDir)
+        if (!activePack.isNullOrBlank()) {
+            tuneIris(configDir, activePack)
+            tuneShaderPack(File(instanceDir, "shaderpacks"), activePack)
+        }
+    }
+
+    fun hasActiveShaderPack(instanceDir: File): Boolean {
+        val irisProps = File(instanceDir, "config/iris.properties")
+        if (!irisProps.isFile) return false
+        val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
+        val enabled = lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }
+        val pack = lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+            ?.substringAfter("=")?.trim()
+        return enabled && !pack.isNullOrBlank() && !pack.equals("(internal)", ignoreCase = true)
+    }
+
+    private fun readActiveShaderPack(configDir: File): String? {
+        val irisProps = File(configDir, "iris.properties")
+        if (!irisProps.isFile) return null
+        val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
+        val enabled = lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }
+        if (!enabled) return null
+        return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+            ?.substringAfter("=")?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals("(internal)", ignoreCase = true) }
+    }
+
+    private fun tuneModernFix(configDir: File) {
+        val file = File(configDir, "modernfix-mixins.properties")
+        val props = linkedMapOf<String, String>()
+        if (file.isFile) {
+            runCatching {
+                file.readLines().forEach { line ->
+                    val t = line.trim()
+                    if (t.isNotEmpty() && !t.startsWith("#") && '=' in t) {
+                        val k = t.substringBefore('=').trim()
+                        val v = t.substringAfter('=').trim()
+                        props[k] = v
+                    }
+                }
+            }
+        }
+        props["mixin.perf.dynamic_resources"] = "true"
+        props["mixin.perf.faster_texture_stitching"] = "true"
+        props["mixin.perf.blast_search_trees"] = "true"
+        props["mixin.perf.reduce_blockstate_cache_rebuilds"] = "true"
+        runCatching {
+            file.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
+        }
+    }
+
+    private fun tuneSodium(configDir: File, cpuCores: Int) {
+        val file = File(configDir, "sodium-options.json")
+        if (file.isFile) return // Respect existing user Sodium config if already generated
+        val builderThreads = (cpuCores / 2).coerceIn(2, 4)
+        val json = """
+            {
+              "quality": {
+                "weather_quality": "FAST",
+                "leaves_quality": "FAST",
+                "enable_vignette": false
+              },
+              "performance": {
+                "chunk_builder_threads": $builderThreads,
+                "always_defer_chunk_updates": true,
+                "animate_only_visible_textures": true,
+                "use_entity_culling": true,
+                "use_fog_occlusion": true,
+                "use_block_face_culling": true,
+                "use_particle_culling": true
+              }
+            }
+        """.trimIndent()
+        runCatching { file.writeText(json + "\n") }
+    }
+
+    private fun tuneIris(configDir: File, activePack: String) {
+        val irisProps = File(configDir, "iris.properties")
+        val props = linkedMapOf<String, String>()
+        if (irisProps.isFile) {
+            runCatching {
+                irisProps.readLines().forEach { line ->
+                    val t = line.trim()
+                    if (t.isNotEmpty() && !t.startsWith("#") && '=' in t) {
+                        props[t.substringBefore('=').trim()] = t.substringAfter('=').trim()
+                    }
+                }
+            }
+        }
+        props["shaderPack"] = activePack
+        props["enableShaders"] = "true"
+        // Cap shadow render distance to 4 chunks (massive mobile GPU speedup)
+        props["maxShadowRenderDistance"] = "4"
+        runCatching {
+            irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
+        }
+    }
+
+    private fun tuneShaderPack(shaderpacksDir: File, packName: String) {
+        shaderpacksDir.mkdirs()
+        val settingsFile = File(shaderpacksDir, "$packName.txt")
+        if (settingsFile.isFile) return // Keep user's custom shaderpack settings if they edited them
+        val fastMobileOverrides = """
+            # Kryon Mobile Extreme-FPS Shader Profile
+            shadowMapResolution=512
+            SHADOW_RES=512
+            shadowDistance=48.0
+            SHADOW_DIST=48.0
+            CLOUDS=0
+            CLOUD_SHADOW=false
+            VOLUMETRIC_LIGHT=false
+            LIGHT_SHAFT=false
+            BLOOM=false
+            DOF=false
+            MOTION_BLUR=false
+            AO=false
+            SSAO=false
+            PARALLAX=false
+            POM=false
+            WATER_PARALLAX=false
+            WATER_REFRACTION=false
+            REFLECTION=0
+            TAA=false
+            FXAA=false
+            FXAA_ENABLED=false
+            OUTLINE=0
+        """.trimIndent() + "\n"
+        runCatching { settingsFile.writeText(fastMobileOverrides) }
+    }
+}

@@ -183,7 +183,8 @@ object PotatoOptimizer {
         cpuCores: Int,
         is64Bit: Boolean = true
     ): List<String> {
-        val xmsMb = minOf(256, heapMb)
+        val xmsTarget = if (tier == PerformanceTier.BALANCED || tier == PerformanceTier.HIGH) 512 else 256
+        val xmsMb = minOf(xmsTarget, heapMb)
         val base = mutableListOf(
             "-Xms${xmsMb}M",
             "-Xmx${heapMb}M",
@@ -193,6 +194,7 @@ object PotatoOptimizer {
             "-XX:-UsePerfData",
             "-XX:+ReduceSignalUsage",
             "-XX:+ExitOnOutOfMemoryError",
+            "-XX:+UseFastUnorderedAccesses",
             // Minecraft and several mods call System.gc() expecting a best-effort hint, but on
             // Android's compact G1/SerialGC this triggers a full stop-the-world collection that
             // can stall the render loop for 50-200 ms. Disabling explicit GC lets the collector
