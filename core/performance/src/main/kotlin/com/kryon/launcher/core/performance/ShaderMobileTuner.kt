@@ -16,11 +16,14 @@ object ShaderMobileTuner {
         val configDir = File(instanceDir, "config").apply { mkdirs() }
         tuneModernFix(configDir)
         tuneSodium(configDir, cpuCores)
+        val shaderpacksDir = File(instanceDir, "shaderpacks")
         val activePack = readActiveShaderPack(configDir)
         if (!activePack.isNullOrBlank()) {
             tuneIris(configDir, activePack)
-            tuneShaderPack(File(instanceDir, "shaderpacks"), activePack)
         }
+        // Tune every installed shaderpack (.zip or folder) so switching packs in-game
+        // also gets smooth mobile FPS automatically.
+        tuneAllShaderPacks(shaderpacksDir, activePack)
     }
 
     fun hasActiveShaderPack(instanceDir: File): Boolean {
@@ -113,6 +116,20 @@ object ShaderMobileTuner {
         runCatching {
             irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
         }
+    }
+
+    private fun tuneAllShaderPacks(shaderpacksDir: File, activePack: String?) {
+        shaderpacksDir.mkdirs()
+        val packs = buildSet {
+            if (!activePack.isNullOrBlank()) add(activePack)
+            shaderpacksDir.listFiles()?.forEach { f ->
+                val name = f.name
+                if ((f.isFile && name.endsWith(".zip", ignoreCase = true)) || f.isDirectory) {
+                    add(name)
+                }
+            }
+        }
+        packs.forEach { pack -> tuneShaderPack(shaderpacksDir, pack) }
     }
 
     private fun tuneShaderPack(shaderpacksDir: File, packName: String) {
