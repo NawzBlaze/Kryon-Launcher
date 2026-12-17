@@ -30,9 +30,9 @@
       stageName: "Balanced Tier",
       mcBadge: "1.21.1 • Fabric",
       renderer: "MobileGlues",
-      hw: "4 GB Device (arm64-v8a) • 1536 MB heap • 75% scale • 60 FPS",
+      hw: "4 GB Device (arm64-v8a) • 1536 MB heap • 65% scale • 60 FPS",
       heap: "1536 MB",
-      scale: "75%",
+      scale: "65%",
       fps: "60 FPS",
       gc: "G1GC · StringDedup"
     },
