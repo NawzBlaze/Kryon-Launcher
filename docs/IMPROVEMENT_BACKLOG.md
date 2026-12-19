@@ -46,10 +46,26 @@ Diagnostics row (lower priority — dialog covers field reports).
 - [ ] Field-verify in-game skin on an Ely.by account after v0.7.7.
 
 ## Batch 5 — Zalith parity: Zink/Vulkan renderer research
-- [ ] ZalithLauncher2 ships NG-GL4ES + KopperZink (GL over Vulkan) + a
-      Vulkan-enabled LWJGL stack; that is their mid-end 60–100 FPS edge.
-      Our repo is GPL-3 (license-compatible). Evaluate integrating a Zink
-      backend as a third `RendererBackend` behind the existing AUTO policy.
+Findings (2026-12-18, ZalithLauncher/ZalithLauncher2 tree):
+- Renderers ship as **in-repo AARs**: `ZalithLauncher/libs/NG-GL4ES-release.aar`,
+  `ZalithLauncher/libs/kopper-zink-release.aar` (GPL-3 → compatible with our
+  LICENSE).
+- Their `game/renderer/` layer: `RendererInterface`, `Renderers.kt`,
+  `RenderersList.kt` (order: NGGL4ES, GL4ES, KopperZink, MobileGlues, VirGL,
+  Freedreno, Panfrost) plus a plugin system (`RendererPlugin` v1 and
+  `renderer_v2` with `RendererConfig` data classes) so third-party renderers
+  drop in with their own env config.
+- LWJGL bundles are Vulkan-enabled (`lwjgl-vulkan/shaderc/vma` jars) — the
+  KopperZink (GL-over-Vulkan) path needs them.
+- [ ] Integration plan if pursued: vendor `kopper-zink-release.aar`, add
+      `RendererBackend.ZINK` to the enum (touches every exhaustive `when`),
+      teach `LaunchArgsBuilder` the Zink `POJAV_RENDERER`/env contract, gate
+      selection in `PotatoOptimizer` AUTO policy on Vulkan-capable devices,
+      and reuse the existing `renderer_fallback_pending` one-shot flip as the
+      crash fallback (Vulkan driver bugs on Android 8–10 are common).
+- [ ] Effort is medium-large and needs per-device testing — deliberately not
+      attempted blind; renderer-policy + MobileGlues default (PR #26) already
+      removed the biggest non-Vulkan gap.
 
 ## Batch 6 — Release v0.7.7
 - [ ] After Batches 1–4 are merged: versionCode 25, release notes, tag, CI
