@@ -431,7 +431,7 @@ private fun TierStep(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Choose how aggressively Kryon tunes the game for your hardware. You can change this later in Settings.",
+            text = "Potato and Low push FPS the hardest; Balanced keeps the game looking good; High unlocks full graphics. You can switch profiles any time from the Performance profile row on the Play screen.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

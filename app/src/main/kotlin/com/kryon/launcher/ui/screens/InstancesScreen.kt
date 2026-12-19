@@ -1,5 +1,8 @@
 package com.kryon.launcher.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
@@ -87,6 +91,7 @@ fun InstancesScreen(
     onCreateInstance: (String, String, ModLoader) -> Unit,
     onRenameInstance: (String, String) -> Unit,
     onDeleteInstance: (String) -> Unit,
+    onImportWorld: (Uri, String) -> Unit,
     onToggleMod: (String) -> Unit,
     onRequestModVersions: (InstalledResource) -> Unit,
     onChangeModVersion: (InstalledResource, String) -> Unit,
@@ -127,6 +132,17 @@ fun InstancesScreen(
         JavaRuntimeCompatibility.isMajorCompatible(jre.majorVersion, requiredJavaForActive)
     }
     val actionsLocked = state.isBusyOperation || installProgress != null
+    // World import: remember WHICH instance was selected when the picker opened — the
+    // SAF callback fires after the picker closes and must not read a possibly changed
+    // active instance.
+    var importTargetId by remember { mutableStateOf<String?>(null) }
+    val worldImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        val targetId = importTargetId
+        if (uri != null && targetId != null) onImportWorld(uri, targetId)
+        importTargetId = null
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -205,6 +221,19 @@ fun InstancesScreen(
                         }
                         if (active != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        importTargetId = active.id
+                                        worldImportLauncher.launch(null)
+                                    },
+                                    enabled = !actionsLocked
+                                ) {
+                                    Icon(
+                                        Icons.Default.FolderOpen,
+                                        contentDescription = "Import a world into ${active.name}",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    )
+                                }
                                 IconButton(
                                     onClick = { renameTarget = active },
                                     enabled = !actionsLocked
@@ -368,6 +397,11 @@ fun InstancesScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                Text(
+                    text = "Tunes memory, graphics and render distance for your phone. FPS is never capped.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
