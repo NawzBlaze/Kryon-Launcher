@@ -76,7 +76,9 @@ class LaunchArgsBuilderTest {
         // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
         // "2: only textures which one size > 512 are / 2").
         assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
-        assertTrue(gl4esSpec.jvmArgs.contains("-javaagent:/data/authlib-injector.jar=ely.by"))
+        assertTrue(gl4esSpec.jvmArgs.contains(
+            "-javaagent:/data/authlib-injector.jar=https://authserver.ely.by/api/authlib-injector"
+        ))
         assertTrue(gl4esSpec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=/data/native_engine/libgl4es_114.so"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Xmx768M"))
         assertFalse(gl4esSpec.jvmArgs.contains("-Xmx4096M"))

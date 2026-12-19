@@ -405,7 +405,11 @@ fun InstancesScreen(
                                 )
                                 Text(
                                     text = tierChipPlans[tier]?.let { t ->
-                                        "${t.resolutionScalePercent}% • ≤${t.targetFpsCap} FPS"
+                                        if (t.targetFpsCap >= 260) {
+                                            "${t.resolutionScalePercent}% • No FPS cap"
+                                        } else {
+                                            "${t.resolutionScalePercent}% • ≤${t.targetFpsCap} FPS"
+                                        }
                                     } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,

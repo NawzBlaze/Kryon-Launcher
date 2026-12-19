@@ -68,8 +68,6 @@ fun SettingsScreen(
     onSelectTheme: (ThemePreset) -> Unit,
     onToggleReducedAnimations: (Boolean) -> Unit,
     onAddOfflineAccount: (String) -> Unit,
-    onStartMicrosoftSignIn: () -> Unit,
-    onCancelMicrosoftSignIn: () -> Unit,
     onSignInElyBy: (String, String) -> Unit,
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
@@ -208,72 +206,9 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Add Player Account", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
-                    // Microsoft Account (Required for online-mode Java servers)
-                    val ctx = androidx.compose.ui.platform.LocalContext.current
-                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Microsoft Account (Official Servers)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Required to join official / online-mode Minecraft: Java Edition servers.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (state.isWaitingForMicrosoftLogin) {
-                                val code = state.microsoftDeviceCode
-                                val url = state.microsoftVerificationUrl ?: "https://www.microsoft.com/link"
-                                if (code != null) {
-                                    Text(
-                                        text = "Code: $code",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
-                                                val intent = android.content.Intent(
-                                                    android.content.Intent.ACTION_VIEW,
-                                                    android.net.Uri.parse(url)
-                                                )
-                                                runCatching { ctx.startActivity(intent) }
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Copy Code & Open Browser") }
-                                        androidx.compose.material3.OutlinedButton(
-                                            onClick = onCancelMicrosoftSignIn,
-                                            shape = RoundedCornerShape(12.dp)
-                                        ) { Text("Cancel") }
-                                    }
-                                } else {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        Text("Preparing Microsoft login...", style = MaterialTheme.typography.bodySmall)
-                                    }
-                                }
-                            } else {
-                                Button(
-                                    onClick = onStartMicrosoftSignIn,
-                                    enabled = !state.isBusyAuthOrSkin,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Sign in with Microsoft") }
-                            }
-                        }
-                    }
+                    // Microsoft sign-in is intentionally absent for now (removed in 0.7.7):
+                    // Ely.by + Offline accounts are the supported paths until the MS flow
+                    // is reworked. Do not reintroduce the device-code card without a fix.
 
                     Spacer(Modifier.height(4.dp))
                     OutlinedTextField(
@@ -595,7 +530,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Compatibility & Limitations", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ (plus Microsoft OAuth, Ely.by, and Offline accounts) and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64). " +
+                        text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ (plus Ely.by and Offline accounts) and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64). " +
                             "Minecraft versions below 1.13 (LWJGL 2) and Forge/NeoForge are not supported. " +
                             "Graphics and shader compatibility depend on device drivers.",
                         style = MaterialTheme.typography.labelSmall,

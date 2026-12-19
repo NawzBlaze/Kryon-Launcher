@@ -30,7 +30,7 @@ data class InstanceSettings(
     val maxMemoryMb: Int = 1024,
     val renderer: RendererBackend = RendererBackend.AUTO,
     val resolutionScalePercent: Int = 75,
-    val targetFpsCap: Int = 60,
+    val targetFpsCap: Int = 260,
     val renderDistance: Int = 6,
     val customJvmArgs: String = "",
     val potatoBoostApplied: Boolean = false,

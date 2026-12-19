@@ -517,7 +517,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
                         renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
                         resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
-                        targetFpsCap = plan?.targetFpsCap ?: 60
+                        targetFpsCap = plan?.targetFpsCap ?: 260
                     )
                 )
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
@@ -703,9 +703,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // Simulation distance drives server-side ticking cost; never exceed the view.
             put("simulationDistance", minOf(renderDistance, 8).toString())
             // The instance's FPS cap must reach options.txt on every launch — without this
-            // the profile's maxFps (60/120) only applied on the first-ever tune and
-            // later preset changes silently did nothing to the in-game cap.
-            val fpsCap = settings.targetFpsCap.coerceIn(30, 240)
+            // the profile's maxFps only applied on the first-ever tune and later preset
+            // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
+            // legacy values: bump them to 260 so old instances stop re-imposing the old
+            // launcher ceiling on every launch (260 = engine ceiling, not a real cap).
+            val fpsCap = when (settings.targetFpsCap) {
+                60, 120 -> 260
+                else -> settings.targetFpsCap.coerceIn(30, 260)
+            }
             if (fpsCap > 0) put("maxFps", fpsCap.toString())
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
@@ -952,8 +957,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         )
         return plan.copy(
             recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
-            resolutionScalePercent = settings.resolutionScalePercent.coerceIn(50, 100),
-            targetFpsCap = settings.targetFpsCap.coerceIn(30, 120)
+            resolutionScalePercent = settings.resolutionScalePercent.coerceIn(35, 100),
+            // Never below 30 and never "capped at 120": the legacy 60/120 instance
+            // values are lifted to the 260 engine ceiling (see applyInstanceOptions).
+            targetFpsCap = when (settings.targetFpsCap) {
+                60, 120 -> 260
+                else -> settings.targetFpsCap.coerceIn(30, 260)
+            }
         )
     }
 

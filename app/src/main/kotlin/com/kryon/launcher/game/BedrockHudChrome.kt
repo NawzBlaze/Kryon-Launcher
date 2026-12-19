@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terminal
@@ -114,6 +115,7 @@ private const val GLFW_KEY_T = 84
 private const val GLFW_KEY_V = 86
 private const val GLFW_KEY_F1 = 290
 private const val GLFW_KEY_F3 = 292
+private const val GLFW_KEY_F4 = 293
 private const val GLFW_KEY_F5 = 294
 private const val GLFW_KEY_LEFT_CONTROL = 341
 
@@ -492,6 +494,21 @@ fun BoxScope.BedrockQuickMenu(
                 ) {
                     onDismiss()
                     onToggleConsole()
+                }
+            }
+            // PC-style gamemode switcher (Minecraft 1.16+): hold F3, tap F4 cycles
+            // survival → creative → spectator. One tap, no keyboard needed.
+            QuickGridTile(
+                icon = Icons.Default.Refresh,
+                label = "Gamemode (F3+F4)",
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                onDismiss()
+                if (hostBridgeLoaded) {
+                    CallbackBridge.sendKeyPress(GLFW_KEY_F3, true)
+                    CallbackBridge.sendKeyPress(GLFW_KEY_F4, true)
+                    CallbackBridge.sendKeyPress(GLFW_KEY_F4, false)
+                    CallbackBridge.sendKeyPress(GLFW_KEY_F3, false)
                 }
             }
             QuickGridTile(
