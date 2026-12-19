@@ -95,4 +95,66 @@ class ShaderMobileTunerTest {
             tunedJson.contains("custom_marker"))
         assertFalse(tunedJson.contains("chunk_builder_threads"))
     }
+
+    @Test
+    fun `low-end devices get the aggressive shader profile and upgrades refresh ours`() {
+        val dir = tempFolder.newFolder("lowend-shaders")
+        File(File(dir, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(dir, "options.txt").writeText("renderDistance:16\nsimulationDistance:8\n")
+
+        ShaderMobileTuner.tuneForExtremePerformance(
+            dir, cpuCores = 4, minecraftVersion = "1.21.1", totalRamMb = 3000
+        )
+
+        val options = File(dir, "options.txt").readText()
+        assertTrue("3-chunk view distance with shaders on low-end",
+            options.contains("renderDistance:3"))
+        assertTrue("3-chunk simulation distance on low-end",
+            options.contains("simulationDistance:3"))
+        assertTrue("fast vanilla graphics through the shader",
+            options.contains("graphicsMode:0"))
+        val iris = File(dir, "config/iris.properties").readText()
+        assertTrue("shadow pass capped at 2 chunks on low-end",
+            iris.contains("maxShadowRenderDistance=2"))
+        val pack = File(dir, "shaderpacks/fast.zip.txt").readText()
+        assertTrue(pack.contains("Kryon Mobile Extreme-FPS Shader Profile"))
+        assertTrue("256px shadow maps on low-end", pack.contains("shadowMapResolution=256"))
+        assertTrue("16-block shadow distance on low-end", pack.contains("shadowDistance=16.0"))
+
+        // A previously written default profile (512/48, same marker) must be
+        // refreshed to the stronger low-end values on the next tune.
+        val upgraded = tempFolder.newFolder("upgrade-to-lowend")
+        File(File(upgraded, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(upgraded, "options.txt").writeText("renderDistance:4\n")
+        File(File(upgraded, "shaderpacks").apply { mkdirs() }, "fast.zip.txt")
+            .writeText(
+                "# Kryon Mobile Extreme-FPS Shader Profile\nshadowMapResolution=512\n" +
+                    "shadowDistance=48.0\n"
+            )
+        ShaderMobileTuner.tuneForExtremePerformance(
+            upgraded, cpuCores = 4, minecraftVersion = "1.21.1", totalRamMb = 3000
+        )
+        val upgradedPack = File(upgraded, "shaderpacks/fast.zip.txt").readText()
+        assertTrue("our own profile is refreshed to low-end values",
+            upgradedPack.contains("shadowMapResolution=256"))
+
+        // High-end devices keep the default mobile profile (4 chunks / 512 / 48).
+        val highEnd = tempFolder.newFolder("highend-shaders")
+        File(File(highEnd, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(highEnd, "options.txt").writeText("renderDistance:16\n")
+        ShaderMobileTuner.tuneForExtremePerformance(
+            highEnd, cpuCores = 8, minecraftVersion = "1.21.1", totalRamMb = 8000
+        )
+        assertTrue(File(highEnd, "options.txt").readText().contains("renderDistance:4"))
+        assertTrue(
+            File(highEnd, "config/iris.properties").readText()
+                .contains("maxShadowRenderDistance=4")
+        )
+        val highPack = File(highEnd, "shaderpacks/fast.zip.txt").readText()
+        assertTrue(highPack.contains("shadowMapResolution=512"))
+        assertTrue(highPack.contains("shadowDistance=48.0"))
+    }
 }

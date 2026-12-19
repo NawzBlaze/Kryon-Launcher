@@ -67,11 +67,16 @@ object PotatoMinecraftOptionsTuner {
                 if (simDist) put("simulationDistance", "4")
                 if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
                 put("ao", if (modern) "false" else "0")
-                if (modern) put("biomeBlendRadius", "0")
-                put("renderClouds", "\"false\"")
-                put("particles", "2")
+                // Quality-first Potato: mipmaps (kills texture shimmer), fast clouds,
+                // fuller particles and a hint of biome blending are the most visible
+                // quality cuts when missing and cost almost no GPU. The real FPS
+                // levers stay aggressive: fast graphics, no AO, no entity shadows,
+                // render distance 4, 0.5x entities.
+                if (modern) put("biomeBlendRadius", "1")
+                put("renderClouds", "\"fast\"")
+                put("particles", "1")
                 put("entityShadows", "false")
-                put("mipmapLevels", "0")
+                put("mipmapLevels", "2")
                 if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
                 // 60 as a ceiling (was 45): the Potato Boost mods + 50% render scale leave
@@ -126,11 +131,13 @@ object PotatoMinecraftOptionsTuner {
                 put("pauseOnLostFocus", "true")
             }
             PerformanceTier.BALANCED -> buildMap {
-                // Quality-first Balanced: the FPS levers are render distance (6),
+                // Quality-first Balanced: the FPS levers are render distance (5),
                 // simulation distance (4), vsync off and chunk-priority — NOT flat
                 // graphics. Fancy graphics, smooth lighting and mipmaps cost little on
                 // mid-range GPUs while their absence is the most visible quality cut.
-                put("renderDistance", "6")
+                // RD dropped 6 → 5 (the sanctioned first cut) after field reports of
+                // lag on mid-end devices; entity distance 0.75 → 0.6 trims draw calls.
+                put("renderDistance", "5")
                 if (simDist) put("simulationDistance", "4")
                 if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
                 put("ao", if (modern) "true" else "1")
@@ -139,7 +146,7 @@ object PotatoMinecraftOptionsTuner {
                 put("particles", "1")
                 put("entityShadows", "true")
                 put("mipmapLevels", "3")
-                if (modern) put("entityDistanceScaling", "0.75")
+                if (modern) put("entityDistanceScaling", "0.6")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 60).toString())
                 // Chunk rebuilds pre-empting frames is the #1 stutter source on 3-4 core CPUs

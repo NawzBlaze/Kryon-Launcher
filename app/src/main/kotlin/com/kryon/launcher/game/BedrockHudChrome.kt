@@ -67,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -277,6 +278,12 @@ fun BoxScope.BedrockTopBar(
     onUpdateLayout: (ControlLayoutConfig) -> Unit
 ) {
     val topBarSlot = layoutConfig.slotFor("topbar")
+    // Live values for the drag gesture — pointerInput does not restart on
+    // recomposition, so reading the captured layoutConfig parameter inside onDrag
+    // would add every delta to the gesture-start value and snap the bar back
+    // (same fix as BedrockControlsOverlay's hudDragModifier).
+    val currentLayoutConfig by rememberUpdatedState(layoutConfig)
+    val currentOnUpdateLayout by rememberUpdatedState(onUpdateLayout)
     Surface(
         color = Color(0xA60B0F17),
         shape = RoundedCornerShape(16.dp),
@@ -294,13 +301,15 @@ fun BoxScope.BedrockTopBar(
                 if (editMode) {
                     Modifier.pointerInput("dragTopbar") {
                         detectDragGestures { _, dragAmount ->
-                            val cur = layoutConfig.slotFor("topbar")
+                            val cur = currentLayoutConfig.slotFor("topbar")
                             val updated = cur.copy(
                                 offsetX = cur.offsetX + dragAmount.x,
                                 offsetY = cur.offsetY + dragAmount.y
                             )
-                            onUpdateLayout(
-                                layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + ("topbar" to updated))
+                            currentOnUpdateLayout(
+                                currentLayoutConfig.copy(
+                                    buttonSlots = currentLayoutConfig.buttonSlots + ("topbar" to updated)
+                                )
                             )
                         }
                     }
