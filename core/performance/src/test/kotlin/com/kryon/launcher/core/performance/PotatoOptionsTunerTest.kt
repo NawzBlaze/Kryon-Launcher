@@ -201,4 +201,22 @@ class PotatoOptionsTunerTest {
         assertTrue(content.contains("prioritizeChunkUpdates:0"))
         assertTrue(content.contains("maxFps:60"))
     }
+
+    @Test
+    fun `Balanced tier keeps quality graphics while cutting only FPS levers`() {
+        // Quality-first Balanced: fancy graphics, smooth lighting, biome blend and
+        // mipmaps must survive the tune — the FPS levers are render distance and
+        // chunk priority, not flat graphics quality.
+        val dir = tempFolder.newFolder("balanced-quality")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.BALANCED, "1.21.1")
+        val content = File(dir, "options.txt").readText()
+        assertTrue("Balanced must use fancy graphics", content.contains("graphicsMode:1"))
+        assertTrue("Balanced must keep smooth lighting", content.contains("ao:true"))
+        assertTrue("Balanced must keep 3 mipmaps", content.contains("mipmapLevels:3"))
+        assertTrue("Balanced must keep entity shadows", content.contains("entityShadows:true"))
+        assertTrue("Balanced must keep biome blend", content.contains("biomeBlendRadius:2"))
+        // ...while the FPS levers stay in place.
+        assertTrue(content.contains("renderDistance:6"))
+        assertTrue(content.contains("prioritizeChunkUpdates:0"))
+    }
 }
