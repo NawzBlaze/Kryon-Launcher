@@ -21,3 +21,6 @@
 
 ## Honest Startup Screen
 - The boot overlay now shows the **real launch stage** (preparing JVM → loading mods → starting game) with an ETA derived from measured timings instead of a fake progress bar.
+
+## Install Troubleshooting
+- **"App not installed as package conflicts with an existing package"**: a copy of Kryon Launcher is still on the phone (often in Dual Apps / Second Space / a work profile, or left behind by an older debug build). Fix: **Settings → Apps → search "Kryon" → Uninstall** (also remove any dual/cloned copy), **reboot**, then install the APK again. With a PC: `adb uninstall com.kryon.launcher` removes the package for every user/profile at once, then `adb install KryonLauncher-v0.7.4.apk`.
