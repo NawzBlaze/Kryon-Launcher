@@ -3,10 +3,12 @@ package com.kryon.launcher.ui
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Process
+import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kryon.launcher.GameActivity
@@ -630,7 +632,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     settings = current.settings.copy(
                         maxMemoryMb = safeMem,
                         renderer = renderer,
-                        resolutionScalePercent = scalePercent.coerceIn(50, 100)
+                        resolutionScalePercent = scalePercent.coerceIn(35, 100)
                     )
                 )
                 app.instanceManager.saveInstance(updated)
@@ -713,6 +715,142 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (fpsCap > 0) put("maxFps", fpsCap.toString())
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
+        }
+    }
+
+    /**
+     * Imports a world picked with the system folder picker into [instanceId]'s saves/.
+     * Accepts either a single world folder (contains level.dat) or a parent such as a
+     * PC's saves/ directory — every child folder holding level.dat is copied. Version
+     * agnostic: the copy happens no matter which Minecraft version the world was made
+     * with; vanilla just has to match the profile's version to list it in-game.
+     */
+    fun importWorldFromTree(treeUri: Uri, instanceId: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                if (!app.instanceManager.instanceDir(instanceId).exists()) {
+                    _uiState.update { it.copy(statusBanner = "That profile no longer exists.") }
+                    return@withLock
+                }
+                _installProgress.value = InstallProgress("Importing world…", 0, 1)
+                val imported = runCatching { copyWorldsFromTree(treeUri, instanceId) }
+                _installProgress.value = null
+                imported.fold(
+                    onSuccess = { names ->
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = if (names.isEmpty()) {
+                                    "No level.dat found — pick a world folder (it contains level.dat), or a saves folder."
+                                } else {
+                                    "Imported ${names.joinToString(", ")} — it appears in-game if its version matches this profile."
+                                }
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(statusBanner = "World import failed: ${err.message ?: "unknown error"}")
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private data class DocEntry(val docId: String, val displayName: String, val isDirectory: Boolean)
+
+    private fun copyWorldsFromTree(treeUri: Uri, instanceId: String): List<String> {
+        val resolver = app.contentResolver
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootChildren = queryDocumentChildren(resolver, treeUri, rootDocId)
+        val rootIsWorld = rootChildren.any { !it.isDirectory && it.displayName == "level.dat" }
+        if (!rootIsWorld && rootChildren.none { it.isDirectory }) return emptyList()
+
+        // A folder of worlds (PC saves/) contributes every child that is itself a world;
+        // a single picked world contributes only itself. Nothing else is ever copied —
+        // picking e.g. Documents/ must not drag unrelated files along.
+        val sources = if (rootIsWorld) {
+            val name = queryDocumentName(resolver, treeUri, rootDocId) ?: "Imported World"
+            listOf(rootDocId to name)
+        } else {
+            rootChildren.filter { it.isDirectory }.mapNotNull { child ->
+                val childIsWorld = queryDocumentChildren(resolver, treeUri, child.docId)
+                    .any { !it.isDirectory && it.displayName == "level.dat" }
+                if (childIsWorld) child.docId to child.displayName else null
+            }
+        }
+        if (sources.isEmpty()) return emptyList()
+
+        val savesDir = File(app.instanceManager.instanceDir(instanceId), "saves").apply { mkdirs() }
+        val imported = mutableListOf<String>()
+        for ((docId, name) in sources) {
+            val safeName = name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().ifEmpty { "World" }
+            var dest = File(savesDir, safeName)
+            var copyIndex = 2
+            while (dest.exists()) {
+                dest = File(savesDir, "$safeName ($copyIndex)")
+                copyIndex++
+            }
+            copyDocumentTree(resolver, treeUri, docId, dest, depth = 0)
+            if (dest.exists()) imported += dest.name
+        }
+        return imported
+    }
+
+    private fun queryDocumentChildren(resolver: ContentResolver, treeUri: Uri, parentDocId: String): List<DocEntry> {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val out = mutableListOf<DocEntry>()
+        resolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null, null, null
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val docId = cursor.getString(idIdx) ?: continue
+                val name = cursor.getString(nameIdx) ?: continue
+                val isDir = cursor.getString(mimeIdx) == DocumentsContract.Document.MIME_TYPE_DIR
+                out += DocEntry(docId, name, isDir)
+            }
+        }
+        return out
+    }
+
+    private fun queryDocumentName(resolver: ContentResolver, treeUri: Uri, docId: String): String? {
+        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) return cursor.getString(0)
+            }
+        return null
+    }
+
+    private fun copyDocumentTree(
+        resolver: ContentResolver,
+        treeUri: Uri,
+        srcDocId: String,
+        dest: File,
+        depth: Int
+    ) {
+        // Depth cap guards against pathological trees (symlink loops in exotic providers).
+        if (depth > 12) return
+        dest.mkdirs()
+        for (entry in queryDocumentChildren(resolver, treeUri, srcDocId)) {
+            val target = File(dest, entry.displayName.replace(Regex("[/\\\\]"), "_"))
+            if (entry.isDirectory) {
+                copyDocumentTree(resolver, treeUri, entry.docId, target, depth + 1)
+            } else {
+                val src = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.docId)
+                resolver.openInputStream(src)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
         }
     }
 
