@@ -126,6 +126,7 @@ fun GameBootOverlay(
     minecraftVersion: String,
     rendererName: String,
     jvmStatus: String,
+    bootStage: String = "",
     onShowLogs: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -143,7 +144,9 @@ fun GameBootOverlay(
     val elapsedFormatted = "%02d:%02d".format(mins, secs)
     val etaLabel = when {
         remainingSec > 0 -> "$elapsedFormatted  ·  ~${remainingSec}s remaining"
-        else -> "$elapsedFormatted  ·  Finalizing shaders & mods"
+        // Past the estimate, be honest instead of claiming "Finalizing" forever —
+        // weak CPUs / slow storage routinely need minutes for the first boot.
+        else -> "$elapsedFormatted  ·  Still starting — slow device or first launch?"
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "bootPulse")
@@ -213,6 +216,15 @@ fun GameBootOverlay(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (bootStage.isNotBlank()) {
+                Text(
+                    text = "⚙ $bootStage",
+                    color = Color(0xFF64748B),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Surface(
                 color = Color(0x66151E2E),
                 shape = CircleShape,
