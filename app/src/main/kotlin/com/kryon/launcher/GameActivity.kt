@@ -812,6 +812,13 @@ class GameActivity : ComponentActivity() {
                             onDismiss = { showHudMenu = false },
                             onOpenKeyboard = {
                                 chatDraft = ""
+                                // In-world: open Minecraft's chat first (same as the top-bar
+                                // chat button) so typed characters land in a real text field
+                                // instead of being dropped while the pointer is still grabbed.
+                                if (isGrabbed && hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
+                                }
                                 showChatIme = true
                             },
                             onToggleControls = {

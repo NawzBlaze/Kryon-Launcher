@@ -537,6 +537,8 @@ fun BoxScope.BedrockHudEditorPanel(
             "use" to "Use",
             "offhand" to "Offhand",
             "sprint" to "Sprint",
+            "voice" to "Voice",
+            "hotbar" to "Hotbar",
             "topbar" to "Top Bar"
         )
     }
