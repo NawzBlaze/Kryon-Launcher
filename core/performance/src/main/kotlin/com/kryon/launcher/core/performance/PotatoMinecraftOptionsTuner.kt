@@ -126,15 +126,19 @@ object PotatoMinecraftOptionsTuner {
                 put("pauseOnLostFocus", "true")
             }
             PerformanceTier.BALANCED -> buildMap {
+                // Quality-first Balanced: the FPS levers are render distance (6),
+                // simulation distance (4), vsync off and chunk-priority — NOT flat
+                // graphics. Fancy graphics, smooth lighting and mipmaps cost little on
+                // mid-range GPUs while their absence is the most visible quality cut.
                 put("renderDistance", "6")
                 if (simDist) put("simulationDistance", "4")
-                if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
-                put("ao", if (modern) "false" else "0")
-                if (modern) put("biomeBlendRadius", "0")
-                put("renderClouds", "\"false\"")
-                put("particles", "2")
-                put("entityShadows", "false")
-                put("mipmapLevels", "2")
+                if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
+                put("ao", if (modern) "true" else "1")
+                if (modern) put("biomeBlendRadius", "2")
+                put("renderClouds", "\"fast\"")
+                put("particles", "1")
+                put("entityShadows", "true")
+                put("mipmapLevels", "3")
                 if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 60).toString())

@@ -767,11 +767,22 @@ class GameActivity : ComponentActivity() {
 
                 // Animated loading screen while JVM & Minecraft initialize so the screen is never blank
                 if (!firstFrameRendered && !isPreviewOnly && jvmExitedCode == null) {
+                    // Poll the activity-level launch stage so the overlay shows live
+                    // progress (env → JRE libs → JLI → first frame) instead of a frozen
+                    // status while a slow device boots for minutes.
+                    var liveBootStage by remember { mutableStateOf("") }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            liveBootStage = launchStage
+                            kotlinx.coroutines.delay(400L)
+                        }
+                    }
                     GameBootOverlay(
                         instanceName = config.instanceName,
                         minecraftVersion = config.minecraftVersion.ifBlank { "Java" },
                         rendererName = config.rendererId.uppercase(),
                         jvmStatus = jvmStatus,
+                        bootStage = liveBootStage,
                         onShowLogs = { showConsole = true },
                         onExit = { exitToLauncher(config) }
                     )
@@ -812,6 +823,13 @@ class GameActivity : ComponentActivity() {
                             onDismiss = { showHudMenu = false },
                             onOpenKeyboard = {
                                 chatDraft = ""
+                                // In-world: open Minecraft's chat first (same as the top-bar
+                                // chat button) so typed characters land in a real text field
+                                // instead of being dropped while the pointer is still grabbed.
+                                if (isGrabbed && hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
+                                }
                                 showChatIme = true
                             },
                             onToggleControls = {
@@ -1330,6 +1348,7 @@ class GameActivity : ComponentActivity() {
 
             launchStage = "Applying process environment"
             saveLaunchCheckpoint(config, launchStage)
+            bootMark("applying process environment")
             log("Phase 2/5: Applying process environment variables...")
             config.environment.forEach { (k, v) ->
                 Os.setenv(k, v, true)
@@ -1357,6 +1376,7 @@ class GameActivity : ComponentActivity() {
 
             launchStage = "Checking Java launcher and loading JRE libraries"
             saveLaunchCheckpoint(config, launchStage)
+            bootMark("checking launcher + dlopen JRE libraries")
             log("Phase 3/5: Checking the Java launcher path and preloading JRE libraries...")
             prepareJavaLauncher(config, activeAbi, log)
             dlopenJreInOrder(config.jreRoot, config.libJliPath, activeAbi)
@@ -1375,6 +1395,7 @@ class GameActivity : ComponentActivity() {
 
             launchStage = "Installing JVM exit hook and selecting working directory"
             saveLaunchCheckpoint(config, launchStage)
+            bootMark("exit hook + chdir")
             log("Phase 4/5: Installing exit hook and working directory...")
             ZLBridge.setupExitMethod(applicationContext)
             ZLBridge.initializeGameExitHook()
@@ -1408,6 +1429,7 @@ class GameActivity : ComponentActivity() {
 
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
+            bootMark("VMLauncher returned with code $code")
             if (code == 0 || exitListenerHandled) clearLaunchCheckpoint() else saveLaunchCheckpoint(config, launchStage)
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")

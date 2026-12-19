@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.performance
 
+import com.kryon.launcher.core.model.MinecraftVersion
 import java.io.File
 
 /**
@@ -12,7 +13,7 @@ import java.io.File
  */
 object ShaderMobileTuner {
 
-    fun tuneForExtremePerformance(instanceDir: File, cpuCores: Int) {
+    fun tuneForExtremePerformance(instanceDir: File, cpuCores: Int, minecraftVersion: String? = null) {
         val configDir = File(instanceDir, "config").apply { mkdirs() }
         tuneModernFix(configDir)
         tuneSodium(configDir, cpuCores)
@@ -20,25 +21,33 @@ object ShaderMobileTuner {
         val activePack = readActiveShaderPack(configDir)
         if (!activePack.isNullOrBlank()) {
             tuneIris(configDir, activePack)
-            tuneOptionsForActiveShaders(instanceDir)
+            tuneOptionsForActiveShaders(instanceDir, minecraftVersion)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically.
         tuneAllShaderPacks(shaderpacksDir, activePack)
     }
 
-    private fun tuneOptionsForActiveShaders(instanceDir: File) {
+    private fun tuneOptionsForActiveShaders(instanceDir: File, minecraftVersion: String?) {
         val optionsFile = File(instanceDir, "options.txt")
         if (!optionsFile.isFile) return
         runCatching {
             val lines = optionsFile.readLines().toMutableList()
-            val overrides = mapOf(
+            val overrides = mutableMapOf(
                 "renderDistance" to "4",
                 "simulationDistance" to "4",
                 "entityDistanceScaling" to "0.5",
                 "particles" to "2",
                 "entityShadows" to "false"
             )
+            // Chunk mesh rebuilds pre-empting frames are the #1 exploration stutter
+            // source — with shaders the CPU is even busier, so block them wherever
+            // the key exists (1.16.2+; older versions must not receive unknown keys).
+            if (minecraftVersion != null &&
+                MinecraftVersion.isAtLeast(minecraftVersion, "1.16.2")
+            ) {
+                overrides["prioritizeChunkUpdates"] = "0"
+            }
             val seen = mutableSetOf<String>()
             for (i in lines.indices) {
                 val idx = lines[i].indexOf(':')
@@ -102,7 +111,16 @@ object ShaderMobileTuner {
 
     private fun tuneSodium(configDir: File, cpuCores: Int) {
         val file = File(configDir, "sodium-options.json")
-        if (file.isFile) return // Respect existing user Sodium config if already generated
+        // Only skip a file that already carries our signature perf flag. Sodium
+        // auto-generates a defaults file on first run and installs predating this
+        // tuner both arrive WITHOUT it — those must be tuned or the shader stack
+        // keeps Sodium's un-tuned defaults (the classic "shaders lag" report).
+        // A regex covers Gson re-serializing with or without a space after ':'.
+        if (file.isFile && file.readText()
+                .contains(Regex("\"always_defer_chunk_updates\"\\s*:\\s*true"))
+        ) {
+            return
+        }
         val builderThreads = (cpuCores / 2).coerceIn(2, 4)
         val json = """
             {

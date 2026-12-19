@@ -175,8 +175,14 @@ fun BoxScope.GameKeyboardBar(
 
     LaunchedEffect(useSystemIme) {
         if (useSystemIme) {
-            focusRequester.requestFocus()
-            keyboardController?.show()
+            // Immersive fullscreen / some IMEs refuse focus for the text field. If focus
+            // fails, fall back to the built-in soft keyboard instead of leaving typing dead.
+            val focused = runCatching { focusRequester.requestFocus() }.isSuccess
+            if (focused) {
+                keyboardController?.show()
+            } else {
+                useSystemIme = false
+            }
         } else {
             keyboardController?.hide()
         }
@@ -347,9 +353,9 @@ fun BoxScope.GameKeyboardBar(
                     bgColor = Color(0xCC34D399),
                     tint = Color.Black
                 ) { submitInput() }
-                if (!isGrabbed) {
-                    SmallHudPill("Mini") { useSystemIme = false }
-                }
+                // Always reachable: if the system IME never shows (immersive mode, broken
+                // keyboards), one tap switches to the built-in soft keyboard in every state.
+                SmallHudPill("Mini") { useSystemIme = false }
                 CompactBarIconBtn(Icons.Default.MoreHoriz, "More Keys") {
                     showExtraKeys = !showExtraKeys
                 }

@@ -200,7 +200,11 @@ fun BedrockControlsOverlay(
         val hotbarHeightDp = (overlayHeightDp * ((24f * guiScale) / gameH.toFloat())).coerceIn(36.dp, 60.dp)
         val haptic = LocalHapticFeedback.current
 
-        if (!editMode && hostBridgeLoaded) {
+        if (hostBridgeLoaded) {
+            // Hotbar stays visible (and draggable) in edit mode so it can be repositioned
+            // like every other HUD element; its slot offsets stack on top of the default
+            // dead-center alignment offset.
+            val hotbarSlot = layoutConfig.slotFor("hotbar")
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -209,12 +213,18 @@ fun BedrockControlsOverlay(
                     .padding(bottom = 2.dp)
                     // Offset right by half of (button + spacing) so the hotbar strip stays dead-center!
                     .offset(x = (hotbarHeightDp + 6.dp) / 2f)
+                    .offset {
+                        IntOffset(hotbarSlot.offsetX.roundToInt(), hotbarSlot.offsetY.roundToInt())
+                    }
+                    .alpha(hotbarSlot.opacity.coerceIn(0.10f, 1.0f))
+                    .then(if (editMode) hudDragModifier("hotbar") else Modifier)
             ) {
                 Box(
                     modifier = Modifier
                         .width(hotbarWidthDp)
                         .height(hotbarHeightDp)
-                        .pointerInput("nativeHotbarTouch", hotbarWidthDp) {
+                        .pointerInput("nativeHotbarTouch", hotbarWidthDp, editMode) {
+                            if (editMode) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val stripWidth = size.width.toFloat().coerceAtLeast(1f)
@@ -287,7 +297,7 @@ fun BedrockControlsOverlay(
                             contentDescription = "Open Inventory"
                             role = Role.Button
                         }
-                        .clickable {
+                        .clickable(enabled = !editMode) {
                             CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
                             CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
                         }

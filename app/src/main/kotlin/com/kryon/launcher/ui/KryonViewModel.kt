@@ -681,9 +681,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyInstanceOptions(instance: MinecraftInstance) {
         val settings = instance.settings
         val scale = settings.guiScale
-        val renderDistance = settings.renderDistance.coerceIn(2, 16)
+        val instanceDir = app.instanceManager.instanceDir(instance.id)
+        // Active shaders make each render-distance chunk roughly 4x more expensive
+        // (shadow pass + shader lighting). Clamp the launcher-managed view/sim
+        // distance to 4 while a shader pack is on — disabling shaders later restores
+        // the configured value because it is re-written from settings every launch.
+        val renderDistance = if (ShaderMobileTuner.hasActiveShaderPack(instanceDir)) {
+            minOf(settings.renderDistance.coerceIn(2, 16), 4)
+        } else {
+            settings.renderDistance.coerceIn(2, 16)
+        }
         runCatching {
-            val file = File(app.instanceManager.instanceDir(instance.id), "options.txt")
+            val file = File(instanceDir, "options.txt")
             val lines = if (file.isFile) file.readLines().toMutableList() else mutableListOf()
             fun put(key: String, value: String) {
                 val idx = lines.indexOfFirst { it.startsWith("$key:") }
@@ -971,9 +980,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // frame: the previous backend likely cannot initialize on this device — the
         // classic "works on my phone, not my friend's" renderer asymmetry. The flip is
         // persisted so every later launch keeps the backend that survived.
+        // NEVER flip when Sodium/Iris is present: those mods hard-require MobileGlues
+        // (GL 3.2+), so a GL4ES flip would silently disable the whole shader stack —
+        // and the pre-frame crash may have had nothing to do with the renderer anyway.
         val pendingFlip = prefs.getString("renderer_fallback_pending", "").orEmpty()
         val flipRenderer = if (
             pendingFlip.isNotEmpty() &&
+            !hasGl3Mod &&
             pendingFlip.substringBefore('|') == instance.id &&
             pendingFlip.substringAfter('|', "") == requestedRenderer.id
         ) {
@@ -1053,7 +1066,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val mobileGluesDir = File(app.filesDir, "mobileglues").apply { mkdirs() }
         val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
         val cpuCores = _uiState.value.deviceProfile?.cpuCores ?: 4
-        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores)
+        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores, instance.minecraftVersion)
         val shadersActive = ShaderMobileTuner.hasActiveShaderPack(dir)
         val fsr1Setting = if (shadersActive) 1 else 0
         runCatching {
