@@ -23,17 +23,20 @@ dialog → launchGameSurface → GameActivity `:game`) found the flow correct bu
 Play / Discover / Skins / Onboarding share a design language (uppercase
 `labelSmall` micro-label + `headlineSmall` title + 24 dp gradient cards).
 Settings is the outlier and mixes header styles/radii.
-- [ ] Settings: add the standard screen intro (micro-label + headline) and
-      convert section titles to the uppercase micro-label style.
-- [ ] Standardize card radius (18 dp) and button radius (14 dp) in Settings.
-- [ ] Sweep remaining screens for stray radii/typography (Discover, Skins).
+- [x] Settings: screen intro already matched; section titles unified to
+      `titleSmall` Bold (Accounts, Appearance & Themes, Compatibility card).
+- [x] Card radius standardized to 18 dp in Settings (was a 16/18 mix).
+- [x] `animateItem()` on dynamic rows (Settings accounts + theme swatches,
+      Play profile chips, Skins saved list) for modern list motion.
+- [x] Visible "Import" button in the Play hero action row — the folder icon
+      alone was too easy to miss for world import.
 
 ## Batch 3 — Diagnostics surface
 Crash reports (`filesDir/crashes/`) and the launch checkpoint
-(`active_game_session.txt`) already exist and the crash dialog copies/shares
-them — but only after a crash dialog fires.
-- [ ] Settings → Diagnostics: show last crash header + last launch stage with
-      Copy, so "instance won't start" reports can be diagnosed without logcat.
+(`active_game_session.txt`) already exist; `checkLastGameCrash()` shows a
+copy/share crash dialog on every resume until dealt with, so a failed second
+instance already surfaces its exact stage. Deferred: a persistent Settings →
+Diagnostics row (lower priority — dialog covers field reports).
 
 ## Batch 4 — Skins in-game (Ely.by)
 - [x] Root cause shipped in PR #26: authlib-injector target was bare `ely.by`

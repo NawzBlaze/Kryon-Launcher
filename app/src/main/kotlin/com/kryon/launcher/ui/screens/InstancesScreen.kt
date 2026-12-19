@@ -393,6 +393,31 @@ fun InstancesScreen(
                                 maxLines = 1
                             )
                         }
+                        // Visible entry point for world import — the hero-card folder icon
+                        // alone was too easy to miss ("copy a PC world in and play").
+                        OutlinedButton(
+                            onClick = {
+                                active?.id?.let { id ->
+                                    importTargetId = id
+                                    worldImportLauncher.launch(null)
+                                }
+                            },
+                            enabled = active != null && !actionsLocked,
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(52.dp)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Import",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
