@@ -513,6 +513,7 @@ fun InstancesScreen(
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable(enabled = !actionsLocked) { onSelectInstance(instance.id) }
+                                .animateItem()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(

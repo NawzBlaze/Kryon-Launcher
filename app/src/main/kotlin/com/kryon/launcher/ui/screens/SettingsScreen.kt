@@ -150,19 +150,20 @@ fun SettingsScreen(
         item {
             Text(
                 text = "Accounts",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
         }
 
         items(state.accounts, key = { it.id }) { account ->
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = if (account.isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { onSelectAccount(account.id) }
+                    .animateItem()
             ) {
                 Row(
                     modifier = Modifier
@@ -267,7 +268,7 @@ fun SettingsScreen(
         item {
             Text(
                 text = "Appearance & Themes",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -276,17 +277,18 @@ fun SettingsScreen(
             val palette = preset.toColorScheme()
             val selected = state.themePreset == preset
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .border(
                         width = if (selected) 1.5.dp else 0.dp,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(18.dp)
                     )
                     .clickable { onSelectTheme(preset) }
+                    .animateItem()
             ) {
                 Row(
                     modifier = Modifier
@@ -316,7 +318,7 @@ fun SettingsScreen(
         // so the toggle has a real, visible effect on potato devices.
         item {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -523,12 +525,12 @@ fun SettingsScreen(
         // Honest Compatibility & Support Matrix Note
         item {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Compatibility & Limitations", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text("Compatibility & Limitations", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
                         text = "Includes Vanilla/Fabric setup for Minecraft 1.13+ (plus Ely.by and Offline accounts) and targets Android 8.0+ (arm64-v8a, armeabi-v7a, x86_64). " +
                             "Minecraft versions below 1.13 (LWJGL 2) and Forge/NeoForge are not supported. " +
@@ -544,14 +546,14 @@ fun SettingsScreen(
         item {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(
                         1.dp,
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                        RoundedCornerShape(16.dp)
+                        RoundedCornerShape(18.dp)
                     )
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
