@@ -71,7 +71,12 @@ android {
             )
         }
         debug {
-            // Keep canonical com.kryon.launcher package ID across debug and release builds
+            // Debug builds install as com.kryon.launcher.debug so a CI/local debug APK
+            // can never collide with a release install: same package ID + different
+            // signing key is exactly the "App not installed as package conflicts with
+            // an existing package" failure users hit. Namespace/BuildConfig stay
+            // com.kryon.launcher; only the installed applicationId gets the suffix.
+            applicationIdSuffix = ".debug"
         }
     }
 
