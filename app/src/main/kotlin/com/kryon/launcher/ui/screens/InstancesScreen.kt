@@ -322,12 +322,30 @@ fun InstancesScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         StatusChip(
-                            label = if (hasMatchingJava) "Java $requiredJavaForActive ready" else "Java $requiredJavaForActive needed",
-                            ready = hasMatchingJava
+                            label = if (hasMatchingJava) {
+                                "Java $requiredJavaForActive ready"
+                            } else {
+                                "Java $requiredJavaForActive needed — tap to install"
+                            },
+                            ready = hasMatchingJava,
+                            onClick = if (hasMatchingJava || actionsLocked) {
+                                null
+                            } else {
+                                { onInstallJre(requiredJavaForActive) }
+                            }
                         )
                         StatusChip(
-                            label = if (state.isEngineReady) "Engine ready" else "Engine needed",
-                            ready = state.isEngineReady
+                            label = if (state.isEngineReady) {
+                                "Engine ready"
+                            } else {
+                                "Engine needed — tap to install"
+                            },
+                            ready = state.isEngineReady,
+                            onClick = if (state.isEngineReady || actionsLocked) {
+                                null
+                            } else {
+                                { onInstallJre(requiredJavaForActive) }
+                            }
                         )
                         StatusChip(
                             label = "${state.instanceMods.count { it.enabled }} active mods",
@@ -841,8 +859,10 @@ fun InstancesScreen(
 }
 
 @Composable
-private fun StatusChip(label: String, ready: Boolean) {
+private fun StatusChip(label: String, ready: Boolean, onClick: (() -> Unit)? = null) {
     Surface(
+        onClick = onClick ?: {},
+        enabled = onClick != null,
         shape = CircleShape,
         color = if (ready) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
     ) {

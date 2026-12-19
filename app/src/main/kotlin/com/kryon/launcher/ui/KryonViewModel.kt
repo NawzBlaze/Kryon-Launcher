@@ -449,7 +449,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 val current = app.instanceManager.listInstances().firstOrNull { it.id == instanceId }
                     ?: return@withLock
@@ -467,7 +470,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectInstance(instanceId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 val instances = app.instanceManager.listInstances()
                 val target = instances.find { it.id == instanceId } ?: return@withLock
@@ -540,7 +546,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         isLoadingModVersions = false,
                         preparedGameFiles = null,
                         launchPreviewSpec = null,
-                        statusBanner = "Created '${created.name}' (${created.minecraftVersion})"
+                        statusBanner = buildString {
+                            append("Created '${created.name}' (${created.minecraftVersion})")
+                            val needJava = MinecraftVersion
+                                .parseOrNull(created.minecraftVersion)?.requiredJavaMajor
+                            if (needJava != null &&
+                                app.runtimePackManager.findBestJre(needJava) == null
+                            ) {
+                                append(" — Java $needJava downloads on first Play")
+                            }
+                        }
                     )
                 }
             }
@@ -577,7 +592,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyPerformancePreset(tier: PerformanceTier) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance
                 val device = _uiState.value.deviceProfile ?: return@withLock
@@ -895,11 +913,28 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playActiveInstance() {
-        if (_installProgress.value != null || _uiState.value.isBusyOperation) return
+        if (_installProgress.value != null || _uiState.value.isBusyOperation) {
+            _uiState.update {
+                it.copy(statusBanner = "Still setting up — wait for the current step to finish, then press Play again.")
+            }
+            return
+        }
         val state = _uiState.value
         val instance = state.activeInstance ?: return
-        val account = state.activeAccount ?: return
-        val plan = state.optimizationPlan ?: return
+        if (state.activeAccount == null) {
+            _uiState.update {
+                it.copy(statusBanner = "No account selected — add one under Accounts in Settings, then press Play.")
+            }
+            return
+        }
+        if (state.optimizationPlan == null) {
+            _uiState.update {
+                it.copy(statusBanner = "Still detecting this device — try again in a moment.")
+            }
+            return
+        }
+        val account = state.activeAccount!!
+        val plan = state.optimizationPlan!!
 
         val parsedVersion = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         if (parsedVersion == null) {
@@ -1364,7 +1399,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installCompleteRuntime(requiredMajor: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Setting up Java & Graphics Engine...") }
                 try {
@@ -1466,13 +1504,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun launchGameSurface(context: Context, spec: LaunchSpec, libJliPath: String?) {
-        if (launchDispatchInProgress || operationMutex.isLocked) return
+        if (launchDispatchInProgress || operationMutex.isLocked) {
+            _uiState.update {
+                it.copy(statusBanner = "A launch is already being prepared — one moment…")
+            }
+            return
+        }
         val state = _uiState.value
         if (libJliPath.isNullOrBlank() || !state.isEngineReady) {
             reportLaunchBlocked()
             return
         }
-        val active = state.activeInstance ?: return
+        val active = state.activeInstance
+        if (active == null) {
+            _uiState.update { it.copy(statusBanner = "No profile selected — pick a profile on the Play screen first.") }
+            return
+        }
         val matchedJre = state.installedJres.find { it.libJliPath == libJliPath }
         if (matchedJre == null || !JavaRuntimeCompatibility.isMajorCompatible(matchedJre.majorVersion, spec.requiredJavaMajor)) {
             _uiState.update {
@@ -1613,7 +1660,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installRecommendedJre(requiredMajor: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Downloading Java $requiredMajor...") }
                 try {
@@ -1652,7 +1702,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importLocalJreUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Validating & importing Java archive...") }
                 try {
@@ -1689,7 +1742,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importRendererZipUri(backend: RendererBackend, uri: Uri) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
@@ -1721,7 +1777,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importLwjglZipUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
@@ -2031,7 +2090,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Installing ${project.title}...") }
                 try {
@@ -2224,7 +2286,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.availableModVersions.none { it.id == versionId }) return
 
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update {
                     it.copy(
@@ -2306,7 +2371,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            if (operationMutex.isLocked) return@launch
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Checking & installing Potato Boost mods...") }
                 try {
@@ -2539,5 +2607,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStatusBanner() {
         _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    /**
+     * Explains a tap that was ignored because another operation holds the mutex.
+     * These guards used to return silently — field reports described that as
+     * "Play does nothing" while a second profile was still being set up.
+     */
+    private fun notifyBusy() {
+        _uiState.update {
+            it.copy(statusBanner = "Another step is still running — wait a moment, then try again.")
+        }
     }
 }
