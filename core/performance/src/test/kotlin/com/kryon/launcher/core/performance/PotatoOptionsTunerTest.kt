@@ -197,7 +197,7 @@ class PotatoOptionsTunerTest {
         val content = File(dir, "options.txt").readText()
         // autoJump should coexist with all the normal Balanced tuning keys.
         assertTrue(content.contains("autoJump:true"))
-        assertTrue(content.contains("renderDistance:6"))
+        assertTrue(content.contains("renderDistance:5"))
         assertTrue(content.contains("prioritizeChunkUpdates:0"))
         assertTrue(content.contains("maxFps:60"))
     }
@@ -216,7 +216,34 @@ class PotatoOptionsTunerTest {
         assertTrue("Balanced must keep entity shadows", content.contains("entityShadows:true"))
         assertTrue("Balanced must keep biome blend", content.contains("biomeBlendRadius:2"))
         // ...while the FPS levers stay in place.
-        assertTrue(content.contains("renderDistance:6"))
+        assertTrue("Balanced renders 5 chunks (first sanctioned cut)",
+            content.contains("renderDistance:5"))
+        assertTrue("Balanced trims entity distance to 0.6",
+            content.contains("entityDistanceScaling:0.6"))
         assertTrue(content.contains("prioritizeChunkUpdates:0"))
+    }
+
+    @Test
+    fun `Potato tier lifts visual quality while keeping the FPS levers aggressive`() {
+        // Field report: Potato looked too stripped-down. Mipmaps, fast clouds,
+        // fuller particles and biome blend are the most visible cuts when missing
+        // and cost almost no GPU — the real levers (fast graphics, no AO, no
+        // entity shadows, RD4) must stay untouched.
+        val dir = tempFolder.newFolder("potato-quality")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.POTATO, "1.21.1")
+        val content = File(dir, "options.txt").readText()
+        // Quality lifts...
+        assertTrue("Potato keeps mipmaps (no texture shimmer)",
+            content.contains("mipmapLevels:2"))
+        assertTrue("Potato keeps fast clouds", content.contains("renderClouds:\"fast\""))
+        assertTrue("Potato keeps fuller particles", content.contains("particles:1"))
+        assertTrue("Potato keeps a hint of biome blend",
+            content.contains("biomeBlendRadius:1"))
+        // ...while the FPS levers stay aggressive.
+        assertTrue(content.contains("renderDistance:4"))
+        assertTrue(content.contains("graphicsMode:0"))
+        assertTrue(content.contains("ao:false"))
+        assertTrue(content.contains("entityShadows:false"))
+        assertTrue(content.contains("entityDistanceScaling:0.5"))
     }
 }

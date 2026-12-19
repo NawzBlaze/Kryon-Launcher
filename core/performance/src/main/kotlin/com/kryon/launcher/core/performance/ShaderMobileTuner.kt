@@ -5,41 +5,65 @@ import java.io.File
 
 /**
  * Extreme mobile FPS tuner for Iris Shaders, Sodium, and ModernFix.
- * - Tunes `iris.properties` (`maxShadowRenderDistance=4`) to cut shadow-pass geometry by ~80%.
- * - Tunes active shaderpack `.txt` overrides (512px shadows, 48-block shadow distance, disables
- *   heavy volumetric clouds, bloom, DOF, motion blur, parallax, and TAA) so mobile GPUs like
- *   Adreno 610 / Mali hit smooth playable FPS while keeping dynamic lighting & water.
+ * - Tunes `iris.properties` (`maxShadowRenderDistance=4`, or 2 on ≤4.2 GB devices)
+ *   to cut shadow-pass geometry by ~80%.
+ * - Tunes active shaderpack `.txt` overrides (512px shadows / 48-block shadow
+ *   distance — 256px / 16 blocks on low-end; disables heavy volumetric clouds,
+ *   bloom, DOF, motion blur, parallax, and TAA) so mobile GPUs like Adreno 610 /
+ *   Mali hit smooth playable FPS while keeping dynamic lighting & water.
  * - Tunes `sodium-options.json` and `modernfix-mixins.properties` for maximum FPS & faster boot.
  */
 object ShaderMobileTuner {
 
-    fun tuneForExtremePerformance(instanceDir: File, cpuCores: Int, minecraftVersion: String? = null) {
+    /** Marker written into every pack `.txt` we generate (used to tell ours from user edits). */
+    private const val PROFILE_MARKER = "# Kryon Mobile Extreme-FPS Shader Profile"
+
+    /**
+     * @param totalRamMb device RAM; ≤4200 enables the aggressive low-end shader
+     *   profile (RD3, 2-chunk shadows, 256px shadow maps, fast vanilla graphics).
+     */
+    fun tuneForExtremePerformance(
+        instanceDir: File,
+        cpuCores: Int,
+        minecraftVersion: String? = null,
+        totalRamMb: Int? = null
+    ) {
+        // Field report: shaders on 2-4 GB phones sat at 5-7 FPS. Every shader-pass
+        // pixel and chunk has to be cut on those devices — FSR1 upscales the result.
+        val lowEnd = totalRamMb != null && totalRamMb <= 4200
         val configDir = File(instanceDir, "config").apply { mkdirs() }
         tuneModernFix(configDir)
         tuneSodium(configDir, cpuCores)
         val shaderpacksDir = File(instanceDir, "shaderpacks")
         val activePack = readActiveShaderPack(configDir)
         if (!activePack.isNullOrBlank()) {
-            tuneIris(configDir, activePack)
-            tuneOptionsForActiveShaders(instanceDir, minecraftVersion)
+            tuneIris(configDir, activePack, lowEnd)
+            tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically.
-        tuneAllShaderPacks(shaderpacksDir, activePack)
+        tuneAllShaderPacks(shaderpacksDir, activePack, lowEnd)
     }
 
-    private fun tuneOptionsForActiveShaders(instanceDir: File, minecraftVersion: String?) {
+    private fun tuneOptionsForActiveShaders(instanceDir: File, minecraftVersion: String?, lowEnd: Boolean) {
         val optionsFile = File(instanceDir, "options.txt")
         if (!optionsFile.isFile) return
         runCatching {
             val lines = optionsFile.readLines().toMutableList()
             val overrides = mutableMapOf(
-                "renderDistance" to "4",
-                "simulationDistance" to "4",
+                "renderDistance" to if (lowEnd) "3" else "4",
+                "simulationDistance" to if (lowEnd) "3" else "4",
                 "entityDistanceScaling" to "0.5",
                 "particles" to "2",
                 "entityShadows" to "false"
             )
+            if (lowEnd) {
+                // Vanilla graphics barely show through a shader pack, and fast
+                // leaves/water skip the translucent mesh pass — free frames on
+                // 2-4 GB devices where the shader itself is already the bottleneck.
+                overrides["graphicsMode"] = "0"
+                overrides["fancyGraphics"] = "false"
+            }
             // Chunk mesh rebuilds pre-empting frames are the #1 exploration stutter
             // source — with shaders the CPU is even busier, so block them wherever
             // the key exists (1.16.2+; older versions must not receive unknown keys).
@@ -143,7 +167,7 @@ object ShaderMobileTuner {
         runCatching { file.writeText(json + "\n") }
     }
 
-    private fun tuneIris(configDir: File, activePack: String) {
+    private fun tuneIris(configDir: File, activePack: String, lowEnd: Boolean) {
         val irisProps = File(configDir, "iris.properties")
         val props = linkedMapOf<String, String>()
         if (irisProps.isFile) {
@@ -158,14 +182,15 @@ object ShaderMobileTuner {
         }
         props["shaderPack"] = activePack
         props["enableShaders"] = "true"
-        // Cap shadow render distance to 4 chunks (massive mobile GPU speedup)
-        props["maxShadowRenderDistance"] = "4"
+        // Cap shadow render distance (2 chunks on low-end, 4 otherwise): the extra
+        // shadow pass is the single most expensive thing a shader does on mobile.
+        props["maxShadowRenderDistance"] = if (lowEnd) "2" else "4"
         runCatching {
             irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
         }
     }
 
-    private fun tuneAllShaderPacks(shaderpacksDir: File, activePack: String?) {
+    private fun tuneAllShaderPacks(shaderpacksDir: File, activePack: String?, lowEnd: Boolean) {
         shaderpacksDir.mkdirs()
         val packs = buildSet {
             if (!activePack.isNullOrBlank()) add(activePack)
@@ -176,22 +201,31 @@ object ShaderMobileTuner {
                 }
             }
         }
-        packs.forEach { pack -> tuneShaderPack(shaderpacksDir, pack) }
+        packs.forEach { pack -> tuneShaderPack(shaderpacksDir, pack, lowEnd) }
     }
 
-    private fun tuneShaderPack(shaderpacksDir: File, packName: String) {
+    private fun tuneShaderPack(shaderpacksDir: File, packName: String, lowEnd: Boolean) {
         shaderpacksDir.mkdirs()
         val settingsFile = File(shaderpacksDir, "$packName.txt")
-        if (settingsFile.isFile) return // Keep user's custom shaderpack settings if they edited them
+        if (settingsFile.isFile) {
+            val existing = runCatching { settingsFile.readText() }.getOrDefault("")
+            // Keep a user-edited pack config, but always refresh OUR profile so a
+            // stronger low-end profile replaces a previously written default one.
+            if (PROFILE_MARKER !in existing) return
+        }
+        // 256px / 16-block shadows on low-end: half the shadow map texels and a
+        // third of the shadow-pass geometry versus the default mobile profile.
+        val shadowRes = if (lowEnd) 256 else 512
+        val shadowDist = if (lowEnd) 16.0 else 48.0
         val fastMobileOverrides = """
-            # Kryon Mobile Extreme-FPS Shader Profile
+            $PROFILE_MARKER
             profile=LOW
             SHADOW_QUALITY=0
             SHADOW_FILTER=false
-            shadowMapResolution=512
-            SHADOW_RES=512
-            shadowDistance=48.0
-            SHADOW_DIST=48.0
+            shadowMapResolution=$shadowRes
+            SHADOW_RES=$shadowRes
+            shadowDistance=$shadowDist
+            SHADOW_DIST=$shadowDist
             CLOUDS=0
             CLOUD_QUALITY=0
             CLOUD_SHADOW=false

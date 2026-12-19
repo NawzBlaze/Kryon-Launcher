@@ -619,7 +619,9 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
-            val scalePercent = config.scalePercent.coerceIn(50, 100)
+            // Floor 50 → 35: the low-end shader path passes 40% (FSR1 upscales the
+            // result). Manual slider values are still ≥50 by construction.
+            val scalePercent = config.scalePercent.coerceIn(35, 100)
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }

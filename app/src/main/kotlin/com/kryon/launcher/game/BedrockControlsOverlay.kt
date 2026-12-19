@@ -125,6 +125,17 @@ fun BedrockControlsOverlay(
     val btnSize = (54 * layoutConfig.buttonScale).dp
     val secondaryBtnSize = (44 * layoutConfig.buttonScale).dp
 
+    // pointerInput gesture coroutines do NOT restart when the composable
+    // recomposes: a drag handler reading the layoutConfig parameter would keep
+    // using the value captured when the gesture started, so every onDrag event
+    // added its delta to the same stale base and the control snapped back to
+    // (near) its original spot — the "HUD positions never change" bug.
+    // rememberUpdatedState keeps the live values flowing in; this is the same
+    // pattern already used for currentSneakLocked/currentLocked below.
+    val currentLayoutConfig by rememberUpdatedState(layoutConfig)
+    val currentOnUpdateLayout by rememberUpdatedState(onUpdateLayout)
+    val currentSelectedHotbarSlot by rememberUpdatedState(selectedHotbarSlot)
+
     fun hudDragModifier(id: String): Modifier = if (editMode) {
         Modifier
             .border(
@@ -136,13 +147,15 @@ fun BedrockControlsOverlay(
                 detectDragGestures(
                     onDragStart = { onSelectHudId(id) },
                     onDrag = { _, dragAmount ->
-                        val cur = layoutConfig.slotFor(id)
+                        val cur = currentLayoutConfig.slotFor(id)
                         val updated = cur.copy(
                             offsetX = cur.offsetX + dragAmount.x,
                             offsetY = cur.offsetY + dragAmount.y
                         )
-                        onUpdateLayout(
-                            layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (id to updated))
+                        currentOnUpdateLayout(
+                            currentLayoutConfig.copy(
+                                buttonSlots = currentLayoutConfig.buttonSlots + (id to updated)
+                            )
                         )
                     }
                 )
@@ -266,14 +279,14 @@ fun BedrockControlsOverlay(
                                         didSwipe = true
                                         while (totalDragX >= stepPx) {
                                             totalDragX -= stepPx
-                                            val next = (selectedHotbarSlot + 1) % 9
+                                            val next = (currentSelectedHotbarSlot + 1) % 9
                                             onSelectedSlotChanged(next)
                                             CallbackBridge.sendKeyPress(GLFW_KEY_1 + next, true)
                                             CallbackBridge.sendKeyPress(GLFW_KEY_1 + next, false)
                                         }
                                         while (totalDragX <= -stepPx) {
                                             totalDragX += stepPx
-                                            val next = (selectedHotbarSlot + 8) % 9
+                                            val next = (currentSelectedHotbarSlot + 8) % 9
                                             onSelectedSlotChanged(next)
                                             CallbackBridge.sendKeyPress(GLFW_KEY_1 + next, true)
                                             CallbackBridge.sendKeyPress(GLFW_KEY_1 + next, false)

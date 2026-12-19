@@ -1066,7 +1066,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val mobileGluesDir = File(app.filesDir, "mobileglues").apply { mkdirs() }
         val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
         val cpuCores = _uiState.value.deviceProfile?.cpuCores ?: 4
-        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores, instance.minecraftVersion)
+        ShaderMobileTuner.tuneForExtremePerformance(
+            dir,
+            cpuCores,
+            instance.minecraftVersion,
+            _uiState.value.deviceProfile?.totalRamMb
+        )
         val shadersActive = ShaderMobileTuner.hasActiveShaderPack(dir)
         val fsr1Setting = if (shadersActive) 1 else 0
         runCatching {
@@ -1353,8 +1358,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                 val shadersActive = ShaderMobileTuner.hasActiveShaderPack(spec.workingDir)
                 val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
+                // Shader render-scale caps: ≤4.2 GB devices are GPU-bound in the
+                // shader pass (field report: 5-7 FPS), so they render at 40% and let
+                // FSR1 upscale; other sub-7.5 GB devices keep the 55% cap.
                 val effectiveScalePercent = if (shadersActive && deviceRamMb < 7500) {
-                    minOf(active.settings.resolutionScalePercent, 55)
+                    minOf(active.settings.resolutionScalePercent, if (deviceRamMb <= 4200) 40 else 55)
                 } else {
                     active.settings.resolutionScalePercent
                 }
