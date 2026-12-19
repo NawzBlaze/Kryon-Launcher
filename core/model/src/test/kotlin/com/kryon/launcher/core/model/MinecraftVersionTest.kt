@@ -44,6 +44,22 @@ class MinecraftVersionTest {
     }
 
     @Test
+    fun `heap floor rises with each modern Minecraft generation and stays low for old ones`() {
+        // The floor is what keeps a Potato-tier 512 MB heap from OOM-aborting modern MC
+        // at boot; old versions must keep their small floors so 1 GB devices stay safe.
+        assertEquals(384, MinecraftVersion.parse("1.12.2").recommendedHeapFloorMb)
+        assertEquals(640, MinecraftVersion.parse("1.16.5").recommendedHeapFloorMb)
+        assertEquals(768, MinecraftVersion.parse("1.17.1").recommendedHeapFloorMb)
+        assertEquals(960, MinecraftVersion.parse("1.19.4").recommendedHeapFloorMb)
+        assertEquals(1152, MinecraftVersion.parse("1.20.5").recommendedHeapFloorMb)
+        assertEquals(960, MinecraftVersion.parse("1.20.4").recommendedHeapFloorMb)
+        assertEquals(1400, MinecraftVersion.parse("1.21.1").recommendedHeapFloorMb)
+        assertEquals(1400, MinecraftVersion.parse("26.3").recommendedHeapFloorMb)
+        // 1.18 worldgen rewrite still lands in the 1.17 bucket.
+        assertEquals(768, MinecraftVersion.parse("1.18.2").recommendedHeapFloorMb)
+    }
+
+    @Test
     fun `maps exact required Java major including Java 25 for 26_x`() {
         assertEquals(8, MinecraftVersion.parse("1.16.5").requiredJavaMajor)
         assertEquals(17, MinecraftVersion.parse("1.17.1").requiredJavaMajor)

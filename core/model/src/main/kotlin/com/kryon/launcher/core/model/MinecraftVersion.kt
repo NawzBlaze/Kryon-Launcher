@@ -46,6 +46,31 @@ data class MinecraftVersion(
         get() = if (major >= 26 || (snapshotFullYear ?: 0) >= 2026) "3.4.1" else "3.3.3"
 
     /**
+     * Minimum heap floor per Minecraft generation, in MiB.
+     *
+     * Modern worlds (worldgen caches, chunk systems, modded registries) need real
+     * headroom: a Potato-tier 512-768 MB heap dies on 1.16+ even on a healthy device,
+     * and the JVM aborts the process before the game can show anything. The floor only
+     * ever raises tiny heaps — the live-RAM budget and the tier plan still win when
+     * memory is tight (see [com.kryon.launcher.core.runtime.LaunchArgsBuilder.build]).
+     */
+    val recommendedHeapFloorMb: Int
+        get() = when {
+            // Year-based releases (26.x+) are the newest engine generation.
+            isYearBased -> 1400
+            // Weekly snapshots carry their two-digit year as `major` via parseOrNull,
+            // so this branch must run before the `major > 1` year-version check.
+            isSnapshot -> if ((snapshotYear ?: 0) >= 21 || snapshotYear == null) 1152 else 640
+            major > 1 -> 1400
+            minor >= 21 -> 1400
+            minor == 20 && patch >= 5 -> 1152
+            minor >= 19 -> 960
+            minor >= 17 -> 768
+            minor >= 14 -> 640
+            else -> 384
+        }
+
+    /**
      * True for Minecraft 1.13+ which uses LWJGL 3 natively.
      * Older LWJGL 2 versions (< 1.13) are not currently supported without an LWJGL2 bridge.
      */

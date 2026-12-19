@@ -108,6 +108,11 @@ class RuntimePackManager(
                     downloadedParts.add(archiveFile)
                     onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
 
+                    // Mobile networks drop the connection mid-stream constantly; retry the
+                    // whole part download (with backoff) before failing the JRE install.
+                    // The pinned SHA-256 below is re-checked on every attempt, so a
+                    // truncated retry can never be extracted.
+                    com.kryon.launcher.core.model.NetworkRetry.retrying { attempt ->
                     val request = Request.Builder()
                         .url(url)
                         .header("User-Agent", USER_AGENT)
@@ -115,9 +120,18 @@ class RuntimePackManager(
 
                     httpClient.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) {
-                            error("Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}")
+                            // 429/5xx are transient and retried; 404 fails fast.
+                            throw if (response.code == 429 || response.code in 500..599) {
+                                java.io.IOException(
+                                    "Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')} (attempt $attempt)"
+                                )
+                            } else {
+                                IllegalStateException(
+                                    "Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}"
+                                )
+                            }
                         }
-                        val body = response.body ?: error("Empty JRE stream")
+                        val body = response.body ?: throw java.io.IOException("Empty JRE stream")
                         val totalBytes = body.contentLength()
                         val buf = ByteArray(65536)
                         var downloaded = 0L
@@ -153,12 +167,14 @@ class RuntimePackManager(
                         )
                     val actualSha256 = ArchiveSecurity.sha256Hex(archiveFile)
                     if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
-                        error(
+                        // Truncated body from a flaky CDN: retry the download.
+                        throw java.io.IOException(
                             "Runtime archive integrity check failed for $pinKey: " +
-                                "expected $expectedSha256, got $actualSha256. " +
+                                "expected $expectedSha256, got $actualSha256 (attempt $attempt). " +
                                 "The archive was not extracted."
                         )
                     }
+                    } // NetworkRetry.retrying (per-part download + SHA-256 gate)
 
                     onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
                     archiveFile.inputStream().buffered(65536).use { fis ->
@@ -411,8 +427,9 @@ class RuntimePackManager(
         }
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

@@ -13,7 +13,7 @@ import org.junit.Test
 class PotatoOptimizerTest {
 
     @Test
-    fun `2GB device selects Potato Mode, 45 FPS cap, SerialGC, and live-RAM heap budget`() {
+    fun `2GB device selects Potato Mode, 60 FPS cap, SerialGC, and live-RAM heap budget`() {
         val potatoPhone = DeviceProfile(
             deviceName = "Redmi 9A",
             totalRamMb = 2048,
@@ -35,7 +35,7 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-Xmx512M"))
         assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
         assertEquals(50, plan.resolutionScalePercent)
-        assertEquals(45, plan.targetFpsCap)
+        assertEquals(60, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
         assertTrue(plan.jvmArgs.contains("-Xms256M"))
         assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
@@ -120,7 +120,7 @@ class PotatoOptimizerTest {
         assertTrue(potatoPlan.jvmArgs.contains("-XX:+UseSerialGC"))
         assertEquals(RendererBackend.GL4ES, potatoPlan.recommendedRenderer)
         assertEquals(50, potatoPlan.resolutionScalePercent)
-        assertEquals(45, potatoPlan.targetFpsCap)
+        assertEquals(60, potatoPlan.targetFpsCap)
 
         val highPlan = PotatoOptimizer.buildPlanForTier(midPhone, PerformanceTier.HIGH, ModLoader.FABRIC)
         assertEquals(PerformanceTier.HIGH, highPlan.tier)
@@ -303,6 +303,46 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
         assertTrue(plan.jvmArgs.contains("-XX:+UseStringDeduplication"))
+    }
+
+    @Test
+    fun `instanceVersion heap floor raises small tiers only when the live budget allows it`() {
+        val fourGb = DeviceProfile(
+            deviceName = "6GB Phone",
+            totalRamMb = 6144,
+            availableRamMb = 3200,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 34,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom"
+        )
+
+        // Modern MC on a 6 GB device: the Potato default (768) is raised to the 1.21
+        // floor (1400) because the live budget (80% × 3200 − 128 = 2432) can afford it.
+        val potatoPlan = PotatoOptimizer.buildPlanForTier(
+            fourGb, PerformanceTier.POTATO, ModLoader.FABRIC, instanceVersion = "1.21.1"
+        )
+        assertEquals(1400, potatoPlan.recommendedMaxMemoryMb)
+        assertTrue(potatoPlan.jvmArgs.contains("-Xmx1400M"))
+
+        // Busy device: the floor can never push the heap past the live budget.
+        val busy = fourGb.copy(availableRamMb = 700)
+        val busyPlan = PotatoOptimizer.buildPlanForTier(
+            busy, PerformanceTier.POTATO, ModLoader.FABRIC, instanceVersion = "1.21.1"
+        )
+        assertEquals(432, busyPlan.recommendedMaxMemoryMb)
+
+        // Without a version the legacy tier default is untouched (existing callers/tests).
+        val legacyPlan = PotatoOptimizer.buildPlanForTier(fourGb, PerformanceTier.POTATO, ModLoader.FABRIC)
+        assertEquals(768, legacyPlan.recommendedMaxMemoryMb)
+
+        // Old MC keeps its modest floor instead of jumping to the modern one.
+        val oldMcPlan = PotatoOptimizer.buildPlanForTier(
+            fourGb, PerformanceTier.POTATO, ModLoader.FABRIC, instanceVersion = "1.16.5"
+        )
+        assertEquals(768, oldMcPlan.recommendedMaxMemoryMb)
     }
 
     @Test

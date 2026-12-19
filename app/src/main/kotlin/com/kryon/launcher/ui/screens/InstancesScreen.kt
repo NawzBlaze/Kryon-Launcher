@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.kryon.launcher.core.installer.InstallProgress
+import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
@@ -71,6 +72,7 @@ import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.SkinModel
+import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
@@ -102,6 +104,22 @@ fun InstancesScreen(
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
     val plan = state.optimizationPlan
+    // Real per-tier numbers for the profile chips: the old hardcoded labels ("Potato
+    // ≤30 FPS", "Low 75%") contradicted the actual plan (60 FPS, 55%) and made every
+    // profile look broken. Recompute from the optimizer so the chips can never drift.
+    val chipDevice = state.deviceProfile ?: DeviceProfile()
+    val chipMcVersion = active?.minecraftVersion
+    val chipLoader = active?.modLoader ?: ModLoader.FABRIC
+    val tierChipPlans = remember(chipDevice, chipMcVersion, chipLoader) {
+        PerformanceTier.entries.associateWith { tier ->
+            PotatoOptimizer.buildPlanForTier(
+                device = chipDevice,
+                tier = tier,
+                modLoader = chipLoader,
+                instanceVersion = chipMcVersion
+            )
+        }
+    }
     val requiredJavaForActive = active?.let {
         MinecraftVersion.parseOrNull(it.minecraftVersion)?.requiredJavaMajor
     } ?: 21
@@ -386,12 +404,9 @@ fun InstancesScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = when (tier) {
-                                        PerformanceTier.POTATO -> "50% • ≤30 FPS"
-                                        PerformanceTier.LOW -> "75% • ≤60 FPS"
-                                        PerformanceTier.BALANCED -> "100% • ≤60 FPS"
-                                        PerformanceTier.HIGH -> "100% • ≤120 FPS"
-                                    },
+                                    text = tierChipPlans[tier]?.let { t ->
+                                        "${t.resolutionScalePercent}% • ≤${t.targetFpsCap} FPS"
+                                    } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

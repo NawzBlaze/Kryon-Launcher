@@ -118,11 +118,18 @@ class FabricInstaller(
         throw IOException("Network response and cached $cacheDescription are both unreadable.")
     }
 
-    private fun fetchText(url: String): String {
+    private fun fetchText(url: String): String = com.kryon.launcher.core.model.NetworkRetry.retrying {
         val request = Request.Builder().url(url).header("User-Agent", "KryonLauncher/0.6.8").build()
         httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code} from Fabric Meta ($url)")
-            return response.body?.string() ?: error("Empty response from Fabric Meta")
+            if (!response.isSuccessful) {
+                // 429/5xx are transient and retried; 404 (unknown MC version) fails fast.
+                throw if (response.code == 429 || response.code in 500..599) {
+                    IOException("HTTP ${response.code} from Fabric Meta ($url)")
+                } else {
+                    IllegalStateException("HTTP ${response.code} from Fabric Meta ($url)")
+                }
+            }
+            response.body?.string() ?: throw IOException("Empty response from Fabric Meta")
         }
     }
 
@@ -172,8 +179,9 @@ class FabricInstaller(
         }
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

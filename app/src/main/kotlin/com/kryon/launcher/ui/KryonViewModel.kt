@@ -1,4 +1,4 @@
-﻿package com.kryon.launcher.ui
+package com.kryon.launcher.ui
 
 import android.app.Activity
 import android.app.ActivityManager
@@ -225,7 +225,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                     app.instanceManager.instanceDir(starter.id),
                     basePlan.tier,
-                    starter.minecraftVersion
+                    starter.minecraftVersion,
+                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
                 )
                 listOf(starter)
             } else {
@@ -275,10 +276,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
-                val releases = manifest.versions
+                val allReleases = manifest.versions
                     .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
                     .map { it.id }
-                    .take(30)
+                // The manifest is newest-first, so a bare take(30) silently dropped every
+                // older version (1.16.5 … 1.19.x) from the pickers the moment it loaded.
+                // Keep the curated compatibility set alongside the newest releases.
+                val releases = (allReleases.take(30) + DEFAULT_MC_VERSIONS.filter { it in allReleases }).distinct()
                 if (releases.isNotEmpty()) {
                     _uiState.update { it.copy(availableMcVersions = releases) }
                 }
@@ -306,10 +310,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // Fetch the version manifest in the background so the wizard's version picker
             // has the full list by the time the user reaches that step.
             app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
-                val releases = manifest.versions
+                val allReleases = manifest.versions
                     .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
                     .map { it.id }
-                    .take(30)
+                // The manifest is newest-first, so a bare take(30) silently dropped every
+                // older version (1.16.5 … 1.19.x) from the pickers the moment it loaded.
+                // Keep the curated compatibility set alongside the newest releases.
+                val releases = (allReleases.take(30) + DEFAULT_MC_VERSIONS.filter { it in allReleases }).distinct()
                 if (releases.isNotEmpty()) {
                     _uiState.update { it.copy(availableMcVersions = releases) }
                 }
@@ -350,7 +357,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val accounts = app.accountRepository.loadAccounts()
 
                 val device = _uiState.value.deviceProfile ?: DeviceProfile()
-                val plan = PotatoOptimizer.buildPlanForTier(device, tier, ModLoader.FABRIC)
+                val plan = PotatoOptimizer.buildPlanForTier(
+                    device, tier, ModLoader.FABRIC, instanceVersion = minecraftVersion
+                )
 
                 prefs.edit().putString("perf_tier", tier.name).apply()
                 prefs.edit().putBoolean("reduced_anim", plan.enableReducedLauncherAnimations).apply()
@@ -370,7 +379,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                     app.instanceManager.instanceDir(created.id),
                     tier,
-                    created.minecraftVersion
+                    created.minecraftVersion,
+                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
                 )
 
                 val instances = app.instanceManager.listInstances()
@@ -511,7 +521,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                     app.instanceManager.instanceDir(created.id),
                     plan?.tier ?: PerformanceTier.POTATO,
-                    created.minecraftVersion
+                    created.minecraftVersion,
+                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
                 )
                 val updated = app.instanceManager.listInstances()
                 _uiState.update {
@@ -569,7 +580,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val newPlan = PotatoOptimizer.buildPlanForTier(
                     device = device,
                     tier = tier,
-                    modLoader = current?.modLoader ?: ModLoader.FABRIC
+                    modLoader = current?.modLoader ?: ModLoader.FABRIC,
+                    instanceVersion = current?.minecraftVersion
                 )
 
                 prefs.edit().putString("perf_tier", tier.name).apply()
@@ -588,7 +600,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                         app.instanceManager.instanceDir(updated.id),
                         tier,
-                        updated.minecraftVersion
+                        updated.minecraftVersion,
+                        deviceTotalRamMb = device.totalRamMb
                     )
                 }
 
@@ -678,6 +691,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             put("renderDistance", renderDistance.toString())
             // Simulation distance drives server-side ticking cost; never exceed the view.
             put("simulationDistance", minOf(renderDistance, 8).toString())
+            // The instance's FPS cap must reach options.txt on every launch — without this
+            // the profile's maxFps (60/120) only applied on the first-ever tune and
+            // later preset changes silently did nothing to the in-game cap.
+            val fpsCap = settings.targetFpsCap.coerceIn(30, 240)
+            if (fpsCap > 0) put("maxFps", fpsCap.toString())
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
     }
@@ -835,7 +853,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                                     app.instanceManager.instanceDir(instance.id),
                                     plan.tier,
-                                    instance.minecraftVersion
+                                    instance.minecraftVersion,
+                                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
                                 )
                             }
                         }
@@ -861,6 +880,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
                     val engineDiag = app.rendererPackManager.diagnoseEngine()
                     val lwjglReady = app.rendererPackManager.isLwjglVersionReady(spec.lwjglVersion)
+                    // Java 8 versions run their AWT bridge from cacio8; unlike cacio17 it
+                    // was never part of the engine readiness gate, so an older version
+                    // without it died deep inside class init with no clue.
+                    val cacio8Ready = preparedFiles.requiredJavaMajor > 8 ||
+                        app.rendererPackManager.hasCacio8Bridge()
 
                     _uiState.update {
                         it.copy(
@@ -871,18 +895,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             installedJres = app.runtimePackManager.listInstalledJres(),
                             rendererStatuses = app.rendererPackManager.listRendererStatuses(),
                             lwjglJarCount = app.rendererPackManager.findLwjglOverrideJars(spec.lwjglVersion).size,
-                            isEngineReady = engineDiag.isReady && lwjglReady,
-                            engineMissingItems = if (lwjglReady) engineDiag.missingItems else engineDiag.missingItems + "lwjgl/${spec.lwjglVersion}",
+                            isEngineReady = engineDiag.isReady && lwjglReady && cacio8Ready,
+                            engineMissingItems = buildList {
+                                addAll(if (lwjglReady) engineDiag.missingItems else engineDiag.missingItems + "lwjgl/${spec.lwjglVersion}")
+                                if (!cacio8Ready) add("cacio8/ (Java 8 graphics bridge)")
+                            },
                             preparedGameFiles = preparedFiles,
                             launchPreviewSpec = spec,
                             readyLibJliPath = matchingJre?.libJliPath,
-                            launchBlockedReason = if (matchingJre == null || !(engineDiag.isReady && lwjglReady)) {
+                            launchBlockedReason = if (matchingJre == null || !(engineDiag.isReady && lwjglReady) || !cacio8Ready) {
                                 buildString {
                                     append("Minecraft ${instance.minecraftVersion} is downloaded, but it cannot start yet: ")
                                     val gap = buildList {
                                         if (matchingJre == null) add("Java ${preparedFiles.requiredJavaMajor} is not installed")
                                         if (!lwjglReady) add("LWJGL ${spec.lwjglVersion} is missing")
                                         if (!engineDiag.isReady) add("the graphics engine is incomplete")
+                                        if (!cacio8Ready) add("the cacio8 graphics bridge for Java 8 is missing")
                                     }
                                     append(gap.joinToString("; "))
                                     append(".")
@@ -908,7 +936,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             device = device,
             tier = tier,
             modLoader = instance.modLoader,
-            overrideMaxMemoryMb = settings.maxMemoryMb
+            overrideMaxMemoryMb = settings.maxMemoryMb,
+            instanceVersion = instance.minecraftVersion
         )
         return plan.copy(
             recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
@@ -931,10 +960,59 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     mod.fileName.contains("iris", ignoreCase = true)
                 )
         }
-        val effectiveRenderer = when {
+        val requestedRenderer = when {
             hasGl3Mod -> RendererBackend.MOBILE_GLUES
             instance.settings.renderer == RendererBackend.AUTO -> plan.recommendedRenderer
             else -> instance.settings.renderer
+        }
+        // One-shot self-heal armed by checkLastGameCrash after a death BEFORE the first
+        // frame: the previous backend likely cannot initialize on this device — the
+        // classic "works on my phone, not my friend's" renderer asymmetry. The flip is
+        // persisted so every later launch keeps the backend that survived.
+        val pendingFlip = prefs.getString("renderer_fallback_pending", "").orEmpty()
+        val flipRenderer = if (
+            pendingFlip.isNotEmpty() &&
+            pendingFlip.substringBefore('|') == instance.id &&
+            pendingFlip.substringAfter('|', "") == requestedRenderer.id
+        ) {
+            prefs.edit()
+                .remove("renderer_fallback_pending")
+                .putString("renderer_fallback_done", instance.id)
+                .apply()
+            if (requestedRenderer == RendererBackend.MOBILE_GLUES) RendererBackend.GL4ES else RendererBackend.MOBILE_GLUES
+        } else null
+        val chosenRenderer = flipRenderer?.takeIf { app.rendererPackManager.findRendererLib(it) != null }
+            ?: requestedRenderer
+        if (flipRenderer != null && chosenRenderer == flipRenderer) {
+            _uiState.update {
+                it.copy(statusBanner = "Previous graphics backend crashed — switching to ${flipRenderer.displayName}.")
+            }
+            runCatching {
+                app.instanceManager.saveInstance(
+                    instance.copy(settings = instance.settings.copy(renderer = flipRenderer))
+                )
+            }
+        }
+        // Missing-pack fallback (evaluated per launch, not persisted): if this device is
+        // missing the pack for the chosen backend (partial engine download, wrong-ABI
+        // import, corrupted dir), launch with the other backend instead of dying at
+        // GL/JVM init.
+        val otherRenderer = if (chosenRenderer == RendererBackend.MOBILE_GLUES) {
+            RendererBackend.GL4ES
+        } else {
+            RendererBackend.MOBILE_GLUES
+        }
+        val effectiveRenderer = when {
+            app.rendererPackManager.findRendererLib(chosenRenderer) != null -> chosenRenderer
+            app.rendererPackManager.findRendererLib(otherRenderer) != null -> {
+                _uiState.update {
+                    it.copy(
+                        statusBanner = "${chosenRenderer.displayName} is unavailable on this device — switched to ${otherRenderer.displayName}."
+                    )
+                }
+                otherRenderer
+            }
+            else -> chosenRenderer
         }
         val effectiveInstance = if (effectiveRenderer != instance.settings.renderer) {
             instance.copy(settings = instance.settings.copy(renderer = effectiveRenderer))
@@ -1123,7 +1201,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Setting up Java & Graphics Engine...") }
                 try {
                     val engineDiagBefore = app.rendererPackManager.diagnoseEngine()
-                    if (!engineDiagBefore.isReady) {
+                    // Java 8 versions also need the cacio8 AWT bridge, which ships inside
+                    // the engine pack but predates the diagnoseEngine checklist: an old pack
+                    // must be refreshed when (and only when) a Java 8 game needs it.
+                    val cacio8Missing = requiredMajor <= 8 && !app.rendererPackManager.hasCacio8Bridge()
+                    if (!engineDiagBefore.isReady || cacio8Missing) {
                         _installProgress.value = InstallProgress("Setting up graphics engine...", 0, 2)
                         val engineRes = app.rendererPackManager.downloadCompleteEnginePack { status ->
                             _installProgress.value = InstallProgress(status, 0, 2)
@@ -1262,6 +1344,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     active.settings.resolutionScalePercent
                 }
 
+                // Fresh-RAM heap clamp: the optimization plan may be minutes old (install →
+                // launch flows leave the device much busier than at plan time). Shrink
+                // -Xmx/-Xms to what the device can spare right now — never raise them.
+                val clampedJvmArgs = LaunchArgsBuilder.clampJvmHeapToAvailableRam(
+                    spec.jvmArgs,
+                    totalRamMb,
+                    freshDevice.availableRamMb
+                )
+                if (clampedJvmArgs !== spec.jvmArgs) {
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = "Reduced game heap to fit ${freshDevice.availableRamMb} MB of free RAM."
+                        )
+                    }
+                }
+
                 val config = PendingLaunchConfig(
                     instanceId = active.id,
                     instanceName = active.name,
@@ -1277,7 +1375,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     ldLibraryPath = spec.environment["LD_LIBRARY_PATH"].orEmpty(),
                     runtimeLibraryPath = spec.runtimeLibraryPath,
                     relaunchLauncherOnExit = lowRamFreeLauncher,
-                    launchArgs = spec.jvmArgs + spec.gameArgs,
+                    launchArgs = clampedJvmArgs + spec.gameArgs,
                     environment = spec.environment,
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
@@ -2081,7 +2179,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                         app.instanceManager.instanceDir(instance.id),
                         _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO,
-                        instance.minecraftVersion
+                        instance.minecraftVersion,
+                        deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
                     )
 
                     val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
@@ -2194,8 +2293,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val dest = File(crashDir, "recovered_game_${System.currentTimeMillis()}.txt")
                     dest.writeText(LaunchArgsBuilder.redactCrashReport(recovered))
+
+                    // Renderer self-heal: a death BEFORE the first frame (the checkpoint
+                    // survives only while the boot stages are active) often means the
+                    // chosen GL backend cannot initialize on this device. Arm a one-shot
+                    // flip for that instance's next launch; buildSpecForInstance consumes
+                    // it. In-game deaths ("VMLauncher returned with code N" after the
+                    // first frame cleared the checkpoint) never arm it — the backend had
+                    // already proven it can render.
+                    val stage = field("Stage")
+                    val rendererId = field("Renderer")
+                    if (
+                        rendererId.isNotBlank() &&
+                        instanceId.isNotBlank() &&
+                        !stage.startsWith("VMLauncher returned") &&
+                        prefs.getString("renderer_fallback_done", "") != instanceId
+                    ) {
+                        prefs.edit()
+                            .putString("renderer_fallback_pending", "$instanceId|$rendererId")
+                            .apply()
+                    }
                     activeSession.delete()
                 }
+            } else if (!activeSession.isFile) {
+                // Checkpoint cleared = the last session reached its first frame, so the
+                // renderer choice proved itself: allow a future one-shot flip again.
+                prefs.edit().remove("renderer_fallback_done").apply()
             }
 
             val legacyCrash = File(app.filesDir, "last_game_crash.txt")

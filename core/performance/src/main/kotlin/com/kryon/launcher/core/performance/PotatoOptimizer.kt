@@ -12,7 +12,8 @@ object PotatoOptimizer {
     fun buildPlan(
         device: DeviceProfile,
         modLoader: ModLoader = ModLoader.FABRIC,
-        preferShaders: Boolean = false
+        preferShaders: Boolean = false,
+        instanceVersion: String? = null
     ): OptimizationPlan {
         val tier = when {
             // Android (Go edition) certification outranks the RAM number: Go hardware is
@@ -25,19 +26,27 @@ object PotatoOptimizer {
         return buildPlanForTier(
             device = device,
             tier = tier,
-            modLoader = modLoader
+            modLoader = modLoader,
+            instanceVersion = instanceVersion
         )
     }
 
     /**
      * Builds a complete, internally consistent [OptimizationPlan] for the requested [tier],
      * optionally honoring a user/instance memory cap while clamping safely for 32-bit and low-RAM devices.
+     *
+     * When [instanceVersion] is given, the plan's heap is raised toward that version's
+     * [com.kryon.launcher.core.model.MinecraftVersion.recommendedHeapFloorMb] — but never
+     * past the live free-RAM budget or the device ceiling. Modern Minecraft on a stock
+     * Potato 512-768 MB heap dies before the world loads; the floor only ever helps when
+     * the device can actually spare the memory.
      */
     fun buildPlanForTier(
         device: DeviceProfile,
         tier: PerformanceTier,
         modLoader: ModLoader = ModLoader.FABRIC,
-        overrideMaxMemoryMb: Int? = null
+        overrideMaxMemoryMb: Int? = null,
+        instanceVersion: String? = null
     ): OptimizationPlan {
         // 2 GB-class 64-bit phones cannot afford the old 768 MB default: heap + metaspace +
         // code cache + EGL surfaces + the OS put them squarely in low-memory-killer territory.
@@ -81,6 +90,21 @@ object PotatoOptimizer {
         }
         val safeHeapMb = if (liveBudgetMb != null) minOf(requestedHeapMb, liveBudgetMb) else requestedHeapMb
 
+        // Version heap floor: modern worlds need real headroom (1.16+ chunk systems,
+        // 1.18+ worldgen caches). Raise a tiny tier/override heap toward the floor, but
+        // never past the live budget or the device ceiling — a busy or 32-bit device
+        // keeps exactly the heap it can afford.
+        val heapFloorMb = instanceVersion
+            ?.let { ver -> com.kryon.launcher.core.model.MinecraftVersion.parseOrNull(ver) }
+            ?.recommendedHeapFloorMb
+            ?: 0
+        val finalHeapMb = if (heapFloorMb > 0) {
+            val capMb = if (liveBudgetMb != null) minOf(liveBudgetMb, maxSafeForDevice) else maxSafeForDevice
+            minOf(maxOf(safeHeapMb, heapFloorMb), capMb)
+        } else {
+            safeHeapMb
+        }
+
         val renderer = when {
             tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
             device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
@@ -101,11 +125,13 @@ object PotatoOptimizer {
             PerformanceTier.HIGH -> 100
         }
 
-        // 45 instead of 30: with 50% render scale, 4-chunk distance and the Potato Boost mods,
-        // Helio A22-class hardware can hold ~45 FPS; a 30 cap left real headroom unused. It
-        // stays a ceiling, not a promise - the tier tips below say so.
+        // 60 as a ceiling (was 45): with 50% render scale, 4-chunk distance and the
+        // Potato Boost mods, stronger budget SoCs can actually hold 60 FPS — a 45 cap
+        // made the "60 FPS on a 2 GB phone" target unreachable by construction. Weak
+        // GPUs still run below the cap because it is a ceiling, not a promise; the tier
+        // tips below say so.
         val fpsCap = when (tier) {
-            PerformanceTier.POTATO -> 45
+            PerformanceTier.POTATO -> 60
             PerformanceTier.LOW -> 60
             PerformanceTier.BALANCED -> 60
             PerformanceTier.HIGH -> 120
@@ -119,7 +145,7 @@ object PotatoOptimizer {
         }
 
         val jvmArgs = buildJvmArgs(
-            heapMb = safeHeapMb,
+            heapMb = finalHeapMb,
             tier = tier,
             cpuCores = device.cpuCores,
             is64Bit = device.is64Bit
@@ -129,26 +155,26 @@ object PotatoOptimizer {
             when (tier) {
                 PerformanceTier.POTATO -> {
                     add("Minimal preset: $fpsCap FPS ceiling, $resolutionScale% render scale, and SerialGC. The ceiling does not guarantee that frame rate.")
-                    add("Heap set to $safeHeapMb MB with -Xms256M; Android may still stop the game under memory pressure.")
+                    add("Heap set to $finalHeapMb MB with -Xms256M; Android may still stop the game under memory pressure.")
                     if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
                         add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB to fit current memory pressure.")
                     }
                     if (!device.is64Bit) add("32-bit ABI detected: heap clamped to <= 700 MB; older supported Minecraft versions may use less memory.")
                 }
                 PerformanceTier.LOW -> {
-                    add("Low preset: $safeHeapMb MB heap, SerialGC, $resolutionScale% scale, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
+                    add("Low preset: $finalHeapMb MB heap, SerialGC, $resolutionScale% scale, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
                     if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
                         add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB.")
                     }
                 }
                 PerformanceTier.BALANCED -> {
-                    add("Balanced preset: $safeHeapMb MB heap, G1GC, ${renderer.displayName}, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
+                    add("Balanced preset: $finalHeapMb MB heap, G1GC, ${renderer.displayName}, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
                     if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
                         add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB to avoid low-memory-killer termination.")
                     }
                 }
                 PerformanceTier.HIGH -> {
-                    add("High preset: $safeHeapMb MB heap, G1GC, MobileGlues, and a $fpsCap FPS ceiling; actual frame rate depends on the device, drivers, and mods.")
+                    add("High preset: $finalHeapMb MB heap, G1GC, MobileGlues, and a $fpsCap FPS ceiling; actual frame rate depends on the device, drivers, and mods.")
                 }
             }
             if (device.gpuVendor == GpuVendor.MALI) {
@@ -159,7 +185,7 @@ object PotatoOptimizer {
         return OptimizationPlan(
             tier = tier,
             suggestedMcVersion = suggestedMc,
-            recommendedMaxMemoryMb = safeHeapMb,
+            recommendedMaxMemoryMb = finalHeapMb,
             recommendedRenderer = renderer,
             resolutionScalePercent = resolutionScale,
             targetFpsCap = fpsCap,

@@ -28,7 +28,7 @@ class PotatoOptionsTunerTest {
         assertTrue(content.contains("simulationDistance:4"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
-        assertTrue(content.contains("maxFps:45"))
+        assertTrue(content.contains("maxFps:60"))
         // 26.x supports the 1.16.2+ chunk-priority option: chunk rebuilds must not pre-empt frames.
         assertTrue(content.contains("prioritizeChunkUpdates:0"))
         assertFalse(content.contains("fancyGraphics:"))
@@ -57,11 +57,11 @@ class PotatoOptionsTunerTest {
             dir,
             PerformanceTier.POTATO,
             "1.21.1",
-            maxFpsOverride = 60
+            maxFpsOverride = 30
         )
         val content = File(dir, "options.txt").readText()
-        assertTrue(content.contains("maxFps:60"))
-        assertFalse(content.contains("maxFps:45"))
+        assertTrue(content.contains("maxFps:30"))
+        assertFalse(content.contains("maxFps:60"))
     }
 
     @Test
