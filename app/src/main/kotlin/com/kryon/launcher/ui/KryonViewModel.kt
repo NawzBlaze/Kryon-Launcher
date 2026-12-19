@@ -275,6 +275,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     needsOnboarding = false
                 )
             }
+            maybeAutoFetchActiveAccountSkin()
 
             app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
                 val allReleases = manifest.versions
@@ -1948,12 +1949,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
+            maybeAutoFetchActiveAccountSkin()
         }
     }
 
     fun selectAccount(accountId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(accounts = app.accountRepository.selectAccount(accountId)) }
+            maybeAutoFetchActiveAccountSkin()
         }
     }
 
@@ -1987,7 +1990,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun fetchElyBySkin(username: String) {
+    fun fetchElyBySkin(username: String, silent: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchFromElyBy(username)
@@ -2003,12 +2006,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     onFailure = { err ->
                         state.copy(
                             isBusyAuthOrSkin = false,
-                            statusBanner = "Skin fetch failed: ${err.message}"
+                            // Silent for the automatic first-launch fetch: an offline
+                            // device must not spam "Skin fetch failed" on every start.
+                            statusBanner = if (silent) null else "Skin fetch failed: ${err.message}"
                         )
                     }
                 )
             }
         }
+    }
+
+    /**
+     * Brings the active Ely.by account's skin into the launcher preview automatically.
+     * The character card used to read "Default Character" for every Ely.by account even
+     * though skinsystem.ely.by serves their skin — only skipped when the user has
+     * already chosen a skin, when no Ely.by account is active, or when the skin is
+     * already in the library. Silent on network failure (see fetchElyBySkin).
+     */
+    private fun maybeAutoFetchActiveAccountSkin() {
+        val state = _uiState.value
+        val account = state.activeAccount ?: return
+        if (account.authType != AuthType.ELY_BY) return
+        if (state.activeSkin != null) return
+        if (state.isBusyAuthOrSkin) return
+        val username = account.username
+        if (state.skins.any { it.elyByUsername.equals(username, ignoreCase = true) }) return
+        fetchElyBySkin(username, silent = true)
     }
 
     fun importLocalSkin(name: String, pngBytes: ByteArray, model: SkinModel) {
