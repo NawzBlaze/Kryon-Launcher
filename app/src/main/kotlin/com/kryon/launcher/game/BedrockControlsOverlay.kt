@@ -37,6 +37,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -923,6 +926,19 @@ private fun BedrockCrouchAction(
     val currentLocked by rememberUpdatedState(locked)
     val haptic = LocalHapticFeedback.current
     val active = pressed || currentLocked
+    // Same springy press/lock feedback as the hold buttons (see BedrockHoldAction).
+    val crouchScale by animateFloatAsState(
+        targetValue = when {
+            currentLocked -> 1.06f
+            pressed -> 0.92f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "crouchActionScale"
+    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -937,6 +953,10 @@ private fun BedrockCrouchAction(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
+            .graphicsLayer {
+                scaleX = crouchScale
+                scaleY = crouchScale
+            }
             .clip(CircleShape)
             .background(
                 when {
@@ -1017,6 +1037,16 @@ private fun BedrockHoldAction(
 ) {
     var pressed by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    // Springy press feel: the old instant 0.92 snap felt flat; a medium-bouncy spring
+    // gives a small satisfying pop on release while staying tight during the hold.
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "holdActionScale"
+    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1032,9 +1062,8 @@ private fun BedrockHoldAction(
         modifier = Modifier
             .size(size)
             .graphicsLayer {
-                val s = if (pressed) 0.92f else 1f
-                scaleX = s
-                scaleY = s
+                scaleX = pressScale
+                scaleY = pressScale
             }
             .clip(CircleShape)
             .background(if (pressed) Color(0xD938BDF8) else Color(0x8A0E1420))
@@ -1100,10 +1129,23 @@ private fun BedrockSquareAction(
     onTapToggle: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    // Small spring pop when a toggle turns on — instant color-only changes read as dead.
+    val toggleScale by animateFloatAsState(
+        targetValue = if (active) 1.05f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "squareActionScale"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
+            .graphicsLayer {
+                scaleX = toggleScale
+                scaleY = toggleScale
+            }
             .clip(CircleShape)
             .background(if (active) Color(0xD934D399) else Color(0x8A0E1420))
             .border(
