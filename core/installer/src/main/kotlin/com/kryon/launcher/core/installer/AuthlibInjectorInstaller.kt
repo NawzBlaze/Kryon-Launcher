@@ -24,32 +24,37 @@ class AuthlibInjectorInstaller(
             var lastError: Throwable? = null
             try {
                 for (url in DOWNLOAD_URLS) {
-                    val downloaded = runCatching {
-                        val request = Request.Builder()
-                            .url(url)
-                            .header("User-Agent", "KryonLauncher/0.6.8")
-                            .build()
-                        httpClient.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) {
-                                error("HTTP ${response.code} from $url")
+                    // Two attempts per source: a single transient reset must not burn the
+                    // whole mirror chain on flaky mobile networks. SHA-256 is re-verified
+                    // on every attempt, so retries can never accept a corrupt body.
+                    repeat(2) { attemptIndex ->
+                        val downloaded = runCatching {
+                            val request = Request.Builder()
+                                .url(url)
+                                .header("User-Agent", "KryonLauncher/0.6.8")
+                                .build()
+                            httpClient.newCall(request).execute().use { response ->
+                                if (!response.isSuccessful) {
+                                    error("HTTP ${response.code} from $url (attempt ${attemptIndex + 1})")
+                                }
+                                val stream = response.body?.byteStream() ?: error("Empty response from $url")
+                                temp.outputStream().use { out -> stream.copyTo(out) }
                             }
-                            val stream = response.body?.byteStream() ?: error("Empty response from $url")
-                            temp.outputStream().use { out -> stream.copyTo(out) }
+                            val actualSha256 = sha256Hex(temp)
+                            if (!actualSha256.equals(EXPECTED_SHA256, ignoreCase = true)) {
+                                error("SHA-256 mismatch for authlib-injector-$VERSION.jar (got $actualSha256)")
+                            }
                         }
-                        val actualSha256 = sha256Hex(temp)
-                        if (!actualSha256.equals(EXPECTED_SHA256, ignoreCase = true)) {
-                            error("SHA-256 mismatch for authlib-injector-$VERSION.jar (got $actualSha256)")
+                        if (downloaded.isSuccess) {
+                            if (jarFile.exists()) jarFile.delete()
+                            if (!temp.renameTo(jarFile)) {
+                                temp.copyTo(jarFile, overwrite = true)
+                            }
+                            return@runCatching jarFile
+                        } else {
+                            lastError = downloaded.exceptionOrNull()
+                            if (temp.exists()) temp.delete()
                         }
-                    }
-                    if (downloaded.isSuccess) {
-                        if (jarFile.exists()) jarFile.delete()
-                        if (!temp.renameTo(jarFile)) {
-                            temp.copyTo(jarFile, overwrite = true)
-                        }
-                        return@runCatching jarFile
-                    } else {
-                        lastError = downloaded.exceptionOrNull()
-                        if (temp.exists()) temp.delete()
                     }
                 }
                 throw lastError ?: IllegalStateException("Failed to download authlib-injector $VERSION")
@@ -81,8 +86,9 @@ class AuthlibInjectorInstaller(
         }
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

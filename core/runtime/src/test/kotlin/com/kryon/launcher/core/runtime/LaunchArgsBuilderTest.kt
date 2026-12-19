@@ -348,6 +348,72 @@ class LaunchArgsBuilderTest {
         }
     }
 
+    @Test
+    fun `version heap floor raises tiny instance heaps but never exceeds the plan budget`() {
+        val account = Account("1", "Player", "00000000-0000-0000-0000-000000000004", AuthType.OFFLINE)
+
+        // Modern MC (1.21.1 floor = 1400) with a stale 400 MB instance setting: the floor
+        // wins because the plan can afford it — this is the "Potato OOM at boot" fix.
+        val modernTiny = MinecraftInstance(
+            id = "floor-1", name = "Tiny", minecraftVersion = "1.21.1", modLoader = ModLoader.FABRIC,
+            settings = com.kryon.launcher.core.model.InstanceSettings(maxMemoryMb = 400)
+        )
+        val modernSpec = LaunchArgsBuilder.build(
+            instance = modernTiny,
+            instanceDir = File("/data/instances/floor-1"),
+            account = account,
+            plan = basePlan(),
+            authlibInjectorJarPath = ""
+        )
+        assertTrue(modernSpec.jvmArgs.contains("-Xmx1400M"))
+
+        // The floor never exceeds the plan budget: a 768 MB plan stays at 768.
+        val smallPlan = basePlan().copy(recommendedMaxMemoryMb = 768, jvmArgs = listOf("-Xms256M", "-Xmx768M"))
+        val cappedSpec = LaunchArgsBuilder.build(
+            instance = modernTiny,
+            instanceDir = File("/data/instances/floor-1"),
+            account = account,
+            plan = smallPlan,
+            authlibInjectorJarPath = ""
+        )
+        assertTrue(cappedSpec.jvmArgs.contains("-Xmx768M"))
+
+        // Old MC (1.16.5 floor = 640) keeps a modest floor for 1 GB-class devices.
+        val oldTiny = modernTiny.copy(
+            minecraftVersion = "1.16.5",
+            settings = com.kryon.launcher.core.model.InstanceSettings(maxMemoryMb = 400)
+        )
+        val oldPlan = basePlan().copy(recommendedMaxMemoryMb = 640, jvmArgs = listOf("-Xms256M", "-Xmx640M"))
+        val oldSpec = LaunchArgsBuilder.build(
+            instance = oldTiny,
+            instanceDir = File("/data/instances/floor-1"),
+            account = account,
+            plan = oldPlan,
+            authlibInjectorJarPath = ""
+        )
+        assertTrue(oldSpec.jvmArgs.contains("-Xmx640M"))
+    }
+
+    @Test
+    fun `clampJvmHeapToAvailableRam shrinks the heap to the live budget and never raises it`() {
+        val args = listOf("-Xms512M", "-Xmx1536M", "-XX:+UseG1GC")
+
+        // 1200 MB free → budget = 80% × 1200 − 128 = 832 MB: -Xmx must shrink to 832,
+        // and -Xms must never end up above the new -Xmx.
+        val clamped = LaunchArgsBuilder.clampJvmHeapToAvailableRam(args, totalRamMb = 4096, availableRamMb = 1200)
+        assertTrue(clamped.contains("-Xmx832M"))
+        assertTrue(clamped.contains("-Xms512M"))
+        assertTrue(clamped.contains("-XX:+UseG1GC"))
+
+        // Plenty of free RAM → the original list is returned untouched (never raises a
+        // deliberately small heap, never rewrites args for no reason).
+        val roomy = LaunchArgsBuilder.clampJvmHeapToAvailableRam(args, totalRamMb = 8192, availableRamMb = 5000)
+        assertEquals(args, roomy)
+
+        // Unknown profiling (0 values) → no-op.
+        assertEquals(args, LaunchArgsBuilder.clampJvmHeapToAvailableRam(args, 0, 0))
+    }
+
     private fun basePlan() = OptimizationPlan(
         tier = PerformanceTier.BALANCED,
         suggestedMcVersion = "1.21.1",

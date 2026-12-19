@@ -1,4 +1,4 @@
-﻿package com.kryon.launcher
+package com.kryon.launcher
 
 import android.annotation.SuppressLint
 import android.content.ClipData
@@ -1581,6 +1581,34 @@ class GameActivity : ComponentActivity() {
                 appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
                 appendLine("Launch stage: $launchStage")
+                // Heap + live RAM at crash time: "-Xmx too large for this device's free
+                // memory" and OOM-at-boot become visible directly in the report instead of
+                // requiring a logcat session.
+                config.launchArgs
+                    .filter { it.startsWith("-Xmx") || it.startsWith("-Xms") || it.startsWith("-Xss") }
+                    .forEach { appendLine("JVM memory arg: $it") }
+                runCatching {
+                    val mem = android.app.ActivityManager.MemoryInfo()
+                    (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
+                    appendLine(
+                        "Device RAM: total=${mem.totalMem / (1024 * 1024)} MB, " +
+                            "avail=${mem.availMem / (1024 * 1024)} MB, " +
+                            "lowMemory=${mem.lowMemory}, threshold=${mem.threshold / (1024 * 1024)} MB"
+                    )
+                }
+                // The JVM writes hs_err_pid*.log into the working dir on fatal errors;
+                // surface its tail (redacted below) so the report is self-contained.
+                runCatching {
+                    val hsErrTail = File(config.workingDir)
+                        .listFiles { f -> f.isFile && f.name.startsWith("hs_err_pid") }
+                        ?.maxByOrNull { it.lastModified() }
+                        ?.let { f -> f.readText().takeLast(6000) }
+                    if (!hsErrTail.isNullOrBlank()) {
+                        appendLine()
+                        appendLine("=== JVM fatal-error log (tail, newest hs_err_pid*) ===")
+                        appendLine(hsErrTail)
+                    }
+                }
                 audioFailureHint?.let { appendLine("Audio diagnostics: $it") }
                 if (processJliBlockers.isNotEmpty()) {
                     appendLine("JLI pre-launch adjustments:")

@@ -128,7 +128,16 @@ object LaunchArgsBuilder {
         // A profile setting is not a promise to exceed the active tier/device budget. The plan
         // already includes the safe device ceiling; apply it to the actual launch args as well.
         val safePlanHeapMb = plan.recommendedMaxMemoryMb.coerceIn(384, hardHeapCeiling)
-        val effectiveHeapMb = minOf(requestedHeapMb, safePlanHeapMb)
+        // Version heap floor: modern Minecraft worlds (1.16+ chunk systems, 1.18+ worldgen
+        // caches) need real headroom, so a tiny Potato/instance heap (512-768 MB) boots into
+        // an OOM abort before the game shows anything. The floor only RAISES a heap below it,
+        // never past the plan budget or the device ceiling — busy devices stay safe.
+        val heapFloorMb = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.recommendedHeapFloorMb ?: 0
+        val effectiveHeapMb = minOf(
+            maxOf(requestedHeapMb, minOf(heapFloorMb, safePlanHeapMb)),
+            safePlanHeapMb,
+            hardHeapCeiling
+        )
         val effectiveJvmMemoryAndGcArgs = applyHeapOverride(plan.jvmArgs, effectiveHeapMb)
 
         val cacioDir = cacioDirPath?.let(::File)?.takeIf { it.isDirectory }
@@ -446,6 +455,43 @@ object LaunchArgsBuilder {
             "$1$REDACTED"
         )
         return out
+    }
+
+    /**
+     * Freshly inspect free RAM and clamp the spec's `-Xmx`/`-Xms` so the heap survives
+     * the launch moment even when the plan was computed minutes earlier (install →
+     * launch flows can leave the device much busier than the plan assumed).
+     *
+     * Mirrors [com.kryon.launcher.core.performance.PotatoOptimizer.liveHeapBudgetMb]:
+     * 80 % of free RAM minus 128 MB launcher/surface headroom, floored at 384 MB, and
+     * never above 55 % of total RAM (4096 MB cap). Never raises the heap above what the
+     * plan already chose.
+     */
+    fun clampJvmHeapToAvailableRam(
+        jvmArgs: List<String>,
+        totalRamMb: Int,
+        availableRamMb: Int
+    ): List<String> {
+        if (totalRamMb <= 0 || availableRamMb <= 0) return jvmArgs
+        val ceilingMb = minOf((totalRamMb * 55) / 100, 4096).coerceAtLeast(384)
+        val budgetMb = (((availableRamMb * 0.80).toInt() - 128).coerceIn(384, 4096)).coerceAtMost(ceilingMb)
+        var newMaxMb = -1
+        var newMinMb = -1
+        jvmArgs.forEach { arg ->
+            if (arg.startsWith("-Xmx")) arg.drop(4).removeSuffix("M").removeSuffix("m").toIntOrNull()?.let { newMaxMb = it }
+            if (arg.startsWith("-Xms")) arg.drop(4).removeSuffix("M").removeSuffix("m").toIntOrNull()?.let { newMinMb = it }
+        }
+        if (newMaxMb <= 0) return jvmArgs
+        val clampedMax = minOf(newMaxMb, budgetMb)
+        if (clampedMax >= newMaxMb) return jvmArgs
+        val clampedMin = if (newMinMb > 0) minOf(newMinMb, clampedMax) else -1
+        return jvmArgs.map { arg ->
+            when {
+                arg.startsWith("-Xmx") -> "-Xmx${clampedMax}M"
+                arg.startsWith("-Xms") && clampedMin > 0 -> "-Xms${clampedMin}M"
+                else -> arg
+            }
+        }
     }
 
     /**

@@ -103,6 +103,15 @@ class RendererPackManager(
 
     fun isEngineReady(): Boolean = diagnoseEngine().isReady
 
+    /**
+     * True when the cacio8 AWT bridge (Java 8's `java.awt` implementation) is present.
+     * It ships inside the same engine pack as cacio17, but packs from before the Java 8
+     * bridge existed can be missing it while [diagnoseEngine] still reports ready — the
+     * launch path must detect that separately for required-Java-8 versions.
+     */
+    fun hasCacio8Bridge(): Boolean =
+        cacio8Dir.listFiles { f -> f.isFile && f.name.endsWith(".jar") }?.isNotEmpty() == true
+
     fun isLwjglVersionReady(lwjglVersion: String): Boolean =
         isLwjglBundleValid(lwjglVersion, activeAbiProvider())
 
@@ -528,12 +537,23 @@ class RendererPackManager(
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ) {
         target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.dl")
-        try {
-            val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code} downloading ${target.name}")
-                val body = response.body ?: error("Empty response for ${target.name}")
+        // The engine APK is a single ~380 MB blob; one dropped connection used to abort
+        // the whole engine install ("failed to connect ... after 15000ms"). Retry the
+        // whole fetch with backoff; progress restarts from zero on each attempt.
+        com.kryon.launcher.core.model.NetworkRetry.retrying { attempt ->
+            val temp = File(target.parentFile, "${target.name}.dl")
+            try {
+                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        // 429/5xx are transient and retried; 404 fails fast.
+                        throw if (response.code == 429 || response.code in 500..599) {
+                            java.io.IOException("HTTP ${response.code} downloading ${target.name} (attempt $attempt)")
+                        } else {
+                            IllegalStateException("HTTP ${response.code} downloading ${target.name}")
+                        }
+                    }
+                    val body = response.body ?: throw java.io.IOException("Empty response for ${target.name}")
                 val totalBytes = body.contentLength()
                 val buf = ByteArray(65536)
                 var downloaded = 0L
@@ -553,14 +573,15 @@ class RendererPackManager(
                         }
                     }
                 }
-                onProgress(downloaded, totalBytes)
+                    onProgress(downloaded, totalBytes)
+                }
+                if (target.exists()) target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                }
+            } finally {
+                if (temp.exists()) temp.delete()
             }
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-            }
-        } finally {
-            if (temp.exists()) temp.delete()
         }
     }
 
@@ -610,8 +631,9 @@ class RendererPackManager(
         )
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

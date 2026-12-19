@@ -26,7 +26,14 @@ object PotatoMinecraftOptionsTuner {
          * obstacles). When false, the key is left untouched so the user's existing setting is
          * preserved. The `autoJump` key exists in MC 1.11+.
          */
-        autoJump: Boolean = false
+        autoJump: Boolean = false,
+        /**
+         * Total device RAM in MB. When known and below 6 GB, the HIGH preset is softened
+         * (render distance 12 → 8, mipmaps 4 → 3): 100% scale + 12 chunks + 4× mipmaps is
+         * GPU-bound to single-digit FPS on mid-range phones, which reads as "High profile
+         * doesn't work". Big-memory devices keep the full preset.
+         */
+        deviceTotalRamMb: Int? = null
     ) {
         instanceDir.mkdirs()
         val optionsFile = File(instanceDir, "options.txt")
@@ -67,9 +74,10 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "0")
                 if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
-                // 45 instead of 30: with the Potato Boost mods and 50% render scale, weak SoCs
-                // can hold ~45 FPS; a 30 cap left real headroom unused. Ceiling, not a promise.
-                put("maxFps", (maxFpsOverride ?: 45).toString())
+                // 60 as a ceiling (was 45): the Potato Boost mods + 50% render scale leave
+                // enough headroom on stronger budget SoCs for 60 FPS; weak GPUs simply run
+                // below the cap. Ceiling, not a promise.
+                put("maxFps", (maxFpsOverride ?: 60).toString())
                 // 0 = "Blocked": chunk mesh rebuilds must not pre-empt the frame while
                 // exploring - the biggest stutter source on 3-4 core CPUs.
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
@@ -142,14 +150,17 @@ object PotatoMinecraftOptionsTuner {
                 put("pauseOnLostFocus", "true")
             }
             PerformanceTier.HIGH -> buildMap {
-                put("renderDistance", "12")
-                if (simDist) put("simulationDistance", "8")
+                // Under 6 GB the full High preset is GPU-bound (12 chunks + 4× mipmaps at
+                // 100% scale); soften to 8 chunks / 3 mipmaps so the profile stays playable.
+                val midRange = deviceTotalRamMb != null && deviceTotalRamMb < 6000
+                put("renderDistance", if (midRange) "8" else "12")
+                if (simDist) put("simulationDistance", if (midRange) "6" else "8")
                 if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
                 put("ao", if (modern) "true" else "2")
                 if (modern) put("biomeBlendRadius", "2")
                 put("particles", "0")
                 put("entityShadows", "true")
-                put("mipmapLevels", "4")
+                put("mipmapLevels", if (midRange) "3" else "4")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 120).toString())
                 put("narrator", "0")

@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.installer
 
 import com.kryon.launcher.core.model.MinecraftVersion
+import com.kryon.launcher.core.model.NetworkRetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -236,30 +237,47 @@ class MojangInstaller(
             }
         }
         target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        try {
-            val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("HTTP ${response.code} downloading $url")
-                val body = response.body?.byteStream() ?: error("Empty body for $url")
-                temp.outputStream().use { out -> body.copyTo(out) }
+        // Mobile networks drop connections mid-transfer constantly (the historical
+        // "failed to connect ... after 15000ms" / "timeout" banners). Retry the whole
+        // single-file fetch with backoff before failing the install.
+        NetworkRetry.retrying { attempt ->
+            val temp = File(target.parentFile, "${target.name}.tmp")
+            try {
+                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw httpException(response.code, "downloading $url")
+                    val body = response.body?.byteStream() ?: throw IOException("Empty body for $url")
+                    temp.outputStream().use { out -> body.copyTo(out) }
+                }
+                if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
+                    // Truncated/corrupted body from a flaky CDN: retryable.
+                    throw IOException("SHA-1 mismatch for ${target.name} (attempt $attempt)")
+                }
+                com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(temp, target)
+            } finally {
+                if (temp.exists()) temp.delete()
             }
-            if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
-                error("SHA-1 mismatch for ${target.name}")
-            }
-            com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(temp, target)
-        } finally {
-            if (temp.exists()) temp.delete()
         }
     }
 
-    private fun downloadText(url: String): String {
+    private fun downloadText(url: String): String = NetworkRetry.retrying {
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
         httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code} fetching $url")
-            return response.body?.string() ?: error("Empty response from $url")
+            if (!response.isSuccessful) throw httpException(response.code, "fetching $url")
+            response.body?.string() ?: throw IOException("Empty response from $url")
         }
     }
+
+    /**
+     * 429/5xx are transient server-side conditions and must be retried; every other
+     * status (404, 403, captive-portal 30x that OkHttp did not follow) is permanent.
+     */
+    private fun httpException(code: Int, what: String): Exception =
+        if (code == 429 || code in 500..599) {
+            IOException("HTTP $code $what")
+        } else {
+            IllegalStateException("HTTP $code $what")
+        }
 
     private fun writeAtomicText(target: File, content: String) {
         com.kryon.launcher.core.model.AtomicFileWriter.writeText(target, content)
@@ -326,8 +344,15 @@ class MojangInstaller(
             return OkHttpClient.Builder()
                 .dispatcher(dispatcher)
                 .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
+                // Mojang's CDN intermittently black-holes connections; 15 s connect was
+                // below real handshake time on some carriers ("failed to connect ...
+                // after 15000ms"). 30 s connect / 60 s read matches the per-file
+                // timeout documented in the launcher UI, and every download also goes
+                // through NetworkRetry.retrying above.
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .build()
         }
     }
