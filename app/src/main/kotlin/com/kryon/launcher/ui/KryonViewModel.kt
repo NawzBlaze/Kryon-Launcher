@@ -61,6 +61,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
+private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
+
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
     val reducedAnimations: Boolean = false,
@@ -114,9 +116,6 @@ data class KryonUiState(
     val activeSkin: SkinProfile?
         get() = skins.find { it.isActive } ?: skins.firstOrNull()
 
-    companion object {
-        val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
-    }
 }
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
