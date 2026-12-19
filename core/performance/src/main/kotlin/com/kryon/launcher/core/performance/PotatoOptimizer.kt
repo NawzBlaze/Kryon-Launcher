@@ -106,14 +106,20 @@ object PotatoOptimizer {
         }
 
         val renderer = when {
-            tier == PerformanceTier.POTATO -> RendererBackend.GL4ES
+            // Android Go certification is the strongest weak-GPU signal — keep the
+            // proven compatibility wrapper on those devices.
+            device.isLowRamDevice -> RendererBackend.GL4ES
+            // Old GLES2-era stacks (pre-Android 10), 32-bit processes and PowerVR
+            // driver quirks can't run the core-profile backend reliably — keep the
+            // compatibility wrapper there too.
+            device.androidApiLevel < 29 -> RendererBackend.GL4ES
             device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
-            device.gpuVendor == GpuVendor.MALI && device.androidApiLevel < 29 -> RendererBackend.GL4ES
-            tier == PerformanceTier.LOW && device.gpuVendor == GpuVendor.MALI -> RendererBackend.GL4ES
-            tier == PerformanceTier.LOW && device.androidApiLevel < 29 -> RendererBackend.GL4ES
-            modLoader == ModLoader.FABRIC -> RendererBackend.MOBILE_GLUES
-            tier == PerformanceTier.HIGH -> RendererBackend.MOBILE_GLUES
-            else -> RendererBackend.GL4ES
+            !device.is64Bit -> RendererBackend.GL4ES
+            // Everything modern gets MobileGlues: GL4ES emulates GL 1.2 on top of
+            // GLES and costs 30-50% frame time on current Minecraft. Routing
+            // non-Fabric tiers through GL4ES made Balanced bench BELOW High
+            // (High forced MobileGlues while Balanced fell into GL4ES).
+            else -> RendererBackend.MOBILE_GLUES
         }
 
         val resolutionScale = when (tier) {
@@ -125,17 +131,11 @@ object PotatoOptimizer {
             PerformanceTier.HIGH -> 100
         }
 
-        // 60 as a ceiling (was 45): with 50% render scale, 4-chunk distance and the
-        // Potato Boost mods, stronger budget SoCs can actually hold 60 FPS — a 45 cap
-        // made the "60 FPS on a 2 GB phone" target unreachable by construction. Weak
-        // GPUs still run below the cap because it is a ceiling, not a promise; the tier
-        // tips below say so.
-        val fpsCap = when (tier) {
-            PerformanceTier.POTATO -> 60
-            PerformanceTier.LOW -> 60
-            PerformanceTier.BALANCED -> 60
-            PerformanceTier.HIGH -> 120
-        }
+        // 260 = no practical cap (was 60/60/60/120). MC renders whatever the GPU
+        // can do; the ceiling only guards battery/thermal, and any current SoC hits
+        // its own long before 260. Never go back to a 60 launcher cap — it capped
+        // mid-end phones (e.g. a Vivo V2031 in Potato) well below their real peak.
+        val fpsCap = 260
 
         val suggestedMc = when (tier) {
             PerformanceTier.POTATO -> "1.16.5"
@@ -148,7 +148,8 @@ object PotatoOptimizer {
             heapMb = finalHeapMb,
             tier = tier,
             cpuCores = device.cpuCores,
-            is64Bit = device.is64Bit
+            is64Bit = device.is64Bit,
+            totalRamMb = device.totalRamMb
         )
 
         val tips = buildList {
@@ -207,7 +208,8 @@ object PotatoOptimizer {
         heapMb: Int,
         tier: PerformanceTier,
         cpuCores: Int,
-        is64Bit: Boolean = true
+        is64Bit: Boolean = true,
+        totalRamMb: Int? = null
     ): List<String> {
         val xmsTarget = if (tier == PerformanceTier.BALANCED || tier == PerformanceTier.HIGH) 512 else 256
         val xmsMb = minOf(xmsTarget, heapMb)
@@ -229,19 +231,23 @@ object PotatoOptimizer {
         )
 
         return when (tier) {
-            PerformanceTier.POTATO -> base + listOf(
-                "-XX:+UseSerialGC",
+            PerformanceTier.POTATO -> base + buildList {
+                add("-XX:+UseSerialGC")
                 // C1-only JIT and a single compiler thread: on 1-2 GB / 32-bit SoCs the C2 compiler
                 // threads compete with the render loop exactly during startup world generation.
-                "-XX:TieredStopAtLevel=1",
-                "-XX:CICompilerCount=1",
-                "-XX:MaxMetaspaceSize=256m",
-                "-XX:ReservedCodeCacheSize=32m",
-                "-XX:MinHeapFreeRatio=20",
-                "-XX:MaxHeapFreeRatio=40",
-                "-XX:MaxTenuringThreshold=15",
-                "-XX:SurvivorRatio=8"
-            )
+                // Gated to ≤2.6 GB RAM: a 4 GB phone forced into Potato keeps full tiered JIT —
+                // C1-only there showed up as "Potato can't hold 60 FPS" on mid-range SoCs.
+                if (totalRamMb == null || totalRamMb <= 2600) {
+                    add("-XX:TieredStopAtLevel=1")
+                    add("-XX:CICompilerCount=1")
+                }
+                add("-XX:MaxMetaspaceSize=256m")
+                add("-XX:ReservedCodeCacheSize=32m")
+                add("-XX:MinHeapFreeRatio=20")
+                add("-XX:MaxHeapFreeRatio=40")
+                add("-XX:MaxTenuringThreshold=15")
+                add("-XX:SurvivorRatio=8")
+            }
             PerformanceTier.LOW -> {
                 val lowBase = listOf(
                     "-XX:+UseSerialGC",

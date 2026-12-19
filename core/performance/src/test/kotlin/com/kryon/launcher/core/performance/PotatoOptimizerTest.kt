@@ -13,7 +13,7 @@ import org.junit.Test
 class PotatoOptimizerTest {
 
     @Test
-    fun `2GB device selects Potato Mode, 60 FPS cap, SerialGC, and live-RAM heap budget`() {
+    fun `2GB device selects Potato Mode, uncapped 260 FPS ceiling, SerialGC, and live-RAM heap budget`() {
         val potatoPhone = DeviceProfile(
             deviceName = "Redmi 9A",
             totalRamMb = 2048,
@@ -35,7 +35,8 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-Xmx512M"))
         assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
         assertEquals(50, plan.resolutionScalePercent)
-        assertEquals(60, plan.targetFpsCap)
+        // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
+        assertEquals(260, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
         assertTrue(plan.jvmArgs.contains("-Xms256M"))
         assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
@@ -118,9 +119,11 @@ class PotatoOptimizerTest {
         assertEquals(768, potatoPlan.recommendedMaxMemoryMb)
         assertTrue(potatoPlan.jvmArgs.contains("-Xmx768M"))
         assertTrue(potatoPlan.jvmArgs.contains("-XX:+UseSerialGC"))
-        assertEquals(RendererBackend.GL4ES, potatoPlan.recommendedRenderer)
+        // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
+        // emulation is what made Potato bench below expectations on mid-range SoCs.
+        assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
         assertEquals(50, potatoPlan.resolutionScalePercent)
-        assertEquals(60, potatoPlan.targetFpsCap)
+        assertEquals(260, potatoPlan.targetFpsCap)
 
         val highPlan = PotatoOptimizer.buildPlanForTier(midPhone, PerformanceTier.HIGH, ModLoader.FABRIC)
         assertEquals(PerformanceTier.HIGH, highPlan.tier)
@@ -130,7 +133,7 @@ class PotatoOptimizerTest {
         assertFalse(highPlan.jvmArgs.any { it.contains("G1NewSizePercent") })
         assertEquals(RendererBackend.MOBILE_GLUES, highPlan.recommendedRenderer)
         assertEquals(100, highPlan.resolutionScalePercent)
-        assertEquals(120, highPlan.targetFpsCap)
+        assertEquals(260, highPlan.targetFpsCap)
         // New: G1GC tiers get explicit-GC disable + string dedup.
         assertTrue(highPlan.jvmArgs.contains("-XX:+DisableExplicitGC"))
         assertTrue(highPlan.jvmArgs.contains("-XX:+UseStringDeduplication"))

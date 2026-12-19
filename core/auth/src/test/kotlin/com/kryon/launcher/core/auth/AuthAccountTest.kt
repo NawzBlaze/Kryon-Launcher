@@ -30,7 +30,13 @@ class AuthAccountTest {
         val account = repo.addQuickElyByProfile("KryonTester")
 
         val agentArg = AuthlibJvmConfigurator.buildJavaAgentArg(account, "/data/authlib-injector.jar")
-        assertEquals("-javaagent:/data/authlib-injector.jar=ely.by", agentArg)
+        // Full injector API URL: the bare "ely.by" host resolves to the public site
+        // (no /api/authlib-injector), which broke in-game sessions for accounts that
+        // otherwise showed as connected.
+        assertEquals(
+            "-javaagent:/data/authlib-injector.jar=https://authserver.ely.by/api/authlib-injector",
+            agentArg
+        )
         assertEquals(AuthType.ELY_BY, account.authType)
     }
 

@@ -79,10 +79,9 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "2")
                 if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
-                // 60 as a ceiling (was 45): the Potato Boost mods + 50% render scale leave
-                // enough headroom on stronger budget SoCs for 60 FPS; weak GPUs simply run
-                // below the cap. Ceiling, not a promise.
-                put("maxFps", (maxFpsOverride ?: 60).toString())
+                // Uncapped (260 = engine ceiling, was 60): MC renders whatever the GPU
+                // can do; weak GPUs run below it anyway, mid-end SoCs no longer starve.
+                put("maxFps", (maxFpsOverride ?: 260).toString())
                 // 0 = "Blocked": chunk mesh rebuilds must not pre-empt the frame while
                 // exploring - the biggest stutter source on 3-4 core CPUs.
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
@@ -116,7 +115,7 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "2")
                 if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
-                put("maxFps", (maxFpsOverride ?: 60).toString())
+                put("maxFps", (maxFpsOverride ?: 260).toString())
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
                 if (modern) {
@@ -148,7 +147,7 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", "3")
                 if (modern) put("entityDistanceScaling", "0.6")
                 put("enableVsync", "false")
-                put("maxFps", (maxFpsOverride ?: 60).toString())
+                put("maxFps", (maxFpsOverride ?: 260).toString())
                 // Chunk rebuilds pre-empting frames is the #1 stutter source on 3-4 core CPUs
                 // during exploration. Previously only Potato/Low had this; Balanced on a 4 GB
                 // phone targeting 60 FPS needs it just as much — the CPU is the bottleneck,
@@ -173,7 +172,7 @@ object PotatoMinecraftOptionsTuner {
                 put("entityShadows", "true")
                 put("mipmapLevels", if (midRange) "3" else "4")
                 put("enableVsync", "false")
-                put("maxFps", (maxFpsOverride ?: 120).toString())
+                put("maxFps", (maxFpsOverride ?: 260).toString())
                 put("narrator", "0")
                 put("tutorialStep", "none")
                 put("pauseOnLostFocus", "true")

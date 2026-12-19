@@ -240,7 +240,10 @@ object LaunchArgsBuilder {
 
             if (account.useAuthlibInjector) {
                 val target = when (account.authType) {
-                    AuthType.ELY_BY -> "ely.by"
+                    // Full injector API URL — the bare "ely.by" host made authlib-injector
+                    // discover the API on the public site instead of authserver.ely.by,
+                    // so logged-in accounts still failed to actually connect in-game.
+                    AuthType.ELY_BY -> "https://authserver.ely.by/api/authlib-injector"
                     AuthType.CUSTOM_AUTHLIB -> account.authServerUrl.orEmpty()
                     else -> ""
                 }

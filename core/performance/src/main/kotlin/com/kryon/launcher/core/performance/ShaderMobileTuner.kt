@@ -30,29 +30,45 @@ object ShaderMobileTuner {
     ) {
         // Field report: shaders on 2-4 GB phones sat at 5-7 FPS. Every shader-pass
         // pixel and chunk has to be cut on those devices — FSR1 upscales the result.
+        // ≤2.6 GB = ultra-low: a mid/low-end SoC with shaders was hitting 1-2 FPS with
+        // the regular low-end profile, so world budget and shadow passes drop again.
         val lowEnd = totalRamMb != null && totalRamMb <= 4200
+        val ultraLow = totalRamMb != null && totalRamMb <= 2600
         val configDir = File(instanceDir, "config").apply { mkdirs() }
         tuneModernFix(configDir)
         tuneSodium(configDir, cpuCores)
         val shaderpacksDir = File(instanceDir, "shaderpacks")
         val activePack = readActiveShaderPack(configDir)
         if (!activePack.isNullOrBlank()) {
-            tuneIris(configDir, activePack, lowEnd)
-            tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd)
+            tuneIris(configDir, activePack, lowEnd, ultraLow)
+            tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd, ultraLow)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically.
-        tuneAllShaderPacks(shaderpacksDir, activePack, lowEnd)
+        tuneAllShaderPacks(shaderpacksDir, activePack, lowEnd, ultraLow)
     }
 
-    private fun tuneOptionsForActiveShaders(instanceDir: File, minecraftVersion: String?, lowEnd: Boolean) {
+    private fun tuneOptionsForActiveShaders(
+        instanceDir: File,
+        minecraftVersion: String?,
+        lowEnd: Boolean,
+        ultraLow: Boolean
+    ) {
         val optionsFile = File(instanceDir, "options.txt")
         if (!optionsFile.isFile) return
         runCatching {
             val lines = optionsFile.readLines().toMutableList()
             val overrides = mutableMapOf(
-                "renderDistance" to if (lowEnd) "3" else "4",
-                "simulationDistance" to if (lowEnd) "3" else "4",
+                "renderDistance" to when {
+                    ultraLow -> "2"
+                    lowEnd -> "3"
+                    else -> "4"
+                },
+                "simulationDistance" to when {
+                    ultraLow -> "2"
+                    lowEnd -> "3"
+                    else -> "4"
+                },
                 "entityDistanceScaling" to "0.5",
                 "particles" to "2",
                 "entityShadows" to "false"
@@ -167,7 +183,7 @@ object ShaderMobileTuner {
         runCatching { file.writeText(json + "\n") }
     }
 
-    private fun tuneIris(configDir: File, activePack: String, lowEnd: Boolean) {
+    private fun tuneIris(configDir: File, activePack: String, lowEnd: Boolean, ultraLow: Boolean) {
         val irisProps = File(configDir, "iris.properties")
         val props = linkedMapOf<String, String>()
         if (irisProps.isFile) {
@@ -182,15 +198,20 @@ object ShaderMobileTuner {
         }
         props["shaderPack"] = activePack
         props["enableShaders"] = "true"
-        // Cap shadow render distance (2 chunks on low-end, 4 otherwise): the extra
-        // shadow pass is the single most expensive thing a shader does on mobile.
-        props["maxShadowRenderDistance"] = if (lowEnd) "2" else "4"
+        // Cap shadow render distance (1 chunk ultra-low / 2 low-end / 4 otherwise):
+        // the extra shadow pass is the single most expensive thing a shader does
+        // on mobile.
+        props["maxShadowRenderDistance"] = when {
+            ultraLow -> "1"
+            lowEnd -> "2"
+            else -> "4"
+        }
         runCatching {
             irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
         }
     }
 
-    private fun tuneAllShaderPacks(shaderpacksDir: File, activePack: String?, lowEnd: Boolean) {
+    private fun tuneAllShaderPacks(shaderpacksDir: File, activePack: String?, lowEnd: Boolean, ultraLow: Boolean) {
         shaderpacksDir.mkdirs()
         val packs = buildSet {
             if (!activePack.isNullOrBlank()) add(activePack)
@@ -201,10 +222,10 @@ object ShaderMobileTuner {
                 }
             }
         }
-        packs.forEach { pack -> tuneShaderPack(shaderpacksDir, pack, lowEnd) }
+        packs.forEach { pack -> tuneShaderPack(shaderpacksDir, pack, lowEnd, ultraLow) }
     }
 
-    private fun tuneShaderPack(shaderpacksDir: File, packName: String, lowEnd: Boolean) {
+    private fun tuneShaderPack(shaderpacksDir: File, packName: String, lowEnd: Boolean, ultraLow: Boolean) {
         shaderpacksDir.mkdirs()
         val settingsFile = File(shaderpacksDir, "$packName.txt")
         if (settingsFile.isFile) {
@@ -213,10 +234,18 @@ object ShaderMobileTuner {
             // stronger low-end profile replaces a previously written default one.
             if (PROFILE_MARKER !in existing) return
         }
-        // 256px / 16-block shadows on low-end: half the shadow map texels and a
-        // third of the shadow-pass geometry versus the default mobile profile.
-        val shadowRes = if (lowEnd) 256 else 512
-        val shadowDist = if (lowEnd) 16.0 else 48.0
+        // 256px / 16-block shadows on low-end (128px / 8-block on ultra-low): fewer
+        // shadow-map texels and less shadow-pass geometry versus the default profile.
+        val shadowRes = when {
+            ultraLow -> 128
+            lowEnd -> 256
+            else -> 512
+        }
+        val shadowDist = when {
+            ultraLow -> 8.0
+            lowEnd -> 16.0
+            else -> 48.0
+        }
         val fastMobileOverrides = """
             $PROFILE_MARKER
             profile=LOW
