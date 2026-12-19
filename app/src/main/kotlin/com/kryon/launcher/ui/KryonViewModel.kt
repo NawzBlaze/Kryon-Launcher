@@ -310,13 +310,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // Fetch the version manifest in the background so the wizard's version picker
             // has the full list by the time the user reaches that step.
             app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
-                val allReleases = manifest.versions
+                val allReleases: List<String> = manifest.versions
                     .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
                     .map { it.id }
                 // The manifest is newest-first, so a bare take(30) silently dropped every
                 // older version (1.16.5 … 1.19.x) from the pickers the moment it loaded.
                 // Keep the curated compatibility set alongside the newest releases.
-                val releases = (allReleases.take(30) + DEFAULT_MC_VERSIONS.filter { it in allReleases }).distinct()
+                val curatedReleases: List<String> =
+                    DEFAULT_MC_VERSIONS.filter { it in allReleases }
+                val releases: List<String> =
+                    (allReleases.take(30) + curatedReleases).distinct()
                 if (releases.isNotEmpty()) {
                     _uiState.update { it.copy(availableMcVersions = releases) }
                 }
