@@ -415,6 +415,7 @@ fun SkinsScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { onSelectSkin(skin.id) }
+                    .animateItem()
             ) {
                 Row(
                     modifier = Modifier
