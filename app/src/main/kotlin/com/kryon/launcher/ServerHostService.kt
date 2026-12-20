@@ -116,8 +116,10 @@ class ServerHostService : Service() {
                 runCatching { logFile.appendText("$message\n") }
             }
             try {
-                // Capture JVM stdout/stderr into server.log from the first line.
-                LoggerBridge.start(logPath)
+                // Natives FIRST: LoggerBridge/ZLBridge JNI methods only exist once
+                // the pojav bridge lib is loaded — calling LoggerBridge.start before
+                // this threw UnsatisfiedLinkError ("No implementation found") and
+                // failed every server boot. Same order as GameActivity.
                 if (engineDir.isNotBlank()) {
                     NativeLibraryLoader.configureEngineDir(engineDir)
                 }
@@ -125,6 +127,8 @@ class ServerHostService : Service() {
                 if (!loaded) {
                     error("Native bridge failed to load: ${NativeLibraryLoader.getLastError() ?: "unknown"}")
                 }
+                // Capture JVM stdout/stderr into server.log from here on.
+                LoggerBridge.start(logPath)
                 if (linkPath.isNotBlank()) {
                     ZLBridge.setLdLibraryPath(linkPath)
                 }
