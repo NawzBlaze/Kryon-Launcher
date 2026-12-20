@@ -35,6 +35,8 @@ Kryon Launcher integrates, adapts, or downloads at runtime the following open-so
 * **OpenAL Soft (`libopenal.so`)** — **GNU Lesser General Public License v2.0 or later (LGPL-2.0+)** (dynamically linked at runtime).
 * **GL4ES (`libgl4es_114.so`)** — [https://github.com/ptitSeb/gl4es](https://github.com/ptitSeb/gl4es) — **MIT License**.
 * **MobileGlues (`libmobileglues.so`)** — [https://github.com/MobileGL-Dev/MobileGlues](https://github.com/MobileGL-Dev/MobileGlues) — **GNU Lesser General Public License v2.1 / GPL-3.0 compatible**.
+* **Mesa 3D — Kopper Zink stack (`libglxshim.so`, `libEGL_mesa.so`, `libzink_dri.so`, `libglapi.so`, `libcutils.so`)** (via ZalithLauncher 2 `2.9.2` `kopper-zink-release.aar`)
+  * GL-over-Vulkan (zink Gallium driver), Mesa EGL, and the GLX shim — **MIT License** (Mesa 3D); license texts are shipped inside the Zalith engine pack (`assets/licenses/mesa-licenses.rst`).
 * **JNA (`libjnidispatch.so`)** — **LGPL-2.1 / Apache-2.0**.
 * **Android NDK C++ Shared (`libc++_shared.so`)** — **Apache-2.0 WITH LLVM-exception**.
 

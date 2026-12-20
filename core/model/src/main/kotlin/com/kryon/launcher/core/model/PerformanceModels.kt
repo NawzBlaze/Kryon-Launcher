@@ -38,7 +38,12 @@ enum class PerformanceTier(val displayName: String, val summary: String) {
 enum class RendererBackend(val id: String, val displayName: String, val description: String) {
     AUTO("auto", "Auto (Smart Detect)", "Picks the fastest & safest renderer for your phone"),
     GL4ES("gl4es", "GL4ES (Potato Friendly)", "Lowest overhead OpenGL wrapper for weak GPUs & older MC"),
-    MOBILE_GLUES("mobileglues", "MobileGlues (Sodium / Shaders)", "Modern OpenGL on GLES 3.2; best for Sodium & Iris shaders")
+    MOBILE_GLUES("mobileglues", "MobileGlues (Sodium / Shaders)", "Modern OpenGL on GLES 3.2; best for Sodium & Iris shaders"),
+    ZINK(
+        "zink",
+        "Kopper Zink (Vulkan)",
+        "Desktop GL over Vulkan (Mesa) — fastest on Vulkan phones; experimental, pick manually"
+    )
 }
 
 /**
