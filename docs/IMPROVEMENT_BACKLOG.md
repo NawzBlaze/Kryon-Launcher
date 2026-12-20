@@ -81,8 +81,12 @@ Findings (2026-12-18, ZalithLauncher/ZalithLauncher2 tree):
       on 1.21.x; older MC versions) before considering it for AUTO.
 
 ## Batch 6 — Release v0.7.7
-- [ ] After Batches 1–4 are merged: versionCode 25, release notes, tag, CI
-      release run, in-place update verification (same keystore).
+- [x] versionCode 25 + versionName 0.7.7 bump, release marker
+      (`.github/releases/v0.7.7.json`) + `docs/RELEASE_NOTES_v0.7.7.md`
+      covering PRs #29–#34; tag + APK publish happen automatically when this
+      PR merges (Release workflow, same keystore → in-place update).
+- [ ] User: in-place install over v0.7.6 and verify (instances/settings kept,
+      Play feedback banners visible, Import button, Ely auto-skin, Zink opt-in).
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
