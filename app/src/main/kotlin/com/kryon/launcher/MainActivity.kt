@@ -285,7 +285,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onQueryChange = viewModel::updateSearchQuery,
                         onSelectKind = viewModel::selectSearchResourceKind,
                         onSearch = viewModel::searchModrinth,
-                        onInstallProject = viewModel::installModrinthProject
+                        onInstallProject = viewModel::requestInstallProject,
+                        onConfirmShaderInstall = viewModel::confirmPendingShaderInstall,
+                        onSwitchTierForShader = viewModel::switchTierAndInstallShader,
+                        onDismissShaderInstall = viewModel::dismissPendingShaderInstall
                     )
                     KryonTab.SKINS -> SkinsScreen(
                         state = state,

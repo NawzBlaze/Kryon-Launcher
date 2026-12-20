@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kryon.launcher.core.model.ModProject
+import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.ui.KryonUiState
 
@@ -54,12 +57,45 @@ fun DiscoverScreen(
     onQueryChange: (String) -> Unit,
     onSelectKind: (ResourceKind) -> Unit,
     onSearch: () -> Unit,
-    onInstallProject: (ModProject) -> Unit
+    onInstallProject: (ModProject) -> Unit,
+    onConfirmShaderInstall: () -> Unit,
+    onSwitchTierForShader: () -> Unit,
+    onDismissShaderInstall: () -> Unit
 ) {
     LaunchedEffect(Unit) {
         if (state.searchResults.isEmpty() && !state.isSearchingMods) {
             onSearch()
         }
+    }
+
+    // Shader install on a weak tier: warn first with measured numbers, offer the
+    // one-tap switch to Balanced (the right tier for shaders), or proceed anyway.
+    state.pendingShaderInstall?.let { pending ->
+        val tier = state.performanceTier
+        AlertDialog(
+            onDismissRequest = onDismissShaderInstall,
+            title = {
+                Text(if (tier == PerformanceTier.POTATO) "Shaders on Potato?" else "Shaders on Low?")
+            },
+            text = {
+                Text(
+                    if (tier == PerformanceTier.POTATO) {
+                        "Measured on this device class: shaders run at about 4-8 FPS on Potato — unplayable, and the visuals turn muddy. Balanced is the right tier for shaders: much smoother with decent quality."
+                    } else {
+                        "Shaders are heavy on the Low preset — expect low FPS and muddy visuals. Balanced is the recommended tier for shaders."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onSwitchTierForShader) { Text("Switch to Balanced & install") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onDismissShaderInstall) { Text("Cancel") }
+                    TextButton(onClick = onConfirmShaderInstall) { Text("Install anyway") }
+                }
+            }
+        )
     }
 
     val active = state.activeInstance

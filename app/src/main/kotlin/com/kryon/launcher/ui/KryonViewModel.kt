@@ -70,6 +70,9 @@ data class KryonUiState(
     val reducedAnimations: Boolean = false,
     val deviceProfile: DeviceProfile? = null,
     val optimizationPlan: OptimizationPlan? = null,
+    val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
+    /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
+    val pendingShaderInstall: ModProject? = null,
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
@@ -261,6 +264,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = effectivePlan,
+                    performanceTier = effectivePlan.tier,
                     installedJres = jres,
                     rendererStatuses = renderers,
                     lwjglJarCount = lwjglCount,
@@ -304,6 +308,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = basePlan,
+                    performanceTier = basePlan.tier,
                     accounts = accounts,
                     needsOnboarding = true
                 )
@@ -401,6 +406,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         optimizationPlan = plan,
+                        performanceTier = plan.tier,
                         reducedAnimations = plan.enableReducedLauncherAnimations,
                         accounts = accounts,
                         instances = instances,
@@ -632,11 +638,46 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         instances = app.instanceManager.listInstances(),
                         optimizationPlan = newPlan,
+                        performanceTier = tier,
                         statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${newPlan.resolutionScalePercent}% scale"
                     )
                 }
             }
         }
+    }
+
+    /**
+     * Single install entry point from Discover. Shaders on a weak tier (Potato/Low)
+     * open a confirmation first — field tests measured4-8 FPS with BSL on Potato —
+     * offering a one-tap switch to Balanced, which is the right tier for shaders.
+     */
+    fun requestInstallProject(project: ModProject) {
+        val tier = _uiState.value.performanceTier
+        val weakForShaders = project.resourceKind == ResourceKind.SHADER &&
+            (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW)
+        if (weakForShaders) {
+            _uiState.update { it.copy(pendingShaderInstall = project) }
+        } else {
+            installModrinthProject(project)
+        }
+    }
+
+    fun confirmPendingShaderInstall() {
+        val pending = _uiState.value.pendingShaderInstall ?: return
+        _uiState.update { it.copy(pendingShaderInstall = null) }
+        installModrinthProject(pending)
+    }
+
+    /** Switch to Balanced (async, mutex-ordered before the install) and install the shader. */
+    fun switchTierAndInstallShader() {
+        val pending = _uiState.value.pendingShaderInstall ?: return
+        _uiState.update { it.copy(pendingShaderInstall = null) }
+        applyPerformancePreset(PerformanceTier.BALANCED)
+        installModrinthProject(pending)
+    }
+
+    fun dismissPendingShaderInstall() {
+        _uiState.update { it.copy(pendingShaderInstall = null) }
     }
 
     fun updateInstanceRenderer(renderer: RendererBackend, scalePercent: Int, maxMemoryMb: Int? = null) {
