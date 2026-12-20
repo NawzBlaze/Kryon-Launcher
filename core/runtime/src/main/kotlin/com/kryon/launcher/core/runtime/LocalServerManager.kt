@@ -3,13 +3,27 @@ package com.kryon.launcher.core.runtime
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.PerformanceTier
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
+import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /**
  * On-device vanilla Minecraft server support.
@@ -281,6 +295,304 @@ class LocalServerManager(
             ?.hostAddress
     }.getOrNull()
 
+    // ------------------------------------------------------------------
+    // World backup snapshots + KRYONSYNC/1 (SERVER_ARCHITECTURE §3)
+    // ------------------------------------------------------------------
+
+    @Serializable
+    data class SnapshotEntry(
+        val name: String = "",
+        val createdMs: Long = 0,
+        val sizeBytes: Long = 0,
+        val sha256: String = ""
+    )
+
+    @Serializable
+    data class SnapshotManifest(
+        val worldName: String = "",
+        val mcVersion: String = "",
+        val snapshots: List<SnapshotEntry> = emptyList()
+    )
+
+    /** Write one console command to the server's stdin (best-effort). */
+    fun sendCommand(process: Process, command: String) {
+        runCatching {
+            process.outputStream.bufferedWriter().use { writer ->
+                writer.write(command)
+                writer.write("\n")
+                writer.flush()
+            }
+        }
+    }
+
+    private val snapshotLock = Any()
+
+    /**
+     * Zip `server/world` into `server/snapshots/` in one hashing pass, update
+     * `manifest.json` atomically (temp + rename) and rotate to the newest
+     * [keep] snapshots. Synchronous — background dispatcher only. Names are
+     * timestamped with a collision suffix, and `session.lock` (a live lock
+     * file) is excluded. Returns null when there is no world yet.
+     */
+    fun createSnapshot(serverDir: File, worldName: String, mcVersion: String, keep: Int = 5): SnapshotEntry? {
+        synchronized(snapshotLock) {
+            val worldDir = File(serverDir, "world")
+            if (!worldDir.isDirectory) return null
+            val snapshotsDir = File(serverDir, "snapshots")
+            snapshotsDir.mkdirs()
+
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
+            var zipFile = File(snapshotsDir, "world-$stamp.zip")
+            var suffix = 2
+            while (zipFile.exists()) {
+                zipFile = File(snapshotsDir, "world-$stamp-$suffix.zip")
+                suffix++
+            }
+
+            // Hash the ZIP BYTES (what actually travels over KRYONSYNC/1) —
+            // DigestOutputStream sits under the zip stream, so the manifest
+            // hash and the receiver's download hash always describe the same
+            // bytes (SERVER_ARCHITECTURE §3.1).
+            val digest = MessageDigest.getInstance("SHA-256")
+            zipFile.outputStream().use { fileOut ->
+                val digestOut = DigestOutputStream(fileOut, digest)
+                ZipOutputStream(BufferedOutputStream(digestOut)).use { zip ->
+                    worldDir.walkTopDown().forEach { source ->
+                        if (source == worldDir || !source.isFile) return@forEach
+                        if (source.name == "session.lock") return@forEach
+                        val entryName = source.relativeTo(worldDir).invariantSeparatorsPath
+                        zip.putNextEntry(ZipEntry(entryName))
+                        source.inputStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                zip.write(buffer, 0, read)
+                            }
+                        }
+                        zip.closeEntry()
+                    }
+                }
+            }
+            val sha256 = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+            val current = readSnapshotManifest(serverDir)
+            // Strictly increasing timestamps: same-millisecond snapshots must
+            // never tie, or a stable sort could rotate away the newest zip.
+            val newestMs = current.snapshots.maxOfOrNull { it.createdMs } ?: 0L
+            val createdMs = maxOf(System.currentTimeMillis(), newestMs + 1)
+            val entry = SnapshotEntry(zipFile.name, createdMs, zipFile.length(), sha256)
+            val merged = current.copy(
+                worldName = worldName.ifBlank { current.worldName },
+                mcVersion = mcVersion.ifBlank { current.mcVersion },
+                snapshots = (current.snapshots + entry).sortedByDescending { it.createdMs }
+            )
+            val pruned = merged.copy(snapshots = merged.snapshots.take(keep))
+            // Delete rotated zips BEFORE rewriting the manifest, so the
+            // manifest never advertises a file that is already gone.
+            val keepNames = pruned.snapshots.map { it.name }.toSet()
+            merged.snapshots.filter { it.name !in keepNames }.forEach { stale ->
+                File(snapshotsDir, stale.name).delete()
+            }
+            writeSnapshotManifest(serverDir, pruned)
+            return entry
+        }
+    }
+
+    fun readSnapshotManifest(serverDir: File): SnapshotManifest {
+        val file = File(File(serverDir, "snapshots"), "manifest.json")
+        if (!file.isFile) return SnapshotManifest()
+        return runCatching { json.decodeFromString<SnapshotManifest>(file.readText()) }
+            .getOrDefault(SnapshotManifest())
+    }
+
+    private fun writeSnapshotManifest(serverDir: File, manifest: SnapshotManifest) {
+        val dir = File(serverDir, "snapshots")
+        val payload = json.encodeToString(manifest)
+        val tmp = File(dir, "manifest.json.tmp")
+        tmp.writeText(payload)
+        val target = File(dir, "manifest.json")
+        if (!tmp.renameTo(target)) {
+            target.writeText(payload)
+            tmp.delete()
+        }
+    }
+
+    /** Wire payload for a MANIFEST response. */
+    fun manifestBytes(serverDir: File): ByteArray =
+        json.encodeToString(readSnapshotManifest(serverDir)).toByteArray(Charsets.UTF_8)
+
+    /**
+     * Resolve a GET request to a snapshot file: name shape, canonical-path
+     * containment inside `snapshots/`, existence, and manifest membership —
+     * all four must hold or the request is refused (SERVER_ARCHITECTURE §3.3).
+     */
+    fun knownSnapshotFile(serverDir: File, name: String): File? {
+        if (!SNAPSHOT_NAME.matches(name)) return null
+        val snapshotsDir = File(serverDir, "snapshots").canonicalFile
+        val file = File(snapshotsDir, name).canonicalFile
+        if (file.parentFile != snapshotsDir) return null
+        if (!file.isFile) return null
+        if (name !in readSnapshotManifest(serverDir).snapshots.map { it.name }) return null
+        return file
+    }
+
+    // --------------------------- KRYONSYNC client ----------------------
+
+    /** Parse the share format `host:port/token` (or `kryonsync://host:port/token`). */
+    fun parseSyncTarget(raw: String): Triple<String, Int, String> {
+        val trimmed = raw.trim().removePrefix("kryonsync://")
+        val slash = trimmed.indexOf('/')
+        require(slash > 0) { "Paste the whole address, e.g. 192.168.1.5:25566/abc123…" }
+        val hostPort = trimmed.substring(0, slash)
+        val token = trimmed.substring(slash + 1)
+        require(token.length >= 16) { "Token looks too short — paste the whole address." }
+        val colon = hostPort.lastIndexOf(':')
+        require(colon > 0) { "Missing :port in '$hostPort'." }
+        val host = hostPort.substring(0, colon)
+        val port = hostPort.substring(colon + 1).toIntOrNull()
+            ?: throw IllegalArgumentException("Bad port in '$hostPort'.")
+        require(port in 1..65535) { "Port out of range." }
+        return Triple(host, port, token)
+    }
+
+    fun fetchSyncManifest(host: String, port: Int, token: String): SnapshotManifest =
+        withSyncSocket(host, port) { output, input ->
+            output.write("$SYNC_PROTOCOL $token MANIFEST\n".toByteArray(Charsets.UTF_8))
+            output.flush()
+            val header = readSyncLine(input)
+            val parts = header.split(' ')
+            require(parts.size >= 2 && parts[0] == "OK") { syncErrorMessage(header) }
+            val length = parts[1].toIntOrNull() ?: error("Server sent a malformed response.")
+            val payload = readSyncFully(input, length)
+            json.decodeFromString<SnapshotManifest>(String(payload, Charsets.UTF_8))
+        }
+
+    /**
+     * Download one snapshot to [dest], verifying the manifest SHA-256 while
+     * streaming. On any mismatch the file is deleted and an error is thrown —
+     * a corrupt copy is never left behind.
+     */
+    fun downloadSyncSnapshot(
+        host: String,
+        port: Int,
+        token: String,
+        name: String,
+        expectedSha256: String,
+        dest: File
+    ): File {
+        require(SNAPSHOT_NAME.matches(name)) { "Illegal snapshot name." }
+        return withSyncSocket(host, port) { output, input ->
+            output.write("$SYNC_PROTOCOL $token GET $name\n".toByteArray(Charsets.UTF_8))
+            output.flush()
+            val header = readSyncLine(input)
+            val parts = header.split(' ')
+            require(parts.size >= 3 && parts[0] == "OK") { syncErrorMessage(header) }
+            val length = parts[1].toIntOrNull() ?: error("Server sent a malformed response.")
+            val serverSha = parts[2]
+            val digest = MessageDigest.getInstance("SHA-256")
+            dest.parentFile?.mkdirs()
+            var remaining = length
+            dest.outputStream().use { fileOut ->
+                val buffer = ByteArray(64 * 1024)
+                while (remaining > 0) {
+                    val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (read < 0) break
+                    fileOut.write(buffer, 0, read)
+                    digest.update(buffer, 0, read)
+                    remaining -= read
+                }
+            }
+            val actualSha = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+            if (remaining != 0 || !actualSha.equals(serverSha, ignoreCase = true) ||
+                !actualSha.equals(expectedSha256, ignoreCase = true)
+            ) {
+                dest.delete()
+                error("Backup failed integrity check (got $actualSha) — nothing was restored.")
+            }
+            dest
+        }
+    }
+
+    /**
+     * Unzip a verified snapshot into `saves/<world>-sync-<stamp>/` with
+     * zip-slip protection. A partial restore is always cleaned up.
+     */
+    fun restoreSnapshotZip(zipFile: File, savesDir: File, worldName: String): File {
+        val safeWorld = worldName.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "World" }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        var target = File(savesDir, "$safeWorld-sync-$stamp")
+        var suffix = 2
+        while (target.exists()) {
+            target = File(savesDir, "$safeWorld-sync-$stamp-$suffix")
+            suffix++
+        }
+        val targetCanonical = target.canonicalFile
+        var restored = false
+        try {
+            target.mkdirs()
+            ZipFile(zipFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val destination = File(target, entry.name).canonicalFile
+                    val inside = destination.path.startsWith(targetCanonical.path + File.separator) ||
+                        destination == targetCanonical
+                    if (!inside) {
+                        throw SecurityException("Backup entry escapes the restore directory: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        destination.mkdirs()
+                        continue
+                    }
+                    destination.parentFile?.mkdirs()
+                    zip.getInputStream(entry).use { entryIn ->
+                        destination.outputStream().use { out -> entryIn.copyTo(out) }
+                    }
+                }
+            }
+            restored = true
+            return target
+        } finally {
+            if (!restored) target.deleteRecursively()
+        }
+    }
+
+    private fun <T> withSyncSocket(host: String, port: Int, block: (OutputStream, InputStream) -> T): T =
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), 5000)
+            socket.soTimeout = 15_000
+            block(socket.getOutputStream(), socket.getInputStream())
+        }
+
+    private fun readSyncLine(input: InputStream): String {
+        val bytes = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b < 0 || b == '\n'.code) break
+            bytes.write(b)
+        }
+        return bytes.toString(Charsets.UTF_8.name())
+    }
+
+    private fun readSyncFully(input: InputStream, length: Int): ByteArray {
+        require(length in 0..MAX_SYNC_PAYLOAD) { "Response too large." }
+        val payload = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(payload, offset, length - offset)
+            if (read < 0) error("Connection closed mid-response.")
+            offset += read
+        }
+        return payload
+    }
+
+    private fun syncErrorMessage(header: String): String = when {
+        header.startsWith("ERR AUTH") -> "That token was rejected by the owner's server."
+        header.startsWith("ERR NOTFOUND") -> "That backup no longer exists on the owner's server."
+        header.startsWith("ERR") -> header.removePrefix("ERR ").ifBlank { "Server refused the request." }
+        else -> "Unexpected response: ${header.take(120)}"
+    }
+
     private fun httpGet(url: String): String {
         val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
         httpClient.newCall(request).execute().use { response ->
@@ -305,6 +617,11 @@ class LocalServerManager(
     companion object {
         const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val SERVER_PORT = 25565
+        /** KRYONSYNC/1 world-backup endpoint (SERVER_ARCHITECTURE §3.3). */
+        const val SYNC_PORT = 25566
+        const val SYNC_PROTOCOL = "KRYONSYNC/1"
+        val SNAPSHOT_NAME: Regex = Regex("[A-Za-z0-9._-]{1,80}\\.zip")
+        private const val MAX_SYNC_PAYLOAD = 1 shl 20
         private val json = Json { ignoreUnknownKeys = true }
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()

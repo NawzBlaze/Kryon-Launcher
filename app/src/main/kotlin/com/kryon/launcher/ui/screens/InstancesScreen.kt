@@ -90,7 +90,11 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.ServerPhase
+import com.kryon.launcher.ui.SyncBackup
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -114,7 +118,10 @@ fun InstancesScreen(
     onDismissLaunchPreview: () -> Unit,
     onBlockedPlay: () -> Unit = {},
     onStartServer: (copyWorld: Boolean) -> Unit = {},
-    onStopServer: () -> Unit = {}
+    onStopServer: () -> Unit = {},
+    onSyncCheck: (String) -> Unit = {},
+    onSyncRestore: (String) -> Unit = {},
+    onSnapshotNow: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
@@ -766,8 +773,15 @@ fun InstancesScreen(
             address = state.serverAddress,
             log = state.serverLog,
             tightMemory = (state.deviceProfile?.totalRamMb ?: 8192) <= 3000,
+            syncPath = state.serverSyncPath,
+            syncStatus = state.syncStatus,
+            syncBackups = state.syncBackups,
+            syncBusy = state.syncBusy,
             onStart = onStartServer,
             onStop = onStopServer,
+            onSyncCheck = onSyncCheck,
+            onSyncRestore = onSyncRestore,
+            onSnapshotNow = onSnapshotNow,
             onDismiss = { showServerDialog = false }
         )
     }
@@ -1036,14 +1050,33 @@ private fun LocalServerDialog(
     address: String?,
     log: List<String>,
     tightMemory: Boolean,
+    syncPath: String?,
+    syncStatus: String?,
+    syncBackups: List<SyncBackup>?,
+    syncBusy: Boolean,
     onStart: (copyWorld: Boolean) -> Unit,
     onStop: () -> Unit,
+    onSyncCheck: (String) -> Unit,
+    onSyncRestore: (String) -> Unit,
+    onSnapshotNow: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var acceptEula by remember { mutableStateOf(false) }
     var copyWorld by remember { mutableStateOf(true) }
+    var showSync by remember { mutableStateOf(false) }
+    var syncTarget by remember { mutableStateOf("") }
     val context = LocalContext.current
     val busy = phase == ServerPhase.PREPARING || phase == ServerPhase.STOPPING
+
+    fun backupLabel(backup: SyncBackup): String {
+        val date = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(backup.createdMs))
+        val size = if (backup.sizeBytes >= 1024L * 1024L) {
+            "%.1f MB".format(backup.sizeBytes / 1024.0 / 1024.0)
+        } else {
+            "${backup.sizeBytes / 1024} KB"
+        }
+        return "$date · $size"
+    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -1110,6 +1143,67 @@ private fun LocalServerDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        // Friend side of KRYONSYNC/1 (SERVER_ARCHITECTURE §3.4):
+                        // one paste field, no key juggling.
+                        if (phase == ServerPhase.IDLE) {
+                            TextButton(onClick = { showSync = !showSync }) {
+                                Text(
+                                    if (showSync) "Hide backup restore"
+                                    else "Restore a friend's world backup…"
+                                )
+                            }
+                            if (showSync) {
+                                OutlinedTextField(
+                                    value = syncTarget,
+                                    onValueChange = { syncTarget = it },
+                                    singleLine = true,
+                                    label = { Text("192.168.1.5:25566/<token>") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = { onSyncCheck(syncTarget) },
+                                    enabled = !syncBusy && syncTarget.isNotBlank(),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (syncBusy) "Working…" else "Check for backups")
+                                }
+                                syncBackups?.forEach { backup ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = !syncBusy) { onSyncRestore(backup.name) }
+                                            .padding(vertical = 2.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = backup.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = backupLabel(backup),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "Restore",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                syncStatus?.let { status ->
+                                    Text(
+                                        text = status,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                     ServerPhase.PREPARING, ServerPhase.STOPPING -> {
                         Row(
@@ -1132,12 +1226,25 @@ private fun LocalServerDialog(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        syncPath?.let { path ->
+                            Text(
+                                text = "World backups: $path",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
+                                    val shareText = buildString {
+                                        append("Join my Kryon server: $address")
+                                        syncPath?.let { append("\nWorld backups: $it") }
+                                    }
                                     val send = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, "Join my Kryon server: $address")
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
                                     }
                                     runCatching {
                                         context.startActivity(Intent.createChooser(send, "Share server address"))
@@ -1152,6 +1259,18 @@ private fun LocalServerDialog(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(text = "Stop", maxLines = 1)
+                            }
+                        }
+                        if (syncPath != null) {
+                            OutlinedButton(
+                                onClick = onSnapshotNow,
+                                enabled = !syncBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (syncBusy) "Snapshotting…" else "Snapshot world now",
+                                    maxLines = 1
+                                )
                             }
                         }
                         if (log.isNotEmpty()) {

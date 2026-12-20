@@ -3,11 +3,16 @@ package com.kryon.launcher.core.runtime
 import com.kryon.launcher.core.model.PerformanceTier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class LocalServerManagerTest {
 
@@ -121,5 +126,161 @@ class LocalServerManagerTest {
         val serverDir = tempFolder.newFolder("eula-server")
         manager.writeEula(serverDir)
         assertTrue(File(serverDir, "eula.txt").readText().contains("eula=true"))
+    }
+
+    // ----------------------- KRYONSYNC / snapshots ----------------------
+
+    private fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun fakeWorld(serverDir: File) {
+        val worldDir = File(serverDir, "world").apply { mkdirs() }
+        File(worldDir, "level.dat").writeBytes(ByteArray(64) { it.toByte() })
+        File(worldDir, "region").apply { mkdirs() }
+        File(File(worldDir, "region"), "r.0.0.mca").writeBytes(ByteArray(2048) { (it % 251).toByte() })
+        File(worldDir, "session.lock").writeText("locked")
+    }
+
+    @Test
+    fun `snapshots rotate to the newest five with verified hashes and no session lock`() {
+        val serverDir = tempFolder.newFolder("server")
+        fakeWorld(serverDir)
+
+        repeat(6) { manager.createSnapshot(serverDir, "MyWorld", "1.21.1") }
+
+        val manifest = manager.readSnapshotManifest(serverDir)
+        assertEquals(5, manifest.snapshots.size)
+        assertEquals("MyWorld", manifest.worldName)
+        assertEquals("1.21.1", manifest.mcVersion)
+
+        val zips = File(serverDir, "snapshots").listFiles { f -> f.name.endsWith(".zip") } ?: emptyArray()
+        assertEquals(5, zips.size) // oldest rotated away with its manifest entry
+
+        manifest.snapshots.forEach { entry ->
+            val zip = File(File(serverDir, "snapshots"), entry.name)
+            assertTrue("missing ${entry.name}", zip.isFile)
+            assertEquals(entry.sha256, sha256Hex(zip))
+            assertEquals(zip.length(), entry.sizeBytes)
+        }
+        // Strictly increasing timestamps keep the NEWEST first after rotation.
+        for (i in 0 until manifest.snapshots.size - 1) {
+            assertTrue(manifest.snapshots[i].createdMs > manifest.snapshots[i + 1].createdMs)
+        }
+
+        java.util.zip.ZipFile(File(File(serverDir, "snapshots"), manifest.snapshots[0].name)).use { zip ->
+            assertNull(zip.getEntry("session.lock"))
+            assertNotNull(zip.getEntry("level.dat"))
+            assertNotNull(zip.getEntry("region/r.0.0.mca"))
+        }
+    }
+
+    @Test
+    fun `KRYONSYNC roundtrip serves verified manifests and refuses bad tokens`() {
+        val serverDir = tempFolder.newFolder("sync-server")
+        fakeWorld(serverDir)
+        manager.createSnapshot(serverDir, "SyncWorld", "1.21.1")
+
+        val token = "0123456789abcdef0123456789abcdef"
+        val server = SnapshotServer(manager, serverDir, token, port = 0)
+        val port = server.start() ?: error("ephemeral bind failed")
+        try {
+            // Wrong token is refused before anything is exposed.
+            val bad = runCatching {
+                manager.fetchSyncManifest("127.0.0.1", port, "wrongwrongwrongwrong")
+            }
+            assertTrue(bad.isFailure)
+            assertTrue(
+                "unexpected error: ${bad.exceptionOrNull()?.message}",
+                bad.exceptionOrNull()?.message?.contains("rejected") == true
+            )
+
+            val manifest = manager.fetchSyncManifest("127.0.0.1", port, token)
+            assertEquals(1, manifest.snapshots.size)
+            assertEquals("SyncWorld", manifest.worldName)
+            val entry = manifest.snapshots[0]
+
+            // Clean download: bytes match the manifest hash.
+            val dest = File(tempFolder.newFolder("dl"), entry.name)
+            manager.downloadSyncSnapshot("127.0.0.1", port, token, entry.name, entry.sha256, dest)
+            assertEquals(entry.sha256, sha256Hex(dest))
+
+            // Corrupt/unknown expected hash → refused, nothing left on disk.
+            val dest2 = File(tempFolder.newFolder("dl2"), entry.name)
+            val corrupt = runCatching {
+                manager.downloadSyncSnapshot(
+                    "127.0.0.1", port, token, entry.name, "0".repeat(64), dest2
+                )
+            }
+            assertTrue(corrupt.isFailure)
+            assertFalse(dest2.exists())
+
+            // Name-shape and manifest-membership guards (server + client side).
+            assertNull(manager.knownSnapshotFile(serverDir, "../manifest.json"))
+            assertNull(manager.knownSnapshotFile(serverDir, "manifest.json"))
+            assertNull(manager.knownSnapshotFile(serverDir, "not-in-manifest.zip"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `sync target parsing accepts the share format and rejects junk`() {
+        val (host, port, token) =
+            manager.parseSyncTarget("192.168.1.7:25566/0123456789abcdef0123456789abcdef")
+        assertEquals("192.168.1.7", host)
+        assertEquals(25566, port)
+        assertEquals("0123456789abcdef0123456789abcdef", token)
+
+        assertTrue(runCatching { manager.parseSyncTarget("192.168.1.7") }.isFailure)
+        assertTrue(runCatching { manager.parseSyncTarget("192.168.1.7:25566/short") }.isFailure)
+        assertTrue(runCatching { manager.parseSyncTarget("nocolon/0123456789abcdef0123456789abcdef") }.isFailure)
+        assertTrue(runCatching { manager.parseSyncTarget("host:99999/0123456789abcdef0123456789abcdef") }.isFailure)
+    }
+
+    @Test
+    fun `restore refuses zip-slip entries and cleans up the partial directory`() {
+        val evil = File(tempFolder.newFolder(), "evil.zip")
+        ZipOutputStream(evil.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("../escape.txt"))
+            zip.write("pwned".toByteArray())
+            zip.closeEntry()
+        }
+        val saves = tempFolder.newFolder("saves")
+        val failed = runCatching { manager.restoreSnapshotZip(evil, saves, "World") }
+        assertTrue(failed.isFailure)
+        assertFalse("zip-slip wrote outside the restore dir", File(saves, "escape.txt").exists())
+        assertEquals(0, saves.listFiles()?.size ?: 0)
+    }
+
+    @Test
+    fun `restore unpacks a clean snapshot into saves as a fresh world dir`() {
+        val zip = File(tempFolder.newFolder(), "good.zip")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("level.dat"))
+            out.write(ByteArray(32) { 1 })
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("region/r.0.0.mca"))
+            out.write(ByteArray(64) { 2 })
+            out.closeEntry()
+        }
+        val saves = tempFolder.newFolder("saves-good")
+        val dir = manager.restoreSnapshotZip(zip, saves, "My World!")
+        assertTrue(dir.name.startsWith("My World-sync-"))
+        assertTrue(File(dir, "level.dat").isFile)
+        assertTrue(File(dir, "region/r.0.0.mca").isFile)
+        // A second restore never clobbers the first.
+        val dir2 = manager.restoreSnapshotZip(zip, saves, "My World!")
+        assertTrue(dir2 != dir)
+        assertTrue(File(dir2, "level.dat").isFile)
     }
 }

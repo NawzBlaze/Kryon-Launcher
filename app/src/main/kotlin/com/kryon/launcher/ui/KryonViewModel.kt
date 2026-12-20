@@ -46,13 +46,17 @@ import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LocalServerManager
+import com.kryon.launcher.core.runtime.SnapshotServer
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,8 +70,19 @@ import java.io.File
 
 private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
 
+/** KRYONSYNC/1 cadence: one verified world backup every 10 minutes while hosting. */
+private const val SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000L
+
 /** Lifecycle of the on-device local server (Batch 11 S1). */
 enum class ServerPhase { IDLE, PREPARING, RUNNING, STOPPING, ERROR }
+
+/** One row of a friend's backup manifest (KRYONSYNC/1, SERVER_ARCHITECTURE §3). */
+data class SyncBackup(
+    val name: String,
+    val createdMs: Long,
+    val sizeBytes: Long,
+    val sha256: String
+)
 
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
@@ -81,6 +96,14 @@ data class KryonUiState(
     val serverMessage: String = "",
     val serverAddress: String? = null,
     val serverLog: List<String> = emptyList(),
+    /** `host:port/token` share string for KRYONSYNC/1; null = endpoint down. */
+    val serverSyncPath: String? = null,
+    /** Friend-side backup browser: null until a check completes. */
+    val syncBackups: List<SyncBackup>? = null,
+    val syncTarget: String? = null,
+    val syncWorldName: String? = null,
+    val syncStatus: String? = null,
+    val syncBusy: Boolean = false,
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
@@ -140,6 +163,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     // Fully qualified: this file imports android.os.Process (killMyProcess).
     private var serverProcess: java.lang.Process? = null
     private var serverStopping = false
+    private var snapshotServer: SnapshotServer? = null
+    private var snapshotJob: Job? = null
+    private val snapshotMutex = Mutex()
+    /** Completed by the log thread when `save-all flush` finishes (appendServerLog). */
+    @Volatile
+    private var saveFlushLatch: CompletableDeferred<Unit>? = null
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
     private val _uiState = MutableStateFlow(KryonUiState())
@@ -739,7 +768,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 serverPhase = ServerPhase.PREPARING,
                 serverMessage = "Preparing…",
-                serverLog = emptyList()
+                serverLog = emptyList(),
+                serverSyncPath = null
             )
         }
 
@@ -806,29 +836,197 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         serverAddress = "${address ?: "0.0.0.0"}:${LocalServerManager.SERVER_PORT}"
                     )
                 }
+                startSnapshotEndpoint(serverDir, instance.name, mcVersion)
 
                 // Block this IO thread until the server exits, then settle the phase.
                 val exitCode = process.waitFor()
                 val wasStopping = serverStopping
                 serverStopping = false
                 serverProcess = null
+                // Final backup: the graceful `stop` already flushed the world, so no
+                // save-all is needed. Close the sync endpoint only AFTER the backup
+                // exists — friends can fetch until the very last moment.
+                runCatching {
+                    val entry = app.localServerManager.createSnapshot(serverDir, instance.name, mcVersion)
+                    if (entry != null) appendServerLog("Final backup: ${entry.name}")
+                }.onFailure { appendServerLog("Final backup failed: ${it.message}") }
+                stopSnapshotEndpoint()
                 _uiState.update {
                     it.copy(
                         serverPhase = if (wasStopping) ServerPhase.IDLE else ServerPhase.ERROR,
                         serverMessage = if (wasStopping) "Server stopped — world saved."
                         else "Server exited (code $exitCode). See the log below.",
-                        serverAddress = if (wasStopping) null else it.serverAddress
+                        serverAddress = if (wasStopping) null else it.serverAddress,
+                        serverSyncPath = null
                     )
                 }
             } catch (t: Throwable) {
                 serverProcess = null
                 serverStopping = false
+                stopSnapshotEndpoint()
                 _uiState.update {
                     it.copy(
                         serverPhase = ServerPhase.ERROR,
-                        serverMessage = t.message ?: "Server failed to start."
+                        serverMessage = t.message ?: "Server failed to start.",
+                        serverSyncPath = null
                     )
                 }
+            }
+        }
+    }
+
+    /** Start KRYONSYNC/1 + the periodic snapshot loop for this server session. */
+    private fun startSnapshotEndpoint(serverDir: File, worldName: String, mcVersion: String) {
+        stopSnapshotEndpoint()
+        val server = SnapshotServer(app.localServerManager, serverDir, app.inviteToken)
+        val port = server.start()
+        snapshotServer = server
+        if (port != null && port > 0) {
+            val host = app.localServerManager.lanAddress()
+            if (host != null) {
+                _uiState.update { it.copy(serverSyncPath = "$host:$port/${app.inviteToken}") }
+                appendServerLog("Backup sync live: $host:$port (token included in Share).")
+            } else {
+                appendServerLog("Backup sync up on port $port, but no LAN address detected.")
+            }
+        } else {
+            appendServerLog("Backup sync port unavailable — game server unaffected.")
+        }
+        // IO dispatcher: the periodic run zips the world — never on main.
+        snapshotJob = viewModelScope.launch(Dispatchers.IO) {
+            while (_uiState.value.serverPhase == ServerPhase.RUNNING) {
+                delay(SNAPSHOT_INTERVAL_MS)
+                if (_uiState.value.serverPhase != ServerPhase.RUNNING) break
+                performSnapshot(serverDir, worldName, mcVersion, flushFirst = true, tag = "Periodic")
+            }
+        }
+    }
+
+    private fun stopSnapshotEndpoint() {
+        snapshotJob?.cancel()
+        snapshotJob = null
+        snapshotServer?.stop()
+        snapshotServer = null
+    }
+
+    /**
+     * One guarded snapshot run: optional `save-all flush` (wait for the
+     * console's "Saved the game", 6 s cap + 500 ms settle), then
+     * zip+hash+rotate. Mutex'd so periodic / manual / final runs can never
+     * overlap or interleave with each other's flushes.
+     */
+    private suspend fun performSnapshot(
+        serverDir: File,
+        worldName: String,
+        mcVersion: String,
+        flushFirst: Boolean,
+        tag: String
+    ) {
+        snapshotMutex.withLock {
+            try {
+                if (flushFirst) {
+                    val process = serverProcess
+                    if (process != null) {
+                        val latch = CompletableDeferred<Unit>()
+                        saveFlushLatch = latch
+                        app.localServerManager.sendCommand(process, "save-all flush")
+                        withTimeoutOrNull(6_000) { latch.await() }
+                        saveFlushLatch = null
+                        delay(500)
+                    }
+                }
+                val entry = app.localServerManager.createSnapshot(serverDir, worldName, mcVersion)
+                if (entry != null) {
+                    appendServerLog("$tag backup: ${entry.name} (${entry.sizeBytes / 1024} KB)")
+                } else {
+                    appendServerLog("$tag backup skipped — no world yet.")
+                }
+            } catch (t: Throwable) {
+                appendServerLog("$tag backup failed: ${t.message}")
+            }
+        }
+    }
+
+    /** RUNNING-dialog "Snapshot world now" button. */
+    fun serverSnapshotNow() {
+        if (_uiState.value.serverPhase != ServerPhase.RUNNING) return
+        if (_uiState.value.syncBusy) return
+        val instance = _uiState.value.activeInstance ?: return
+        _uiState.update { it.copy(syncBusy = true) }
+        val serverDir = File(app.instanceManager.instanceDir(instance.id), "server")
+        val worldName = instance.name
+        val mcVersion = instance.minecraftVersion
+        viewModelScope.launch(Dispatchers.IO) {
+            performSnapshot(serverDir, worldName, mcVersion, flushFirst = true, tag = "Manual")
+            _uiState.update { it.copy(syncBusy = false) }
+        }
+    }
+
+    /** Friend side: fetch the owner's backup manifest (`host:port/token`). */
+    fun syncCheckBackups(target: String) {
+        if (_uiState.value.syncBusy) return
+        _uiState.update {
+            it.copy(syncBusy = true, syncStatus = "Connecting…", syncBackups = null, syncWorldName = null)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val (host, port, token) = app.localServerManager.parseSyncTarget(target)
+                val manifest = app.localServerManager.fetchSyncManifest(host, port, token)
+                _uiState.update {
+                    it.copy(
+                        syncBusy = false,
+                        syncTarget = target.trim(),
+                        syncBackups = manifest.snapshots.map { s ->
+                            SyncBackup(s.name, s.createdMs, s.sizeBytes, s.sha256)
+                        },
+                        syncWorldName = manifest.worldName,
+                        syncStatus = if (manifest.snapshots.isEmpty()) {
+                            "That server has no backups yet."
+                        } else {
+                            "${manifest.snapshots.size} backup(s) of " +
+                                "'${manifest.worldName.ifBlank { "their world" }}' — tap one to restore."
+                        }
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(syncBusy = false, syncStatus = "Couldn't fetch backups: ${t.message}")
+                }
+            }
+        }
+    }
+
+    /** Friend side: download + verify + restore one backup into this profile's saves/. */
+    fun syncRestoreBackup(name: String) {
+        val instance = _uiState.value.activeInstance ?: return
+        val target = _uiState.value.syncTarget
+            ?: return _uiState.update { it.copy(syncStatus = "Tap 'Check for backups' first.") }
+        val backup = _uiState.value.syncBackups?.firstOrNull { it.name == name }
+            ?: return _uiState.update { it.copy(syncStatus = "List is stale — tap 'Check for backups' again.") }
+        if (_uiState.value.syncBusy) return
+        _uiState.update { it.copy(syncBusy = true, syncStatus = "Downloading ${backup.name}…") }
+        val worldName = _uiState.value.syncWorldName ?: instance.name
+        val tmp = File(app.cacheDir, "sync-${backup.name}")
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val (host, port, token) = app.localServerManager.parseSyncTarget(target)
+                app.localServerManager.downloadSyncSnapshot(
+                    host, port, token, backup.name, backup.sha256, tmp
+                )
+                val savesDir = File(app.instanceManager.instanceDir(instance.id), "saves")
+                val dir = app.localServerManager.restoreSnapshotZip(tmp, savesDir, worldName)
+                _uiState.update {
+                    it.copy(
+                        syncBusy = false,
+                        syncStatus = "Restored to '${dir.name}' — it's in this profile's world list now."
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(syncBusy = false, syncStatus = "Restore failed: ${t.message}")
+                }
+            } finally {
+                tmp.delete()
             }
         }
     }
@@ -847,6 +1045,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun appendServerLog(line: String) {
+        // `save-all flush` announces itself on stdout (SERVER_ARCHITECTURE §3.1);
+        // the snapshot coroutine waits on this latch before zipping the world.
+        if (line.contains("Saved the game")) {
+            saveFlushLatch?.complete(Unit)
+        }
         _uiState.update {
             it.copy(serverLog = (it.serverLog + line.take(400)).takeLast(200))
         }
