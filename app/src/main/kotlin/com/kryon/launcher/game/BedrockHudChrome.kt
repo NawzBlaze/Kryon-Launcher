@@ -46,16 +46,19 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
@@ -78,6 +81,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -113,6 +117,7 @@ import kotlin.math.roundToInt
 
 private const val GLFW_KEY_ESCAPE = 256
 private const val GLFW_KEY_ENTER = 257
+private const val GLFW_KEY_SLASH = 47
 private const val GLFW_KEY_TAB = 258
 private const val GLFW_KEY_BACKSPACE = 259
 private const val GLFW_KEY_RIGHT = 262
@@ -125,8 +130,6 @@ private const val GLFW_KEY_Q = 81
 private const val GLFW_KEY_T = 84
 private const val GLFW_KEY_V = 86
 private const val GLFW_KEY_F1 = 290
-private const val GLFW_KEY_F3 = 292
-private const val GLFW_KEY_F4 = 293
 private const val GLFW_KEY_F5 = 294
 private const val GLFW_KEY_LEFT_CONTROL = 341
 
@@ -402,6 +405,32 @@ fun BoxScope.BedrockTopBar(
 }
 
 /**
+ * Run a chat command through the game's own chat screen: '/' opens chat
+ * pre-filled with the slash, the characters follow, Enter sends it.
+ *
+ * This replaces the old F3+F4 synthetic hold — Minecraft gates that combo on
+ * raw GLFW key state, which synthetic events never update, so the button
+ * silently did nothing (field report: "gamemode switch hi nahi ho raha"). The
+ * chat path uses the same injection the on-screen keyboard already uses, and
+ * if cheats are off the game shows its own error in chat instead of silence.
+ */
+private fun runChatCommand(hostBridgeLoaded: Boolean, scope: CoroutineScope, command: String) {
+    if (!hostBridgeLoaded) return
+    scope.launch {
+        CallbackBridge.sendKeyPress(GLFW_KEY_SLASH, true)
+        CallbackBridge.sendKeyPress(GLFW_KEY_SLASH, false)
+        delay(300) // chat screen opens
+        for (ch in command) {
+            CallbackBridge.sendChar(ch)
+            delay(15)
+        }
+        delay(250)
+        CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
+        CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
+    }
+}
+
+/**
  * Clean, minimal 2-column quick menu for the 3-dots button.
  */
 @Composable
@@ -419,8 +448,9 @@ fun BoxScope.BedrockQuickMenu(
     onToggleConsole: () -> Unit,
     onExitGame: () -> Unit
 ) {
-    // Scope for the F3+F4 gamemode sequence, which must span separate frames.
+    // Scope for the chat-command injection (gamemode switcher), which spans frames.
     val gamemodeScope = rememberCoroutineScope()
+    var showGamemode by remember { mutableStateOf(false) }
     Surface(
         color = Color(0xEC0B0F17),
         shape = RoundedCornerShape(18.dp),
@@ -434,6 +464,14 @@ fun BoxScope.BedrockQuickMenu(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Text(
+                text = "QUICK ACTIONS",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0x6694A3B8),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 QuickGridTile(
                     icon = Icons.Default.Keyboard,
@@ -479,6 +517,7 @@ fun BoxScope.BedrockQuickMenu(
                 QuickGridTile(
                     icon = if (showControls) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                     label = if (showControls) "Hide Pad" else "Show Pad",
+                    active = showControls,
                     modifier = Modifier.weight(1f)
                 ) {
                     onToggleControls()
@@ -496,6 +535,7 @@ fun BoxScope.BedrockQuickMenu(
                 QuickGridTile(
                     icon = Icons.Default.Speed,
                     label = if (layoutConfig.showFps) "FPS: On" else "FPS: Off",
+                    active = layoutConfig.showFps,
                     modifier = Modifier.weight(1f)
                 ) {
                     onToggleFps()
@@ -503,36 +543,59 @@ fun BoxScope.BedrockQuickMenu(
                 QuickGridTile(
                     icon = Icons.Default.Terminal,
                     label = if (showConsole) "Hide Logs" else "Logs",
+                    active = showConsole,
                     modifier = Modifier.weight(1f)
                 ) {
                     onDismiss()
                     onToggleConsole()
                 }
             }
-            // PC-style gamemode switcher (Minecraft 1.16+): hold F3, tap F4 cycles
-            // survival → creative → spectator. The events MUST span separate frames —
-            // the old implementation fired all four synthetic key events in one
-            // instant, so MC never observed F3 held while F4 was pressed (field
-            // report: "work hi nahi kar raha"). The trailing F3 tap closes the debug
-            // overlay again, returning it to its previous state.
+            // Gamemode switcher: expands a 4-way picker that runs the command
+            // through chat (see runChatCommand — the old F3+F4 synthetic hold
+            // never registered with the game and did nothing).
             QuickGridTile(
                 icon = Icons.Default.Refresh,
-                label = "Gamemode (F3+F4)",
+                label = if (showGamemode) "Close gamemodes" else "Gamemode",
+                active = showGamemode,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                onDismiss()
-                if (hostBridgeLoaded) {
-                    gamemodeScope.launch {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, true)
-                        delay(150)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F4, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F4, false)
-                        delay(150)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, false)
-                        delay(150)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, true)
-                        delay(80)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, false)
+                showGamemode = !showGamemode
+            }
+            if (showGamemode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = Icons.Default.Favorite,
+                        label = "Survival",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode survival")
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Star,
+                        label = "Creative",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode creative")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = Icons.Default.Map,
+                        label = "Adventure",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode adventure")
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Visibility,
+                        label = "Spectator",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode spectator")
                     }
                 }
             }
@@ -557,23 +620,42 @@ private fun QuickGridTile(
     modifier: Modifier = Modifier,
     tint: Color = Color(0xFFE2E8F0),
     bgColor: Color = Color(0x551E293B),
+    /** ON-state highlight: cyan border + tinted icon chip for live toggles. */
+    active: Boolean = false,
     onClick: () -> Unit
 ) {
+    val accent = Color(0xFF38BDF8)
     Surface(
         onClick = onClick,
-        color = bgColor,
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier
+        color = if (active) Color(0x3338BDF8) else bgColor,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.then(
+            if (active) Modifier.border(1.dp, Color(0x9938BDF8), RoundedCornerShape(14.dp))
+            else Modifier
+        )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (active) Color(0x5538BDF8) else Color(0x330F172A),
+                modifier = Modifier.size(26.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = if (active) accent else tint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
             Text(
                 text = label,
-                color = tint,
+                color = if (active) Color(0xFFBAE6FD) else tint,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

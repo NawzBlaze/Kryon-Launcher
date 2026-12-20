@@ -91,6 +91,8 @@ import com.kryon.launcher.core.runtime.RemoteFriend
 import com.kryon.launcher.core.runtime.RemoteStartProtocol
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.ServerPhase
+import com.kryon.launcher.ui.ServerProfileEntry
+import com.kryon.launcher.ui.ServerWorldEntry
 import com.kryon.launcher.ui.SyncBackup
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
@@ -130,6 +132,8 @@ fun InstancesScreen(
     onUpdateServerCrossplay: (Boolean) -> Unit = {},
     serverVersionBridge: Boolean = false,
     onUpdateServerVersionBridge: (Boolean) -> Unit = {},
+    onPickWorld: (String?, String?) -> Unit = { _, _ -> },
+    listWorlds: suspend (String) -> List<ServerWorldEntry> = { emptyList() },
     onToggleRemoteFriend: (String, Boolean) -> Unit = { _, _ -> },
     onRemoteStart: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -739,6 +743,13 @@ fun InstancesScreen(
             onUpdateServerCrossplay = onUpdateServerCrossplay,
             serverVersionBridge = active.settings.serverVersionBridge,
             onUpdateServerVersionBridge = onUpdateServerVersionBridge,
+            serverWorldInstanceId = active.settings.serverWorldInstanceId,
+            serverWorldName = active.settings.serverWorldName,
+            onPickWorld = onPickWorld,
+            listWorlds = listWorlds,
+            pickerProfiles = state.instances.map {
+                ServerProfileEntry(it.id, it.name, it.minecraftVersion)
+            },
             remoteFriends = state.remoteFriends,
             onToggleRemoteFriend = onToggleRemoteFriend,
             onDismiss = { showServerDialog = false }
@@ -1030,6 +1041,11 @@ private fun LocalServerDialog(
     onUpdateServerCrossplay: (Boolean) -> Unit,
     serverVersionBridge: Boolean,
     onUpdateServerVersionBridge: (Boolean) -> Unit,
+    serverWorldInstanceId: String?,
+    serverWorldName: String?,
+    onPickWorld: (String?, String?) -> Unit,
+    listWorlds: suspend (String) -> List<ServerWorldEntry>,
+    pickerProfiles: List<ServerProfileEntry>,
     remoteFriends: List<RemoteFriend>,
     onToggleRemoteFriend: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -1048,6 +1064,19 @@ private fun LocalServerDialog(
     // Tap-to-copy feedback for the join address (the address is also
     // long-press selectable via SelectionContainer).
     var addressCopied by remember { mutableStateOf(false) }
+    // World picker: 0 = closed, 1 = choose profile, 2 = choose world.
+    var pickerStage by remember { mutableStateOf(0) }
+    var pickedProfileId by remember { mutableStateOf<String?>(null) }
+    var pickedProfileName by remember { mutableStateOf("") }
+    var worldOptions by remember { mutableStateOf<List<ServerWorldEntry>>(emptyList()) }
+    LaunchedEffect(pickerStage, pickedProfileId) {
+        val profileId = pickedProfileId
+        worldOptions = if (pickerStage == 2 && profileId != null) {
+            listWorlds(profileId)
+        } else {
+            emptyList()
+        }
+    }
     val context = LocalContext.current
     val busy = phase == ServerPhase.PREPARING || phase == ServerPhase.STOPPING
 
@@ -1168,6 +1197,18 @@ private fun LocalServerDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        // Current world choice — "Start server" opens the picker
+                        // (profile → world) so the owner always chooses which
+                        // world friends join.
+                        Text(
+                            text = "World: " + when {
+                                serverWorldInstanceId == null -> "this profile's latest world"
+                                serverWorldName == null -> "a fresh new world"
+                                else -> serverWorldName
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                         if (phase == ServerPhase.ERROR) {
                             Text(
                                 text = message,
@@ -1359,6 +1400,14 @@ private fun LocalServerDialog(
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text(text = message, style = MaterialTheme.typography.bodySmall)
                         }
+                        if (phase == ServerPhase.PREPARING) {
+                            OutlinedButton(
+                                onClick = onStop,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(text = "Cancel start", maxLines = 1)
+                            }
+                        }
                     }
                     ServerPhase.RUNNING -> {
                         Text(
@@ -1396,6 +1445,11 @@ private fun LocalServerDialog(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                        Text(
+                            text = "Both devices on the same WiFi — not a hotspot, not a VPN.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         syncPath?.let { path ->
                             Text(
                                 text = "World backup & restore link: $path",
@@ -1499,7 +1553,9 @@ private fun LocalServerDialog(
         confirmButton = {
             when (phase) {
                 ServerPhase.IDLE, ServerPhase.ERROR -> Button(
-                    onClick = { persistMotd(); onStart(copyWorld) },
+                    // World picker first (profile → world → start), so the owner
+                    // always says WHICH world friends are joining.
+                    onClick = { persistMotd(); pickerStage = 1 },
                     enabled = acceptEula
                 ) {
                     Text(text = "Start server")
@@ -1517,4 +1573,89 @@ private fun LocalServerDialog(
             dismissOnClickOutside = !busy
         )
     )
+
+    // ---- World picker (profile → world → start) ----
+    if (pickerStage > 0) {
+        AlertDialog(
+            onDismissRequest = { pickerStage = 0 },
+            title = {
+                Text(
+                    text = if (pickerStage == 1) "Which profile has the world?" else "Which world to host?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                when (pickerStage) {
+                    1 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Pick the profile that holds the world you want friends to join.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        pickerProfiles.forEach { profile ->
+                            OutlinedButton(
+                                onClick = {
+                                    pickedProfileId = profile.id
+                                    pickedProfileName = profile.name
+                                    pickerStage = 2
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(text = "${profile.name} · ${profile.mcVersion}", maxLines = 1)
+                            }
+                        }
+                        if (pickerProfiles.isEmpty()) {
+                            Text(
+                                text = "No profiles found.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Worlds in $pickedProfileName:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        worldOptions.forEach { world ->
+                            OutlinedButton(
+                                onClick = {
+                                    onPickWorld(pickedProfileId, world.name)
+                                    pickerStage = 0
+                                    onStart(copyWorld)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(text = world.name, maxLines = 1)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onPickWorld(pickedProfileId, null)
+                                pickerStage = 0
+                                onStart(copyWorld)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (worldOptions.isEmpty()) "Create a fresh world" else "Fresh new world…",
+                                maxLines = 1
+                            )
+                        }
+                        if (worldOptions.isEmpty()) {
+                            Text(
+                                text = "This profile has no saved worlds yet.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pickerStage = 0 }) { Text(text = "Cancel") }
+            }
+        )
+    }
 }
