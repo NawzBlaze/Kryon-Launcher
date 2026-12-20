@@ -202,6 +202,8 @@ data class ControlLayoutConfig(
     val keyboardScale: Float = 1.0f,
     /** Shows clear micro-labels (ATK, USE, JMP, SNK, etc.) on HUD action buttons. */
     val showButtonLabels: Boolean = true,
+    /** When true, dragging in Customize HUD mode snaps positions to an 8 px grid. */
+    val snapToGrid: Boolean = false,
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {

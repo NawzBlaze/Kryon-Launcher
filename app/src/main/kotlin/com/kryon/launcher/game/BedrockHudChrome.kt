@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
@@ -57,6 +62,8 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.model.HudButtonSlot
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
 import kotlin.math.roundToInt
@@ -599,36 +607,235 @@ fun BoxScope.BedrockHudEditorPanel(
     }
     val selectedSlotCfg = layoutConfig.slotFor(selectedHudId)
 
+    /** Writes a transform of the currently-selected element back into the config. */
+    fun updateSelectedSlot(transform: (HudButtonSlot) -> HudButtonSlot) {
+        val updated = transform(selectedSlotCfg)
+        onUpdateLayout(layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)))
+    }
+
     Surface(
         color = Color(0xEB0B0D14),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .padding(top = 48.dp)
-            .fillMaxWidth(0.72f)
-            .heightIn(max = 260.dp)
-            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
+            .padding(top = 44.dp)
+            .fillMaxWidth(0.88f)
+            .heightIn(max = 330.dp)
+            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(18.dp))
     ) {
-        Column(
-            modifier = Modifier
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Premium accent strip along the top edge.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFF34D399))
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .padding(12.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Text(
-                    text = "Customize HUD • ${hudLabelMap[selectedHudId] ?: selectedHudId}",
-                    color = Color(0xFFF1F5F9),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallHudPill(if (layoutConfig.useJoystick) "Joystick" else "D-Pad") {
-                        onUpdateLayout(layoutConfig.copy(useJoystick = !layoutConfig.useJoystick))
+                // ── Header: title + layout-level toggles ──
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Customize HUD",
+                            color = Color(0xFFF1F5F9),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Editing: ${hudLabelMap[selectedHudId] ?: selectedHudId}",
+                            color = Color(0xFF38BDF8),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallHudPill(if (layoutConfig.useJoystick) "Joystick" else "D-Pad") {
+                            onUpdateLayout(layoutConfig.copy(useJoystick = !layoutConfig.useJoystick))
+                        }
+                        SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
+                            onUpdateLayout(layoutConfig.copy(leftHanded = !layoutConfig.leftHanded))
+                        }
+                    }
+                }
+
+                // ── Element selector ──
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    hudLabelMap.forEach { (id, label) ->
+                        SmallHudPill(
+                            label = label,
+                            bgColor = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x5533475F),
+                            textColor = if (selectedHudId == id) Color.Black else Color(0xFFE2E8F0)
+                        ) { onSelectHudId(id) }
+                    }
+                }
+
+                // ── Position & size ──
+                HudSectionLabel("POSITION & SIZE")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Nudge pad: precise 8 px steps for the selected element.
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") {
+                            updateSelectedSlot { it.copy(offsetY = it.offsetY - 8f) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") {
+                                updateSelectedSlot { it.copy(offsetX = it.offsetX - 8f) }
+                            }
+                            NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") {
+                                updateSelectedSlot { it.copy(offsetX = it.offsetX + 8f) }
+                            }
+                        }
+                        NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") {
+                            updateSelectedSlot { it.copy(offsetY = it.offsetY + 8f) }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Size ${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                            color = Color(0xFFA8B3CF),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                            onValueChange = { newScale ->
+                                updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) }
+                            },
+                            valueRange = 0.5f..1.6f
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Opacity ${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                            color = Color(0xFF38BDF8),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                            onValueChange = { newAlpha ->
+                                updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) }
+                            },
+                            valueRange = 0.10f..1.0f
+                        )
+                    }
+                }
+                Row {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "All Buttons ${(layoutConfig.buttonScale * 100).roundToInt()}%",
+                            color = Color(0xFFA8B3CF),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = layoutConfig.buttonScale,
+                            onValueChange = { onUpdateLayout(layoutConfig.copy(buttonScale = it)) },
+                            valueRange = 0.6f..1.35f
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SmallHudPill("Center element") {
+                        updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
+                    }
+                    if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
+                        SmallHudPill(
+                            if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId]}"
+                            else "Show ${hudLabelMap[selectedHudId]}"
+                        ) {
+                            updateSelectedSlot { it.copy(visible = !it.visible) }
+                        }
+                    }
+                }
+
+                // ── Camera & movement feel ──
+                HudSectionLabel("CAMERA & MOVEMENT")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Look ${( "%.1f" ).format(layoutConfig.lookSensitivity)}x",
+                            color = Color(0xFFA8B3CF),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = layoutConfig.lookSensitivity,
+                            onValueChange = { onUpdateLayout(layoutConfig.copy(lookSensitivity = it)) },
+                            valueRange = 0.3f..3.0f
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Joystick Deadzone ${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
+                            color = Color(0xFFA8B3CF),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Slider(
+                            value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
+                            onValueChange = { value ->
+                                onUpdateLayout(layoutConfig.copy(joystickDeadzone = value.coerceIn(0.05f, 0.45f)))
+                            },
+                            valueRange = 0.05f..0.45f
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
+                        onUpdateLayout(layoutConfig.copy(invertY = !layoutConfig.invertY))
+                    }
+                    SmallHudPill("Sprint: ${layoutConfig.sprintMode.name.take(6)}") {
+                        val next = when (layoutConfig.sprintMode) {
+                            ToggleMode.HOLD -> ToggleMode.TOGGLE
+                            ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
+                            ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
+                        }
+                        onUpdateLayout(layoutConfig.copy(sprintMode = next))
+                    }
+                    SmallHudPill(if (layoutConfig.autoJump) "Auto-Jump: On" else "Auto-Jump: Off") {
+                        onUpdateLayout(layoutConfig.copy(autoJump = !layoutConfig.autoJump))
+                    }
+                    SmallHudPill(if (layoutConfig.snapToGrid) "Snap: On" else "Snap: Off") {
+                        onUpdateLayout(layoutConfig.copy(snapToGrid = !layoutConfig.snapToGrid))
+                    }
+                }
+
+                // ── Overlay widgets & presets ──
+                HudSectionLabel("OVERLAY")
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
+                        onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
+                    }
+                    SmallHudPill(if (layoutConfig.showButtonLabels) "Labels: On" else "Labels: Off") {
+                        onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
                     }
                     SmallHudPill("Minimal") {
                         val hidden = setOf("attack", "use", "offhand", "sprint", "voice")
@@ -640,114 +847,79 @@ fun BoxScope.BedrockHudEditorPanel(
                             )
                         )
                     }
-                    SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
-                        onUpdateLayout(layoutConfig.copy(leftHanded = !layoutConfig.leftHanded))
-                    }
-                    SmallHudPill("Reset") {
+                    SmallHudPill("Reset all") {
                         onUpdateLayout(ControlLayoutConfig())
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                hudLabelMap.forEach { (id, label) ->
-                    SmallHudPill(
-                        label = label,
-                        bgColor = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x5533475F),
-                        textColor = if (selectedHudId == id) Color.Black else Color(0xFFE2E8F0)
-                    ) { onSelectHudId(id) }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
+                // ── Footer: hint + Save ──
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Button Size ${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                        color = Color(0xFFA8B3CF),
+                        text = "Tip: drag buttons directly to reposition",
+                        color = Color(0xFF64748B),
                         style = MaterialTheme.typography.labelSmall
                     )
-                    Slider(
-                        value = layoutConfig.buttonScale,
-                        onValueChange = { onUpdateLayout(layoutConfig.copy(buttonScale = it)) },
-                        valueRange = 0.6f..1.35f
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Look ${( "%.1f" ).format(layoutConfig.lookSensitivity)}x",
-                        color = Color(0xFFA8B3CF),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Slider(
-                        value = layoutConfig.lookSensitivity,
-                        onValueChange = { onUpdateLayout(layoutConfig.copy(lookSensitivity = it)) },
-                        valueRange = 0.3f..3.0f
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${hudLabelMap[selectedHudId] ?: "Slot"} Opacity ${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                        color = Color(0xFF38BDF8),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Slider(
-                        value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
-                        onValueChange = { newAlpha ->
-                            val updated = selectedSlotCfg.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f))
-                            onUpdateLayout(
-                                layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated))
-                            )
-                        },
-                        valueRange = 0.10f..1.0f
-                    )
-                }
-                if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
-                    Box(modifier = Modifier.align(Alignment.CenterVertically)) {
-                        SmallHudPill(
-                            if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId]}"
-                            else "Show ${hudLabelMap[selectedHudId]}"
-                        ) {
-                            val updated = selectedSlotCfg.copy(visible = !selectedSlotCfg.visible)
-                            onUpdateLayout(
-                                layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated))
-                            )
-                        }
+                    Button(
+                        onClick = onSaveAndClose,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF34D399),
+                            contentColor = Color.Black
+                        ),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 4.dp)
+                    ) {
+                        Text("Save", fontWeight = FontWeight.Bold)
                     }
                 }
             }
+        }
+    }
+}
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
-                    onUpdateLayout(layoutConfig.copy(invertY = !layoutConfig.invertY))
-                }
-                SmallHudPill("Sprint: ${layoutConfig.sprintMode.name.take(6)}") {
-                    val next = when (layoutConfig.sprintMode) {
-                        ToggleMode.HOLD -> ToggleMode.TOGGLE
-                        ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
-                        ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
-                    }
-                    onUpdateLayout(layoutConfig.copy(sprintMode = next))
-                }
-                SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
-                    onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
-                }
-                SmallHudPill(if (layoutConfig.showButtonLabels) "Labels: On" else "Labels: Off") {
-                    onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
-                }
-                Spacer(Modifier.weight(1f))
-                SmallHudPill(
-                    label = "Save",
-                    bgColor = Color(0xCC34D399),
-                    textColor = Color.Black,
-                    onClick = onSaveAndClose
-                )
-            }
+@Composable
+private fun HudSectionLabel(text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = text,
+            color = Color(0xFF7DD3FC),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(Color(0x3338BDF8))
+        )
+    }
+}
+
+@Composable
+private fun NudgeButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = Color(0x6633475F),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.size(28.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = Color(0xFFE2E8F0),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

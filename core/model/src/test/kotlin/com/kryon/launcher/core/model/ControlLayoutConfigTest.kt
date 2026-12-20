@@ -41,6 +41,8 @@ class ControlLayoutConfigTest {
         assertFalse(config.dynamicJoystick)
         // autoJump = false matches the old behaviour (no autoJump key written to options.txt).
         assertFalse(config.autoJump)
+        // snapToGrid = false matches the old free-form drag (no8 px quantization).
+        assertFalse(config.snapToGrid)
         // sneakMode and sprintMode = TOGGLE match the old onTapToggle behaviour.
         assertEquals(ToggleMode.TOGGLE, config.sneakMode)
         assertEquals(ToggleMode.TOGGLE, config.sprintMode)

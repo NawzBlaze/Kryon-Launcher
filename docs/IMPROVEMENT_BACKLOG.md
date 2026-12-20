@@ -129,13 +129,24 @@ Findings (user field report + research):
       onboarding, preset switch).
 - [ ] Investigate why non-BSL shaderpacks fail on the potato stack.
 
-## Batch 9 — HUD editor & controls premium pass
-- [ ] HUD editor: richer features + premium visuals after dedicated research
-      (user: "edit HUD ka UI acha banao aur bhi jyada features add karo").
+## Batch 9 — HUD editor & controls premium pass ✅ (PR D+E)
+- [x] HUD editor redesigned: gradient accent strip, sectioned layout
+      (Position & Size / Camera & Movement / Overlay), title + editing label.
+- [x] New features: per-element Size slider (0.5–1.6×), 4-way Nudge pad
+      (8 px steps) + Center element, Joystick Deadzone slider, Auto-Jump toggle
+      (wired to options.txt at launch, 1.11+ gated), Snap-to-grid toggle
+      (new `snapToGrid` config + 8 px quantized drag), Reset-all pill,
+      proper Save button.
+- Deferred (needs behavior wiring first): `dynamicJoystick`, `sneakMode`
+  — config fields are currently unwired; do not expose until consumed.
 
-## Batch 10 — Premium UI sweep
-- [ ] Replace remaining "cheap"-looking UI with premium treatments across
-      screens (user report 2026-12-20), after Batches 7–9 land.
+## Batch 10 — Premium UI sweep ✅ (PR D+E, focused scope)
+- [x] Shared `SectionHeader` component (gradient accent bar + bold title)
+      applied to Settings (Accounts, Appearance), Skins (Saved Skins),
+      Discover (Results).
+- [x] Discover result cards: hairline `outlineVariant` border.
+- Remaining polish (non-blocking): OnboardingScreen sweep, Skins gallery
+  card borders.
 
 ## Batch 11 — Local Server Hosting (NEW FEATURE, spec 2026-12-20)
 Spec: host a MC Java server locally from the launcher; smooth on2 GB entry

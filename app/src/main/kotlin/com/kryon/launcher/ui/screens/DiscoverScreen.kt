@@ -1,6 +1,7 @@
 package com.kryon.launcher.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import com.kryon.launcher.core.model.ModProject
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.SectionHeader
 
 @Composable
 fun DiscoverScreen(
@@ -281,12 +283,24 @@ fun DiscoverScreen(
                     }
                 }
 
+                if (state.searchResults.isNotEmpty()) {
+                    item(key = "results-header") {
+                        SectionHeader("Results (${state.searchResults.size})")
+                    }
+                }
+
                 items(state.searchResults, key = { it.projectId }) { project ->
                     val isInstalled = project.slug in state.installedSlugs
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                RoundedCornerShape(16.dp)
+                            )
                     ) {
                         Row(
                             modifier = Modifier
