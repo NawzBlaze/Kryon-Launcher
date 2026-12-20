@@ -239,6 +239,17 @@ object LaunchArgsBuilder {
             val tunedProcs = if (procs > 6) 6 else procs
             add("-XX:ActiveProcessorCount=$tunedProcs")
 
+            // AppCDS (Java 17/21): map previously-loaded classes from a shared archive
+            // instead of re-reading them from flash on every launch — the largest slice
+            // of "Starting JVM" once JLI is alive. The first run writes the archive at
+            // clean JVM exit (-XX:+ArchiveClassesAtExit); later runs map it read-only.
+            // -Xshare:auto downgrades any stale/unusable archive (JRE update, changed
+            // classpath) to a logged warning, so a bad archive can never block a launch.
+            // Java 8 has no dynamic archiving (needs a separate dump run) — skipped.
+            if (requiredJava >= 17 && !javaHomeDir.isNullOrBlank() && !cacheDirPath.isNullOrBlank()) {
+                addAll(cdsArchiveArgs(requiredJava, javaHomeDir, File(cacheDirPath)))
+            }
+
             if (account.useAuthlibInjector) {
                 val target = when (account.authType) {
                     // Full injector API URL — the bare "ely.by" host made authlib-injector
@@ -400,6 +411,45 @@ object LaunchArgsBuilder {
         if (!replacedXms) mapped.add(0, "-Xms${xmsMb}M")
         if (!replacedXmx) mapped.add(1, "-Xmx${targetHeapMb}M")
         return mapped
+    }
+
+    /** Dynamic CDS archives above this size are discarded and re-dumped (flash guard). */
+    private const val MAX_CDS_ARCHIVE_BYTES = 400L * 1024 * 1024
+
+    /**
+     * JVM flags for dynamic AppCDS on Java 17/21 (empty list on Java 8 or when the
+     * JRE/cache locations are unknown).
+     *
+     * The archive file name embeds the exact JRE version (from the JRE's `release`
+     * file) and the java.home path, so a JRE upgrade or a second install naturally
+     * switches to a fresh file; leftover `kryon-cds-*.jsa` files from older JREs are
+     * swept to keep cache usage bounded. While an archive is absent (or oversized)
+     * the run also passes `-XX:+ArchiveClassesAtExit` so a clean JVM exit writes it
+     * for the next launch; an existing healthy archive is only mapped, never rewritten.
+     */
+    internal fun cdsArchiveArgs(javaMajor: Int, javaHomeDir: String, cacheDir: File): List<String> {
+        if (javaMajor < 17 || javaHomeDir.isBlank()) return emptyList()
+        val versionTag = runCatching {
+            File(javaHomeDir, "release").readLines()
+                .firstOrNull { it.startsWith("JAVA_VERSION=") }
+                ?.substringAfter('"')
+                ?.substringBefore('"')
+                ?.filter { it.isLetterOrDigit() || it == '.' }
+                ?.take(16)
+        }.getOrNull().orEmpty().ifBlank { "j$javaMajor" }
+        val archive = File(cacheDir, "kryon-cds-$versionTag-${Integer.toHexString(javaHomeDir.hashCode())}.jsa")
+
+        cacheDir.listFiles { f ->
+            f.isFile && f.name.startsWith("kryon-cds-") && f.name != archive.name
+        }?.forEach { stale -> runCatching { stale.delete() } }
+
+        val needsDump = !archive.isFile || archive.length() > MAX_CDS_ARCHIVE_BYTES
+        if (needsDump) runCatching { archive.delete() }
+        return buildList {
+            add("-Xshare:auto")
+            add("-XX:SharedArchiveFile=${archive.absolutePath}")
+            if (needsDump) add("-XX:+ArchiveClassesAtExit")
+        }
     }
 
     /**

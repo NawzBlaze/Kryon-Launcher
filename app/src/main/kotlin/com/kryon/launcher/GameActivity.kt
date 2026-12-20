@@ -228,6 +228,10 @@ class GameActivity : ComponentActivity() {
     private val bootStartedAtMs = android.os.SystemClock.elapsedRealtime()
     private var bootLogFile: File? = null
 
+    /** One-shot marker so the boot timeline shows when the JVM first produced output. */
+    @Volatile
+    private var firstJvmLogMarked = false
+
     /**
      * Records one startup stage with elapsed milliseconds, to logcat and the Kryon log.
      * Users reporting a slow boot can share these lines to show exactly where time goes.
@@ -542,6 +546,10 @@ class GameActivity : ComponentActivity() {
                         LoggerBridge.setListener { text ->
                             text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
                                 android.util.Log.e("KryonJvmLog", line.take(800))
+                                if (!firstJvmLogMarked) {
+                                    firstJvmLogMarked = true
+                                    bootMark("first JVM log line: ${line.take(80)}")
+                                }
                                 appendLog(line)
                                 detectAudioIssue(line)
                             }

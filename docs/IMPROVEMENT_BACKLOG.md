@@ -221,6 +221,25 @@ research first, magic optimization, minimal quality loss.
   exemption prompt, Paho R8 keeps. Reuses the S2.5 invite token.
   → SERVER_ARCHITECTURE §4
 
+## Batch 12 — Startup: AppCDS + boot phase timing
+- [x] **AppCDS for Java 17/21** (ask: "Starting JVM" minimization):
+  `LaunchArgsBuilder.cdsArchiveArgs` adds `-Xshare:auto` +
+  `-XX:SharedArchiveFile=<cache>/kryon-cds-<jreVersion>-<homeHash>.jsa`;
+  while the archive is absent (or > 400 MB) it also passes
+  `-XX:+ArchiveClassesAtExit` so the first clean JVM exit dumps it. The
+  archive name pins the exact JRE version (from the JRE `release` file) so a
+  JRE upgrade starts fresh; stale `kryon-cds-*.jsa` files are swept from
+  cache. Stale/unusable archives degrade to a JVM warning under
+  `-Xshare:auto` — they can never block a launch. Java 8 skipped (no dynamic
+  archiving; needs a separate dump run) — deferred.
+- [x] **Boot phase timing already in place** (`bootMark` `BOOT[+Xms]` marks:
+  config → surface → thread → env → dlopen → VMLauncher → first JVM log
+  line (new) → first frame). First-JVM-log mark closes the gap between
+  "calling VMLauncher" and "first frame" so the CDS win is measurable.
+- Follow-up: verify on device that `BOOT` lines show a shorter
+  first-frame window on launch 2+; add Java 8 CDS only if1.8 startup
+  still hurts.
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for

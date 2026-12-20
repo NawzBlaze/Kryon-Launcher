@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class LaunchArgsBuilderTest {
 
@@ -497,6 +498,97 @@ class LaunchArgsBuilderTest {
 
         // Unknown profiling (0 values) → no-op.
         assertEquals(args, LaunchArgsBuilder.clampJvmHeapToAvailableRam(args, 0, 0))
+    }
+
+    @Test
+    fun `cds archive args dump on first run and only map a healthy existing archive`() {
+        val javaHome = Files.createTempDirectory("kryon-jre").toFile()
+        File(javaHome, "release").writeText("JAVA_VERSION=\"21.0.4\"\nIMPLEMENTOR=\"Test\"\n")
+        val cache = Files.createTempDirectory("kryon-cache").toFile()
+
+        // Fresh install: no archive yet → map + dump-at-exit on the first clean exit.
+        val fresh = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
+        assertTrue(fresh.contains("-Xshare:auto"))
+        assertTrue(fresh.any { it.startsWith("-XX:SharedArchiveFile=") && it.endsWith(".jsa") })
+        assertTrue(fresh.contains("-XX:+ArchiveClassesAtExit"))
+        val archivePath = fresh.first { it.startsWith("-XX:SharedArchiveFile=") }.substringAfter('=')
+        // The file name pins the exact JRE version so an upgrade starts a new archive.
+        assertTrue(archivePath.contains("21.0.4"))
+
+        // Healthy archive (small) → mapped without rewriting it at every exit.
+        File(archivePath).writeText("dummy")
+        val reuse = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
+        assertTrue(reuse.contains("-Xshare:auto"))
+        assertTrue(reuse.any { it.startsWith("-XX:SharedArchiveFile=") })
+        assertFalse(reuse.contains("-XX:+ArchiveClassesAtExit"))
+
+        // Oversized archive → discarded so the next clean exit re-dumps a bounded one.
+        java.io.RandomAccessFile(File(archivePath), "rw").use { raf ->
+            raf.setLength(401L * 1024 * 1024)
+        }
+        val redump = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
+        assertTrue(redump.contains("-XX:+ArchiveClassesAtExit"))
+        assertFalse(File(archivePath).exists())
+    }
+
+    @Test
+    fun `cds is skipped on java 8 and sweeps stale archives from other jres`() {
+        val javaHome8 = Files.createTempDirectory("kryon-jre8").toFile()
+        File(javaHome8, "release").writeText("JAVA_VERSION=\"1.8.0_392\"\n")
+        val cache8 = Files.createTempDirectory("kryon-cache8").toFile()
+        assertEquals(emptyList<String>(), LaunchArgsBuilder.cdsArchiveArgs(8, javaHome8.absolutePath, cache8))
+
+        // A leftover archive from a different JRE must not pile up in the cache dir.
+        val cache = Files.createTempDirectory("kryon-cache-sweep").toFile()
+        val stale = File(cache, "kryon-cds-17.0.9-deadbeef.jsa")
+        stale.writeText("old")
+        val javaHome = Files.createTempDirectory("kryon-jre-sweep").toFile()
+        File(javaHome, "release").writeText("JAVA_VERSION=\"21.0.4\"\n")
+        val args = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
+        assertTrue(args.any { it.startsWith("-XX:SharedArchiveFile=") })
+        assertFalse(stale.exists())
+    }
+
+    @Test
+    fun `java 21 launch spec carries app cds flags before the main class`() {
+        val javaHome = Files.createTempDirectory("kryon-jre21").toFile()
+        File(javaHome, "release").writeText("JAVA_VERSION=\"21.0.4\"\n")
+        val cache = Files.createTempDirectory("kryon-cachex").toFile()
+        val prepared = PreparedGameFiles(
+            minecraftVersion = "1.21.1",
+            mainClass = "net.minecraft.client.main.Main",
+            requiredJavaMajor = 21,
+            assetIndexId = "17",
+            assetsDirPath = "/data/assets",
+            clientJarPath = "/data/1.21.1.jar",
+            classpathJars = listOf("/data/1.21.1.jar")
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "inst-cds",
+                name = "CDS",
+                minecraftVersion = "1.21.1",
+                modLoader = ModLoader.VANILLA
+            ),
+            instanceDir = File("/data/instances/inst-cds"),
+            account = Account(
+                id = "acc-1",
+                username = "KryonDev",
+                uuid = "00000000-0000-0000-0000-000000000001",
+                authType = AuthType.OFFLINE
+            ),
+            plan = basePlan(),
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = prepared,
+            javaHomeDir = javaHome.absolutePath,
+            cacheDirPath = cache.absolutePath
+        )
+        assertTrue(spec.jvmArgs.contains("-Xshare:auto"))
+        assertTrue(spec.jvmArgs.any { it.startsWith("-XX:SharedArchiveFile=") })
+        assertTrue(spec.jvmArgs.contains("-XX:+ArchiveClassesAtExit"))
+        // JVM options must precede -cp / the main class.
+        val cdsIdx = spec.jvmArgs.indexOf("-Xshare:auto")
+        assertTrue(cdsIdx in 1 until spec.jvmArgs.indexOf("net.minecraft.client.main.Main"))
     }
 
     private fun basePlan() = OptimizationPlan(
