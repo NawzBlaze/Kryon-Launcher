@@ -9,6 +9,7 @@ navigationCompose = "2.8.4"
 coroutines = "1.9.0"
 serializationJson = "1.7.3"
 okhttp = "4.12.0"
+pahoMqtt = "1.2.5"
 coil = "2.7.0"
 commonsCompress = "1.27.1"
 xz = "1.10"
@@ -33,6 +34,7 @@ kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+paho-mqtt = { group = "org.eclipse.paho", name = "org.eclipse.paho.client.mqttv3", version.ref = "pahoMqtt" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }

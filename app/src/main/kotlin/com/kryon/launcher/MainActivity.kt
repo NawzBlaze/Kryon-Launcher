@@ -283,7 +283,9 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onStopServer = viewModel::serverStop,
                         onSyncCheck = viewModel::syncCheckBackups,
                         onSyncRestore = viewModel::syncRestoreBackup,
-                        onSnapshotNow = viewModel::serverSnapshotNow
+                        onSnapshotNow = viewModel::serverSnapshotNow,
+                        onToggleRemoteStart = viewModel::toggleRemoteStart,
+                        onRemoteStart = viewModel::remoteOwnerRequest
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,

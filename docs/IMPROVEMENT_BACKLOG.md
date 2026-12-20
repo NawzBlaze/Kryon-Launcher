@@ -203,8 +203,12 @@ research first, magic optimization, minimal quality loss.
   on Stop + manual button) served over `KRYONSYNC/1` (raw socket, token
   auth) with SHA-256-verified, zip-slip-guarded restore into `saves/`;
   share line carries `host:port/token`. → SERVER_ARCHITECTURE §3
-- [ ] S3: MQTT invite gate + remote start for previous players (reuses the
-  S2.5 invite token). → SERVER_ARCHITECTURE §4
+- [x] **S3 shipped**: MQTT invite gate + remote start — `RemoteStartGate`
+  in a user-opt-in foreground service (Paho over TLS to public brokers,
+  backoff + failover), strict `reqId` protocol on `<inviteToken>/cmd`,
+  friend-side session + status polling in the Server dialog, battery-opt
+  exemption prompt, Paho R8 keeps. Reuses the S2.5 invite token.
+  → SERVER_ARCHITECTURE §4
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
