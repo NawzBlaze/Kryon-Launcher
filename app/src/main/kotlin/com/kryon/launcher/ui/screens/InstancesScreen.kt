@@ -124,7 +124,7 @@ fun InstancesScreen(
     onSyncRestore: (String) -> Unit = {},
     onSnapshotNow: () -> Unit = {},
     onToggleRemoteStart: (Boolean) -> Unit = {},
-    onRemoteStart: (String, String) -> Unit = {}
+    onRemoteStart: (String, String) -> Unit = { _, _ -> }
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
