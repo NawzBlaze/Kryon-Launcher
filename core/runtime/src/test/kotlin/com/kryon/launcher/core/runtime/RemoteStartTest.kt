@@ -19,6 +19,31 @@ class RemoteStartTest {
     }
 
     @Test
+    fun `command roundtrip preserves friend identity for per-friend restriction`() {
+        val encoded = RemoteStartProtocol.encodeCommand(
+            RemoteCommand(
+                RemoteStartProtocol.OP_START,
+                "req-7",
+                fid = "abcd1234abcd1234",
+                name = "Xiaomi Redmi Note"
+            )
+        )
+        val decoded = RemoteStartProtocol.decodeCommand(encoded)
+        assertNotNull(decoded)
+        assertEquals("abcd1234abcd1234", decoded!!.fid)
+        assertEquals("Xiaomi Redmi Note", decoded.name)
+    }
+
+    @Test
+    fun `legacy commands without friend fields decode with blank fid`() {
+        // Pre-restriction friends stay token-authed: blank fid = allowed by default.
+        val decoded = RemoteStartProtocol.decodeCommand("""{"op":"start","reqId":"old-friend"}""")
+        assertNotNull(decoded)
+        assertEquals("", decoded!!.fid)
+        assertEquals("", decoded.name)
+    }
+
+    @Test
     fun `command decoding is strict about ops and req ids`() {
         // Unknown op is never dispatched.
         assertNull(RemoteStartProtocol.decodeCommand("""{"op":"explode","reqId":"r1"}"""))

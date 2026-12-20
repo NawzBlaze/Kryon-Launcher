@@ -84,6 +84,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
+import com.kryon.launcher.core.runtime.RemoteFriend
 import com.kryon.launcher.core.runtime.RemoteStartProtocol
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.ServerPhase
@@ -120,6 +121,7 @@ fun InstancesScreen(
     onSnapshotNow: () -> Unit = {},
     onToggleRemoteStart: (Boolean) -> Unit = {},
     onUpdateServerMotd: (String) -> Unit = {},
+    onToggleRemoteFriend: (String, Boolean) -> Unit = { _, _ -> },
     onRemoteStart: (String, String) -> Unit = { _, _ -> }
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -722,6 +724,8 @@ fun InstancesScreen(
             onRemoteStart = onRemoteStart,
             serverMotd = active.settings.serverMotd,
             onUpdateServerMotd = onUpdateServerMotd,
+            remoteFriends = state.remoteFriends,
+            onToggleRemoteFriend = onToggleRemoteFriend,
             onDismiss = { showServerDialog = false }
         )
     }
@@ -1005,6 +1009,8 @@ private fun LocalServerDialog(
     onRemoteStart: (String, String) -> Unit,
     serverMotd: String,
     onUpdateServerMotd: (String) -> Unit,
+    remoteFriends: List<RemoteFriend>,
+    onToggleRemoteFriend: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var acceptEula by remember { mutableStateOf(false) }
@@ -1109,6 +1115,44 @@ private fun LocalServerDialog(
                                     checked = remoteStartEnabled,
                                     onCheckedChange = onToggleRemoteStart
                                 )
+                            }
+                            // Per-friend start restriction: every device that has
+                            // talked to the gate shows up here; toggle = allow/deny
+                            // start+stop (status stays readable for all).
+                            if (remoteStartEnabled && remoteFriends.isNotEmpty()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "Who can start",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    remoteFriends.forEach { friend ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = friend.name,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (!friend.allowed) {
+                                                    Text(
+                                                        text = "Blocked from starting",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+                                            Switch(
+                                                checked = friend.allowed,
+                                                onCheckedChange = { onToggleRemoteFriend(friend.fid, it) }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
