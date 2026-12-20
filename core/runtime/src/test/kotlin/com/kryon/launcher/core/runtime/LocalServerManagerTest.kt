@@ -147,7 +147,7 @@ class LocalServerManagerTest {
         val worldDir = File(serverDir, "world").apply { mkdirs() }
         File(worldDir, "level.dat").writeBytes(ByteArray(64) { it.toByte() })
         File(worldDir, "region").apply { mkdirs() }
-        File(worldDir, "region", "r.0.0.mca").writeBytes(ByteArray(2048) { (it % 251).toByte() })
+        File(File(worldDir, "region"), "r.0.0.mca").writeBytes(ByteArray(2048) { (it % 251).toByte() })
         File(worldDir, "session.lock").writeText("locked")
     }
 
@@ -167,7 +167,7 @@ class LocalServerManagerTest {
         assertEquals(5, zips.size) // oldest rotated away with its manifest entry
 
         manifest.snapshots.forEach { entry ->
-            val zip = File(serverDir, "snapshots", entry.name)
+            val zip = File(File(serverDir, "snapshots"), entry.name)
             assertTrue("missing ${entry.name}", zip.isFile)
             assertEquals(entry.sha256, sha256Hex(zip))
             assertEquals(zip.length(), entry.sizeBytes)
@@ -177,7 +177,7 @@ class LocalServerManagerTest {
             assertTrue(manifest.snapshots[i].createdMs > manifest.snapshots[i + 1].createdMs)
         }
 
-        java.util.zip.ZipFile(File(serverDir, "snapshots", manifest.snapshots[0].name)).use { zip ->
+        java.util.zip.ZipFile(File(File(serverDir, "snapshots"), manifest.snapshots[0].name)).use { zip ->
             assertNull(zip.getEntry("session.lock"))
             assertNotNull(zip.getEntry("level.dat"))
             assertNotNull(zip.getEntry("region/r.0.0.mca"))
