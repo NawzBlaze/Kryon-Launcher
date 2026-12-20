@@ -417,7 +417,14 @@ object LaunchArgsBuilder {
     }
 
     private fun applyHeapOverride(planJvmArgs: List<String>, targetHeapMb: Int): List<String> {
-        val xmsMb = minOf(256, targetHeapMb)
+        // Preserve the plan's Xms:Xmx relationship. PotatoOptimizer ships a
+        // fixed heap (Xms == Xmx) to kill expand/shrink GC hitches — when the
+        // launch-time clamp lowers Xmx, Xms must fall with it (never above it:
+        // Xms > Xmx aborts JVM startup). Legacy plans with a small Xms floor
+        // keep min(Xms, target) exactly as before.
+        val planXmsMb = planJvmArgs.firstOrNull { it.startsWith("-Xms") }
+            ?.drop(4)?.removeSuffix("M")?.removeSuffix("m")?.toIntOrNull()
+        val xmsMb = minOf(planXmsMb ?: 256, targetHeapMb)
         var replacedXms = false
         var replacedXmx = false
         val mapped = planJvmArgs.map { arg ->

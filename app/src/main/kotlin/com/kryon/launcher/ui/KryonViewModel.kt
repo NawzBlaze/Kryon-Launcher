@@ -696,12 +696,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 setReducedAnimations(newPlan.enableReducedLauncherAnimations)
 
                 if (current != null) {
+                    // Render distance travels WITH the preset — the options.txt
+                    // tuner already picks these values (field report: a V2031-class
+                    // phone holds ~26 FPS unstable at RD5+), but applyInstanceOptions
+                    // rewrites renderDistance from settings on every launch, so a
+                    // settings value of the old default (6) silently undid the tune
+                    // and the profile ran at 6 chunks on Potato/Balanced.
+                    val tierRenderDistance = when (tier) {
+                        PerformanceTier.POTATO, PerformanceTier.LOW, PerformanceTier.BALANCED -> 4
+                        PerformanceTier.HIGH -> if (device.totalRamMb < 6000) 8 else 12
+                    }
                     val updated = current.copy(
                         settings = current.settings.copy(
                             maxMemoryMb = newPlan.recommendedMaxMemoryMb,
                             renderer = newPlan.recommendedRenderer,
                             resolutionScalePercent = newPlan.resolutionScalePercent,
-                            targetFpsCap = newPlan.targetFpsCap
+                            targetFpsCap = newPlan.targetFpsCap,
+                            renderDistance = tierRenderDistance
                         )
                     )
                     app.instanceManager.saveInstance(updated)
@@ -2087,47 +2098,33 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                         // P0-C 7.1: boost mods auto-apply by default (opt-out toggle in
                         // Settings). Respect the toggle and the one-shot applied flag.
-                        if (!instance.settings.potatoBoostApplied && instance.settings.potatoBoostAutoInstall) {
-                            val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
-                            if (recommended.isNotEmpty()) {
-                                _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
-                                val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
-                                val existing = buildExistingMap(instance.id)
-                                val outcome = modCoordinator.installBatch(
-                                    targets = recommended.map { it.modrinthSlug to it.displayName },
-                                    minecraftVersion = instance.minecraftVersion,
-                                    modLoader = instance.modLoader,
-                                    resourceKind = ResourceKind.MOD,
-                                    destinationDir = destDir,
-                                    existingByProjectOrSlug = existing
-                                )
-                                outcome.installed.forEach { item ->
-                                    app.instanceManager.saveTrackedRecord(
-                                        instance.id,
-                                        TrackedModRecord(
-                                            projectId = item.projectId,
-                                            slug = item.slug,
-                                            fileName = item.fileName,
-                                            title = item.title,
-                                            versionNumber = item.versionNumber,
-                                            kind = ResourceKind.MOD
-                                        )
-                                    )
-                                }
-                                val tunedScale = minOf(instance.settings.resolutionScalePercent, plan.resolutionScalePercent)
-                                val boostedInstance = instance.copy(
-                                    settings = instance.settings.copy(
-                                        potatoBoostApplied = outcome.failed.isEmpty(),
-                                        resolutionScalePercent = tunedScale
-                                    )
-                                )
-                                app.instanceManager.saveInstance(boostedInstance)
-                                PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
-                                    app.instanceManager.instanceDir(instance.id),
-                                    plan.tier,
-                                    instance.minecraftVersion,
-                                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
-                                )
+                        applyFpsBoostMods(instance, plan)
+                    } else if (
+                        instance.settings.potatoBoostAutoInstall &&
+                        !instance.settings.potatoBoostApplied &&
+                        PotatoBoostCatalog.forLoaderAndVersion(ModLoader.FABRIC, instance.minecraftVersion).isNotEmpty()
+                    ) {
+                        // Vanilla profile: convert to Fabric first — same worlds,
+                        // same saves — so low-end devices get Sodium/Lithium too.
+                        // Vanilla has no mod loader, so the boost could never apply
+                        // and exploration stayed chunk-bound ("FPS drops to 2 while
+                        // walking"). On failure fall back to a normal vanilla launch;
+                        // never block Play.
+                        _installProgress.value = InstallProgress("Enabling Fabric for FPS Boost...", 0, 1)
+                        val conv = app.fabricInstaller.installFabric(preparedFiles) { prog ->
+                            _installProgress.value = prog
+                        }
+                        if (conv.isFailure) {
+                            _uiState.update {
+                                it.copy(statusBanner = "FPS Boost skipped (Fabric setup failed: ${conv.exceptionOrNull()?.message}) — starting Vanilla.")
+                            }
+                        } else {
+                            preparedFiles = conv.getOrThrow()
+                            val converted = instance.copy(modLoader = ModLoader.FABRIC)
+                            app.instanceManager.saveInstance(converted)
+                            applyFpsBoostMods(converted, plan)
+                            _uiState.update {
+                                it.copy(statusBanner = "FPS Boost: Fabric + Sodium/Lithium installed on '${instance.name}' — worlds unchanged.")
                             }
                         }
                     }
@@ -2200,6 +2197,59 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    /**
+     * P0-C 7.1: one-shot FPS Boost install (Sodium, Lithium, FerriteCore,
+     * ModernFix…). Respects the opt-out toggle and the applied flag; returns
+     * true when the profile ends up fully boosted. Shared by the Fabric path
+     * and the vanilla→Fabric conversion path.
+     */
+    private suspend fun applyFpsBoostMods(target: MinecraftInstance, plan: OptimizationPlan): Boolean {
+        if (target.settings.potatoBoostApplied || !target.settings.potatoBoostAutoInstall) {
+            return target.settings.potatoBoostApplied
+        }
+        val recommended = PotatoBoostCatalog.forLoaderAndVersion(target.modLoader, target.minecraftVersion)
+        if (recommended.isEmpty()) return false
+        _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
+        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
+        val existing = buildExistingMap(target.id)
+        val outcome = modCoordinator.installBatch(
+            targets = recommended.map { it.modrinthSlug to it.displayName },
+            minecraftVersion = target.minecraftVersion,
+            modLoader = target.modLoader,
+            resourceKind = ResourceKind.MOD,
+            destinationDir = destDir,
+            existingByProjectOrSlug = existing
+        )
+        outcome.installed.forEach { item ->
+            app.instanceManager.saveTrackedRecord(
+                target.id,
+                TrackedModRecord(
+                    projectId = item.projectId,
+                    slug = item.slug,
+                    fileName = item.fileName,
+                    title = item.title,
+                    versionNumber = item.versionNumber,
+                    kind = ResourceKind.MOD
+                )
+            )
+        }
+        val tunedScale = minOf(target.settings.resolutionScalePercent, plan.resolutionScalePercent)
+        val boostedInstance = target.copy(
+            settings = target.settings.copy(
+                potatoBoostApplied = outcome.failed.isEmpty(),
+                resolutionScalePercent = tunedScale
+            )
+        )
+        app.instanceManager.saveInstance(boostedInstance)
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            app.instanceManager.instanceDir(target.id),
+            plan.tier,
+            target.minecraftVersion,
+            deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+        )
+        return outcome.failed.isEmpty()
     }
 
     private fun planForInstance(
