@@ -19,6 +19,71 @@ import java.nio.file.Files
 class LaunchArgsBuilderTest {
 
     @Test
+    fun `active shaderpack upgrades GL4ES to MobileGlues so Iris can run`() {
+        // Batch8 open item: non-BSL shaderpacks fail on the potato stack — the
+        // potato stack is GL4ES, and Iris needs a modern GL. With an active pack
+        // the launch must route through MobileGlues even when GL4ES is pinned.
+        val account = Account(
+            id = "acc-2",
+            username = "KryonDev",
+            uuid = "00000000-0000-0000-0000-000000000002",
+            authType = AuthType.ELY_BY,
+            accessToken = "token",
+            useAuthlibInjector = false
+        )
+        val plan = OptimizationPlan(
+            tier = PerformanceTier.POTATO,
+            suggestedMcVersion = "1.21.1",
+            recommendedMaxMemoryMb = 768,
+            recommendedRenderer = RendererBackend.GL4ES,
+            resolutionScalePercent = 50,
+            targetFpsCap = 30,
+            enableReducedLauncherAnimations = true,
+            jvmArgs = listOf("-Xms256M", "-Xmx768M"),
+            tips = emptyList()
+        )
+        val prepared = PreparedGameFiles(
+            minecraftVersion = "1.21.1",
+            mainClass = "net.minecraft.client.main.Main",
+            requiredJavaMajor = 21,
+            assetIndexId = "17",
+            assetsDirPath = "/data/assets",
+            clientJarPath = "/data/1.21.1.jar",
+            classpathJars = listOf("/data/1.21.1.jar")
+        )
+        val gl4esInstance = MinecraftInstance(
+            id = "shader-test",
+            name = "Shaders",
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.VANILLA,
+            settings = com.kryon.launcher.core.model.InstanceSettings(
+                renderer = RendererBackend.GL4ES
+            )
+        )
+        val instanceDir = Files.createTempDirectory("kryon-shader-renderer").toFile()
+        try {
+            File(File(instanceDir, "config").apply { mkdirs() }, "iris.properties")
+                .writeText("enableShaders=true\nshaderPack=bsl.zip\n")
+
+            val spec = LaunchArgsBuilder.build(
+                instance = gl4esInstance,
+                instanceDir = instanceDir,
+                account = account,
+                plan = plan,
+                authlibInjectorJarPath = "/data/authlib-injector.jar",
+                preparedGameFiles = prepared
+            )
+
+            assertEquals("GL4ES must be upgraded to MobileGlues with an active shaderpack",
+                RendererBackend.MOBILE_GLUES, spec.activeRenderer)
+            assertEquals("opengles3_mobileglues", spec.environment["POJAV_RENDERER"])
+            assertEquals("3", spec.environment["LIBGL_ES"])
+        } finally {
+            instanceDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `maps GL4ES and MobileGlues to exact Zalith POJAV_RENDERER environment contract`() {
         val account = Account(
             id = "acc-1",
