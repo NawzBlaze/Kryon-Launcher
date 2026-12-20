@@ -59,6 +59,19 @@ class KryonApplication : Application(), ImageLoaderFactory {
         LocalServerManager()
     }
 
+    /**
+     * Stable 128-bit invite token (32 hex): authorizes world-backup sync
+     * (KRYONSYNC/1) now and the S3 MQTT remote-start gate later — one secret,
+     * two planes (SERVER_ARCHITECTURE §3.3/§4). Generated once, persisted in
+     * the same prefs file the ViewModel already uses.
+     */
+    val inviteToken: String by lazy {
+        val prefs = getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
+        prefs.getString("invite_token", null)
+            ?: java.util.UUID.randomUUID().toString().replace("-", "")
+                .also { prefs.edit().putString("invite_token", it).apply() }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Keep :game process memory footprint minimal—all repositories initialize lazily on demand.

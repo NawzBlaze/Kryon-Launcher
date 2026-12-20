@@ -194,13 +194,15 @@ research first, magic optimization, minimal quality loss.
   process model, CPU/RAM budget math, the `KRYONSYNC/1` world-backup
   protocol (raw-socket rationale vs cleartext HTTP, single-writer
   invariant, SHA-256 verification, zip-slip guards), S3 MQTT plan.
-- [ ] S2: play-while-host budget enforcement (`-XX:ActiveProcessorCount`
-  pool sizing, co-run server heap step-down, launch-time client tier
-  override POTATO/LOW with visible banner), richer console (autoscroll +
-  copy), tier-polished defaults. → design in SERVER_ARCHITECTURE §2
-- [ ] S2.5: world backup sync — owner snapshots (`save-all flush` → zip →
-  SHA-256 → manifest, keep 5) streamed to every friend's launcher over
-  `KRYONSYNC/1` with verified restore into `saves/`. → SERVER_ARCHITECTURE §3
+- [x] **S2 shipped** (PR #39): play-while-host budget —
+  `-XX:ActiveProcessorCount` pool sizing, co-run server heap step-down,
+  launch-time client tier override POTATO/LOW with visible banner; console
+  autoscroll + Copy. → SERVER_ARCHITECTURE §2
+- [x] **S2.5 shipped** (world backup sync): owner snapshots
+  (`save-all flush` → zip → SHA-256 → manifest, keep 5, periodic 10 min +
+  on Stop + manual button) served over `KRYONSYNC/1` (raw socket, token
+  auth) with SHA-256-verified, zip-slip-guarded restore into `saves/`;
+  share line carries `host:port/token`. → SERVER_ARCHITECTURE §3
 - [ ] S3: MQTT invite gate + remote start for previous players (reuses the
   S2.5 invite token). → SERVER_ARCHITECTURE §4
 

@@ -280,7 +280,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
                         onBlockedPlay = viewModel::reportLaunchBlocked,
                         onStartServer = viewModel::serverStart,
-                        onStopServer = viewModel::serverStop
+                        onStopServer = viewModel::serverStop,
+                        onSyncCheck = viewModel::syncCheckBackups,
+                        onSyncRestore = viewModel::syncRestoreBackup,
+                        onSnapshotNow = viewModel::serverSnapshotNow
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,
