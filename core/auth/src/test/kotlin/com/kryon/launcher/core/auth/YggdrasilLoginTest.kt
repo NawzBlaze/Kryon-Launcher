@@ -34,12 +34,13 @@ class YggdrasilLoginTest {
             password = "secret",
             clientToken = "ct-1"
         )
+        // The repository's Json uses prettyPrint — colons are followed by a space.
         assertTrue(
             "Ely.by rejects authenticate without accept_agreement=true; got: $body",
-            body.contains("\"accept_agreement\":true")
+            body.contains("\"accept_agreement\": true")
         )
-        assertTrue(body.contains("\"username\":\"user@ely.by\""))
-        assertTrue(body.contains("\"clientToken\":\"ct-1\""))
+        assertTrue(body.contains("\"username\": \"user@ely.by\""))
+        assertTrue(body.contains("\"clientToken\": \"ct-1\""))
     }
 
     @Test
