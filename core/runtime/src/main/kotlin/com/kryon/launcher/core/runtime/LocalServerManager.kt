@@ -318,7 +318,7 @@ class LocalServerManager(
         runCatching {
             process.outputStream.bufferedWriter().use { writer ->
                 writer.write(command)
-                writer.write('\n')
+                writer.write("\n")
                 writer.flush()
             }
         }
