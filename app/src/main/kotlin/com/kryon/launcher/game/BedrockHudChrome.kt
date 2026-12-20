@@ -740,7 +740,7 @@ fun BoxScope.BedrockHudEditorPanel(
                         )
                     }
                 }
-                Row(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "All Buttons ${(layoutConfig.buttonScale * 100).roundToInt()}%",
