@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1150,13 +1155,39 @@ private fun LocalServerDialog(
                             }
                         }
                         if (log.isNotEmpty()) {
-                            Text(
-                                text = "Log",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LazyColumn(modifier = Modifier.height(110.dp)) {
-                                items(log.takeLast(8)) { line ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Log",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(
+                                        ClipData.newPlainText("KryonServerLog", log.joinToString("\n"))
+                                    )
+                                }) {
+                                    Text(text = "Copy", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            // Auto-scroll to the newest line: the console is only
+                            // useful if the tail is what you're looking at.
+                            val logScroll = rememberLazyListState()
+                            val visibleLog = log.takeLast(20)
+                            LaunchedEffect(visibleLog.size) {
+                                if (visibleLog.isNotEmpty()) {
+                                    logScroll.animateScrollToItem(visibleLog.size - 1)
+                                }
+                            }
+                            LazyColumn(
+                                state = logScroll,
+                                modifier = Modifier.height(110.dp)
+                            ) {
+                                items(visibleLog) { line ->
                                     Text(
                                         text = line,
                                         style = MaterialTheme.typography.labelSmall,

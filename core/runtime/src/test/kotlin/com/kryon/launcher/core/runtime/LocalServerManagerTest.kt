@@ -57,10 +57,40 @@ class LocalServerManagerTest {
         assertTrue(weak.contains("-XX:TieredStopAtLevel=1"))
         assertTrue(weak.contains("-Djava.awt.headless=true"))
 
+        // Play-while-host CPU budget (SERVER_ARCHITECTURE §2.2): pool sizing is
+        // capped, and IgnoreUnrecognizedVMOptions comes FIRST so a pre-8u191
+        // Java 8 ignores ActiveProcessorCount instead of refusing to boot.
+        assertTrue(weak.contains("-XX:ActiveProcessorCount=2"))
+        assertEquals("-XX:+IgnoreUnrecognizedVMOptions", weak.first())
+
         val strong = manager.serverJvmArgs(768, weakDevice = false)
         assertTrue(strong.contains("-Xmx768M"))
         assertTrue(strong.contains("-XX:+UseG1GC"))
         assertFalse(strong.contains("-XX:TieredStopAtLevel=1"))
+
+        // (cores − 2) clamped to [2, 6]: the client always keeps two cores,
+        // big phones never over-provision the server.
+        assertTrue(manager.serverJvmArgs(512, weakDevice = false, cpuCores = 8)
+            .contains("-XX:ActiveProcessorCount=6"))
+        assertTrue(manager.serverJvmArgs(512, weakDevice = false, cpuCores = 4)
+            .contains("-XX:ActiveProcessorCount=2"))
+        assertTrue(manager.serverJvmArgs(512, weakDevice = false, cpuCores = 16)
+            .contains("-XX:ActiveProcessorCount=6"))
+        assertTrue(manager.serverJvmArgs(512, weakDevice = false, cpuCores = 2)
+            .contains("-XX:ActiveProcessorCount=2"))
+    }
+
+    @Test
+    fun `co-run heap steps down one bracket when the client is already running`() {
+        assertEquals(512, manager.coRunHeapMb(768))
+        assertEquals(384, manager.coRunHeapMb(512))
+        assertEquals(256, manager.coRunHeapMb(384))
+        // Already at the floor: never below 256 MB.
+        assertEquals(256, manager.coRunHeapMb(256))
+        // Bands, not exact brackets: anything in [450, 700) steps to 384…
+        assertEquals(384, manager.coRunHeapMb(640))
+        // …and below the floor band passes through untouched.
+        assertEquals(200, manager.coRunHeapMb(200))
     }
 
     @Test

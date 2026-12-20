@@ -190,9 +190,19 @@ research first, magic optimization, minimal quality loss.
   dialog with EULA checkbox, world-copy checkbox, ≤3 GB warning, live
   address + Android share sheet, stop, and log tail; unit tests for preset,
   heap, JVM args, SHA-1 vector, world copy, EULA.
-- [ ] S2: play-while-host budget enforcement (auto-Potato client + server
-  heap re-plan when both run), richer console, tier-polished defaults.
-- [ ] S3: MQTT invite gate + remote start for previous players.
+- **Full design (read before coding): `docs/SERVER_ARCHITECTURE.md`** —
+  process model, CPU/RAM budget math, the `KRYONSYNC/1` world-backup
+  protocol (raw-socket rationale vs cleartext HTTP, single-writer
+  invariant, SHA-256 verification, zip-slip guards), S3 MQTT plan.
+- [ ] S2: play-while-host budget enforcement (`-XX:ActiveProcessorCount`
+  pool sizing, co-run server heap step-down, launch-time client tier
+  override POTATO/LOW with visible banner), richer console (autoscroll +
+  copy), tier-polished defaults. → design in SERVER_ARCHITECTURE §2
+- [ ] S2.5: world backup sync — owner snapshots (`save-all flush` → zip →
+  SHA-256 → manifest, keep 5) streamed to every friend's launcher over
+  `KRYONSYNC/1` with verified restore into `saves/`. → SERVER_ARCHITECTURE §3
+- [ ] S3: MQTT invite gate + remote start for previous players (reuses the
+  S2.5 invite token). → SERVER_ARCHITECTURE §4
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
