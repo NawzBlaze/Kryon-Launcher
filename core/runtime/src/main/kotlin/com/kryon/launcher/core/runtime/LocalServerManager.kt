@@ -5,6 +5,10 @@ import com.kryon.launcher.core.model.PerformanceTier
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedOutputStream
@@ -120,6 +124,196 @@ class LocalServerManager(
         onProgress("Server jar ready.")
         return jar
     }
+
+    /**
+     * Resolve, download and SHA-256-verify the PaperMC server jar for
+     * [mcVersion] through the Fill v3 downloads API (the old api.papermc.io/v2
+     * was sunset on 2026-07-01). Paper is required for the plugin system —
+     * crossplay (Geyser/Floodgate) and the version bridge
+     * (ViaVersion/ViaBackwards) do not run on vanilla.
+     *
+     * Same on-disk contract as vanilla (`server/server.jar`) so the boot
+     * command never changes. A `server/paper.sha256` marker records which
+     * build is on disk: the vanilla path re-verifies against Mojang's SHA-1,
+     * so switching engines re-downloads exactly once per switch.
+     */
+    fun ensurePaperJar(mcVersion: String, serverDir: File, onProgress: (String) -> Unit): File {
+        serverDir.mkdirs()
+        val jar = File(serverDir, "server.jar")
+        val marker = File(serverDir, PAPER_MARKER_FILE)
+
+        onProgress("Resolving Paper $mcVersion…")
+        val root = runCatching {
+            json.parseToJsonElement(httpGetWithUA(PAPER_BUILDS_URL + mcVersion, AUTOMATED_USER_AGENT))
+        }.getOrElse {
+            error("Paper isn't published for Minecraft $mcVersion — switch the server back to Vanilla.")
+        }
+        val builds = when {
+            root is JsonArray -> root
+            root is JsonObject -> root["builds"] as? JsonArray
+                ?: error("Unexpected Paper builds response.")
+            else -> error("Unexpected Paper builds response.")
+        }
+        val stable = builds.filterIsInstance<JsonObject>().firstOrNull {
+            it["channel"]?.jsonPrimitive?.contentOrNull == "STABLE"
+        } ?: error("Paper has no stable build for Minecraft $mcVersion yet — use Vanilla for now.")
+        val artifact = (stable["downloads"] as? JsonObject)?.get("server:default") as? JsonObject
+            ?: error("Paper build response has no default server download.")
+        val url = artifact["url"]?.jsonPrimitive?.contentOrNull
+            ?: error("Paper download URL missing from response.")
+        val expectedSha256 = ((artifact["checksums"] as? JsonObject)?.get("sha256")
+            ?.jsonPrimitive?.contentOrNull)?.trim()?.lowercase()
+            ?: error("Paper SHA-256 missing from response.")
+
+        if (jar.isFile && marker.isFile &&
+            marker.readText().trim().equals(expectedSha256, ignoreCase = true)
+        ) {
+            onProgress("Paper jar already present.")
+            return jar
+        }
+
+        onProgress("Downloading Paper server jar…")
+        val tmp = File(serverDir, "server.jar.part")
+        downloadToFile(url, tmp, onProgress, AUTOMATED_USER_AGENT, "Paper server jar")
+        val actualSha256 = sha256Of(tmp)
+        if (actualSha256 != expectedSha256) {
+            tmp.delete()
+            error("Paper jar SHA-256 mismatch (expected $expectedSha256, got $actualSha256).")
+        }
+        if (jar.exists()) jar.delete()
+        if (!tmp.renameTo(jar)) {
+            tmp.copyTo(jar, overwrite = true)
+            tmp.delete()
+        }
+        marker.writeText(expectedSha256)
+        onProgress("Paper jar ready.")
+        return jar
+    }
+
+    /**
+     * Install or remove the plugin set the owner enabled for this server
+     * (`server/plugins/`). The toggles are authoritative: switching a feature
+     * OFF deletes its jars so nothing keeps running behind the owner's back.
+     * Returns the labels of the plugins that are installed when this returns.
+     */
+    fun ensureServerPlugins(
+        serverDir: File,
+        crossplay: Boolean,
+        versionBridge: Boolean,
+        onProgress: (String) -> Unit
+    ): List<String> {
+        val pluginsDir = File(serverDir, "plugins")
+        pluginsDir.mkdirs()
+        val installed = mutableListOf<String>()
+
+        fun sync(name: String, want: Boolean, label: String, url: () -> String) {
+            val file = File(pluginsDir, name)
+            if (!want) {
+                if (file.exists()) {
+                    file.delete()
+                    onProgress("$label is off — plugin removed.")
+                }
+                return
+            }
+            if (!(file.isFile && file.length() > MIN_PLUGIN_BYTES)) {
+                onProgress("Installing $label…")
+                val tmp = File(pluginsDir, "$name.part")
+                downloadToFile(url(), tmp, onProgress, AUTOMATED_USER_AGENT, label)
+                if (!tmp.isFile || tmp.length() <= MIN_PLUGIN_BYTES || !looksLikeJar(tmp)) {
+                    tmp.delete()
+                    error("$label download was not a valid plugin jar — check your connection and retry.")
+                }
+                if (file.exists()) file.delete()
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    tmp.delete()
+                }
+            }
+            installed += label
+        }
+
+        sync("ViaVersion.jar", versionBridge, "ViaVersion") {
+            githubLatestJarUrl("ViaVersion", "ViaVersion", "ViaVersion-")
+        }
+        sync("ViaBackwards.jar", versionBridge, "ViaBackwards") {
+            githubLatestJarUrl("ViaVersion", "ViaBackwards", "ViaBackwards-")
+        }
+        sync("Geyser.jar", crossplay, "Geyser (crossplay)") { GEYSER_JAR_URL }
+        sync("Floodgate.jar", crossplay, "Floodgate (crossplay)") { FLOODGATE_JAR_URL }
+        return installed
+    }
+
+    /** Latest release asset matching `prefix*.jar` from a GitHub repo (ViaVersion publishes jars this way). */
+    private fun githubLatestJarUrl(owner: String, repo: String, prefix: String): String {
+        val root = json.parseToJsonElement(
+            httpGetWithUA("https://api.github.com/repos/$owner/$repo/releases/latest", AUTOMATED_USER_AGENT)
+        ) as? JsonObject ?: error("Unexpected GitHub release response for $repo.")
+        val assets = root["assets"] as? JsonArray ?: error("Latest $repo release has no assets.")
+        val url = assets.filterIsInstance<JsonObject>().firstOrNull { asset ->
+            val name = asset["name"]?.jsonPrimitive?.contentOrNull ?: ""
+            name.startsWith(prefix) && name.endsWith(".jar")
+        }?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+            ?: error("No $prefix*.jar asset in the latest $repo release.")
+        return url
+    }
+
+    /** Stream [url] to [tmp] with10% progress steps. [label] names the thing being fetched. */
+    private fun downloadToFile(
+        url: String,
+        tmp: File,
+        onProgress: (String) -> Unit,
+        userAgentHeader: String,
+        label: String
+    ) {
+        val request = Request.Builder().url(url).header("User-Agent", userAgentHeader).build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("$label download failed (HTTP ${response.code}).")
+            val body = response.body ?: error("Empty $label response.")
+            val total = body.contentLength()
+            body.byteStream().use { input ->
+                tmp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var done = 0L
+                    var lastPercent = -10
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        done += read
+                        if (total > 0) {
+                            val percent = (done * 100 / total).toInt()
+                            if (percent >= lastPercent + 10) {
+                                lastPercent = percent
+                                onProgress("Downloading $label… $percent%")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    /** ZIP local-file-header or end-of-central-directory magic — real jars start with PK. */
+    private fun looksLikeJar(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val head = ByteArray(2)
+            val read = input.read(head)
+            read == 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()
+        }
+    }.getOrDefault(false)
 
     /** Per-session RCON password (32 hex chars) for the device-private `server/` dir. */
     fun newRconPassword(): String = MinecraftRcon.newRconPassword()
@@ -583,8 +777,11 @@ class LocalServerManager(
         else -> "Unexpected response: ${header.take(120)}"
     }
 
-    private fun httpGet(url: String): String {
-        val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
+    private fun httpGet(url: String): String = httpGetWithUA(url, userAgent)
+
+    /** GET with an explicit User-Agent — some hosts (Fill v3) require a descriptive one. */
+    private fun httpGetWithUA(url: String, userAgentHeader: String): String {
+        val request = Request.Builder().url(url).header("User-Agent", userAgentHeader).build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code} while fetching $url")
             return response.body?.string() ?: error("Empty response from $url")
@@ -607,6 +804,24 @@ class LocalServerManager(
     companion object {
         const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val SERVER_PORT = 25565
+
+        /** PaperMC Fill v3 — versions/{mcVersion}/builds (v2 api.papermc.io sunset 2026-07-01). */
+        const val PAPER_BUILDS_URL = "https://fill.papermc.io/v3/projects/paper/versions/"
+        /** Records which Paper build `server.jar` is; the vanilla path ignores it (SHA-1 vs Mojang). */
+        const val PAPER_MARKER_FILE = "paper.sha256"
+        /**
+         * Fill v3 rejects generic UAs (curl/default) — must identify the app
+         * and carry a contact URL. Used for Fill + GitHub API + GeyserMC.
+         */
+        const val AUTOMATED_USER_AGENT =
+            "Kryon-Launcher (https://github.com/NawzBlaze/Kryon-Launcher)"
+        /** GeyserMC download API —302 to the jar (OkHttp follows redirects). */
+        const val GEYSER_JAR_URL =
+            "https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/geyser.jar"
+        const val FLOODGATE_JAR_URL =
+            "https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/floodgate.jar"
+        /** Anything at or below this is an error page, not a plugin jar. */
+        const val MIN_PLUGIN_BYTES = 10_000L
 
         /** Device-private file holding the per-session RCON password. */
         const val RCON_PASSWORD_FILE = ".kryon_rcon"

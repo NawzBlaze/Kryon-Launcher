@@ -82,6 +82,7 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.model.ServerEngine
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
@@ -123,6 +124,12 @@ fun InstancesScreen(
     onSnapshotNow: () -> Unit = {},
     onToggleRemoteStart: (Boolean) -> Unit = {},
     onUpdateServerMotd: (String) -> Unit = {},
+    serverEngine: ServerEngine = ServerEngine.VANILLA,
+    onUpdateServerEngine: (ServerEngine) -> Unit = {},
+    serverCrossplay: Boolean = false,
+    onUpdateServerCrossplay: (Boolean) -> Unit = {},
+    serverVersionBridge: Boolean = false,
+    onUpdateServerVersionBridge: (Boolean) -> Unit = {},
     onToggleRemoteFriend: (String, Boolean) -> Unit = { _, _ -> },
     onRemoteStart: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -726,6 +733,12 @@ fun InstancesScreen(
             onRemoteStart = onRemoteStart,
             serverMotd = active.settings.serverMotd,
             onUpdateServerMotd = onUpdateServerMotd,
+            serverEngine = active.settings.serverEngine,
+            onUpdateServerEngine = onUpdateServerEngine,
+            serverCrossplay = active.settings.serverCrossplay,
+            onUpdateServerCrossplay = onUpdateServerCrossplay,
+            serverVersionBridge = active.settings.serverVersionBridge,
+            onUpdateServerVersionBridge = onUpdateServerVersionBridge,
             remoteFriends = state.remoteFriends,
             onToggleRemoteFriend = onToggleRemoteFriend,
             onDismiss = { showServerDialog = false }
@@ -1011,6 +1024,12 @@ private fun LocalServerDialog(
     onRemoteStart: (String, String) -> Unit,
     serverMotd: String,
     onUpdateServerMotd: (String) -> Unit,
+    serverEngine: ServerEngine,
+    onUpdateServerEngine: (ServerEngine) -> Unit,
+    serverCrossplay: Boolean,
+    onUpdateServerCrossplay: (Boolean) -> Unit,
+    serverVersionBridge: Boolean,
+    onUpdateServerVersionBridge: (Boolean) -> Unit,
     remoteFriends: List<RemoteFriend>,
     onToggleRemoteFriend: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -1080,6 +1099,75 @@ private fun LocalServerDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        // Engine + plugin features — the "server ke features"
+                        // section: Paper unlocks crossplay and version bridging.
+                        Text(
+                            text = "Server type",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onUpdateServerEngine(ServerEngine.VANILLA) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (serverEngine == ServerEngine.VANILLA) "✓ Vanilla" else "Vanilla",
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onUpdateServerEngine(ServerEngine.PAPER) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (serverEngine == ServerEngine.PAPER) "✓ Paper (plugins)" else "Paper (plugins)",
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (serverEngine == ServerEngine.PAPER) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = "Crossplay", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = "Bedrock players on phone & console join — installs Geyser + Floodgate",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = serverCrossplay,
+                                    onCheckedChange = onUpdateServerCrossplay
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = "Version bridge", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = "Older & newer Minecraft versions join — installs ViaVersion + ViaBackwards",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = serverVersionBridge,
+                                    onCheckedChange = onUpdateServerVersionBridge
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Switch to Paper for crossplay, ViaVersion and other plugins.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (phase == ServerPhase.ERROR) {
                             Text(
                                 text = message,
