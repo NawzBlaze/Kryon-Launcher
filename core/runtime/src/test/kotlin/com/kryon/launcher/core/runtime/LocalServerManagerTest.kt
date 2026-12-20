@@ -87,8 +87,10 @@ class LocalServerManagerTest {
         assertEquals(256, manager.coRunHeapMb(384))
         // Already at the floor: never below 256 MB.
         assertEquals(256, manager.coRunHeapMb(256))
-        // Unknown brackets pass through untouched.
-        assertEquals(640, manager.coRunHeapMb(640))
+        // Bands, not exact brackets: anything in [450, 700) steps to 384…
+        assertEquals(384, manager.coRunHeapMb(640))
+        // …and below the floor band passes through untouched.
+        assertEquals(200, manager.coRunHeapMb(200))
     }
 
     @Test
