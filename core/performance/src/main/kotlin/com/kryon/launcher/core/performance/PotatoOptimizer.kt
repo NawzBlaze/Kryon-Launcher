@@ -273,10 +273,16 @@ object PotatoOptimizer {
         is64Bit: Boolean = true,
         totalRamMb: Int? = null
     ): List<String> {
-        // Balanced used to commit 512 MB up front; G1 grows on demand, so a 256 MB
-        // floor boots the JVM faster on mid-range flash with zero sustained cost.
-        val xmsTarget = if (tier == PerformanceTier.HIGH) 512 else 256
-        val xmsMb = minOf(xmsTarget, heapMb)
+        // Fixed heap: Xms == Xmx. The old256 MB floor + eager shrink ratios
+        // (MinHeapFreeRatio=20/MaxHeapFreeRatio=40 on Potato/Low) created a
+        // shrink→grow thrash: SerialGC shrank the heap after quiet moments,
+        // then walking into new chunks forced an expansion, and heap expansion
+        // under allocation pressure costs a stop-the-world full GC — the field
+        // report's "FPS drops from 40 to 2 for 1-2 s while moving" hitch. With
+        // Xms=Xmx and no AlwaysPreTouch only address space is reserved (pages
+        // are touched lazily), so boot cost stays ~zero and the heap never
+        // churns: young collections only, until the live set genuinely fills.
+        val xmsMb = heapMb
         val base = mutableListOf(
             "-Xms${xmsMb}M",
             "-Xmx${heapMb}M",
@@ -307,8 +313,6 @@ object PotatoOptimizer {
                 }
                 add("-XX:MaxMetaspaceSize=256m")
                 add("-XX:ReservedCodeCacheSize=32m")
-                add("-XX:MinHeapFreeRatio=20")
-                add("-XX:MaxHeapFreeRatio=40")
                 add("-XX:MaxTenuringThreshold=15")
                 add("-XX:SurvivorRatio=8")
             }
@@ -317,8 +321,6 @@ object PotatoOptimizer {
                     "-XX:+UseSerialGC",
                     "-XX:MaxMetaspaceSize=320m",
                     "-XX:ReservedCodeCacheSize=48m",
-                    "-XX:MinHeapFreeRatio=20",
-                    "-XX:MaxHeapFreeRatio=40",
                     "-XX:MaxTenuringThreshold=15",
                     "-XX:SurvivorRatio=8"
                 )

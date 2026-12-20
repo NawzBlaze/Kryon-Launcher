@@ -610,6 +610,38 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `fixed-heap plans keep Xms equal to Xmx through the launch-time heap override`() {
+        val account = Account("1", "Player", "00000000-0000-0000-0000-000000000004", AuthType.OFFLINE)
+        // PotatoOptimizer ships Xms == Xmx (fixed heap = no SerialGC expand/shrink
+        // hitch). When the launch-time override lowers the heap — stale instance
+        // setting + version floor math here (400 MB → floor 1400, plan 1536) —
+        // Xms must fall with Xmx: above it aborts JVM startup, back to a small
+        // floor reintroduces the hitch.
+        val fixedPlan = basePlan().copy(
+            recommendedMaxMemoryMb = 1536,
+            jvmArgs = listOf("-Xms1536M", "-Xmx1536M", "-XX:+UseSerialGC")
+        )
+        val instance = MinecraftInstance(
+            id = "fixed-heap",
+            name = "Fixed",
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.FABRIC,
+            settings = com.kryon.launcher.core.model.InstanceSettings(maxMemoryMb = 400)
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = instance,
+            instanceDir = File("/data/instances/fixed-heap"),
+            account = account,
+            plan = fixedPlan,
+            authlibInjectorJarPath = ""
+        )
+        assertTrue(spec.jvmArgs.contains("-Xmx1400M"))
+        val xms = spec.jvmArgs.first { it.startsWith("-Xms") }
+        val xmx = spec.jvmArgs.first { it.startsWith("-Xmx") }
+        assertEquals(xmx.replace("-Xmx", "-Xms"), xms)
+    }
+
+    @Test
     fun `clampJvmHeapToAvailableRam shrinks the heap to the live budget and never raises it`() {
         val args = listOf("-Xms512M", "-Xmx1536M", "-XX:+UseG1GC")
 

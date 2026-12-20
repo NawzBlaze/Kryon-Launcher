@@ -39,13 +39,15 @@ class PotatoOptimizerTest {
         // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
         assertEquals(260, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
-        assertTrue(plan.jvmArgs.contains("-Xms256M"))
+        // Fixed heap: Xms == Xmx — the old256 MB floor + shrink ratios caused
+        // SerialGC shrink→grow thrash (the 1-2 s full-GC hitch while walking).
+        assertTrue(plan.jvmArgs.contains("-Xms512M"))
         assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
-        // Lean potato JVM footprint: C1-only, one compiler thread, shrinkable heap.
+        // Lean potato JVM footprint: C1-only, one compiler thread, fixed heap.
         assertTrue(plan.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
         assertTrue(plan.jvmArgs.contains("-XX:CICompilerCount=1"))
-        assertTrue(plan.jvmArgs.contains("-XX:MinHeapFreeRatio=20"))
-        assertTrue(plan.jvmArgs.contains("-XX:MaxHeapFreeRatio=40"))
+        assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })
+        assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MaxHeapFreeRatio") })
         assertTrue(plan.jvmArgs.contains("-XX:MaxMetaspaceSize=256m"))
         assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
         assertTrue(plan.jvmArgs.none { it.contains("AlwaysPreTouch") })
@@ -86,9 +88,10 @@ class PotatoOptimizerTest {
         )
         assertEquals(PerformanceTier.BALANCED, PotatoOptimizer.buildPlan(flagship).tier)
 
-        // Balanced no longer commits512 MB up front —256 MB boots the JVM faster.
+        // Fixed heap on every tier: Xms must equal Xmx (no expand/shrink churn).
         val balancedArgs = PotatoOptimizer.buildPlanForTier(entryPhone, PerformanceTier.BALANCED)
-        assertTrue(balancedArgs.jvmArgs.contains("-Xms256M"))
+        val balancedXmx = balancedArgs.jvmArgs.first { it.startsWith("-Xmx") }
+        assertTrue(balancedArgs.jvmArgs.contains(balancedXmx.replace("-Xmx", "-Xms")))
     }
 
     @Test
@@ -367,9 +370,12 @@ class PotatoOptimizerTest {
         val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.LOW, ModLoader.FABRIC)
 
         assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
-        // Previously only Potato had these; Low must also shrink the heap after world switches.
-        assertTrue(plan.jvmArgs.contains("-XX:MinHeapFreeRatio=20"))
-        assertTrue(plan.jvmArgs.contains("-XX:MaxHeapFreeRatio=40"))
+        // Shrink ratios are gone on Low too — fixed heap (Xms == Xmx) instead of
+        // shrink→grow thrash; Xms must match Xmx exactly.
+        assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })
+        assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MaxHeapFreeRatio") })
+        val lowXmx = plan.jvmArgs.first { it.startsWith("-Xmx") }
+        assertTrue(plan.jvmArgs.contains(lowXmx.replace("-Xmx", "-Xms")))
         // Tenuring/survivor tuning prevents premature promotion of short-lived chunk objects.
         assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
         assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
