@@ -15,6 +15,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -348,25 +349,29 @@ class LocalServerManager(
                 suffix++
             }
 
+            // Hash the ZIP BYTES (what actually travels over KRYONSYNC/1) —
+            // DigestOutputStream sits under the zip stream, so the manifest
+            // hash and the receiver's download hash always describe the same
+            // bytes (SERVER_ARCHITECTURE §3.1).
             val digest = MessageDigest.getInstance("SHA-256")
-            var hashedBytes = 0L
-            ZipOutputStream(BufferedOutputStream(zipFile.outputStream())).use { zip ->
-                worldDir.walkTopDown().forEach { source ->
-                    if (source == worldDir || !source.isFile) return@forEach
-                    if (source.name == "session.lock") return@forEach
-                    val entryName = source.relativeTo(worldDir).invariantSeparatorsPath
-                    zip.putNextEntry(ZipEntry(entryName))
-                    source.inputStream().use { input ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            zip.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
+            zipFile.outputStream().use { fileOut ->
+                val digestOut = DigestOutputStream(fileOut, digest)
+                ZipOutputStream(BufferedOutputStream(digestOut)).use { zip ->
+                    worldDir.walkTopDown().forEach { source ->
+                        if (source == worldDir || !source.isFile) return@forEach
+                        if (source.name == "session.lock") return@forEach
+                        val entryName = source.relativeTo(worldDir).invariantSeparatorsPath
+                        zip.putNextEntry(ZipEntry(entryName))
+                        source.inputStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                zip.write(buffer, 0, read)
+                            }
                         }
+                        zip.closeEntry()
                     }
-                    zip.closeEntry()
-                    hashedBytes += source.length()
                 }
             }
             val sha256 = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
@@ -375,7 +380,7 @@ class LocalServerManager(
             // never tie, or a stable sort could rotate away the newest zip.
             val newestMs = current.snapshots.maxOfOrNull { it.createdMs } ?: 0L
             val createdMs = maxOf(System.currentTimeMillis(), newestMs + 1)
-            val entry = SnapshotEntry(zipFile.name, createdMs, hashedBytes, sha256)
+            val entry = SnapshotEntry(zipFile.name, createdMs, zipFile.length(), sha256)
             val merged = current.copy(
                 worldName = worldName.ifBlank { current.worldName },
                 mcVersion = mcVersion.ifBlank { current.mcVersion },
