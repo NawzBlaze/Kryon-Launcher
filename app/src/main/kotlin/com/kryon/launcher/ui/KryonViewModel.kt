@@ -46,6 +46,10 @@ import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LocalServerManager
+import com.kryon.launcher.core.runtime.RemoteCommand
+import com.kryon.launcher.core.runtime.RemoteStartProtocol
+import com.kryon.launcher.core.runtime.RemoteStartSession
+import com.kryon.launcher.core.runtime.RemoteStatus
 import com.kryon.launcher.core.runtime.SnapshotServer
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
@@ -104,6 +108,9 @@ data class KryonUiState(
     val syncWorldName: String? = null,
     val syncStatus: String? = null,
     val syncBusy: Boolean = false,
+    /** S3 remote start (SERVER_ARCHITECTURE §4): user opt-in + gate link state. */
+    val remoteStartEnabled: Boolean = false,
+    val remoteGateState: String = "off",
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
@@ -202,6 +209,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // S3 remote start: register the gate responder BEFORE anything can
+        // publish to <inviteToken>/cmd, then restore the user's opt-in.
+        app.remoteGateListener = { state -> _uiState.update { it.copy(remoteGateState = state) } }
+        app.remoteStartHandler = { command -> handleRemoteCommand(command) }
+        val remoteEnabled = prefs.getBoolean("remote_start_enabled", false)
+        _uiState.update {
+            it.copy(
+                remoteStartEnabled = remoteEnabled,
+                remoteGateState = if (remoteEnabled) "connecting" else "off"
+            )
+        }
+        if (remoteEnabled) startRemoteGateService()
+
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             runCatching { bootstrap() }.onFailure { err ->
                 android.util.Log.e("KryonLauncher", "Bootstrap failed", err)
@@ -213,6 +233,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        // Gate keeps running (foreground service) but answers "Launcher not
+        // open" until a fresh ViewModel re-registers.
+        app.remoteGateListener = null
+        app.remoteStartHandler = null
+        super.onCleared()
     }
 
     private suspend fun bootstrap() {
@@ -1027,6 +1055,168 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 tmp.delete()
+            }
+        }
+    }
+
+    // ------------------------- S3 remote start --------------------------
+
+    /** Server-dialog toggle: user opt-in for the MQTT gate (foreground service). */
+    fun toggleRemoteStart(enabled: Boolean) {
+        prefs.edit().putBoolean("remote_start_enabled", enabled).apply()
+        _uiState.update {
+            it.copy(
+                remoteStartEnabled = enabled,
+                remoteGateState = if (enabled) "connecting" else "off"
+            )
+        }
+        if (enabled) {
+            // Best-effort: OEM battery managers otherwise freeze the gate while
+            // the phone idles — exactly when friends want to start the server.
+            val pm = app.getSystemService(android.os.PowerManager::class.java)
+            val alreadyUnrestricted = pm?.isIgnoringBatteryOptimizations(app.packageName) == true
+            if (!alreadyUnrestricted) {
+                runCatching {
+                    val intent = Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:${app.packageName}")
+                    )
+                    app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            startRemoteGateService()
+        } else {
+            runCatching { app.stopService(Intent(app, com.kryon.launcher.RemoteStartService::class.java)) }
+            app.remoteStartGate.stop()
+        }
+    }
+
+    private fun startRemoteGateService() {
+        runCatching {
+            app.startForegroundService(Intent(app, com.kryon.launcher.RemoteStartService::class.java))
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    remoteStartEnabled = false,
+                    remoteGateState = "off",
+                    statusBanner = "Remote start unavailable: ${err.message}"
+                )
+            }
+            prefs.edit().putBoolean("remote_start_enabled", false).apply()
+        }
+    }
+
+    /**
+     * Gate responder — runs on the gate's thread, must stay quick. `start`
+     * boots the currently selected profile (owner keeps the profile they
+     * want hosted selected; documented in SERVER_ARCHITECTURE §4).
+     */
+    private fun handleRemoteCommand(command: RemoteCommand): RemoteStatus {
+        val phase = _uiState.value.serverPhase
+        return when (command.op) {
+            RemoteStartProtocol.OP_STATUS -> remoteStatusFor(command.reqId)
+            RemoteStartProtocol.OP_START -> when (phase) {
+                ServerPhase.RUNNING, ServerPhase.PREPARING -> remoteStatusFor(command.reqId)
+                ServerPhase.STOPPING -> RemoteStatus(
+                    reqId = command.reqId,
+                    state = "stopping",
+                    msg = "Waiting for the current session to stop."
+                )
+                else -> {
+                    if (_uiState.value.activeInstance == null) {
+                        RemoteStatus(command.reqId, state = "error", msg = "No profile selected on the owner's launcher.")
+                    } else {
+                        serverStart(copyWorld = true)
+                        RemoteStatus(command.reqId, state = "starting", msg = "Starting…")
+                    }
+                }
+            }
+            RemoteStartProtocol.OP_STOP -> {
+                if (phase == ServerPhase.RUNNING) serverStop()
+                RemoteStatus(
+                    reqId = command.reqId,
+                    state = if (phase == ServerPhase.RUNNING) "stopping" else "stopped"
+                )
+            }
+            else -> RemoteStatus(command.reqId, state = "error", msg = "Unknown op.")
+        }
+    }
+
+    private fun remoteStatusFor(reqId: String): RemoteStatus {
+        val phase = _uiState.value.serverPhase
+        val state = when (phase) {
+            ServerPhase.RUNNING -> "running"
+            ServerPhase.PREPARING -> "starting"
+            ServerPhase.STOPPING -> "stopping"
+            ServerPhase.ERROR -> "error"
+            ServerPhase.IDLE -> "stopped"
+        }
+        return RemoteStatus(
+            reqId = reqId,
+            state = state,
+            addr = _uiState.value.serverAddress.orEmpty(),
+            msg = _uiState.value.serverMessage
+        )
+    }
+
+    /**
+     * Friend side: ask the owner's gate to start/refresh. One MQTT session,
+     * then poll status until the server is up (or fail with the owner's
+     * error text). The join address arrives in the status reply — friends
+     * never need the owner's IP up front.
+     */
+    fun remoteOwnerRequest(target: String, op: String) {
+        if (_uiState.value.syncBusy) return
+        val parsed = runCatching { app.localServerManager.parseSyncTarget(target) }
+        if (parsed.isFailure) {
+            _uiState.update {
+                it.copy(syncStatus = parsed.exceptionOrNull()?.message ?: "Paste the owner's backup address first.")
+            }
+            return
+        }
+        val token = parsed.getOrThrow().third
+        _uiState.update {
+            it.copy(
+                syncBusy = true,
+                syncStatus = if (op == RemoteStartProtocol.OP_START) "Asking the owner's launcher…" else "Checking…"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val session = RemoteStartSession(token)
+            try {
+                if (!session.connect()) {
+                    error("Couldn't reach the remote brokers — check the internet connection.")
+                }
+                val ack = session.send(op)
+                    ?: error("The owner's launcher didn't answer. Is their Remote start toggle on?")
+                val finalStatus = if (op == RemoteStartProtocol.OP_START && ack.state !in setOf("error", "running")) {
+                    _uiState.update { it.copy(syncStatus = "Owner is starting the server…") }
+                    val deadline = System.currentTimeMillis() + 45_000
+                    var last = ack
+                    while (System.currentTimeMillis() < deadline) {
+                        delay(2_500)
+                        session.send(RemoteStartProtocol.OP_STATUS)?.let { last = it }
+                        if (last.state == "running" || last.state == "error") break
+                    }
+                    when (last.state) {
+                        "running" -> "Server is UP at ${last.addr.ifBlank { "?" }} — join via Multiplayer → Direct Connection."
+                        "error" -> "Owner's server failed: ${last.msg.ifBlank { "see their console log" }}"
+                        else -> "Start request sent, but the server didn't come up in time."
+                    }
+                } else {
+                    when (ack.state) {
+                        "running" -> "Owner's server is UP at ${ack.addr.ifBlank { "?" }} — join via Multiplayer → Direct Connection."
+                        "error" -> "Owner said: ${ack.msg.ifBlank { "error" }}"
+                        "stopped" -> "Owner's server is stopped."
+                        else -> "Owner's server: ${ack.state}."
+                    }
+                }
+                _uiState.update { it.copy(syncStatus = finalStatus) }
+            } catch (t: Throwable) {
+                _uiState.update { it.copy(syncStatus = "Remote start failed: ${t.message}") }
+            } finally {
+                session.close()
+                _uiState.update { it.copy(syncBusy = false) }
             }
         }
     }

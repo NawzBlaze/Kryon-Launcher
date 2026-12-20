@@ -25,3 +25,8 @@
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
+
+# S3 remote start: Paho MQTT (no reflection we rely on, but keep it whole —
+# a shrunk-out reconnect path would silently break the friend invite gate).
+-keep class org.eclipse.paho.** { *; }
+-dontwarn org.eclipse.paho.**

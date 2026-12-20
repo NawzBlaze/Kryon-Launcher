@@ -176,20 +176,36 @@ Failure modes and behaviour:
 | Port 25566 already in use | sync endpoint disabled with a log line; the game server itself is unaffected |
 | Owner presses Stop | final snapshot is taken **before** the sync endpoint shuts down |
 
-##4. Remote start (S3, planned — do not implement without re-reading this)
+##4. Remote start (S3, shipped)
 
 Control plane vs data plane are separate problems (phone is behind carrier
 NAT):
 
-- **Control**: public MQTT broker over TLS, no backend we run. Owner's gate
-  subscribes `<inviteToken>/cmd`; friends who played (they hold the token
-  from §3.3) may publish `start`/`stop`/`status`. 128-bit token = the
-  authorization; rotate to revoke. Broker-operator visibility is an accepted
-  threat-model cost, documented here so nobody "discovers" it later.
-- **Data**: v1 remote start targets **same-WiFi friends** (they receive the
-  LAN address in the invite flow). Internet data plane (Tailscale/playit)
-  = phase2b, separate research spike.
-- S3 must reuse the exact token from §3.3 — one secret, two planes.
+- **Control**: public MQTT brokers over TLS (`broker.emqx.io`,
+  `broker.hivemq.com`, `test.mosquitto.org` — all8883, no backend we run,
+  `RemoteStartGate` rotates + exponential backoff2→30 s). The owner's gate
+  subscribes `<inviteToken>/cmd`; friends who hold the token (§3.3) publish
+  `start`/`stop`/`status` with a `reqId`, the gate answers on
+  `<token>/status` echoing the `reqId`. Strict decode: unknown ops and
+  blank `reqId`s are dropped, never dispatched. 128-bit token = the
+  authorization; rotate to revoke. **Broker-operator visibility is an
+  accepted threat-model cost** — documented here so nobody "discovers" it
+  later; TLS protects against passive LAN observers only.
+- **Gate hosting**: user-opt-in **foreground service**
+  (`RemoteStartService`, `specialUse` type) — started only from the Server
+  dialog toggle, with a best-effort battery-optimization exemption prompt
+  (OEM killers otherwise freeze the gate exactly when friends call).
+  `START_STICKY` survives low-memory kills. No UI alive → responder
+  answers `error: launcher not open` instead of hanging the friend.
+- **Instance targeting (v1 decision)**: `start` boots the **currently
+  selected profile** on the owner's launcher — zero races with the
+  selection pipeline; owners who want a specific profile hosted keep it
+  selected (it's the one they just played). `copyWorld` stays safe
+  (never-clobber, §3).
+- **Data**: v1 remote start targets **same-WiFi friends** — the status
+  reply carries `ip:25565` for Direct Connection; friends never need the
+  owner's IP up front (MQTT is topic-addressed). Internet data plane
+  (Tailscale/playit) = phase2b, separate research spike.
 
 ##5. Standing rules for this subsystem
 - The server world has exactly one writer: the owner's server process.

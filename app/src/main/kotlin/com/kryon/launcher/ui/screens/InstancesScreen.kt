@@ -88,6 +88,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
+import com.kryon.launcher.core.runtime.RemoteStartProtocol
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.ServerPhase
 import com.kryon.launcher.ui.SyncBackup
@@ -121,7 +122,9 @@ fun InstancesScreen(
     onStopServer: () -> Unit = {},
     onSyncCheck: (String) -> Unit = {},
     onSyncRestore: (String) -> Unit = {},
-    onSnapshotNow: () -> Unit = {}
+    onSnapshotNow: () -> Unit = {},
+    onToggleRemoteStart: (Boolean) -> Unit = {},
+    onRemoteStart: (String, String) -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
@@ -777,11 +780,15 @@ fun InstancesScreen(
             syncStatus = state.syncStatus,
             syncBackups = state.syncBackups,
             syncBusy = state.syncBusy,
+            remoteStartEnabled = state.remoteStartEnabled,
+            remoteGateState = state.remoteGateState,
             onStart = onStartServer,
             onStop = onStopServer,
             onSyncCheck = onSyncCheck,
             onSyncRestore = onSyncRestore,
             onSnapshotNow = onSnapshotNow,
+            onToggleRemoteStart = onToggleRemoteStart,
+            onRemoteStart = onRemoteStart,
             onDismiss = { showServerDialog = false }
         )
     }
@@ -1054,11 +1061,15 @@ private fun LocalServerDialog(
     syncStatus: String?,
     syncBackups: List<SyncBackup>?,
     syncBusy: Boolean,
+    remoteStartEnabled: Boolean,
+    remoteGateState: String,
     onStart: (copyWorld: Boolean) -> Unit,
     onStop: () -> Unit,
     onSyncCheck: (String) -> Unit,
     onSyncRestore: (String) -> Unit,
     onSnapshotNow: () -> Unit,
+    onToggleRemoteStart: (Boolean) -> Unit,
+    onRemoteStart: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var acceptEula by remember { mutableStateOf(false) }
@@ -1121,6 +1132,34 @@ private fun LocalServerDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )
+                        }
+                        // S3 remote start: user opt-in for the MQTT gate.
+                        if (phase == ServerPhase.IDLE) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Remote start",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        text = when (remoteGateState) {
+                                            "connected" -> "Invited friends can start this server"
+                                            "connecting" -> "Connecting to the remote brokers…"
+                                            "reconnecting" -> "Reconnecting…"
+                                            else -> "Off"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = remoteStartEnabled,
+                                    onCheckedChange = onToggleRemoteStart
+                                )
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = acceptEula, onCheckedChange = { acceptEula = it })
@@ -1201,6 +1240,25 @@ private fun LocalServerDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                // S3: ask the owner's gate (MQTT) to boot the server.
+                                if (syncTarget.isNotBlank()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { onRemoteStart(syncTarget, RemoteStartProtocol.OP_START) },
+                                            enabled = !syncBusy,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(text = "Start owner's server", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onRemoteStart(syncTarget, RemoteStartProtocol.OP_STATUS) },
+                                            enabled = !syncBusy,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(text = "Status", maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }
