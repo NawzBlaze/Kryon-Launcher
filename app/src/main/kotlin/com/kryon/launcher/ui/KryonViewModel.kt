@@ -88,6 +88,12 @@ private const val SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000L
 /** Lifecycle of the on-device local server (Batch 11 S1). */
 enum class ServerPhase { IDLE, PREPARING, RUNNING, STOPPING, ERROR }
 
+/** One row of the server world picker's profile step. */
+data class ServerProfileEntry(val id: String, val name: String, val mcVersion: String)
+
+/** One row of the server world picker's world step (a folder in saves/). */
+data class ServerWorldEntry(val name: String, val lastPlayedMs: Long)
+
 /** One row of a friend's backup manifest (KRYONSYNC/1, SERVER_ARCHITECTURE §3). */
 data class SyncBackup(
     val name: String,
@@ -839,22 +845,36 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                 // Engine pick: PAPER resolves through the Fill v3 API and is
                 // what the plugin system needs; VANILLA keeps the Mojang jar.
+                // Any Paper failure (no stable build for this MC version, API
+                // unreachable) falls back to Vanilla with a log line — the
+                // server must always start ("100% working" gate).
                 val engine = instance.settings.serverEngine
-                val jar = when (engine) {
-                    ServerEngine.PAPER -> app.localServerManager.ensurePaperJar(mcVersion, serverDir) { message ->
-                        postServerMessage(message)
+                var effectiveEngine = engine
+                val jar = if (engine == ServerEngine.PAPER) {
+                    runCatching {
+                        app.localServerManager.ensurePaperJar(mcVersion, serverDir) { message ->
+                            postServerMessage(message)
+                        }
+                    }.getOrElse { err ->
+                        postServerMessage(
+                            "Paper unavailable for $mcVersion (${err.message}) — starting Vanilla instead."
+                        )
+                        effectiveEngine = ServerEngine.VANILLA
+                        app.localServerManager.ensureServerJar(mcVersion, serverDir) { message ->
+                            postServerMessage(message)
+                        }
                     }
-                    else -> app.localServerManager.ensureServerJar(mcVersion, serverDir) { message ->
+                } else {
+                    app.localServerManager.ensureServerJar(mcVersion, serverDir) { message ->
                         postServerMessage(message)
                     }
                 }
-                // Plugins follow the engine: on Vanilla the feature toggles are
-                // forced off (and any leftover jars removed) — vanilla has no
-                // plugin loader, so installing would be dead weight.
+                // Plugins follow the ACTUAL engine (a Paper fallback runs
+                // Vanilla, so the toggles are inert and leftover jars removed).
                 val plugins = app.localServerManager.ensureServerPlugins(
                     serverDir = serverDir,
-                    crossplay = engine == ServerEngine.PAPER && instance.settings.serverCrossplay,
-                    versionBridge = engine == ServerEngine.PAPER && instance.settings.serverVersionBridge
+                    crossplay = effectiveEngine == ServerEngine.PAPER && instance.settings.serverCrossplay,
+                    versionBridge = effectiveEngine == ServerEngine.PAPER && instance.settings.serverVersionBridge
                 ) { message -> postServerMessage(message) }
                 if (plugins.isNotEmpty()) {
                     postServerMessage("Plugins ready: ${plugins.joinToString(", ")}.")
@@ -874,12 +894,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 if (copyWorld) {
-                    postServerMessage("Copying your latest world…")
-                    val copied = app.localServerManager.copyLatestWorld(instanceDir, serverDir)
-                    postServerMessage(
-                        if (copied != null) "World '$copied' copied into the server."
-                        else "No singleplayer world found — starting a fresh one."
-                    )
+                    // World picker result: a chosen profile+world is synced in
+                    // once (marker keeps the LIVE server world across restarts);
+                    // no selection keeps the legacy latest-world copy. The
+                    // pending (synchronous) choice wins over the persisted one.
+                    val pendingChoice = pendingServerWorld
+                    pendingServerWorld = null
+                    val (chosenProfileId, chosenWorldName) = pendingChoice
+                        ?: (instance.settings.serverWorldInstanceId to instance.settings.serverWorldName)
+                    postServerMessage("Preparing the world…")
+                    if (chosenProfileId != null) {
+                        val ownerDir = app.instanceManager.instanceDir(chosenProfileId)
+                        val copied = app.localServerManager.syncChosenWorld(ownerDir, chosenWorldName, serverDir)
+                        postServerMessage(
+                            when {
+                                chosenWorldName == null -> "Starting a fresh world."
+                                copied != null -> "World '$copied' is ready in the server."
+                                else -> "Couldn't find world '$chosenWorldName' anymore — starting a fresh one."
+                            }
+                        )
+                    } else {
+                        val copied = app.localServerManager.copyLatestWorld(instanceDir, serverDir)
+                        postServerMessage(
+                            if (copied != null) "World '$copied' copied into the server."
+                            else "No singleplayer world found — starting a fresh one."
+                        )
+                    }
                 }
 
                 val heapBase = app.localServerManager.serverHeapMb(device.totalRamMb, mcVersion)
@@ -928,18 +968,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         putStringArrayListExtra(ServerHostService.EXTRA_JVM_ARGS, ArrayList(jvmArgs))
                     }
                 )
-                val address = app.localServerManager.lanAddress()
+                // NOT running yet: the phase stays PREPARING until the server
+                // has printed "Done (" AND the join port answers a TCP probe.
+                // The old code showed the address immediately after starting the
+                // service, so friends dialled 192.168.x.x:25565 while the JVM
+                // was still generating spawn — connection refused ("connect hi
+                // nahi hua"). monitorServerSession flips it to RUNNING.
                 _uiState.update {
                     it.copy(
-                        serverPhase = ServerPhase.RUNNING,
-                        serverMessage = "Running",
-                        serverAddress = "${address ?: "0.0.0.0"}:${LocalServerManager.SERVER_PORT}"
+                        serverPhase = ServerPhase.PREPARING,
+                        serverMessage = "Starting server — first run can take a few minutes…",
+                        serverAddress = null
                     )
                 }
-                startSnapshotEndpoint(serverDir, instance.name, mcVersion)
 
                 // No Process to waitFor — the JVM lives in :server. Tail
-                // server.log and watch .kryon_status until it exits, then settle.
+                // server.log, watch .kryon_status, gate readiness, then settle.
                 monitorServerSession(serverDir, instance.name, mcVersion)
             } catch (t: Throwable) {
                 serverStopping = false
@@ -1419,12 +1463,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val logFile = File(serverDir, "server.log")
         val spawnAtMs = System.currentTimeMillis()
 
-        fun tailLog() {
+        var sawDone = false
+        var readyProbeTries = 0
+
+        /** Returns true when a newly tailed line carried the "Done (" readiness banner. */
+        fun tailLog(): Boolean {
+            var done = false
             runCatching {
-                if (!logFile.isFile) return
+                if (!logFile.isFile) return false
                 val size = logFile.length()
                 if (size < serverLogOffset) serverLogOffset = 0 // truncated
-                if (size <= serverLogOffset) return
+                if (size <= serverLogOffset) return false
                 logFile.inputStream().use { ins ->
                     if (serverLogOffset > 0) ins.skip(serverLogOffset)
                     val bytes = ins.readBytes()
@@ -1435,13 +1484,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         String(bytes, 0, lastNewline + 1, Charsets.UTF_8)
                             .lineSequence()
                             .filter { it.isNotBlank() }
-                            .forEach { appendServerLog(it) }
+                            .forEach { line ->
+                                if (line.contains("Done (")) done = true
+                                appendServerLog(line)
+                            }
                         serverLogOffset += lastNewline + 1
                     } else if (bytes.size > 65_536) {
                         serverLogOffset += bytes.size // no newline in a huge chunk — drop it
                     }
                 }
             }
+            return done
         }
 
         fun settle(finalPhase: ServerPhase, message: String, clearAddress: Boolean) {
@@ -1464,9 +1517,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         while (_uiState.value.serverPhase == ServerPhase.RUNNING ||
+            _uiState.value.serverPhase == ServerPhase.PREPARING ||
             _uiState.value.serverPhase == ServerPhase.STOPPING
         ) {
-            tailLog()
+            if (tailLog()) sawDone = true
             val status = readServerStatus(serverDir)
             val timedOut = System.currentTimeMillis() - spawnAtMs
             when {
@@ -1511,6 +1565,57 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     return
                 }
             }
+            // Readiness gate: PREPARING → RUNNING only when the server has
+            // printed "Done (" AND the join port accepts a TCP connection.
+            // (The old code published the address before the socket existed.)
+            if (_uiState.value.serverPhase == ServerPhase.PREPARING) {
+                val listening = sawDone &&
+                    app.localServerManager.isPortListening("127.0.0.1", LocalServerManager.SERVER_PORT)
+                when {
+                    listening -> {
+                        val lan = app.localServerManager.lanAddress()
+                        val address = "${lan ?: "127.0.0.1"}:${LocalServerManager.SERVER_PORT}"
+                        _uiState.update {
+                            it.copy(
+                                serverPhase = ServerPhase.RUNNING,
+                                serverMessage = "Ready to join",
+                                serverAddress = address
+                            )
+                        }
+                        appendServerLog("Server ready — friends join at $address on the same WiFi.")
+                        // Self-probe the published address: a miss means the
+                        // string is wrong for this network (hotspot/VPN), and
+                        // the owner needs that BEFORE a friend tries.
+                        if (lan != null &&
+                            !app.localServerManager.isPortListening(lan, LocalServerManager.SERVER_PORT)
+                        ) {
+                            appendServerLog(
+                                "Heads-up: $address isn't reachable from this device — check the joining device is on the same WiFi (not a hotspot or VPN)."
+                            )
+                        }
+                        startSnapshotEndpoint(serverDir, worldName, mcVersion)
+                    }
+                    sawDone -> {
+                        readyProbeTries++
+                        if (readyProbeTries > 20) {
+                            settle(
+                                ServerPhase.ERROR,
+                                "The server said it was ready but the join port never opened — see the log below.",
+                                clearAddress = false
+                            )
+                            return
+                        }
+                    }
+                    System.currentTimeMillis() - spawnAtMs > 300_000 -> {
+                        settle(
+                            ServerPhase.ERROR,
+                            "Server didn't start within 5 minutes — see the log below.",
+                            clearAddress = false
+                        )
+                        return
+                    }
+                }
+            }
             delay(400)
         }
     }
@@ -1529,6 +1634,54 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
                         statusBanner = "Server name saved — applies at next start."
+                    )
+                }
+            }
+        }
+    }
+
+    /** Worlds (saves/) of a profile for the server world picker — background IO. */
+    suspend fun listInstanceWorlds(instanceId: String): List<ServerWorldEntry> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                File(app.instanceManager.instanceDir(instanceId), "saves")
+                    .listFiles()
+                    ?.filter { it.isDirectory && File(it, "level.dat").isFile }
+                    ?.map { ServerWorldEntry(it.name, it.lastModified()) }
+                    ?.sortedByDescending { it.lastPlayedMs }
+                    ?: emptyList()
+            }.getOrDefault(emptyList())
+        }
+
+    /**
+     * One-shot world choice set synchronously by the picker, read by
+     * serverStart before the async persist lands — otherwise the start would
+     * race the save and host the previous selection.
+     */
+    @Volatile
+    private var pendingServerWorld: Pair<String?, String?>? = null
+
+    /** Persist the world picker choice (profile + world, or profile-only = fresh). */
+    fun updateInstanceServerWorld(instanceId: String?, worldName: String?) {
+        pendingServerWorld = instanceId to worldName
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        serverWorldInstanceId = instanceId,
+                        serverWorldName = worldName
+                    )
+                )
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = when {
+                            instanceId == null -> "Server will use this profile's latest world."
+                            worldName == null -> "Server set to start a fresh world."
+                            else -> "Server world set to '$worldName'."
+                        }
                     )
                 }
             }
@@ -1598,9 +1751,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun serverStop() {
-        if (_uiState.value.serverPhase != ServerPhase.RUNNING) return
+        val phase = _uiState.value.serverPhase
+        // PREPARING is cancellable: the JVM may still be generating spawn, so
+        // RCON can't reach it — skip the graceful wait and hard-stop instead.
+        if (phase != ServerPhase.RUNNING && phase != ServerPhase.PREPARING) return
+        val cancelling = phase == ServerPhase.PREPARING
         serverStopping = true
-        _uiState.update { it.copy(serverPhase = ServerPhase.STOPPING, serverMessage = "Stopping — saving the world…") }
+        _uiState.update {
+            it.copy(
+                serverPhase = ServerPhase.STOPPING,
+                serverMessage = if (cancelling) "Cancelling — stopping the server…" else "Stopping — saving the world…"
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val instance = _uiState.value.activeInstance ?: return@launch
             val serverDir = File(app.instanceManager.instanceDir(instance.id), "server")
@@ -1608,6 +1770,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val password = app.localServerManager.readRconPassword(serverDir)
             val graceful = password != null &&
                 MinecraftRcon.exec("127.0.0.1", MinecraftRcon.PORT, password, "stop", timeoutMs = 5_000)
+            if (!graceful && cancelling) {
+                appendServerLog("Cancelling — stopping the server process.")
+                runCatching {
+                    app.startService(
+                        Intent(app, ServerHostService::class.java).setAction(ServerHostService.ACTION_KILL)
+                    )
+                }.onFailure { appendServerLog("Cancel failed: ${it.message}") }
+                return@launch
+            }
             if (!graceful) appendServerLog("Graceful stop failed — waiting, then forcing the server down.")
             // monitorServerSession settles the phase once the JVM exits; give it
             // ~12 s before hard-killing the :server process.

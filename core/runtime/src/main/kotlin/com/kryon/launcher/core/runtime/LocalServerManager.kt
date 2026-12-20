@@ -469,6 +469,56 @@ class LocalServerManager(
         return latest.name
     }
 
+    /**
+     * Make `server/world` match the world the owner picked in the start
+     * dialog (profile → world). The live server world is copied ONCE: a
+     * `.kryon_world` marker records which selection is inside, so restarting
+     * the same world keeps every block the session changed — switching to a
+     * different selection wipes and re-copies from the profile's saves.
+     *
+     * [worldName] null (with a chosen profile) = fresh world: wipe only.
+     * Returns the copied world's name, or null for a fresh/vanished world.
+     */
+    fun syncChosenWorld(ownerInstanceDir: File, worldName: String?, serverDir: File): String? {
+        serverDir.mkdirs()
+        val marker = File(serverDir, WORLD_MARKER_FILE)
+        val key = worldName ?: "fresh"
+        if (marker.isFile && marker.readText().trim() == key) return worldName
+
+        val target = File(serverDir, "world")
+        if (target.exists()) target.deleteRecursively()
+        if (worldName == null) {
+            marker.writeText(key)
+            return null
+        }
+        val source = File(File(ownerInstanceDir, "saves"), worldName)
+        if (!source.isDirectory || !File(source, "level.dat").isFile) {
+            // Chosen world vanished (deleted in the profile) — no marker, so the
+            // next start retries; the caller starts fresh this time.
+            return null
+        }
+        source.walkTopDown().forEach { s ->
+            val relative = s.relativeTo(source)
+            val destination = File(target, relative.path)
+            if (s.isDirectory) {
+                destination.mkdirs()
+            } else {
+                destination.parentFile?.mkdirs()
+                s.copyTo(destination, overwrite = true)
+            }
+        }
+        marker.writeText(key)
+        return worldName
+    }
+
+    /** True when a TCP connect to host:port answers within [timeoutMs]. */
+    fun isPortListening(host: String, port: Int, timeoutMs: Int = 1_500): Boolean = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), timeoutMs)
+            true
+        }
+    }.getOrDefault(false)
+
     fun writeEula(serverDir: File) {
         serverDir.mkdirs()
         File(serverDir, "eula.txt").writeText("eula=true\n")
@@ -809,6 +859,8 @@ class LocalServerManager(
         const val PAPER_BUILDS_URL = "https://fill.papermc.io/v3/projects/paper/versions/"
         /** Records which Paper build `server.jar` is; the vanilla path ignores it (SHA-1 vs Mojang). */
         const val PAPER_MARKER_FILE = "paper.sha256"
+        /** Which picked world currently lives in `server/world` (world-switch bookkeeping). */
+        const val WORLD_MARKER_FILE = ".kryon_world"
         /**
          * Fill v3 rejects generic UAs (curl/default) — must identify the app
          * and carry a contact URL. Used for Fill + GitHub API + GeyserMC.

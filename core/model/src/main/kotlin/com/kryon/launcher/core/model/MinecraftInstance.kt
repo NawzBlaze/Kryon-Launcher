@@ -75,9 +75,20 @@ data class InstanceSettings(
     /**
      * Version bridge (Paper only): ViaVersion + ViaBackwards let older AND
      * newer Minecraft clients join a server of this version. Applied at the
-     * next start; turning it off removes the two plugin jars.
+     * next start; turning it off removes the two plugin jar.
      */
-    val serverVersionBridge: Boolean = false
+    val serverVersionBridge: Boolean = false,
+    /**
+     * Profile whose world backs this server (world picker at start). Null =
+     * legacy behaviour: the active profile's latest singleplayer world.
+     * Set together with [serverWorldName]; id-only means "fresh world".
+     */
+    val serverWorldInstanceId: String? = null,
+    /**
+     * World folder name under `<serverWorldInstanceId>/saves/`. Null with an
+     * id = start a fresh world. Null id = legacy latest-world copy.
+     */
+    val serverWorldName: String? = null
 )
 
 @Serializable
