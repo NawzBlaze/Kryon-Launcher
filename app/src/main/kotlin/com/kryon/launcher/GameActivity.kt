@@ -1035,8 +1035,19 @@ class GameActivity : ComponentActivity() {
                     if (showExitConfirm) {
                         AlertDialog(
                             onDismissRequest = { showExitConfirm = false },
-                            title = { Text("Exit Minecraft?", fontWeight = FontWeight.Bold) },
-                            text = { Text("Save your world in the pause menu first to avoid losing progress. Exiting stops the game JVM process.") },
+                            title = { Text("Exit to launcher?", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Best safety first: pause menu → Save & Quit, then exit here."
+                                    )
+                                    Text(
+                                        "Exiting stops the game completely — your profile, mods and worlds stay exactly as they are, and Play starts it again any time.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
                             confirmButton = {
                                 Button(
                                     onClick = {
@@ -1044,10 +1055,10 @@ class GameActivity : ComponentActivity() {
                                         exitToLauncher(config)
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                ) { Text("Stop & Exit") }
+                                ) { Text("Exit Game") }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showExitConfirm = false }) { Text("Resume") }
+                                TextButton(onClick = { showExitConfirm = false }) { Text("Keep Playing") }
                             }
                         )
                     }
