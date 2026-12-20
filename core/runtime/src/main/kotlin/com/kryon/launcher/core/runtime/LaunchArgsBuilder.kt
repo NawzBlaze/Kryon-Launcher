@@ -503,16 +503,54 @@ object LaunchArgsBuilder {
      * - Java ≥ 20 + agent → keep the dump and opt in.
      * - Java < 20 + agent  → drop the whole CDS set (no dump, no map).
      * - No agent / use run → untouched (mapping an archive with an agent is fine).
+     *
+     * Two pitfalls this function exists to avoid (both shipped at some point):
+     * 1. POSITION: JLI stops parsing JVM options at the first non-option token
+     *    (the main class). Appending the opt-in at the END of the list put it
+     *    AFTER `mio.Wrapper`/`net.minecraft.client.main.Main`, so it became a
+     *    program argument — the JVM never saw it, the flag stayed false, and
+     *    every dump run died at init. The pair must be inserted BEFORE the
+     *    main-class section ([jvmOptionsEnd]).
+     * 2. LOCKED DIAGNOSTIC: `AllowArchivingWithJavaAgent` is KIND_DIAGNOSTIC
+     *    and `UnlockDiagnosticVMOptions` defaults to false in product builds
+     *    (`trueInDebug`), so passing the flag alone fails with "The unlock
+     *    option must precede". Both tokens travel together, unlock first.
      */
     internal fun reconcileCdsWithAgents(args: List<String>, javaMajor: Int): List<String> {
         if (args.none { it.startsWith("-XX:ArchiveClassesAtExit=") }) return args
         if (args.none { it.startsWith("-javaagent") }) return args
-        if (javaMajor >= 20) return args + "-XX:+AllowArchivingWithJavaAgent"
+        if (javaMajor >= 20) {
+            val insertAt = jvmOptionsEnd(args)
+            return args.subList(0, insertAt) +
+                listOf("-XX:+UnlockDiagnosticVMOptions", "-XX:+AllowArchivingWithJavaAgent") +
+                args.subList(insertAt, args.size)
+        }
         return args.filterNot {
             it == "-Xshare:auto" ||
                 it.startsWith("-XX:ArchiveClassesAtExit=") ||
                 it.startsWith("-XX:SharedArchiveFile=")
         }
+    }
+
+    /**
+     * Options in our argv that consume the NEXT token as their value. Used to
+     * find where the JVM-option section ends: insert new `-XX:` flags after the
+     * last option (and its separate value), i.e. immediately before the
+     * main-class section — anywhere later is a program argument, not a JVM flag.
+     */
+    private val MULTI_TOKEN_JVM_OPTIONS = setOf(
+        "-cp", "-classpath", "--add-exports", "--add-opens",
+        "-jar", "-agentpath", "-agentlib"
+    )
+
+    internal fun jvmOptionsEnd(args: List<String>): Int {
+        var lastOption = -1
+        for (i in args.indices) {
+            if (args[i].startsWith("-")) lastOption = i
+        }
+        if (lastOption < 0) return args.size
+        val end = if (args[lastOption] in MULTI_TOKEN_JVM_OPTIONS) lastOption + 2 else lastOption + 1
+        return end.coerceIn(0, args.size)
     }
 
     /**

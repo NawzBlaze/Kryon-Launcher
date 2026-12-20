@@ -934,7 +934,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val host = app.localServerManager.lanAddress()
             if (host != null) {
                 _uiState.update { it.copy(serverSyncPath = "$host:$port/${app.inviteToken}") }
-                appendServerLog("Backup sync live: $host:$port (token included in Share).")
+                appendServerLog("Backup sync ready on $host:$port — the restore link is included when you tap Share.")
             } else {
                 appendServerLog("Backup sync up on port $port, but no LAN address detected.")
             }

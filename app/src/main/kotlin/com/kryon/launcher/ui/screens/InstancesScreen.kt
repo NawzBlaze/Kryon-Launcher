@@ -3,6 +3,7 @@ package com.kryon.launcher.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1024,6 +1026,9 @@ private fun LocalServerDialog(
     var copyWorld by remember { mutableStateOf(true) }
     var showSync by remember { mutableStateOf(false) }
     var syncTarget by remember { mutableStateOf("") }
+    // Tap-to-copy feedback for the join address (the address is also
+    // long-press selectable via SelectionContainer).
+    var addressCopied by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val busy = phase == ServerPhase.PREPARING || phase == ServerPhase.STOPPING
 
@@ -1273,19 +1278,48 @@ private fun LocalServerDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = address ?: "…detecting address",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        // Selectable text + tap-to-copy: the address is the one
+                        // thing friends actually need, so make it trivial to grab.
+                        SelectionContainer {
+                            Text(
+                                text = address ?: "…detecting address",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = address != null) {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(
+                                            ClipData.newPlainText("KryonServerAddress", address ?: "")
+                                        )
+                                        addressCopied = true
+                                    }
+                            )
+                        }
+                        if (addressCopied) {
+                            LaunchedEffect(addressCopied) {
+                                delay(1500)
+                                addressCopied = false
+                            }
+                            Text(
+                                text = "✓ Copied — friends paste it in Minecraft: Multiplayer → Direct Connection",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         syncPath?.let { path ->
                             Text(
-                                text = "World backups: $path",
+                                text = "World backup & restore link: $path",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Saved automatically — friends don't need it to join.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1293,7 +1327,8 @@ private fun LocalServerDialog(
                                 onClick = {
                                     val shareText = buildString {
                                         append("Join my Kryon server: $address")
-                                        syncPath?.let { append("\nWorld backups: $it") }
+                                        append("\n(Join on the same WiFi network)")
+                                        syncPath?.let { append("\nWorld backup & restore link: $it") }
                                     }
                                     val send = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
