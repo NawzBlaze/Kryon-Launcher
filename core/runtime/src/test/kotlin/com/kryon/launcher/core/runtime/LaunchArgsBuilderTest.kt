@@ -184,6 +184,68 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `ng gl4es renderer emits the Zalith Krypton Wrapper contract`() {
+        // P0-A: NG-GL4ES mirrors Zalith's NGGL4ESRenderer exactly — GL 3.1 reported
+        // over the GPU's native GLES 3.1 — and never carries the blur knob
+        // (G4 quality rule: no LIBGL_MIPMAP on any gl4es-family backend).
+        val account = Account(
+            id = "acc-1",
+            username = "KryonDev",
+            uuid = "00000000-0000-0000-0000-000000000001",
+            authType = AuthType.ELY_BY,
+            accessToken = "token",
+            useAuthlibInjector = false
+        )
+        val plan = OptimizationPlan(
+            tier = PerformanceTier.POTATO,
+            suggestedMcVersion = "1.21.1",
+            recommendedMaxMemoryMb = 768,
+            recommendedRenderer = RendererBackend.NG_GL4ES,
+            resolutionScalePercent = 75,
+            targetFpsCap = 260,
+            enableReducedLauncherAnimations = true,
+            jvmArgs = listOf("-Xms256M", "-Xmx768M"),
+            tips = emptyList()
+        )
+        val prepared = PreparedGameFiles(
+            minecraftVersion = "1.21.1",
+            mainClass = "net.minecraft.client.main.Main",
+            requiredJavaMajor = 21,
+            assetIndexId = "17",
+            assetsDirPath = "/data/assets",
+            clientJarPath = "/data/1.21.1.jar",
+            classpathJars = listOf("/data/1.21.1.jar")
+        )
+        val instance = MinecraftInstance(
+            id = "mali-1",
+            name = "Mali",
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.VANILLA,
+            settings = com.kryon.launcher.core.model.InstanceSettings(renderer = RendererBackend.NG_GL4ES)
+        )
+        val spec = LaunchArgsBuilder.build(
+            instance = instance,
+            instanceDir = File("/data/instances/mali-1"),
+            account = account,
+            plan = plan,
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = prepared,
+            rendererLibPath = "/data/native_engine/libng_gl4es.so"
+        )
+        assertEquals(RendererBackend.NG_GL4ES, spec.activeRenderer)
+        assertEquals("opengles3", spec.environment["POJAV_RENDERER"])
+        assertEquals("3", spec.environment["LIBGL_ES"])
+        assertEquals("31", spec.environment["LIBGL_GL"])
+        assertEquals("1", spec.environment["LIBGL_USE_MC_COLOR"])
+        assertEquals("1", spec.environment["LIBGL_NORMALIZE"])
+        assertEquals("1", spec.environment["LIBGL_NOERROR"])
+        assertFalse(spec.environment.containsKey("LIBGL_MIPMAP"))
+        // Zalith's NG contract has no shrink knob either — mirror it exactly.
+        assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
+        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=/data/native_engine/libng_gl4es.so"))
+    }
+
+    @Test
     fun `zink renderer emits the Kopper Zink Mesa-over-Vulkan contract`() {
         val account = Account(
             id = "acc-1",
