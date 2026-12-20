@@ -2239,7 +2239,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value.deviceProfile?.totalRamMb
         )
         val shadersActive = ShaderMobileTuner.hasActiveShaderPack(dir)
-        val fsr1Setting = if (shadersActive) 1 else 0
+        // FSR1 sharp-upscales whenever we render below native (render-scale
+        // slider, tier presets, shader profile caps) — a raw upscale is the
+        // blur the quality gate forbids. MobileGlues-only; GL4ES launches
+        // ignore this key.
+        val fsr1Setting = if (
+            shadersActive || effectiveInstance.settings.resolutionScalePercent < 100
+        ) 1 else 0
         runCatching {
             val enableTimerQuery = gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE"
             File(mobileGluesDir, "config.json").writeText(
