@@ -39,7 +39,13 @@ data class InstanceSettings(
      * (auto) choice, 1-4 = fixed scale. Essential on tablets and tall phones where
      * the default inventory is too small or too large.
      */
-    val guiScale: Int = 0
+    val guiScale: Int = 0,
+    /**
+     * Custom server name (MOTD) the owner gives this profile's server — what
+     * friends see in Multiplayer. Blank = "Kryon • <profile>". Saved at any
+     * time; applied on the next server start.
+     */
+    val serverMotd: String = ""
 )
 
 @Serializable

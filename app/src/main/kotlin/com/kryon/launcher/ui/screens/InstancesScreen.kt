@@ -119,6 +119,7 @@ fun InstancesScreen(
     onSyncRestore: (String) -> Unit = {},
     onSnapshotNow: () -> Unit = {},
     onToggleRemoteStart: (Boolean) -> Unit = {},
+    onUpdateServerMotd: (String) -> Unit = {},
     onRemoteStart: (String, String) -> Unit = { _, _ -> }
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -719,6 +720,8 @@ fun InstancesScreen(
             onSnapshotNow = onSnapshotNow,
             onToggleRemoteStart = onToggleRemoteStart,
             onRemoteStart = onRemoteStart,
+            serverMotd = active.settings.serverMotd,
+            onUpdateServerMotd = onUpdateServerMotd,
             onDismiss = { showServerDialog = false }
         )
     }
@@ -1000,9 +1003,18 @@ private fun LocalServerDialog(
     onSnapshotNow: () -> Unit,
     onToggleRemoteStart: (Boolean) -> Unit,
     onRemoteStart: (String, String) -> Unit,
+    serverMotd: String,
+    onUpdateServerMotd: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var acceptEula by remember { mutableStateOf(false) }
+    // Owner-chosen server name — persisted only if actually edited; applied at
+    // next server start (server.properties is written during startup).
+    var motdDraft by remember { mutableStateOf(serverMotd.ifBlank { "Kryon • $instanceName" }) }
+    var motdTouched by remember { mutableStateOf(false) }
+    fun persistMotd() {
+        if (motdTouched) onUpdateServerMotd(motdDraft)
+    }
     var copyWorld by remember { mutableStateOf(true) }
     var showSync by remember { mutableStateOf(false) }
     var syncTarget by remember { mutableStateOf("") }
@@ -1020,7 +1032,7 @@ private fun LocalServerDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        onDismissRequest = { if (!busy) { persistMotd(); onDismiss() } },
         title = {
             Column {
                 Text(
@@ -1048,6 +1060,14 @@ private fun LocalServerDialog(
                         Text(
                             text = "Host this instance's world on this device. Friends on the same WiFi join via Multiplayer → Direct Connection.",
                             style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedTextField(
+                            value = motdDraft,
+                            onValueChange = { motdDraft = it.take(48); motdTouched = true },
+                            label = { Text("Server name (friends see this)") },
+                            supportingText = { Text("Shown in Multiplayer · applies at next start") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         if (phase == ServerPhase.ERROR) {
                             Text(
@@ -1311,7 +1331,7 @@ private fun LocalServerDialog(
         confirmButton = {
             when (phase) {
                 ServerPhase.IDLE, ServerPhase.ERROR -> Button(
-                    onClick = { onStart(copyWorld) },
+                    onClick = { persistMotd(); onStart(copyWorld) },
                     enabled = acceptEula
                 ) {
                     Text(text = "Start server")
@@ -1321,7 +1341,7 @@ private fun LocalServerDialog(
         },
         dismissButton = {
             if (!busy) {
-                TextButton(onClick = onDismiss) { Text(text = "Close") }
+                TextButton(onClick = { persistMotd(); onDismiss() }) { Text(text = "Close") }
             }
         },
         properties = DialogProperties(

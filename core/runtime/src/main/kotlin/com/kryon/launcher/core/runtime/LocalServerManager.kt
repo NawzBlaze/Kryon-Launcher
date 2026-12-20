@@ -121,13 +121,43 @@ class LocalServerManager(
         return jar
     }
 
+    /** Per-session RCON password (32 hex chars) for the device-private `server/` dir. */
+    fun newRconPassword(): String = MinecraftRcon.newRconPassword()
+
+    fun writeRconPassword(serverDir: File, password: String) {
+        File(serverDir, RCON_PASSWORD_FILE).writeText(password)
+    }
+
+    fun readRconPassword(serverDir: File): String? =
+        File(serverDir, RCON_PASSWORD_FILE).takeIf { it.isFile }
+            ?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * The main `server.log` inside `server/` — the `:server` Android process
+     * writes it through LoggerBridge; the launcher tails it for UI lines and
+     * the "Done (" readiness check. Wiped on every start so offsets never lie
+     * across sessions. Not part of world sync (that copies `server/world`).
+     */
+    fun prepareServerLog(serverDir: File): File =
+        File(serverDir, "server.log").apply { runCatching { writeText("") } }
+
     /**
      * Tier-tuned `server.properties`. The levers here are the ones that actually
      * move CPU on entry phones: view-distance (per-player chunk load) and
      * async region IO. Unknown keys on older MC versions are ignored by the
      * server and dropped when it rewrites the file.
+     *
+     * RCON is on because the server JVM runs in-process inside the `:server`
+     * Android process (Android 10+ blocks exec of app-private binaries — there
+     * is no stdin anymore): loopback RCON with a per-session random password
+     * is how the launcher sends `stop` / `save-all flush`.
      */
-    fun serverProperties(tier: PerformanceTier, maxPlayers: Int, motd: String): String {
+    fun serverProperties(
+        tier: PerformanceTier,
+        maxPlayers: Int,
+        motd: String,
+        rconPassword: String
+    ): String {
         val weak = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
         val viewDistance = if (weak) 4 else 6
         val players = maxPlayers.coerceIn(1, 20)
@@ -154,7 +184,9 @@ class LocalServerManager(
             appendLine("spawn-npcs=true")
             appendLine("spawn-protection=16")
             appendLine("white-list=false")
-            appendLine("enable-rcon=false")
+            appendLine("enable-rcon=true")
+            appendLine("rcon.port=${MinecraftRcon.PORT}")
+            appendLine("rcon.password=$rconPassword")
             appendLine("enable-command-block=false")
             appendLine("max-tick-time=60000")
             appendLine("function-permission-level=2")
@@ -214,37 +246,6 @@ class LocalServerManager(
         heapMb >= 450 -> 384
         heapMb >= 300 -> 256
         else -> heapMb
-    }
-
-    /** Spawn the server JVM in [serverDir]; log lines stream to [onLine]. */
-    fun launchServer(javaBin: File, serverDir: File, jvmArgs: List<String>, onLine: (String) -> Unit): Process {
-        require(javaBin.isFile) { "Java executable not found: $javaBin" }
-        require(File(serverDir, "server.jar").isFile) { "server.jar missing in $serverDir" }
-        val command = listOf(javaBin.absolutePath) + jvmArgs + listOf("-jar", "server.jar", "nogui")
-        val process = ProcessBuilder(command)
-            .directory(serverDir)
-            .redirectErrorStream(true)
-            .start()
-        Thread({
-            runCatching {
-                process.inputStream.bufferedReader().useLines { lines -> lines.forEach(onLine) }
-            }
-        }, "kryon-server-log").apply { isDaemon = true }.start()
-        return process
-    }
-
-    /** Graceful `stop` (saves the world), then escalating destroy. */
-    fun stopGracefully(process: Process) {
-        runCatching {
-            process.outputStream.bufferedWriter().use { writer ->
-                writer.write("stop\n")
-                writer.flush()
-            }
-        }
-        val exitedGracefully = runCatching { process.waitFor(8, TimeUnit.SECONDS) }.getOrDefault(false)
-        if (!exitedGracefully) process.destroy()
-        val exitedAfterDestroy = runCatching { process.waitFor(4, TimeUnit.SECONDS) }.getOrDefault(false)
-        if (!exitedAfterDestroy) process.destroyForcibly()
     }
 
     /**
@@ -313,17 +314,6 @@ class LocalServerManager(
         val mcVersion: String = "",
         val snapshots: List<SnapshotEntry> = emptyList()
     )
-
-    /** Write one console command to the server's stdin (best-effort). */
-    fun sendCommand(process: Process, command: String) {
-        runCatching {
-            process.outputStream.bufferedWriter().use { writer ->
-                writer.write(command)
-                writer.write("\n")
-                writer.flush()
-            }
-        }
-    }
 
     private val snapshotLock = Any()
 
@@ -617,6 +607,9 @@ class LocalServerManager(
     companion object {
         const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val SERVER_PORT = 25565
+
+        /** Device-private file holding the per-session RCON password. */
+        const val RCON_PASSWORD_FILE = ".kryon_rcon"
         /** KRYONSYNC/1 world-backup endpoint (SERVER_ARCHITECTURE §3.3). */
         const val SYNC_PORT = 25566
         const val SYNC_PROTOCOL = "KRYONSYNC/1"

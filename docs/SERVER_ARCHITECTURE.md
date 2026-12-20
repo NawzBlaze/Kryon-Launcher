@@ -15,22 +15,38 @@ Design goals, in priority order (from the spec):
 
 ---
 
-##1. Process model (shipped, S1)
+##1. Process model (v2, shipped)
 
-The game client runs in-process (Pojav/Zalith bridge). The server is a
-**second OS process** spawned from the JRE the launcher already installed
-(`runtimePackManager.findBestJre(serverVersion.requiredJavaMajor)`), launched
-as `java <jvmArgs> -jar server.jar nogui` with stdout+stderr merged into a
-log stream. Lifecycle lives in the `KryonApplication` singleton so navigation
-never orphans it. Graceful stop = stdin `stop` → 8 s → `destroy` → 4 s →
-`destroyForcibly`.
+The game client runs in-process (Pojav/Zalith bridge) inside `:game`. The
+server is a **third process, `:server`**, hosted by `ServerHostService` (a
+specialUse FGS): Android 10+ (W^X policy on API 33 / targetSdk 35) refuses
+to `exec()` binaries inside app-private storage — the old
+`ProcessBuilder(jre/bin/java)` died with `error=13` (EACCES) — so the server
+JVM is launched **in-process** through JLI
+(`VMLauncher.launchJVM(["java"] + jvmArgs + ["-jar", "server.jar", "nogui"])`)
+on a worker thread inside `:server`, after the game's proven prepare/dlopen
+sequence (LoggerBridge → engine loader → `setLdLibraryPath` → launcher ABI
+repair → ordered `libjvm`/JRE dlopen → `chdir(serverDir)`).
+
+Lifecycle crosses back to the launcher over two files in the device-private
+server dir:
+- `server.log` — LoggerBridge stdout/stderr; the launcher tails it for UI
+  lines and the `save-all flush` latch.
+- `.kryon_status` — `starting` → `exited:<code>` / `failed:<msg>`; a vanished
+  `:server` process still stuck on `starting` is treated as a crash
+  (native abort / low-memory kill).
+
+Control plane = **loopback RCON** (127.0.0.1:25575, per-session random
+password in `server/.kryon_rcon`): `stop` for graceful shutdown,
+`save-all flush` before snapshots. The owner's custom server name
+(`InstanceSettings.serverMotd`) is written into `server.properties` as the
+MOTD at start.
 
 Consequences that fall out of this model:
 - The client keeps its own heap/GC; the server never shares the client's
   heap, so RAM budgeting is per-process (see §2).
-- The server survives launcher-UI navigation but dies with the app process —
-  acceptable for a LAN session host; foreground-service persistence is
-  explicitly out of scope until S3 demands it.
+- The `:server` FGS keeps the session alive across launcher-UI navigation;
+  the game keeps running in `:game` — play while hosting is the point.
 
 ##2. Play-while-host budget (S2)
 
