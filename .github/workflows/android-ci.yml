@@ -53,6 +53,16 @@ jobs:
       - name: Run unit tests
         run: ./gradlew test --no-daemon
 
+      # Diagnostic: surface WHICH test failed (the console log host is not
+      # reachable from the dev sandbox; the XML artifact is).
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: test-results
+          path: "**/build/test-results/**/*.xml"
+          if-no-files-found: ignore
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
