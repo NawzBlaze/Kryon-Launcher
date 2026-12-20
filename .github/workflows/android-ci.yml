@@ -54,14 +54,26 @@ jobs:
         run: ./gradlew test --no-daemon
 
       # Diagnostic: surface WHICH test failed (the console log host is not
-      # reachable from the dev sandbox; the XML artifact is).
-      - name: Upload test results
+      # reachable from the dev sandbox; annotations are).
+      - name: Report failing tests
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
-        with:
-          name: test-results
-          path: "**/build/test-results/**/*.xml"
-          if-no-files-found: ignore
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for path in glob.glob("**/build/test-results/**/*.xml", recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for tc in root.iter("testcase"):
+                  for node in tc:
+                      if node.tag in ("failure", "error"):
+                          msg = (node.get("message") or node.text or "")[:800]
+                          msg = msg.replace("\n", " | ")
+                          cls = tc.get("classname") or "?"
+                          name = tc.get("name") or "?"
+                          print(f"::error title={cls}::{name} — {msg}")
+          PY
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
