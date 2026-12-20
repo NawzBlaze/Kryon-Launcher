@@ -1,198 +1,214 @@
-(() => {
-  const TIERS = {
-    POTATO: {
-      title: "Minecraft 1.16.5",
-      sub: "Potato Tier · arm32 / Go",
-      stageName: "Potato Tier",
-      mcBadge: "1.16.5 • Fabric",
-      renderer: "GL4ES (Shrink=2)",
-      hw: "2 GB Device (Go / arm32) • 512 MB heap • 50% scale • 45 FPS",
-      heap: "512 MB",
-      scale: "50%",
-      fps: "45 FPS",
-      gc: "SerialGC · C1-Only JIT"
-    },
-    LOW: {
-      title: "Minecraft 1.20.1",
-      sub: "Low Tier · 4-Core",
-      stageName: "Low Tier",
-      mcBadge: "1.20.1 • Fabric",
-      renderer: "GL4ES / MobileGlues",
-      hw: "3 GB Device (4-Core) • 1024 MB heap • 55% scale • 60 FPS",
-      heap: "1024 MB",
-      scale: "55%",
-      fps: "60 FPS",
-      gc: "SerialGC · Tenuring 15"
-    },
-    BALANCED: {
-      title: "Minecraft 1.21.1",
-      sub: "Balanced Tier · arm64-v8a",
-      stageName: "Balanced Tier",
-      mcBadge: "1.21.1 • Fabric",
-      renderer: "MobileGlues",
-      hw: "4 GB Device (arm64-v8a) • 1536 MB heap • 65% scale • 60 FPS",
-      heap: "1536 MB",
-      scale: "65%",
-      fps: "60 FPS",
-      gc: "G1GC · StringDedup"
-    },
-    HIGH: {
-      title: "Minecraft 1.21.4",
-      sub: "High Tier · Flagship",
-      stageName: "High Tier",
-      mcBadge: "1.21.4 • Fabric",
-      renderer: "MobileGlues (GLES 3.2)",
-      hw: "8+ GB Flagship (arm64-v8a) • 2560 MB heap • 100% scale • 120 FPS",
-      heap: "2560 MB",
-      scale: "100%",
-      fps: "120 FPS",
-      gc: "G1GC · AlwaysPreTouch"
-    }
-  };
+/* Kryon Launcher — interface behaviour. Dependency-free. */
+(function () {
+  "use strict";
 
-  const setText = (id, value) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = value;
-  };
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var put = function (id, value) { var el = document.getElementById(id); if (el) el.textContent = value; };
 
-  // Tier switcher
-  const tierCards = document.querySelectorAll(".tier-card");
-  const setTier = (key) => {
-    const t = TIERS[key];
-    if (!t) return;
-    tierCards.forEach((btn) => {
-      const active = btn.dataset.tier === key;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", String(active));
+  /* ---------- navigation state ---------- */
+  var nav = $("#nav");
+  var onScroll = function () { if (nav) nav.classList.toggle("scrolled", window.scrollY > 12); };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  var links = $$(".nav-links a");
+  var sections = links.map(function (a) { return document.querySelector(a.getAttribute("href")); }).filter(Boolean);
+  if ("IntersectionObserver" in window && sections.length) {
+    var navObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        links.forEach(function (a) { a.classList.toggle("active", a.getAttribute("href") === "#" + e.target.id); });
+      });
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    sections.forEach(function (s) { navObserver.observe(s); });
+  }
+
+  var menuBtn = $("#menu-btn");
+  var navLinks = $("#nav-links");
+  if (menuBtn && navLinks) {
+    menuBtn.addEventListener("click", function () {
+      var open = navLinks.classList.toggle("open");
+      menuBtn.classList.toggle("open", open);
+      menuBtn.setAttribute("aria-expanded", String(open));
     });
+    $$("a", navLinks).forEach(function (a) {
+      a.addEventListener("click", function () {
+        navLinks.classList.remove("open");
+        menuBtn.classList.remove("open");
+        menuBtn.setAttribute("aria-expanded", "false");
+      });
+    });
+  }
 
-    setText("mockup-title", t.title);
-    setText("mockup-tier-sub", t.sub);
-    setText("mockup-mc-badge", t.mcBadge);
-    setText("mockup-renderer-badge", t.renderer);
-    setText("mockup-hw-line", t.hw);
-    setText("mockup-heap", t.heap);
-    setText("mockup-scale", t.scale);
-    setText("mockup-fps", t.fps);
-    setText("mockup-gc", t.gc);
+  /* ---------- scroll progress ---------- */
+  var progress = $("#scroll-progress");
+  if (progress) {
+    var tick = function () {
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      var p = max > 0 ? Math.min(1, window.scrollY / max) : 0;
+      progress.style.transform = "scaleX(" + p.toFixed(4) + ")";
+    };
+    window.addEventListener("scroll", tick, { passive: true });
+    window.addEventListener("resize", tick);
+    tick();
+  }
 
-    setText("stage-tier-name", t.stageName);
-    setText("stage-tier-hw", t.gc);
-    setText("stage-heap", t.heap);
-    setText("stage-scale", t.scale);
-    setText("stage-fps", t.fps);
+  /* ---------- animated proof counters ---------- */
+  var counters = $$("[data-count]");
+  var animateCount = function (el) {
+    var target = parseInt(el.getAttribute("data-count"), 10);
+    if (isNaN(target)) return;
+    if (target === 0) { el.textContent = "0"; return; }
+    var start = performance.now();
+    var dur = 1100;
+    var step = function (now) {
+      var t = Math.min(1, (now - start) / dur);
+      var eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = String(Math.round(target * eased));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   };
-  tierCards.forEach((btn) => btn.addEventListener("click", () => setTier(btn.dataset.tier)));
+  if ("IntersectionObserver" in window && counters.length) {
+    var countObserver = new IntersectionObserver(function (entries, obs) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        animateCount(e.target);
+        obs.unobserve(e.target);
+      });
+    }, { threshold: 0.6 });
+    counters.forEach(function (c) { countObserver.observe(c); });
+  }
 
-  // Showcase mode tabs (Launcher UI vs In-Game Touch HUD)
-  const stageTabs = document.querySelectorAll(".stage-tab");
-  const stageViews = document.querySelectorAll(".stage-view");
-  stageTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const target = tab.dataset.stage;
-      stageTabs.forEach((t) => {
-        const active = t.dataset.stage === target;
-        t.classList.toggle("active", active);
+  /* ---------- hero pointer spotlight + stage tilt ---------- */
+  var hero = $(".hero");
+  var spot = $("#hero-spot");
+  var stage = $(".stage");
+  var crystal = $(".visual-crystal");
+  var finePointer = window.matchMedia("(pointer: fine)").matches;
+  var wideEnough = function () { return window.innerWidth > 900; };
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (hero && finePointer && !reduced) {
+    hero.addEventListener("pointermove", function (e) {
+      var r = hero.getBoundingClientRect();
+      var x = (e.clientX - r.left) / r.width;
+      var y = (e.clientY - r.top) / r.height;
+      if (spot) {
+        spot.style.setProperty("--mx", (x * 100).toFixed(2) + "%");
+        spot.style.setProperty("--my", (y * 100).toFixed(2) + "%");
+      }
+      if (stage && wideEnough()) {
+        stage.style.setProperty("--ry", ((x - 0.5) * 5).toFixed(2) + "deg");
+        stage.style.setProperty("--rx", ((0.5 - y) * 4).toFixed(2) + "deg");
+      }
+    });
+    hero.addEventListener("pointerleave", function () {
+      if (stage) { stage.style.setProperty("--rx", "0deg"); stage.style.setProperty("--ry", "0deg"); }
+    });
+  }
+
+  /* ---------- crystal parallax ---------- */
+  if (crystal && !reduced) {
+    var parallax = function () {
+      if (!wideEnough()) { crystal.style.translate = ""; return; }
+      var y = window.scrollY;
+      if (y < window.innerHeight * 1.4) crystal.style.translate = "0 " + (y * 0.12).toFixed(1) + "px";
+    };
+    window.addEventListener("scroll", parallax, { passive: true });
+    parallax();
+  }
+
+  /* ---------- scroll reveal ---------- */
+  var items = $$(".reveal");
+  if ("IntersectionObserver" in window) {
+    var reveal = new IntersectionObserver(function (entries, obs) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        e.target.classList.add("is-visible");
+        obs.unobserve(e.target);
+      });
+    }, { threshold: 0.1, rootMargin: "0px 0px -40px 0px" });
+    items.forEach(function (el, i) {
+      el.style.transitionDelay = Math.min(i % 4, 3) * 60 + "ms";
+      reveal.observe(el);
+    });
+  } else {
+    items.forEach(function (el) { el.classList.add("is-visible"); });
+  }
+
+  /* ---------- product stage tabs ---------- */
+  $$(".stage-tab").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      var key = tab.getAttribute("data-tab");
+      $$(".stage-tab").forEach(function (t) {
+        var active = t === tab;
+        t.classList.toggle("is-active", active);
         t.setAttribute("aria-selected", String(active));
       });
-      stageViews.forEach((v) => v.classList.toggle("active", v.id === `stage-${target}`));
+      $$(".stage-panel").forEach(function (p) { p.classList.toggle("is-active", p.id === "panel-" + key); });
     });
   });
 
-  // Interactive Touch HUD opacity slider + Hide/Show Pad toggle
-  const hudRange = document.getElementById("hud-opacity-range");
-  const hudLayer = document.getElementById("hud-opacity-layer");
-  const hudVal = document.getElementById("hud-opacity-val");
-  const hudPadToggle = document.getElementById("hud-pad-toggle");
-  let padHidden = false;
-  if (hudRange && hudLayer && hudVal) {
-    hudRange.addEventListener("input", () => {
-      const val = hudRange.value;
-      if (!padHidden) {
-        hudLayer.style.opacity = String(Number(val) / 100);
-      }
-      hudVal.textContent = `${val}%`;
-    });
-  }
-  if (hudPadToggle && hudLayer && hudRange) {
-    hudPadToggle.addEventListener("click", () => {
-      padHidden = !padHidden;
-      hudLayer.style.opacity = padHidden ? "0" : String(Number(hudRange.value) / 100);
-      hudLayer.style.pointerEvents = padHidden ? "none" : "auto";
-      hudPadToggle.textContent = padHidden ? "Show Pad" : "Hide Pad";
-    });
-  }
-
-  // Interactive Potato Boost Modrinth toggles
-  const modToggles = document.querySelectorAll(".mod-toggle");
-  const updateModsSummary = () => {
-    let active = 0;
-    let boost = 0;
-    modToggles.forEach((cb) => {
-      if (cb.checked) {
-        active += 1;
-        boost += Number(cb.dataset.fps || 0);
-      }
-    });
-    setText("mods-active-count", `${active} / ${modToggles.length} Active`);
-    setText("mods-fps-gain", active > 0 ? `+${boost}% Frame Stability` : "Vanilla Baseline");
+  /* ---------- hardware tiers ---------- */
+  var TIERS = {
+    potato:   { title: "Minecraft 1.16.5", sub: "Potato · Go / 32-bit", badge: "1.16.5 · FABRIC", heap: "512 MB", renderer: "GL4ES (Shrink=2)", scale: "50%", fps: "45 FPS", gc: "SerialGC · C1-Only", device: "2 GB device · 512 MB heap · 50% scale", name: "Potato tier" },
+    low:      { title: "Minecraft 1.20.1", sub: "Low · 4-Core", badge: "1.20.1 · FABRIC", heap: "1024 MB", renderer: "GL4ES / MobileGlues", scale: "55%", fps: "60 FPS", gc: "SerialGC · Tenuring 15", device: "3 GB device · 1024 MB heap · 55% scale", name: "Low tier" },
+    balanced: { title: "Minecraft 1.21.1", sub: "Balanced · arm64-v8a", badge: "1.21.1 · FABRIC", heap: "1536 MB", renderer: "MobileGlues", scale: "75%", fps: "60 FPS", gc: "G1GC · StringDedup", device: "4 GB device · 1536 MB heap · 75% scale", name: "Balanced tier" },
+    high:     { title: "Minecraft 1.21.4", sub: "High · Flagship", badge: "1.21.4 · FABRIC", heap: "2560 MB", renderer: "MobileGlues", scale: "100%", fps: "120 FPS", gc: "G1GC · AlwaysPreTouch", device: "8+ GB device · 2560 MB heap · 100% scale", name: "High tier" }
   };
-  modToggles.forEach((cb) => cb.addEventListener("change", updateModsSummary));
 
-  // Cursor spotlight glow on cards
-  document.querySelectorAll(".showcase-panel, .bento-card, .ctrl-card").forEach((el) => {
-    el.addEventListener("mousemove", (e) => {
-      const rect = el.getBoundingClientRect();
-      el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      el.style.setProperty("--my", `${e.clientY - rect.top}px`);
+  var tierButtons = $$(".tier-row button");
+  tierButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var t = TIERS[btn.getAttribute("data-tier")];
+      if (!t) return;
+      tierButtons.forEach(function (b) { b.classList.toggle("is-active", b === btn); });
+      put("app-title", t.title); put("app-sub", t.sub); put("app-badge", t.badge);
+      put("app-device", t.device); put("app-heap", t.heap); put("app-renderer", t.renderer);
+      put("app-scale", t.scale); put("app-fps", t.fps); put("app-gc", t.gc);
+      put("detail-tier", t.name); put("detail-heap", t.heap); put("detail-scale", t.scale);
+      put("detail-fps", t.fps); put("detail-gc", t.gc);
     });
   });
 
-  // Interactive Hotbar slots inside HUD preview
-  const hotbarSlots = document.querySelectorAll(".hb-slot");
-  hotbarSlots.forEach((slot) => {
-    slot.style.cursor = "pointer";
-    slot.addEventListener("click", () => {
-      hotbarSlots.forEach((s) => s.classList.remove("active"));
-      slot.classList.add("active");
+  /* ---------- boost toggles ---------- */
+  var mods = $$(".boost-list input");
+  var updateBoost = function () {
+    var on = mods.filter(function (m) { return m.checked; });
+    var gain = on.reduce(function (n, m) { return n + (parseInt(m.getAttribute("data-fps"), 10) || 0); }, 0);
+    put("boost-count", on.length + " / " + mods.length + " active");
+    put("boost-gain", "+" + gain + "% frame stability");
+  };
+  mods.forEach(function (m) { m.addEventListener("change", updateBoost); });
+  updateBoost();
+
+  /* ---------- FAQ: one open at a time ---------- */
+  var faqs = $$(".faq details");
+  faqs.forEach(function (item) {
+    item.addEventListener("toggle", function () {
+      if (item.open) faqs.forEach(function (other) { if (other !== item) other.open = false; });
     });
   });
 
-  // Live GitHub Releases metadata
+  /* ---------- live release metadata ---------- */
   fetch("https://api.github.com/repos/NawzBlaze/Kryon-Launcher/releases/latest", {
     headers: { Accept: "application/vnd.github+json" }
   })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((rel) => {
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (rel) {
       if (!rel || !rel.tag_name) return;
-      const tag = rel.tag_name;
-      const apk = (rel.assets || []).find((a) => a.name && a.name.endsWith(".apk"));
-      const sha = (rel.assets || []).find((a) => a.name && a.name.endsWith(".apk.sha256"));
-      const dlUrl = apk ? apk.browser_download_url : rel.html_url;
-      const sizeMb = apk ? `${(apk.size / (1024 * 1024)).toFixed(1)} MB` : "";
+      var tag = rel.tag_name;
+      var apk = (rel.assets || []).find(function (a) { return a.name && a.name.endsWith(".apk"); });
+      var dl = apk ? apk.browser_download_url : null;
+      var size = apk ? (apk.size / (1024 * 1024)).toFixed(1) + " MB" : "";
 
-      setText("nav-version-pill", tag);
-      setText("window-version-pill", tag);
-      setText("hero-pill-text", sizeMb ? `${tag} · ${sizeMb} · GPL-3.0` : `${tag} · Open-Source GPL-3.0`);
-      setText("hero-version-tag", sizeMb ? `${tag} · ${sizeMb}` : tag);
-      if (sizeMb) {
-        setText("footer-apk-meta", sha ? `${tag} · ${sizeMb} · SHA-256` : `${tag} · ${sizeMb}`);
+      ["nav-version", "app-version", "nav-download-version", "cta-version", "footer-version"].forEach(function (id) { put(id, tag); });
+      put("hero-size", size ? tag + " · " + size : tag);
+      if (dl) {
+        ["hero-download"].forEach(function (id) { var el = document.getElementById(id); if (el) el.href = dl; });
       }
-
-      const shaLink = document.getElementById("hero-sha-link");
-      if (shaLink) {
-        if (sha) {
-          shaLink.href = sha.browser_download_url;
-          shaLink.textContent = "SHA-256 Checksum";
-        } else if (rel.html_url) {
-          shaLink.href = rel.html_url;
-        }
-      }
-
-      ["nav-download-btn", "hero-download-btn", "hero-pill-link"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el && dlUrl) el.href = dlUrl;
-      });
     })
-    .catch(() => {});
+    .catch(function () {});
 })();
