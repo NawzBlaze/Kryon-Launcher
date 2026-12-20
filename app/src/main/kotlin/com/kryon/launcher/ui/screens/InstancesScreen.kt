@@ -1064,7 +1064,7 @@ private fun LocalServerDialog(
                 when (phase) {
                     ServerPhase.IDLE, ServerPhase.ERROR -> {
                         Text(
-                            text = "Host this instance's world on this device. Friends on the same WiFi join via Multiplayer → Direct Connection.",
+                            text = "How it works: tap Start server — friends on the same WiFi then join in Minecraft: Multiplayer → Direct Connection.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         OutlinedTextField(
@@ -1102,10 +1102,10 @@ private fun LocalServerDialog(
                                     )
                                     Text(
                                         text = when (remoteGateState) {
-                                            "connected" -> "Invited friends can start this server"
-                                            "connecting" -> "Connecting to the remote brokers…"
+                                            "connected" -> "ON — friends can start it from their phone"
+                                            "connecting" -> "Connecting to the internet…"
                                             "reconnecting" -> "Reconnecting…"
-                                            else -> "Off"
+                                            else -> "OFF — only you can start it from this screen"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1122,7 +1122,7 @@ private fun LocalServerDialog(
                             if (remoteStartEnabled && remoteFriends.isNotEmpty()) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        text = "Who can start",
+                                        text = "Phones that can start the server:",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1140,7 +1140,7 @@ private fun LocalServerDialog(
                                                 )
                                                 if (!friend.allowed) {
                                                     Text(
-                                                        text = "Blocked from starting",
+                                                        text = "Blocked — can't start or stop",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.error
                                                     )
@@ -1182,7 +1182,7 @@ private fun LocalServerDialog(
                             TextButton(onClick = { showSync = !showSync }) {
                                 Text(
                                     if (showSync) "Hide backup restore"
-                                    else "Restore a friend's world backup…"
+                                    else "Join a friend's server (or restore their backup)…"
                                 )
                             }
                             if (showSync) {
@@ -1190,7 +1190,8 @@ private fun LocalServerDialog(
                                     value = syncTarget,
                                     onValueChange = { syncTarget = it },
                                     singleLine = true,
-                                    label = { Text("192.168.1.5:25566/<token>") },
+                                    label = { Text("Friend's invite link") },
+                                    placeholder = { Text("192.168.1.5:25566/<token>") },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Button(
@@ -1243,14 +1244,14 @@ private fun LocalServerDialog(
                                             enabled = !syncBusy,
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(text = "Start owner's server", maxLines = 1)
+                                            Text(text = "Start their server", maxLines = 1)
                                         }
                                         OutlinedButton(
                                             onClick = { onRemoteStart(syncTarget, RemoteStartProtocol.OP_STATUS) },
                                             enabled = !syncBusy,
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(text = "Status", maxLines = 1)
+                                            Text(text = "Check status", maxLines = 1)
                                         }
                                     }
                                 }

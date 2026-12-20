@@ -916,7 +916,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         serverPhase = ServerPhase.ERROR,
-                        serverMessage = t.message ?: "Server failed to start.",
+                        serverMessage = friendlyServerError(t.message ?: "Server failed to start."),
                         serverSyncPath = null
                     )
                 }
@@ -1340,6 +1340,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Field errors in plain words — raw JNI/exception text ("No implementation
+     * found for void com.movtery…") scares users and hides the actual next step.
+     * The full technical message always stays in the server log.
+     */
+    private fun friendlyServerError(raw: String): String = when {
+        raw.contains("No implementation found") || raw.contains("UnsatisfiedLinkError") ->
+            "The server engine failed to load. Force-close Kryon and start again — " +
+                "if it keeps happening, reinstall the launcher (your worlds are safe)."
+        raw.contains("libjli") || raw.contains("Java runtime is missing") ||
+            raw.contains("Java executable missing") ->
+            "Java is missing for this version — tap Play once on this profile to download it."
+        raw.contains("chdir") ->
+            "Couldn't open the server folder — tap Start server again."
+        raw.contains("server.jar") || raw.contains("server jar") ->
+            "The server download didn't finish — tap Start server again."
+        raw.contains("Close Minecraft first") || raw.contains("world open") ->
+            "Minecraft is using this world — close the game first, then start the server."
+        raw.contains("No profile selected") ->
+            "Pick a profile first, then open its Server dialog."
+        raw.length > 160 -> raw.take(160) + "… (full detail in the log)"
+        else -> raw
+    }
+
     /** Read the :server process status file (starting → exited:<c> / failed:<m>). */
     private fun readServerStatus(serverDir: File): String = runCatching {
         File(serverDir, ServerHostService.STATUS_FILE).takeIf { it.isFile }?.readText()?.trim().orEmpty()
@@ -1422,7 +1446,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val exitCode = status.removePrefix("exited:").toIntOrNull() ?: -1
                     val message = when {
                         status.startsWith("failed:") ->
-                            "Server failed: ${status.removePrefix("failed:")} See the log below."
+                            "Server failed: ${friendlyServerError(status.removePrefix("failed:"))} See the log below."
                         wasStopping -> "Server stopped — world saved."
                         exitCode == 0 -> "Server exited. See the log below."
                         else -> "Server exited (code $exitCode). See the log below."
