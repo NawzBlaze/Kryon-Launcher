@@ -634,10 +634,20 @@ class LaunchArgsBuilderTest {
         // Regression: agent + ArchiveClassesAtExit aborted EVERY launch at
         // JLI_Launch with "Must enable AllowArchivingWithJavaAgent…" — the
         // player saw "game stopped unexpectedly" before the first frame.
+        //
+        // The full realistic argv: JVM options, -cp + value, then the main
+        // class. v0.7.11 appended the opt-in at the END (after the main class),
+        // where JLI treats it as a program argument — the JVM never parsed it.
         val dumpRun = listOf(
+            "java",
             "-Xshare:auto",
             "-XX:ArchiveClassesAtExit=/cache/kryon-cds-x.jsa",
-            "-javaagent:/data/MioLibPatcher.jar"
+            "-XX:+IgnoreUnrecognizedVMOptions",
+            "-javaagent:/data/MioLibPatcher.jar",
+            "-cp",
+            "/data/lwjgl.jar:/data/game.jar",
+            "mio.Wrapper",
+            "net.minecraft.client.main.Main"
         )
 
         // Java 21 (user's crash): keep the dump, opt in to agent archiving.
@@ -645,6 +655,20 @@ class LaunchArgsBuilderTest {
         assertTrue(fixed21.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
         assertTrue("Java20+ dump with an agent must pass the opt-in flag",
             fixed21.contains("-XX:+AllowArchivingWithJavaAgent"))
+        // Both tokens must land BEFORE the main class (JLI stops option parsing
+        // at the first non-option token), and the unlock must precede the flag
+        // (it is a locked diagnostic option in product builds).
+        val mainIdx = fixed21.indexOf("mio.Wrapper")
+        assertTrue("main class present in fixture", mainIdx > 0)
+        val flagIdx = fixed21.indexOf("-XX:+AllowArchivingWithJavaAgent")
+        val unlockIdx = fixed21.indexOf("-XX:+UnlockDiagnosticVMOptions")
+        assertTrue("opt-in flag must precede the main class", flagIdx in 1 until mainIdx)
+        assertTrue("unlock must be present", unlockIdx >= 1)
+        assertTrue("unlock must precede the diagnostic flag", unlockIdx < flagIdx)
+        // Nothing may be inserted between -cp and its value.
+        val cpIdx = fixed21.indexOf("-cp")
+        assertTrue("-cp keeps its value adjacent",
+            fixed21[cpIdx + 1] == "/data/lwjgl.jar:/data/game.jar")
 
         // Java 17-19 cannot dump with an agent at all — drop the CDS set
         // instead of crashing; the next no-agent launch can still build it.
