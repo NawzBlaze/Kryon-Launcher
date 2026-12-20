@@ -1,7 +1,6 @@
 {
   "version": "0.7.13",
-  "notes": "Game starts again — the CDS opt-in flag was landing after the main class (the JVM never parsed it), so every launch died before the first frame. Fixed position + unlock pair, plus selectable/tap-to-copy join address and plain-language server dialog copy.",
-  "artifacts": [
-    "app-release.apk"
-  ]
+  "tag": "v0.7.13",
+  "title": "Kryon Launcher v0.7.13 — Game Launches Again, Selectable Join Address, Plain Server Copy",
+  "notes": "docs/RELEASE_NOTES_v0.7.13.md"
 }
