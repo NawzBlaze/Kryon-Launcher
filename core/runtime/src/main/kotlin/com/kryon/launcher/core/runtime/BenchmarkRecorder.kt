@@ -46,8 +46,8 @@ class BenchmarkRecorder(
             appendLine("  \"schema\": \"kryon-benchmark-v1\",")
             appendLine("  \"timestampMillis\": ${System.currentTimeMillis()},")
             appendLine("  \"durationSeconds\": $durationSeconds,")
-            appendLine("  \"device\": ${jsonObject(device)},")
-            appendLine("  \"settings\": ${jsonObject(settings)},")
+            appendLine("  \"device\": ${BenchmarkStats.jsonObject(device)},")
+            appendLine("  \"settings\": ${BenchmarkStats.jsonObject(settings)},")
             appendLine("  \"settingsHash\": \"$hash\",")
             appendLine("  \"stats\": {")
             appendLine("    \"avgFps\": $avg,")
@@ -97,12 +97,12 @@ object BenchmarkStats {
         return bytes.take(8).joinToString("") { "%02x".format(it) }
     }
 
-    private fun jsonObject(entries: Map<String, String>): String =
+    fun jsonObject(entries: Map<String, String>): String =
         entries.entries.joinToString(", ", prefix = "{", postfix = "}") { (k, v) ->
             "\"${escape(k)}\": \"${escape(v)}\""
         }
 
-    private fun escape(value: String): String = buildString(value.length + 4) {
+    fun escape(value: String): String = buildString(value.length + 4) {
         for (ch in value) {
             when (ch) {
                 '\\' -> append("\\\\")
