@@ -70,7 +70,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.BufferedOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
 
@@ -1386,6 +1390,64 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     onFailure = { err ->
                         _uiState.update {
                             it.copy(statusBanner = "World import failed: ${err.message ?: "unknown error"}")
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    /**
+     * Zips the most recently played world of [instanceId] (saves/<world>/ — the
+     * directory that contains level.dat) into the SAF destination the user picked,
+     * so it can be shared or kept as a backup. Export runs on IO behind the same
+     * operation mutex as import so the two can never overlap.
+     */
+    fun exportWorldToTree(destUri: Uri, instanceId: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instanceDir = app.instanceManager.instanceDir(instanceId)
+                val savesDir = File(instanceDir, "saves")
+                val world = savesDir.listFiles()
+                    ?.filter { it.isDirectory && File(it, "level.dat").isFile }
+                    ?.maxByOrNull { it.lastModified() }
+                if (world == null) {
+                    _uiState.update {
+                        it.copy(statusBanner = "No world to export yet — play this profile or import a world first.")
+                    }
+                    return@withLock
+                }
+                _installProgress.value = InstallProgress("Exporting '${world.name}'…", 0, 1)
+                val result = runCatching {
+                    val out = app.contentResolver.openOutputStream(destUri)
+                        ?: error("Could not open the chosen destination")
+                    out.use { stream ->
+                        ZipOutputStream(BufferedOutputStream(stream)).use { zip ->
+                            val base = world.toPath()
+                            val paths = Files.walk(base)
+                            try {
+                                paths.filter { Files.isRegularFile(it) }.forEach { path ->
+                                    val entry = base.relativize(path).toString().replace(File.separatorChar, '/')
+                                    zip.putNextEntry(ZipEntry(entry))
+                                    Files.copy(path, zip)
+                                    zip.closeEntry()
+                                }
+                            } finally {
+                                paths.close()
+                            }
+                        }
+                    }
+                }
+                _installProgress.value = null
+                result.fold(
+                    onSuccess = {
+                        _uiState.update {
+                            it.copy(statusBanner = "Exported '${world.name}' as a .zip — share it or keep it as a backup.")
+                        }
+                    },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(statusBanner = "World export failed: ${err.message ?: "unknown error"}")
                         }
                     }
                 )
