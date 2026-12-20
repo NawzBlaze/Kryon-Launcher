@@ -68,8 +68,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -408,6 +411,8 @@ fun BoxScope.BedrockQuickMenu(
     onToggleConsole: () -> Unit,
     onExitGame: () -> Unit
 ) {
+    // Scope for the F3+F4 gamemode sequence, which must span separate frames.
+    val gamemodeScope = rememberCoroutineScope()
     Surface(
         color = Color(0xEC0B0F17),
         shape = RoundedCornerShape(18.dp),
@@ -497,7 +502,11 @@ fun BoxScope.BedrockQuickMenu(
                 }
             }
             // PC-style gamemode switcher (Minecraft 1.16+): hold F3, tap F4 cycles
-            // survival → creative → spectator. One tap, no keyboard needed.
+            // survival → creative → spectator. The events MUST span separate frames —
+            // the old implementation fired all four synthetic key events in one
+            // instant, so MC never observed F3 held while F4 was pressed (field
+            // report: "work hi nahi kar raha"). The trailing F3 tap closes the debug
+            // overlay again, returning it to its previous state.
             QuickGridTile(
                 icon = Icons.Default.Refresh,
                 label = "Gamemode (F3+F4)",
@@ -505,10 +514,18 @@ fun BoxScope.BedrockQuickMenu(
             ) {
                 onDismiss()
                 if (hostBridgeLoaded) {
-                    CallbackBridge.sendKeyPress(GLFW_KEY_F3, true)
-                    CallbackBridge.sendKeyPress(GLFW_KEY_F4, true)
-                    CallbackBridge.sendKeyPress(GLFW_KEY_F4, false)
-                    CallbackBridge.sendKeyPress(GLFW_KEY_F3, false)
+                    gamemodeScope.launch {
+                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, true)
+                        delay(150)
+                        CallbackBridge.sendKeyPress(GLFW_KEY_F4, true)
+                        CallbackBridge.sendKeyPress(GLFW_KEY_F4, false)
+                        delay(150)
+                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, false)
+                        delay(150)
+                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, true)
+                        delay(80)
+                        CallbackBridge.sendKeyPress(GLFW_KEY_F3, false)
+                    }
                 }
             }
             QuickGridTile(
