@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import com.kryon.launcher.GameActivity
 import com.kryon.launcher.KryonApplication
 import com.kryon.launcher.PendingLaunchConfig
+import com.kryon.launcher.ServerHostService
 import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.installer.PreparedGameFiles
 import com.kryon.launcher.core.instances.TrackedModRecord
@@ -32,6 +33,7 @@ import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.runtime.MinecraftRcon
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
@@ -172,7 +174,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val operationMutex = Mutex()
     /** Local server (Batch 11): the second OS process + stop-intent flag. */
     // Fully qualified: this file imports android.os.Process (killMyProcess).
-    private var serverProcess: java.lang.Process? = null
+    private var serverLogOffset: Long = 0L
     private var serverStopping = false
     private var snapshotServer: SnapshotServer? = null
     private var snapshotJob: Job? = null
@@ -811,11 +813,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val requiredJava = MinecraftVersion.parseOrNull(mcVersion)?.requiredJavaMajor ?: 21
                 val jre = app.runtimePackManager.findBestJre(requiredJava)
                     ?: error("Java $requiredJava is not installed — press Play once on this instance to fetch it.")
-                val javaBin = listOf(
-                    File(jre.rootDir, "bin/java"),
-                    File(jre.rootDir, "jre/bin/java")
-                ).firstOrNull(File::isFile)
-                    ?: error("Java executable missing from the installed runtime.")
+                // The server JVM runs in-process (VMLauncher.launchJVM) inside
+                // the dedicated :server process — Android10+ blocks exec() of
+                // app-private binaries (the old ProcessBuilder died with EACCES).
+                val libJliPath = jre.libJliPath
+                if (!File(libJliPath).isFile) error("Java runtime is missing libjli.so in ${jre.rootDir}.")
 
                 val instanceDir = app.instanceManager.instanceDir(instance.id)
                 val serverDir = File(instanceDir, "server")
@@ -825,9 +827,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val maxPlayers = if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) 4 else 8
+                // Owner-chosen server name (InstanceSettings.serverMotd) — what
+                // friends see in Multiplayer; falls back to "Kryon • <profile>".
+                val motd = instance.settings.serverMotd.trim().ifBlank { "Kryon • ${instance.name}" }
+                val rconPassword = app.localServerManager.newRconPassword()
                 File(serverDir, "server.properties").writeText(
-                    app.localServerManager.serverProperties(tier, maxPlayers, "Kryon • ${instance.name}")
+                    app.localServerManager.serverProperties(tier, maxPlayers, motd, rconPassword)
                 )
+                app.localServerManager.writeRconPassword(serverDir, rconPassword)
                 if (!File(serverDir, "eula.txt").isFile) {
                     app.localServerManager.writeEula(serverDir)
                 }
@@ -845,7 +852,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val coRun = isGameProcessAlive()
                 val heapMb = if (coRun) app.localServerManager.coRunHeapMb(heapBase) else heapBase
                 val weak = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
-                val jvmArgs = app.localServerManager.serverJvmArgs(heapMb, weak, device.cpuCores)
+                val jvmArgs = app.localServerManager.serverJvmArgs(heapMb, weak, device.cpuCores) + listOf(
+                    // ProcessBuilder used to supply cwd + env implicitly; the
+                    // in-process JLI path needs them on the command line.
+                    "-Duser.home=${serverDir.absolutePath}",
+                    "-Djava.io.tmpdir=${app.cacheDir.absolutePath}",
+                    "-Dfile.encoding=UTF-8"
+                )
                 check(jar.isFile) { "Server jar missing after download." }
                 postServerMessage(
                     if (coRun) {
@@ -855,11 +868,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
 
-                val process = app.localServerManager.launchServer(javaBin, serverDir, jvmArgs) { line ->
-                    appendServerLog(line)
-                }
-                serverProcess = process
+                // Fresh cross-process session state for the :server process.
+                app.localServerManager.prepareServerLog(serverDir)
+                File(serverDir, ServerHostService.STATUS_FILE).delete()
                 serverStopping = false
+                serverLogOffset = 0L
+                val engineDir = app.rendererPackManager.nativeEngineDir.absolutePath
+                val linkPath = app.rendererPackManager.buildNativeLibraryPath(
+                    nativeLibDir = app.applicationInfo.nativeLibraryDir,
+                    backend = RendererBackend.MOBILE_GLUES,
+                    jreRootDir = jre.rootDir,
+                    lwjglVersion = "",
+                    jnaVersion = null
+                )
+                app.startForegroundService(
+                    Intent(app, ServerHostService::class.java).apply {
+                        action = ServerHostService.ACTION_START
+                        putExtra(ServerHostService.EXTRA_SERVER_DIR, serverDir.absolutePath)
+                        putExtra(ServerHostService.EXTRA_JRE_ROOT, jre.rootDir.absolutePath)
+                        putExtra(ServerHostService.EXTRA_LIB_JLI, libJliPath)
+                        putExtra(ServerHostService.EXTRA_ENGINE_DIR, engineDir)
+                        putExtra(ServerHostService.EXTRA_LINK_PATH, linkPath)
+                        putExtra(ServerHostService.EXTRA_TMP_DIR, app.cacheDir.absolutePath)
+                        putExtra(ServerHostService.EXTRA_LOG_PATH, File(serverDir, "server.log").absolutePath)
+                        putStringArrayListExtra(ServerHostService.EXTRA_JVM_ARGS, ArrayList(jvmArgs))
+                    }
+                )
                 val address = app.localServerManager.lanAddress()
                 _uiState.update {
                     it.copy(
@@ -870,30 +904,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 startSnapshotEndpoint(serverDir, instance.name, mcVersion)
 
-                // Block this IO thread until the server exits, then settle the phase.
-                val exitCode = process.waitFor()
-                val wasStopping = serverStopping
-                serverStopping = false
-                serverProcess = null
-                // Final backup: the graceful `stop` already flushed the world, so no
-                // save-all is needed. Close the sync endpoint only AFTER the backup
-                // exists — friends can fetch until the very last moment.
-                runCatching {
-                    val entry = app.localServerManager.createSnapshot(serverDir, instance.name, mcVersion)
-                    if (entry != null) appendServerLog("Final backup: ${entry.name}")
-                }.onFailure { appendServerLog("Final backup failed: ${it.message}") }
-                stopSnapshotEndpoint()
-                _uiState.update {
-                    it.copy(
-                        serverPhase = if (wasStopping) ServerPhase.IDLE else ServerPhase.ERROR,
-                        serverMessage = if (wasStopping) "Server stopped — world saved."
-                        else "Server exited (code $exitCode). See the log below.",
-                        serverAddress = if (wasStopping) null else it.serverAddress,
-                        serverSyncPath = null
-                    )
-                }
+                // No Process to waitFor — the JVM lives in :server. Tail
+                // server.log and watch .kryon_status until it exits, then settle.
+                monitorServerSession(serverDir, instance.name, mcVersion)
             } catch (t: Throwable) {
-                serverProcess = null
                 serverStopping = false
                 stopSnapshotEndpoint()
                 _uiState.update {
@@ -956,12 +970,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         snapshotMutex.withLock {
             try {
-                if (flushFirst) {
-                    val process = serverProcess
-                    if (process != null) {
+                if (flushFirst && _uiState.value.serverPhase == ServerPhase.RUNNING) {
+                    val password = app.localServerManager.readRconPassword(serverDir)
+                    if (password != null) {
                         val latch = CompletableDeferred<Unit>()
                         saveFlushLatch = latch
-                        app.localServerManager.sendCommand(process, "save-all flush")
+                        // Loopback RCON — the server console has no stdin in :server.
+                        MinecraftRcon.exec(
+                            "127.0.0.1", MinecraftRcon.PORT, password, "save-all flush", timeoutMs = 5_000
+                        )
                         withTimeoutOrNull(6_000) { latch.await() }
                         saveFlushLatch = null
                         delay(500)
@@ -1225,12 +1242,171 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Read the :server process status file (starting → exited:<c> / failed:<m>). */
+    private fun readServerStatus(serverDir: File): String = runCatching {
+        File(serverDir, ServerHostService.STATUS_FILE).takeIf { it.isFile }?.readText()?.trim().orEmpty()
+    }.getOrDefault("")
+
+    private fun isServerProcessAlive(): Boolean = try {
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        am?.runningAppProcesses?.any { it.processName == "${app.packageName}:server" } == true
+    } catch (t: Throwable) {
+        false
+    }
+
+    /**
+     * Replaces the old `process.waitFor()`: the server JVM runs in-process
+     * inside the `:server` Android process, so liveness crosses back through
+     * files — tail `server.log` (LoggerBridge) for UI lines and the save-all
+     * latch, watch `.kryon_status` for the exit, and treat a vanished
+     * `:server` process with no status as a crash (native abort / low-memory
+     * kill). Settles the phase exactly like the old waitFor path did.
+     */
+    private suspend fun monitorServerSession(serverDir: File, worldName: String, mcVersion: String) {
+        val logFile = File(serverDir, "server.log")
+        val spawnAtMs = System.currentTimeMillis()
+
+        fun tailLog() {
+            runCatching {
+                if (!logFile.isFile) return
+                val size = logFile.length()
+                if (size < serverLogOffset) serverLogOffset = 0 // truncated
+                if (size <= serverLogOffset) return
+                logFile.inputStream().use { ins ->
+                    if (serverLogOffset > 0) ins.skip(serverLogOffset)
+                    val bytes = ins.readBytes()
+                    var lastNewline = -1
+                    for (i in bytes.indices) if (bytes[i] == 10.toByte()) lastNewline = i
+                    if (lastNewline >= 0) {
+                        // Only whole lines: a partial line waits for the next tick.
+                        String(bytes, 0, lastNewline + 1, Charsets.UTF_8)
+                            .lineSequence()
+                            .filter { it.isNotBlank() }
+                            .forEach { appendServerLog(it) }
+                        serverLogOffset += lastNewline + 1
+                    } else if (bytes.size > 65_536) {
+                        serverLogOffset += bytes.size // no newline in a huge chunk — drop it
+                    }
+                }
+            }
+        }
+
+        fun settle(finalPhase: ServerPhase, message: String, clearAddress: Boolean) {
+            // Final backup: a graceful `stop` already flushed the world, so no
+            // save-all is needed. Close the sync endpoint only AFTER the backup
+            // exists — friends can fetch until the very last moment.
+            runCatching {
+                val entry = app.localServerManager.createSnapshot(serverDir, worldName, mcVersion)
+                if (entry != null) appendServerLog("Final backup: ${entry.name}")
+            }.onFailure { appendServerLog("Final backup failed: ${it.message}") }
+            stopSnapshotEndpoint()
+            _uiState.update {
+                it.copy(
+                    serverPhase = finalPhase,
+                    serverMessage = message,
+                    serverAddress = if (clearAddress) null else it.serverAddress,
+                    serverSyncPath = null
+                )
+            }
+        }
+
+        while (_uiState.value.serverPhase == ServerPhase.RUNNING ||
+            _uiState.value.serverPhase == ServerPhase.STOPPING
+        ) {
+            tailLog()
+            val status = readServerStatus(serverDir)
+            val timedOut = System.currentTimeMillis() - spawnAtMs
+            when {
+                status.startsWith("exited:") || status.startsWith("failed:") -> {
+                    tailLog() // last lines flushed right before exit
+                    val wasStopping = serverStopping
+                    serverStopping = false
+                    val exitCode = status.removePrefix("exited:").toIntOrNull() ?: -1
+                    val message = when {
+                        status.startsWith("failed:") ->
+                            "Server failed: ${status.removePrefix("failed:")} See the log below."
+                        wasStopping -> "Server stopped — world saved."
+                        exitCode == 0 -> "Server exited. See the log below."
+                        else -> "Server exited (code $exitCode). See the log below."
+                    }
+                    settle(
+                        if (wasStopping) ServerPhase.IDLE else ServerPhase.ERROR,
+                        message,
+                        clearAddress = wasStopping
+                    )
+                    return
+                }
+                status == ServerHostService.STATUS_STARTING && !isServerProcessAlive() && timedOut > 5_000 -> {
+                    // Native abort or low-memory kill: the JVM died without writing status.
+                    val wasStopping = serverStopping
+                    serverStopping = false
+                    settle(
+                        if (wasStopping) ServerPhase.IDLE else ServerPhase.ERROR,
+                        if (wasStopping) "Server stopped — world saved."
+                        else "Server process died unexpectedly. See the log below.",
+                        clearAddress = wasStopping
+                    )
+                    return
+                }
+                status.isEmpty() && !isServerProcessAlive() && timedOut > 15_000 -> {
+                    serverStopping = false
+                    settle(
+                        ServerPhase.ERROR,
+                        "Server process never started. See the log below.",
+                        clearAddress = false
+                    )
+                    return
+                }
+            }
+            delay(400)
+        }
+    }
+
+    /** Persist the owner-chosen server name (MOTD); applied at next server start. */
+    fun updateInstanceServerMotd(motd: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val cleaned = motd.replace(Regex("[\\r\\n]+"), " ").trim().take(48)
+                val updated = current.copy(settings = current.settings.copy(serverMotd = cleaned))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        activeInstance = updated,
+                        statusBanner = "Server name saved — applies at next start."
+                    )
+                }
+            }
+        }
+    }
+
     fun serverStop() {
-        val process = serverProcess ?: return
+        if (_uiState.value.serverPhase != ServerPhase.RUNNING) return
         serverStopping = true
         _uiState.update { it.copy(serverPhase = ServerPhase.STOPPING, serverMessage = "Stopping — saving the world…") }
         viewModelScope.launch(Dispatchers.IO) {
-            app.localServerManager.stopGracefully(process)
+            val instance = _uiState.value.activeInstance ?: return@launch
+            val serverDir = File(app.instanceManager.instanceDir(instance.id), "server")
+            // Graceful stop over loopback RCON — no stdin exists in :server.
+            val password = app.localServerManager.readRconPassword(serverDir)
+            val graceful = password != null &&
+                MinecraftRcon.exec("127.0.0.1", MinecraftRcon.PORT, password, "stop", timeoutMs = 5_000)
+            if (!graceful) appendServerLog("Graceful stop failed — waiting, then forcing the server down.")
+            // monitorServerSession settles the phase once the JVM exits; give it
+            // ~12 s before hard-killing the :server process.
+            repeat(30) {
+                delay(400)
+                if (_uiState.value.serverPhase != ServerPhase.STOPPING) return@launch
+                val status = readServerStatus(serverDir)
+                if (status.startsWith("exited:") || status.startsWith("failed:")) return@launch
+            }
+            appendServerLog("Server did not exit — killing the server process.")
+            runCatching {
+                app.startService(
+                    Intent(app, ServerHostService::class.java).setAction(ServerHostService.ACTION_KILL)
+                )
+            }.onFailure { appendServerLog("Hard stop failed: ${it.message}") }
         }
     }
 

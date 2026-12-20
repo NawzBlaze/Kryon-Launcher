@@ -23,7 +23,7 @@ class LocalServerManagerTest {
 
     @Test
     fun `weak tiers get the entry-phone server preset`() {
-        val props = manager.serverProperties(PerformanceTier.POTATO, 99, "Kryon\r\nServer")
+        val props = manager.serverProperties(PerformanceTier.POTATO, 99, "Kryon\r\nServer", "deadbeef")
         assertTrue(props.contains("view-distance=4"))
         assertTrue(props.contains("simulation-distance=5"))
         assertTrue(props.contains("sync-chunk-writes=false"))
@@ -35,13 +35,29 @@ class LocalServerManagerTest {
         assertFalse(props.contains("\r"))
         assertFalse(props.contains("Kryon\n"))
         assertTrue(props.contains("motd=Kryon Server"))
+        // RCON is the launcher's control channel now (no stdin — the JVM runs
+        // in-process inside :server): enabled, loopback port, session password.
+        assertTrue(props.contains("enable-rcon=true"))
+        assertTrue(props.contains("rcon.port=25575"))
+        assertTrue(props.contains("rcon.password=deadbeef"))
     }
 
     @Test
     fun `balanced tier opens the view distance for mid phones`() {
-        val props = manager.serverProperties(PerformanceTier.BALANCED, 8, "My Server")
+        val props = manager.serverProperties(PerformanceTier.BALANCED, 8, "My Server", "cafe")
         assertTrue(props.contains("view-distance=6"))
         assertTrue(props.contains("max-players=8"))
+    }
+
+    @Test
+    fun `rcon password round-trips through the device-private file`() {
+        val serverDir = tempFolder.newFolder("server")
+        val password = manager.newRconPassword()
+        assertEquals(32, password.length)
+        assertTrue(password.all { it in "0123456789abcdef" })
+        assertNull(manager.readRconPassword(serverDir))
+        manager.writeRconPassword(serverDir, password)
+        assertEquals(password, manager.readRconPassword(serverDir))
     }
 
     @Test

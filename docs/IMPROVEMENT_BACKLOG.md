@@ -247,6 +247,28 @@ research first, magic optimization, minimal quality loss.
   `-XX:SharedArchiveFile=<path>`; added <256 KB truncated-archive
   re-dump guard.
 
+## Batch 13 — Server v2: in-process JLI in `:server` + RCON + MOTD
+- [x] **Exec fix (the `error=13` bug)**: Android 10+ (W^X on API 33 /
+  targetSdk 35) refuses `exec()` of `jre/bin/java` inside app-private
+  storage. New `ServerHostService` (`:server` process, specialUse FGS)
+  boots the server JVM **in-process** via `VMLauncher.launchJVM` after the
+  game's proven prepare/dlopen sequence; `chdir(serverDir)` replaces
+  `ProcessBuilder.directory()`.
+- [x] **Cross-process lifecycle**: `.kryon_status` file
+  (`starting` → `exited:<code>` / `failed:<msg>`) + `server.log` tailing
+  (LoggerBridge) replace `Process.waitFor()`; a vanished `:server` process
+  stuck on `starting` settles as a crash.
+- [x] **RCON control plane** (`MinecraftRcon`, loopback :25575, per-session
+  random password in `server/.kryon_rcon`): graceful `stop` and snapshot
+  `save-all flush` — no stdin exists anymore. `serverProperties` now writes
+  `enable-rcon=true` + port + password.
+- [x] **Custom server name (rename)**: `InstanceSettings.serverMotd` +
+  Server-dialog field ("Server name (friends see this)"); written as MOTD
+  at next server start; default `Kryon • <profile>`.
+- Removed dead exec path: `launchServer` / `stopGracefully` / `sendCommand`.
+- Follow-up: per-friend start permissions on the remote gate (token-only
+  auth today), owner-visible `:server` crash reports.
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for
