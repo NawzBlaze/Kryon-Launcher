@@ -322,12 +322,11 @@ object LaunchArgsBuilder {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> {
                     put("POJAV_RENDERER", "opengles2")
                     put("LIBGL_ES", "2")
-                    // LIBGL_MIPMAP: 3 = force largest mip level (blurriest but fastest), 1 = auto
-                    // (let gl4es pick based on texture size). POTATO uses 3 for maximum GPU
-                    // bandwidth savings on 1-2 GB devices; BALANCED/HIGH use 1 for sharper textures
-                    // since the GPU has headroom. Before this fix, 3 was set for ALL GL4ES tiers,
-                    // degrading texture quality unnecessarily on non-potato devices.
-                    put("LIBGL_MIPMAP", if (plan.tier == PerformanceTier.POTATO) "3" else "1")
+                    // LIBGL_MIPMAP is deliberately NOT set: forcing the largest
+                    // mip level (3) was a blur trick that traded image quality for
+                    // GPU bandwidth (G4 — quality preservation). gl4es auto mips
+                    // keep textures sharp; fill-rate wins come from FSR1 render
+                    // scale and the renderer matrix instead.
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")

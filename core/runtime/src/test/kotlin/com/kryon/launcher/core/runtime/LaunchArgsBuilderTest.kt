@@ -138,8 +138,9 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", gl4esSpec.environment["POJAV_RENDERER"])
         assertEquals("2", gl4esSpec.environment["LIBGL_ES"])
         assertEquals("1", gl4esSpec.environment["LIBGL_NOERROR"])
-        // Potato-tier GL4ES forces the largest mip level for maximum GPU bandwidth savings.
-        assertEquals("3", gl4esSpec.environment["LIBGL_MIPMAP"])
+        // G4: no forced coarse mips — LIBGL_MIPMAP stays unset so gl4es auto-mips
+        // (the old "3" was a blur trick for GPU bandwidth).
+        assertFalse(gl4esSpec.environment.containsKey("LIBGL_MIPMAP"))
         // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
         // "2: only textures which one size > 512 are / 2").
         assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
@@ -294,9 +295,9 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", spec.environment["POJAV_RENDERER"])
         // Texture shrinking is a Minimal-tier trade-off only; Balanced keeps full textures.
         assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
-        // Balanced uses auto mipmap (1) instead of forcing the largest level (3) so textures
-        // are sharper on 4+ GB devices that have GPU headroom.
-        assertEquals("1", spec.environment["LIBGL_MIPMAP"])
+        // G4: LIBGL_MIPMAP is never set for any tier — gl4es auto-mips keep
+        // textures at native filtering quality.
+        assertFalse(spec.environment.containsKey("LIBGL_MIPMAP"))
     }
 
     @Test

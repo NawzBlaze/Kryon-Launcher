@@ -160,7 +160,11 @@ object PotatoOptimizer {
         }
 
         val resolutionScale = when (tier) {
-            PerformanceTier.POTATO -> 50
+            // G4 (quality first): the old 50% raw downscale + forced coarse mips
+            // was visibly blurry ("fake clarity"). Potato now renders at 75% and
+            // MobileGlues sharp-upscales via FSR1 — native-quality textures, most
+            // of the fill-rate win kept.
+            PerformanceTier.POTATO -> 75
             PerformanceTier.LOW -> 55
             // 65% renders ~720p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.
