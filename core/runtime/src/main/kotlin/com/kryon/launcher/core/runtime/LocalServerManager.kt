@@ -254,7 +254,7 @@ class LocalServerManager(
         NetworkInterface.getNetworkInterfaces()
             ?.toList()
             ?.filter { it.isUp && !it.isLoopback }
-            ?.flatMap { interface -> interface.inetAddresses.toList() }
+            ?.flatMap { nic -> nic.inetAddresses.toList() }
             ?.firstOrNull { address ->
                 address is java.net.Inet4Address && !address.isLoopbackAddress && address.isSiteLocalAddress
             }
