@@ -27,6 +27,7 @@ import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
+import com.kryon.launcher.core.model.ServerEngine
 import com.kryon.launcher.core.model.ModProject
 import com.kryon.launcher.core.model.ModSearchQuery
 import com.kryon.launcher.core.model.ModVersion
@@ -825,8 +826,27 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val instanceDir = app.instanceManager.instanceDir(instance.id)
                 val serverDir = File(instanceDir, "server")
 
-                val jar = app.localServerManager.ensureServerJar(mcVersion, serverDir) { message ->
-                    postServerMessage(message)
+                // Engine pick: PAPER resolves through the Fill v3 API and is
+                // what the plugin system needs; VANILLA keeps the Mojang jar.
+                val engine = instance.settings.serverEngine
+                val jar = when (engine) {
+                    ServerEngine.PAPER -> app.localServerManager.ensurePaperJar(mcVersion, serverDir) { message ->
+                        postServerMessage(message)
+                    }
+                    else -> app.localServerManager.ensureServerJar(mcVersion, serverDir) { message ->
+                        postServerMessage(message)
+                    }
+                }
+                // Plugins follow the engine: on Vanilla the feature toggles are
+                // forced off (and any leftover jars removed) — vanilla has no
+                // plugin loader, so installing would be dead weight.
+                val plugins = app.localServerManager.ensureServerPlugins(
+                    serverDir = serverDir,
+                    crossplay = engine == ServerEngine.PAPER && instance.settings.serverCrossplay,
+                    versionBridge = engine == ServerEngine.PAPER && instance.settings.serverVersionBridge
+                ) { message -> postServerMessage(message) }
+                if (plugins.isNotEmpty()) {
+                    postServerMessage("Plugins ready: ${plugins.joinToString(", ")}.")
                 }
 
                 val maxPlayers = if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) 4 else 8
@@ -1498,6 +1518,68 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
                         statusBanner = "Server name saved — applies at next start."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Persist the server engine (Vanilla/Paper); applied at the next server
+     * start — the jar resolver downloads the matching build once.
+     */
+    fun updateInstanceServerEngine(engine: ServerEngine) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(serverEngine = engine))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Server type saved — applies at next start."
+                    )
+                }
+            }
+        }
+    }
+
+    /** Persist the crossplay toggle (Geyser + Floodgate); applied at the next start. */
+    fun updateInstanceServerCrossplay(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(serverCrossplay = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "Crossplay on — Geyser + Floodgate install at next start."
+                        } else {
+                            "Crossplay off — plugins removed at next start."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /** Persist the version-bridge toggle (ViaVersion + ViaBackwards); applied at the next start. */
+    fun updateInstanceServerVersionBridge(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(serverVersionBridge = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "Version bridge on — ViaVersion + ViaBackwards install at next start."
+                        } else {
+                            "Version bridge off — plugins removed at next start."
+                        }
                     )
                 }
             }

@@ -285,6 +285,9 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onSnapshotNow = viewModel::serverSnapshotNow,
                         onToggleRemoteStart = viewModel::toggleRemoteStart,
                         onUpdateServerMotd = viewModel::updateInstanceServerMotd,
+                        onUpdateServerEngine = viewModel::updateInstanceServerEngine,
+                        onUpdateServerCrossplay = viewModel::updateInstanceServerCrossplay,
+                        onUpdateServerVersionBridge = viewModel::updateInstanceServerVersionBridge,
                         onToggleRemoteFriend = viewModel::setRemoteFriendAllowed,
                         onRemoteStart = viewModel::remoteOwnerRequest
                     )
