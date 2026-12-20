@@ -49,6 +49,7 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.LocalServerManager
 import com.kryon.launcher.core.runtime.RemoteCommand
+import com.kryon.launcher.core.runtime.RemoteFriend
 import com.kryon.launcher.core.runtime.RemoteStartProtocol
 import com.kryon.launcher.core.runtime.RemoteStartSession
 import com.kryon.launcher.core.runtime.RemoteStatus
@@ -117,6 +118,8 @@ data class KryonUiState(
     /** S3 remote start (SERVER_ARCHITECTURE §4): user opt-in + gate link state. */
     val remoteStartEnabled: Boolean = false,
     val remoteGateState: String = "off",
+    /** Friend devices seen on the gate — owner's per-friend allow/deny rows. */
+    val remoteFriends: List<RemoteFriend> = emptyList(),
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
@@ -1132,11 +1135,100 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * boots the currently selected profile (owner keeps the profile they
      * want hosted selected; documented in SERVER_ARCHITECTURE §4).
      */
+    /** Owner's deny-list of friend devices (persisted; empty = everyone with the token may start). */
+    private val remoteDeniedFids: MutableSet<String> by lazy {
+        prefs.getStringSet("remote_denied_fids", emptySet()).orEmpty().toMutableSet()
+    }
+
+    /** fid → display name, learned from the first command each friend sends. */
+    private val remoteFriendNames: MutableMap<String, String> by lazy {
+        prefs.getStringSet("remote_friend_names", emptySet()).orEmpty().associate { entry ->
+            val idx = entry.indexOf('|')
+            if (idx > 0) entry.substring(0, idx) to entry.substring(idx + 1) else entry to ""
+        }.toMutableMap()
+    }
+
+    /**
+     * Record a friend device (fid + name from the command) and refresh the
+     * owner's allow-list rows. Returns false when this device is denied
+     * start/stop — status stays readable for everyone holding the token.
+     * Blank fid = pre-restriction friend: the token remains the auth (compat).
+     */
+    private fun registerRemoteFriend(command: RemoteCommand): Boolean {
+        val fid = command.fid.trim().take(32)
+        if (fid.isEmpty()) return true
+        val name = command.name.trim().take(28)
+        if (name.isNotEmpty() || fid !in remoteFriendNames) {
+            remoteFriendNames[fid] = if (name.isNotEmpty()) name else remoteFriendNames[fid].orEmpty()
+            prefs.edit()
+                .putStringSet(
+                    "remote_friend_names",
+                    remoteFriendNames.map { (id, display) -> "$id|$display" }.toSet()
+                )
+                .apply()
+        }
+        val allowed = fid !in remoteDeniedFids
+        _uiState.update { state ->
+            state.copy(
+                remoteFriends = remoteFriendNames
+                    .map { (id, display) ->
+                        RemoteFriend(id, display.ifBlank { id.take(8) }, id !in remoteDeniedFids)
+                    }
+                    .sortedBy { it.name.lowercase() }
+            )
+        }
+        return allowed
+    }
+
+    /** Owner toggles one friend's start permission from the Server dialog. */
+    fun setRemoteFriendAllowed(fid: String, allowed: Boolean) {
+        val id = fid.trim().take(32)
+        if (id.isEmpty()) return
+        if (allowed) remoteDeniedFids.remove(id) else remoteDeniedFids.add(id)
+        prefs.edit().putStringSet("remote_denied_fids", remoteDeniedFids.toSet()).apply()
+        _uiState.update { state ->
+            state.copy(
+                remoteFriends = state.remoteFriends.map {
+                    if (it.fid == id) it.copy(allowed = allowed) else it
+                }
+            )
+        }
+    }
+
+    /** Friend side: stable per-device id so the owner can allow/deny THIS phone. */
+    private fun remoteFriendId(): String {
+        prefs.getString("remote_friend_id", null)?.let { return it }
+        val generated = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        prefs.edit().putString("remote_friend_id", generated).apply()
+        return generated
+    }
+
+    private fun remoteFriendName(): String =
+        ("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}").trim().take(28)
+
     private fun handleRemoteCommand(command: RemoteCommand): RemoteStatus {
+        val allowedForControl = registerRemoteFriend(command)
         val phase = _uiState.value.serverPhase
         return when (command.op) {
             RemoteStartProtocol.OP_STATUS -> remoteStatusFor(command.reqId)
-            RemoteStartProtocol.OP_START -> when (phase) {
+            RemoteStartProtocol.OP_START, RemoteStartProtocol.OP_STOP -> {
+                if (!allowedForControl) {
+                    RemoteStatus(
+                        reqId = command.reqId,
+                        state = "denied",
+                        msg = "Owner blocked this device from controlling the server."
+                    )
+                } else when (command.op) {
+                    RemoteStartProtocol.OP_START -> handleRemoteStart(command, phase)
+                    else -> handleRemoteStop(command, phase)
+                }
+            }
+            else -> RemoteStatus(command.reqId, state = "error", msg = "Unknown op.")
+        }
+    }
+
+    private fun handleRemoteStart(command: RemoteCommand, phase: ServerPhase): RemoteStatus =
+        when (phase) {
                 ServerPhase.RUNNING, ServerPhase.PREPARING -> remoteStatusFor(command.reqId)
                 ServerPhase.STOPPING -> RemoteStatus(
                     reqId = command.reqId,
@@ -1152,15 +1244,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            RemoteStartProtocol.OP_STOP -> {
-                if (phase == ServerPhase.RUNNING) serverStop()
-                RemoteStatus(
-                    reqId = command.reqId,
-                    state = if (phase == ServerPhase.RUNNING) "stopping" else "stopped"
-                )
-            }
-            else -> RemoteStatus(command.reqId, state = "error", msg = "Unknown op.")
-        }
+
+    private fun handleRemoteStop(command: RemoteCommand, phase: ServerPhase): RemoteStatus {
+        if (phase == ServerPhase.RUNNING) serverStop()
+        return RemoteStatus(
+            reqId = command.reqId,
+            state = if (phase == ServerPhase.RUNNING) "stopping" else "stopped"
+        )
     }
 
     private fun remoteStatusFor(reqId: String): RemoteStatus {
@@ -1203,14 +1293,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val session = RemoteStartSession(token)
+            val session = RemoteStartSession(
+                token = token,
+                friendId = remoteFriendId(),
+                friendName = remoteFriendName()
+            )
             try {
                 if (!session.connect()) {
                     error("Couldn't reach the remote brokers — check the internet connection.")
                 }
                 val ack = session.send(op)
                     ?: error("The owner's launcher didn't answer. Is their Remote start toggle on?")
-                val finalStatus = if (op == RemoteStartProtocol.OP_START && ack.state !in setOf("error", "running")) {
+                val finalStatus = if (op == RemoteStartProtocol.OP_START &&
+                    ack.state !in setOf("error", "running", "denied")
+                ) {
                     _uiState.update { it.copy(syncStatus = "Owner is starting the server…") }
                     val deadline = System.currentTimeMillis() + 45_000
                     var last = ack
@@ -1222,12 +1318,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     when (last.state) {
                         "running" -> "Server is UP at ${last.addr.ifBlank { "?" }} — join via Multiplayer → Direct Connection."
                         "error" -> "Owner's server failed: ${last.msg.ifBlank { "see their console log" }}"
+                        "denied" -> "Owner blocked this device from starting their server."
                         else -> "Start request sent, but the server didn't come up in time."
                     }
                 } else {
                     when (ack.state) {
                         "running" -> "Owner's server is UP at ${ack.addr.ifBlank { "?" }} — join via Multiplayer → Direct Connection."
                         "error" -> "Owner said: ${ack.msg.ifBlank { "error" }}"
+                        "denied" -> "Owner blocked this device from starting their server."
                         "stopped" -> "Owner's server is stopped."
                         else -> "Owner's server: ${ack.state}."
                     }

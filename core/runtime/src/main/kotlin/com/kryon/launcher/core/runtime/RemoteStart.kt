@@ -32,7 +32,15 @@ import javax.net.ssl.SSLSocketFactory
 @Serializable
 data class RemoteCommand(
     val op: String = "",
-    val reqId: String = ""
+    val reqId: String = "",
+    /**
+     * Stable per-device friend id (blank = pre-restriction friend; the token
+     * remains the authorization for those). The owner keeps an optional
+     * deny-list of these — per-friend start restriction, SERVER_ARCHITECTURE §4.
+     */
+    val fid: String = "",
+    /** Friend's display name (device model) shown in the owner's allow list. */
+    val name: String = ""
 )
 
 @Serializable
@@ -41,6 +49,13 @@ data class RemoteStatus(
     val state: String = "",
     val addr: String = "",
     val msg: String = ""
+)
+
+/** Owner-side view of one friend device seen on the gate (allow/deny list row). */
+data class RemoteFriend(
+    val fid: String,
+    val name: String,
+    val allowed: Boolean
 )
 
 data class BrokerAddress(val host: String, val port: Int, val tls: Boolean) {
@@ -211,7 +226,9 @@ class RemoteStartGate(
  */
 class RemoteStartSession(
     private val token: String,
-    private val brokers: List<BrokerAddress> = RemoteStartProtocol.brokers
+    private val brokers: List<BrokerAddress> = RemoteStartProtocol.brokers,
+    private val friendId: String = "",
+    private val friendName: String = ""
 ) {
     private val pending = LinkedBlockingQueue<RemoteStatus>()
 
@@ -259,7 +276,9 @@ class RemoteStartSession(
     fun send(op: String, timeoutMs: Long = 6_000): RemoteStatus? {
         val mqtt = client ?: return null
         val reqId = UUID.randomUUID().toString()
-        val payload = RemoteStartProtocol.encodeCommand(RemoteCommand(op, reqId))
+        val payload = RemoteStartProtocol.encodeCommand(
+            RemoteCommand(op, reqId, fid = friendId, name = friendName)
+        )
         return try {
             mqtt.publish(RemoteStartProtocol.cmdTopic(token), payload.toByteArray(Charsets.UTF_8), 1, false)
             val deadline = System.currentTimeMillis() + timeoutMs
