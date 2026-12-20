@@ -55,6 +55,54 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `entry-level SoC with plenty of RAM plans LOW instead of Balanced`() {
+        // Vivo V2031 class:6 GB RAM +8 cores used to land on Balanced at ~26 FPS;
+        // the entry SoC (Adreno610-class) must route to the lighter Low preset.
+        val entryPhone = DeviceProfile(
+            deviceName = "Vivo V2031",
+            totalRamMb = 6144,
+            availableRamMb = 3000,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 30,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom atoll SM6115"
+        )
+
+        val plan = PotatoOptimizer.buildPlan(entryPhone)
+
+        assertEquals(PerformanceTier.LOW, plan.tier)
+        assertEquals(55, plan.resolutionScalePercent)
+        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+
+        // Strong silicon with the same RAM must keep the Balanced plan.
+        val flagship = entryPhone.copy(
+            deviceName = "Flagship",
+            totalRamMb = 8144,
+            availableRamMb = 4000,
+            gpuRendererName = "qcom kona SM8150"
+        )
+        assertEquals(PerformanceTier.BALANCED, PotatoOptimizer.buildPlan(flagship).tier)
+
+        // Balanced no longer commits512 MB up front —256 MB boots the JVM faster.
+        val balancedArgs = PotatoOptimizer.buildPlanForTier(entryPhone, PerformanceTier.BALANCED)
+        assertTrue(balancedArgs.jvmArgs.contains("-Xms256M"))
+    }
+
+    @Test
+    fun `entry-level SoC token matcher is conservative`() {
+        assertTrue(PotatoOptimizer.isEntryLevelSoc("mt6768 Helio G80"))
+        assertTrue(PotatoOptimizer.isEntryLevelSoc("SM4250"))
+        assertTrue(PotatoOptimizer.isEntryLevelSoc("trinket"))
+        assertTrue(PotatoOptimizer.isEntryLevelSoc("mali-g52 MC2"))
+        assertFalse(PotatoOptimizer.isEntryLevelSoc("sm8150 kona"))
+        assertFalse(PotatoOptimizer.isEntryLevelSoc("mt6895 Dimensity 1200"))
+        assertFalse(PotatoOptimizer.isEntryLevelSoc(""))
+        assertFalse(PotatoOptimizer.isEntryLevelSoc("unknown"))
+    }
+
+    @Test
     fun `live available RAM clamps the heap below the tier default under memory pressure`() {
         val busyPotato = DeviceProfile(
             deviceName = "Busy 2GB Phone",

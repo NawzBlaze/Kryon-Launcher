@@ -370,7 +370,7 @@ fun BoxScope.GameKeyboardBar(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    SmallHudPill("Enter") {
+                    SmallHudPill("Send") {
                         GlfwKeyboardDispatcher.tapKey(hostBridgeLoaded, KEY_ENTER)
                         onDraftChange("")
                         keyboardController?.hide()
@@ -579,9 +579,10 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                     onRepeat = { onTapKey(KEY_RIGHT) }
                 )
                 MiniKeyButton(
-                    label = "Enter",
+                    label = "Send",
                     bgColor = Color(0xCC34D399),
                     textColor = Color.Black,
+                    icon = Icons.AutoMirrored.Filled.Send,
                     modifier = Modifier.weight(1.55f),
                     onClick = {
                         onTapKey(KEY_ENTER)
@@ -612,6 +613,7 @@ private fun MiniKeyButton(
     modifier: Modifier = Modifier,
     bgColor: Color = Color(0xB31E293B),
     textColor: Color = Color(0xFFF1F5F9),
+    icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     val keyHeight = LocalKeyboardKeyHeightDp.current
@@ -624,13 +626,31 @@ private fun MiniKeyButton(
             .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
+        if (icon != null) {
+            // Icon + label keys (e.g. the green Send key): a paper-plane glyph reads
+            // as "send message" instantly where a bare "Enter" did not.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = textColor, modifier = Modifier.size(13.dp))
+                Text(
+                    text = label,
+                    color = textColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        } else {
+            Text(
+                text = label,
+                color = textColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
     }
 }
 

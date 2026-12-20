@@ -197,27 +197,31 @@ class PotatoOptionsTunerTest {
         val content = File(dir, "options.txt").readText()
         // autoJump should coexist with all the normal Balanced tuning keys.
         assertTrue(content.contains("autoJump:true"))
-        assertTrue(content.contains("renderDistance:5"))
+        assertTrue(content.contains("renderDistance:4"))
         assertTrue(content.contains("prioritizeChunkUpdates:0"))
         assertTrue(content.contains("maxFps:260"))
     }
 
     @Test
-    fun `Balanced tier keeps quality graphics while cutting only FPS levers`() {
-        // Quality-first Balanced: fancy graphics, smooth lighting, biome blend and
-        // mipmaps must survive the tune — the FPS levers are render distance and
-        // chunk priority, not flat graphics quality.
+    fun `Balanced tier keeps fancy graphics and smooth lighting while trimming FPS levers`() {
+        // Field report (2026-12-20): Balanced held ~26 FPS on a V2031-class phone
+        // while lighter presets hit 60+. Quality floor (fancy graphics, smooth
+        // lighting, clouds, particles) survives; the sanctioned cut order applies —
+        // render distance first (5 → 4), then the cheap visual trims.
         val dir = tempFolder.newFolder("balanced-quality")
         PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.BALANCED, "1.21.1")
         val content = File(dir, "options.txt").readText()
         assertTrue("Balanced must use fancy graphics", content.contains("graphicsMode:1"))
         assertTrue("Balanced must keep smooth lighting", content.contains("ao:true"))
-        assertTrue("Balanced must keep 3 mipmaps", content.contains("mipmapLevels:3"))
-        assertTrue("Balanced must keep entity shadows", content.contains("entityShadows:true"))
-        assertTrue("Balanced must keep biome blend", content.contains("biomeBlendRadius:2"))
+        assertTrue("Balanced keeps mipmaps at2 (was3)",
+            content.contains("mipmapLevels:2"))
+        assertFalse("Balanced drops entity shadows (cheap trim)",
+            content.contains("entityShadows:true"))
+        assertTrue("Balanced trims biome blend to1 (was2)",
+            content.contains("biomeBlendRadius:1"))
         // ...while the FPS levers stay in place.
-        assertTrue("Balanced renders 5 chunks (first sanctioned cut)",
-            content.contains("renderDistance:5"))
+        assertTrue("Balanced renders4 chunks (sanctioned cut)",
+            content.contains("renderDistance:4"))
         assertTrue("Balanced trims entity distance to 0.6",
             content.contains("entityDistanceScaling:0.6"))
         assertTrue(content.contains("prioritizeChunkUpdates:0"))

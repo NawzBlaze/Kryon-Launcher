@@ -19,6 +19,11 @@ object PotatoOptimizer {
             // Android (Go edition) certification outranks the RAM number: Go hardware is
             // potato-grade even when it reports 2-3 GB total.
             device.isLowRamDevice || !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
+            // Entry-level silicon with plenty of RAM is still CPU/GPU-bound: field reports
+            // show6 GB Adreno610-class phones (Vivo V2031 etc.) stranded on Balanced at
+            // ~26 FPS while the same devices hit 60+ on lighter presets. RAM alone cannot
+            // see the GPU — the curated SoC token list can.
+            isEntryLevelSoc(device.gpuRendererName) -> PerformanceTier.LOW
             device.totalRamMb <= 3600 || device.cpuCores <= 4 || (device.totalRamMb <= 4200 && device.availableRamMb <= 1100) -> PerformanceTier.LOW
             device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
@@ -41,6 +46,38 @@ object PotatoOptimizer {
      * Potato 512-768 MB heap dies before the world loads; the floor only ever helps when
      * the device can actually spare the memory.
      */
+    /**
+     * Curated entry-level SoC tokens matched against [DeviceProfile.gpuRendererName]
+     * (which holds the SoC hint — SOC_MODEL + HARDWARE + BOARD — not a GL string).
+     * Covers Qualcomm SM4xx/SM6115-6225 + board codenames (atoll/trinket/bengal),
+     * MediaTek Helio P/G and old MT67xx, Unisoc, entry Exynos/Kirin, and the
+     * weakest Mali-G5x tokens. Deliberately conservative: mid/strong chips
+     * (SM6150+, Dimensity MT68xx/69xx, Helio G9x) must keep their Balanced plan.
+     */
+    internal fun isEntryLevelSoc(hint: String): Boolean {
+        if (hint.isBlank()) return false
+        val h = hint.lowercase()
+        return ENTRY_SOC_TOKENS.any { it in h }
+    }
+
+    private val ENTRY_SOC_TOKENS = listOf(
+        // Qualcomm entry SoCs and their board codenames (Adreno 610/619 class)
+        "sm4250", "sm4290", "sm4350", "sm4375", "sm4150",
+        "sm6115", "sm6125", "sm6225",
+        "msm8937", "msm8940", "msm8953", "sdm4",
+        "atoll", "trinket", "bengal",
+        // MediaTek Helio P/G entry + old MT67xx (Mali-G51/G52 entry class)
+        "mt6735", "mt6737", "mt6739", "mt6750", "mt6753", "mt6757",
+        "mt6761", "mt6762", "mt6765", "mt6768", "mt6769", "mt6771",
+        // Unisoc entry platforms
+        "sc9863a", "sc9832e", "ums31", "ums63", "ums71", "ums89", "ums96",
+        // Samsung entry Exynos, HiSilicon entry Kirin
+        "exynos7870", "exynos7880", "exynos7904", "exynos850",
+        "kirin659", "kirin710",
+        // Weakest Mali GPU tokens (when a GL-style string leaks into the hint)
+        "mali-g51", "mali-g52"
+    )
+
     fun buildPlanForTier(
         device: DeviceProfile,
         tier: PerformanceTier,
@@ -211,7 +248,9 @@ object PotatoOptimizer {
         is64Bit: Boolean = true,
         totalRamMb: Int? = null
     ): List<String> {
-        val xmsTarget = if (tier == PerformanceTier.BALANCED || tier == PerformanceTier.HIGH) 512 else 256
+        // Balanced used to commit 512 MB up front; G1 grows on demand, so a 256 MB
+        // floor boots the JVM faster on mid-range flash with zero sustained cost.
+        val xmsTarget = if (tier == PerformanceTier.HIGH) 512 else 256
         val xmsMb = minOf(xmsTarget, heapMb)
         val base = mutableListOf(
             "-Xms${xmsMb}M",
