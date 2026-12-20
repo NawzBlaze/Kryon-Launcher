@@ -132,7 +132,7 @@ fun InstancesScreen(
     onUpdateServerCrossplay: (Boolean) -> Unit = {},
     serverVersionBridge: Boolean = false,
     onUpdateServerVersionBridge: (Boolean) -> Unit = {},
-    onPickWorld: (String?, String?) -> Unit = {},
+    onPickWorld: (String?, String?) -> Unit = { _, _ -> },
     listWorlds: suspend (String) -> List<ServerWorldEntry> = { emptyList() },
     onToggleRemoteFriend: (String, Boolean) -> Unit = { _, _ -> },
     onRemoteStart: (String, String) -> Unit = { _, _ -> }
