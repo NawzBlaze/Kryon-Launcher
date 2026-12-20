@@ -180,6 +180,19 @@ research first, magic optimization, minimal quality loss.
 - **Phasing**: S1 = ServerManager core (download+verify, preset, JRE,
   process lifecycle) + Start/Stop UI + share address; S2 = play-while-host
   budget + console + tier polish; S3 = MQTT invite gate + remote start.
+- [x] **S1 shipped**: `LocalServerManager` (Mojang manifest → server jar with
+  SHA-1 verify + progress, tier-tuned `server.properties` with motd
+  sanitization, RAM/version-scaled server heap, SerialGC/G1 server JVM args,
+  second-process launch with log streaming, graceful `stop`, latest-world
+  copy that never clobbers, LAN IPv4 detection); `ServerPhase` UI state +
+  `serverStart`/`serverStop` in the ViewModel (no operationMutex — a slow
+  download must not block Play); **Server** button in the instance hero row →
+  dialog with EULA checkbox, world-copy checkbox, ≤3 GB warning, live
+  address + Android share sheet, stop, and log tail; unit tests for preset,
+  heap, JVM args, SHA-1 vector, world copy, EULA.
+- [ ] S2: play-while-host budget enforcement (auto-Potato client + server
+  heap re-plan when both run), richer console, tier-polished defaults.
+- [ ] S3: MQTT invite gate + remote start for previous players.
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.

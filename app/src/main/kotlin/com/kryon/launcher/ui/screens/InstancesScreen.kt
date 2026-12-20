@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import android.content.Intent
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,8 +37,10 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,6 +59,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -80,6 +84,7 @@ import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.ServerPhase
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -102,9 +107,12 @@ fun InstancesScreen(
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
     onInstallJre: (Int) -> Unit,
     onDismissLaunchPreview: () -> Unit,
-    onBlockedPlay: () -> Unit = {}
+    onBlockedPlay: () -> Unit = {},
+    onStartServer: (copyWorld: Boolean) -> Unit = {},
+    onStopServer: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showServerDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
@@ -418,6 +426,25 @@ fun InstancesScreen(
                                 maxLines = 1
                             )
                         }
+                        // Local server (Batch 11 S1): host this instance's world on-device.
+                        OutlinedButton(
+                            onClick = { showServerDialog = true },
+                            enabled = active != null && !actionsLocked,
+                            shape = RoundedCornerShape(15.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(52.dp)
+                        ) {
+                            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Server",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -726,6 +753,20 @@ fun InstancesScreen(
         )
     }
 
+    if (showServerDialog && active != null) {
+        LocalServerDialog(
+            instanceName = active.name,
+            phase = state.serverPhase,
+            message = state.serverMessage,
+            address = state.serverAddress,
+            log = state.serverLog,
+            tightMemory = (state.deviceProfile?.totalRamMb ?: 8192) <= 3000,
+            onStart = onStartServer,
+            onStop = onStopServer,
+            onDismiss = { showServerDialog = false }
+        )
+    }
+
     if (showCreateDialog) {
         CreateInstanceDialog(
             availableVersions = state.availableMcVersions,
@@ -975,5 +1016,179 @@ private fun CreateInstanceDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
+    )
+}
+
+/**
+ * Local server control sheet (Batch 11 S1): EULA + world-copy options when
+ * idle, live address + share + stop while running, plain-language errors.
+ */
+@Composable
+private fun LocalServerDialog(
+    instanceName: String,
+    phase: ServerPhase,
+    message: String,
+    address: String?,
+    log: List<String>,
+    tightMemory: Boolean,
+    onStart: (copyWorld: Boolean) -> Unit,
+    onStop: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var acceptEula by remember { mutableStateOf(false) }
+    var copyWorld by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+    val busy = phase == ServerPhase.PREPARING || phase == ServerPhase.STOPPING
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = {
+            Column {
+                Text(
+                    text = when (phase) {
+                        ServerPhase.RUNNING -> "Server running"
+                        ServerPhase.PREPARING -> "Preparing server…"
+                        ServerPhase.STOPPING -> "Stopping server…"
+                        ServerPhase.ERROR -> "Server error"
+                        ServerPhase.IDLE -> "Local Server"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = instanceName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (phase) {
+                    ServerPhase.IDLE, ServerPhase.ERROR -> {
+                        Text(
+                            text = "Host this instance's world on this device. Friends on the same WiFi join via Multiplayer → Direct Connection.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (phase == ServerPhase.ERROR) {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (tightMemory) {
+                            Text(
+                                text = "⚠3 GB or less: play-while-hosting is tight — older MC versions host much lighter.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = acceptEula, onCheckedChange = { acceptEula = it })
+                            Text(
+                                text = "I accept the Minecraft EULA",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = copyWorld, onCheckedChange = { copyWorld = it })
+                            Text(
+                                text = "Copy my latest singleplayer world",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (phase == ServerPhase.IDLE && message.isNotBlank()) {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    ServerPhase.PREPARING, ServerPhase.STOPPING -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(text = message, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    ServerPhase.RUNNING -> {
+                        Text(
+                            text = "Friends join with:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = address ?: "…detecting address",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Join my Kryon server: $address")
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(send, "Share server address"))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = "Share", maxLines = 1)
+                            }
+                            Button(
+                                onClick = onStop,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = "Stop", maxLines = 1)
+                            }
+                        }
+                        if (log.isNotEmpty()) {
+                            Text(
+                                text = "Log",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyColumn(modifier = Modifier.height(110.dp)) {
+                                items(log.takeLast(8)) { line ->
+                                    Text(
+                                        text = line,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when (phase) {
+                ServerPhase.IDLE, ServerPhase.ERROR -> Button(
+                    onClick = { onStart(copyWorld) },
+                    enabled = acceptEula
+                ) {
+                    Text(text = "Start server")
+                }
+                else -> {}
+            }
+        },
+        dismissButton = {
+            if (!busy) {
+                TextButton(onClick = onDismiss) { Text(text = "Close") }
+            }
+        },
+        properties = DialogProperties(
+            dismissOnBackPress = !busy,
+            dismissOnClickOutside = !busy
+        )
     )
 }
