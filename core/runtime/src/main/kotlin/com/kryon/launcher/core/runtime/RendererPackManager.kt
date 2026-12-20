@@ -134,7 +134,8 @@ class RendererPackManager(
     fun listRendererStatuses(): List<RendererPackStatus> {
         return listOf(
             RendererBackend.GL4ES,
-            RendererBackend.MOBILE_GLUES
+            RendererBackend.MOBILE_GLUES,
+            RendererBackend.ZINK
         ).map { backend ->
             val file = findRendererLib(backend)
             RendererPackStatus(backend, file, file != null)
@@ -150,6 +151,13 @@ class RendererPackManager(
             val targetNames = when (backend) {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> listOf("libgl4es_114.so", "libgl4es.so")
                 RendererBackend.MOBILE_GLUES -> listOf("libmobileglues.so", "libMG.so")
+                RendererBackend.ZINK -> listOf("libglxshim.so")
+            }
+            // Zink is a two-library stack (GLX shim + Mesa EGL): both must exist or the
+            // backend falls back via the generic missing-pack path.
+            if (backend == RendererBackend.ZINK) {
+                val egl = File(nativeEngineDir, "libEGL_mesa.so")
+                if (!(egl.isFile && egl.length() > 0L)) return null
             }
             nativeEngineDir.listFiles()?.firstOrNull { it.isFile && it.name in targetNames }?.let { return it }
         }
@@ -627,7 +635,15 @@ class RendererPackManager(
             "libc++_shared.so",
             "liblinkerhook.so",
             "libjnidispatch.so",
-            "libunpack200.so"
+            "libunpack200.so",
+            // Kopper Zink (GL over Vulkan) stack from Zalith's kopper-zink AAR:
+            // glxshim translates GLX→EGL, EGL_mesa is the Mesa EGL entry, zink_dri is the
+            // Gallium Vulkan driver, glapi/cutils are Mesa runtime deps.
+            "libglxshim.so",
+            "libEGL_mesa.so",
+            "libzink_dri.so",
+            "libglapi.so",
+            "libcutils.so"
         )
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()

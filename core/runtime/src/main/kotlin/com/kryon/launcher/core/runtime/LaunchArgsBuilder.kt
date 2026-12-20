@@ -120,6 +120,7 @@ object LaunchArgsBuilder {
         val rendererLibNameOrPath = when (effectiveRenderer) {
             RendererBackend.MOBILE_GLUES -> rendererLibPath ?: "libmobileglues.so"
             RendererBackend.GL4ES, RendererBackend.AUTO -> rendererLibPath ?: "libgl4es_114.so"
+            RendererBackend.ZINK -> rendererLibPath ?: "libglxshim.so"
         }
 
         // Honor per-instance maxMemoryMb while enforcing 32-bit safety cap
@@ -321,6 +322,29 @@ object LaunchArgsBuilder {
                     put("POJAVEXEC_EGL", "libmobileglues.so")
                     val mgDir = mobileGluesDirPath ?: File(instanceDir, "mobileglues").absolutePath
                     put("MG_DIR_PATH", mgDir)
+                }
+                RendererBackend.ZINK -> {
+                    // Kopper Zink contract (mirrors Zalith GameLauncher): GLX shim over
+                    // the Mesa zink Gallium driver, exposing desktop GL 4.6 / GLSL 460.
+                    put("POJAV_RENDERER", "opengles3_desktopgl_zink_kopper")
+                    put("LIBGL_ES", "3")
+                    put("POJAVEXEC_EGL", "libEGL_mesa.so")
+                    engineDir?.takeIf { it.isNotBlank() }?.let { dir ->
+                        val eglFile = File(dir, "libEGL_mesa.so")
+                        if (eglFile.isFile) put("SDL_EGL_LIBRARY", eglFile.absolutePath)
+                    }
+                    put("LIB_MESA_NAME", "libglxshim.so")
+                    put("MESA_LOADER_DRIVER_OVERRIDE", "zink")
+                    put("MESA_GL_VERSION_OVERRIDE", "4.6")
+                    put("MESA_GLSL_VERSION_OVERRIDE", "460")
+                    put("force_glsl_extensions_warn", "true")
+                    put("allow_higher_compat_version", "true")
+                    put("allow_glsl_extension_directive_midshader", "true")
+                    // Our engine libs live in files/native_engine (not the app's native
+                    // dir like Zalith's) — point Mesa's DRI loader at them explicitly so
+                    // libzink_dri.so resolves at runtime.
+                    engineDir?.takeIf { it.isNotBlank() }?.let { put("LIBGL_DRIVERS_PATH", it) }
+                    if (!cacheDirPath.isNullOrBlank()) put("MESA_GLSL_CACHE_DIR", cacheDirPath)
                 }
             }
 

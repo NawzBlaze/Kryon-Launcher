@@ -116,6 +116,89 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `zink renderer emits the Kopper Zink Mesa-over-Vulkan contract`() {
+        val account = Account(
+            id = "acc-1",
+            username = "KryonDev",
+            uuid = "00000000-0000-0000-0000-000000000001",
+            authType = AuthType.ELY_BY,
+            accessToken = "super-secret-token",
+            useAuthlibInjector = true
+        )
+        val plan = OptimizationPlan(
+            tier = PerformanceTier.HIGH,
+            suggestedMcVersion = "1.21.1",
+            recommendedMaxMemoryMb = 4096,
+            recommendedRenderer = RendererBackend.GL4ES,
+            resolutionScalePercent = 100,
+            targetFpsCap = 120,
+            enableReducedLauncherAnimations = false,
+            jvmArgs = listOf("-Xms1G", "-Xmx4096M"),
+            tips = emptyList()
+        )
+        val prepared = PreparedGameFiles(
+            minecraftVersion = "1.21.1",
+            mainClass = "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            requiredJavaMajor = 21,
+            assetIndexId = "17",
+            assetsDirPath = "/data/assets",
+            clientJarPath = "/data/1.21.1.jar",
+            classpathJars = listOf("/data/fabric.jar", "/data/1.21.1.jar")
+        )
+        // The EGL guard checks for a real file — stage one so SDL_EGL_LIBRARY is emitted.
+        val engineDir = java.nio.file.Files.createTempDirectory("kryon-zink-engine").toFile()
+        try {
+            File(engineDir, "libEGL_mesa.so").writeBytes(byteArrayOf(0x7f, 0x45, 0x4c, 0x46))
+            val zinkInstance = MinecraftInstance(
+                id = "vulkan-1",
+                name = "Vulkan",
+                minecraftVersion = "1.21.1",
+                modLoader = ModLoader.FABRIC,
+                settings = com.kryon.launcher.core.model.InstanceSettings(
+                    renderer = RendererBackend.ZINK
+                )
+            )
+            val spec = LaunchArgsBuilder.build(
+                instance = zinkInstance,
+                instanceDir = File("/data/instances/vulkan-1"),
+                account = account,
+                plan = plan,
+                authlibInjectorJarPath = "/data/authlib-injector.jar",
+                preparedGameFiles = prepared,
+                rendererLibPath = File(engineDir, "libglxshim.so").absolutePath,
+                nativeEngineDir = engineDir.absolutePath,
+                cacheDirPath = "/data/cache",
+                ldLibraryPath = engineDir.absolutePath
+            )
+            // Exact Kopper Zink renderer id consumed by the Zalith native bridge.
+            assertEquals("opengles3_desktopgl_zink_kopper", spec.environment["POJAV_RENDERER"])
+            assertEquals("3", spec.environment["LIBGL_ES"])
+            assertEquals("libEGL_mesa.so", spec.environment["POJAVEXEC_EGL"])
+            assertEquals(File(engineDir, "libEGL_mesa.so").absolutePath, spec.environment["SDL_EGL_LIBRARY"])
+            assertEquals("libglxshim.so", spec.environment["LIB_MESA_NAME"])
+            // Mesa zink driver override + desktop GL 4.6 / GLSL 460 exposure — parity
+            // with Zalith's GameLauncher needsZinkDriverOverride block.
+            assertEquals("zink", spec.environment["MESA_LOADER_DRIVER_OVERRIDE"])
+            assertEquals("4.6", spec.environment["MESA_GL_VERSION_OVERRIDE"])
+            assertEquals("460", spec.environment["MESA_GLSL_VERSION_OVERRIDE"])
+            assertEquals("true", spec.environment["force_glsl_extensions_warn"])
+            assertEquals("true", spec.environment["allow_higher_compat_version"])
+            assertEquals("true", spec.environment["allow_glsl_extension_directive_midshader"])
+            // Engine libs live in files/native_engine (unlike Zalith's app native dir) —
+            // Mesa's DRI loader must be pointed there so libzink_dri.so resolves.
+            assertEquals(engineDir.absolutePath, spec.environment["LIBGL_DRIVERS_PATH"])
+            assertEquals("/data/cache", spec.environment["MESA_GLSL_CACHE_DIR"])
+            assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=${File(engineDir, "libglxshim.so").absolutePath}"))
+            // gl4es / MobileGlues knobs must never leak into the Zink contract.
+            assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
+            assertFalse(spec.environment.containsKey("LIBGL_MIPMAP"))
+            assertFalse(spec.environment.containsKey("MG_DIR_PATH"))
+        } finally {
+            engineDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `gl4es potato knobs stay off for non-potato tiers`() {
         val balancedPlan = OptimizationPlan(
             tier = PerformanceTier.BALANCED,

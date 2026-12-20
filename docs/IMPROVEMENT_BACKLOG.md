@@ -57,15 +57,28 @@ Findings (2026-12-18, ZalithLauncher/ZalithLauncher2 tree):
   drop in with their own env config.
 - LWJGL bundles are Vulkan-enabled (`lwjgl-vulkan/shaderc/vma` jars) — the
   KopperZink (GL-over-Vulkan) path needs them.
-- [ ] Integration plan if pursued: vendor `kopper-zink-release.aar`, add
-      `RendererBackend.ZINK` to the enum (touches every exhaustive `when`),
-      teach `LaunchArgsBuilder` the Zink `POJAV_RENDERER`/env contract, gate
-      selection in `PotatoOptimizer` AUTO policy on Vulkan-capable devices,
-      and reuse the existing `renderer_fallback_pending` one-shot flip as the
-      crash fallback (Vulkan driver bugs on Android 8–10 are common).
-- [ ] Effort is medium-large and needs per-device testing — deliberately not
-      attempted blind; renderer-policy + MobileGlues default (PR #26) already
-      removed the biggest non-Vulkan gap.
+- [x] **Integration shipped (manual opt-in first)** — `RendererBackend.ZINK`
+      ("Kopper Zink (Vulkan)") added to the enum; `RendererPackManager`
+      extracts the Zink stack from the already-pinned Zalith 2.9.2 engine APK
+      (`libglxshim.so`, `libEGL_mesa.so`, `libzink_dri.so`, `libglapi.so`,
+      `libcutils.so` — all present in tag 2.9.2's `kopper-zink-release.aar`),
+      `findRendererLib(ZINK)` requires both glxshim + EGL_mesa (else the
+      existing missing-pack fallback swaps to MobileGlues with a banner), and
+      `LaunchArgsBuilder` emits the exact Kopper contract:
+      `POJAV_RENDERER=opengles3_desktopgl_zink_kopper`, `LIBGL_ES=3`,
+      `POJAVEXEC_EGL=libEGL_mesa.so`, `SDL_EGL_LIBRARY` (absolute),
+      `LIB_MESA_NAME=libglxshim.so`, `MESA_LOADER_DRIVER_OVERRIDE=zink`,
+      `MESA_GL/GLSL_VERSION_OVERRIDE=4.6/460`, the three
+      `allow_*`/`force_glsl_extensions_warn` flags, plus
+      `LIBGL_DRIVERS_PATH=<native_engine>` (deviation from Zalith: our engine
+      libs are not in the app's native dir) and `MESA_GLSL_CACHE_DIR`.
+      Crash fallback = existing `renderer_fallback_pending` one-shot flip
+      (Zink crash → MobileGlues). Tests: LaunchArgsBuilder Zink contract.
+- [ ] **AUTO gating deferred**: `PotatoOptimizer` never auto-picks Zink
+      (manual selection only; Sodium/Iris still force MobileGlues). Enable
+      AUTO selection after field results show which Vulkan devices handle it.
+- [ ] Field-verify Zink on real Vulkan devices (smoothness/FPS vs MobileGlues
+      on 1.21.x; older MC versions) before considering it for AUTO.
 
 ## Batch 6 — Release v0.7.7
 - [ ] After Batches 1–4 are merged: versionCode 25, release notes, tag, CI
