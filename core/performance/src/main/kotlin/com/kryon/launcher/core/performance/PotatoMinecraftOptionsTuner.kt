@@ -82,8 +82,8 @@ object PotatoMinecraftOptionsTuner {
                 // Uncapped (260 = engine ceiling, was 60): MC renders whatever the GPU
                 // can do; weak GPUs run below it anyway, mid-end SoCs no longer starve.
                 put("maxFps", (maxFpsOverride ?: 260).toString())
-                // 0 = "Blocked": chunk mesh rebuilds must not pre-empt the frame while
-                // exploring - the biggest stutter source on 3-4 core CPUs.
+                // 0 = Threaded (wiki: chunk sections build in parallel, non-blocking —
+                // the smoothest frame pacing;2 = Fully Blocking would pre-empt frames).
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
                 if (modern) {
@@ -130,21 +130,21 @@ object PotatoMinecraftOptionsTuner {
                 put("pauseOnLostFocus", "true")
             }
             PerformanceTier.BALANCED -> buildMap {
-                // Quality-first Balanced: the FPS levers are render distance (5),
-                // simulation distance (4), vsync off and chunk-priority — NOT flat
-                // graphics. Fancy graphics, smooth lighting and mipmaps cost little on
-                // mid-range GPUs while their absence is the most visible quality cut.
-                // RD dropped 6 → 5 (the sanctioned first cut) after field reports of
-                // lag on mid-end devices; entity distance 0.75 → 0.6 trims draw calls.
-                put("renderDistance", "5")
+                // Balanced after field report (2026-12-20): a V2031-class phone held
+                // ~26 FPS unstable at RD5 + fancy + full mipmaps while Zalith's much
+                // lighter defaults hit 60-100 on the same silicon. The sanctioned cut
+                // order applies — render distance first (5 → 4), then the cheap visual
+                // trims (mipmaps 3 → 2, entity shadows off, biome blend 2 → 1).
+                // Fancy graphics, smooth lighting and clouds stay ON: quality floor.
+                put("renderDistance", "4")
                 if (simDist) put("simulationDistance", "4")
                 if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
                 put("ao", if (modern) "true" else "1")
-                if (modern) put("biomeBlendRadius", "2")
+                if (modern) put("biomeBlendRadius", "1")
                 put("renderClouds", "\"fast\"")
                 put("particles", "1")
-                put("entityShadows", "true")
-                put("mipmapLevels", "3")
+                put("entityShadows", "false")
+                put("mipmapLevels", "2")
                 if (modern) put("entityDistanceScaling", "0.6")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 260).toString())
@@ -152,6 +152,7 @@ object PotatoMinecraftOptionsTuner {
                 // during exploration. Previously only Potato/Low had this; Balanced on a 4 GB
                 // phone targeting 60 FPS needs it just as much — the CPU is the bottleneck,
                 // not the GPU, and blocking chunk updates lets the render loop stay on schedule.
+                // Value 0 = Threaded (wiki: non-blocking parallel chunk builds).
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
                 put("attackIndicator", "0")

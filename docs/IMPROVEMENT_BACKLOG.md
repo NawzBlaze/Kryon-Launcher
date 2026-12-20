@@ -88,6 +88,52 @@ Findings (2026-12-18, ZalithLauncher/ZalithLauncher2 tree):
 - [ ] User: in-place install over v0.7.6 and verify (instances/settings kept,
       Play feedback banners visible, Import button, Ely auto-skin, Zink opt-in).
 
+## Batch 7 — Performance deep-dive (field report 2026-12-20, Vivo V2031 class)
+Findings (user field report + research):
+- "Starting JVM" (tap → first MC frame) = 1–2 min Balanced, ~50 s Potato;
+  world creation/open slow; chunks pop in late; ~1 s freezes while moving;
+  inventory lags. Root: CPU-bound chunk generation + preset weight — the
+  launcher can only shave this, not delete it (device CPU is the floor).
+- Recommended-profile bug: RAM/core-only tiering puts every 6 GB phone on
+  BALANCED (26 FPS unstable on V2031-class) while Zalith hits 60–100 on the
+  same device — their default `options.txt` is far lighter (RD4, fancy off,
+  ao off, mipmap 0, particles decreased).
+- Wiki ground truth: `prioritizeChunkUpdates` = 0 Threaded (non-blocking) /
+  1 Semi Blocking / 2 Fully Blocking — our 0 is correct (comment was wrong);
+  `particles` = 0 All / 1 Decreased / 2 Minimal — Potato stays at 1.
+- [x] PR A: entry-level SoC detection → LOW tier (SoC tokens: sm4xxx /
+      sm6115/6125/6225, atoll/trinket/bengal, Helio mt673x–677x, Unisoc
+      ums/sc98xx, entry Exynos/Kirin, mali-g51/g52) so 6 GB entry-SoC phones
+      stop landing on Balanced; Balanced preset trims toward Zalith defaults
+      (RD 5→4, mipmaps 3→2, entity shadows off, biome blend 2→1); Balanced
+      `-Xms` 512→256 MB for faster JVM boot; chunk-option comments corrected.
+- [ ] Field-verify: V2031 now plans LOW? FPS vs previous 26; startup time;
+      world-load and freeze frequency.
+- [ ] Deeper startup work if tap→menu still >60 s: AppCDS archive generated
+      at runtime-pack install for the shipped JREs; phase timing breakdown
+      (Preparing vs JVM vs MC) surfaced in the boot log.
+- [ ] GPU truth source: DeviceProfiler uses the SoC hint (zero-EGL by
+      design); an optional EGL-pbuffer GL_RENDERER capture would rank GPUs
+      precisely instead of curated token lists.
+
+## Batch 8 — In-game feel & shader policy (field report 2026-12-20)
+- [x] PR B: quick-menu gamemode switcher spread F3/F4 across frames (was
+      four synthetic events in one instant → MC never saw F3 held during F4);
+      second F3 tap restores the debug-overlay state; on-screen keyboard's
+      green Enter key now shows a Send icon (pill label "Send" too).
+- [ ] Pre-warn before installing a shader when the tier is POTATO/LOW:
+      measured 4–8 FPS with BSL on Potato (unplayable, poor quality) —
+      suggest Balanced for shaders with a one-tap switch.
+- [ ] Investigate why non-BSL shaderpacks fail on the potato stack.
+
+## Batch 9 — HUD editor & controls premium pass
+- [ ] HUD editor: richer features + premium visuals after dedicated research
+      (user: "edit HUD ka UI acha banao aur bhi jyada features add karo").
+
+## Batch 10 — Premium UI sweep
+- [ ] Replace remaining "cheap"-looking UI with premium treatments across
+      screens (user report 2026-12-20), after Batches 7–9 land.
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for
