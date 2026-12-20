@@ -1581,6 +1581,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstancePotatoBoostAuto(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(potatoBoostAutoInstall = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "FPS boost mods will auto-install on the next first launch."
+                        } else {
+                            "Auto FPS boost mods turned off for ${current.name}."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceGuiScale(guiScale: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -1983,7 +2003,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         preparedFiles = fabricRes.getOrThrow()
 
-                        if (!instance.settings.potatoBoostApplied) {
+                        // P0-C 7.1: boost mods auto-apply by default (opt-out toggle in
+                        // Settings). Respect the toggle and the one-shot applied flag.
+                        if (!instance.settings.potatoBoostApplied && instance.settings.potatoBoostAutoInstall) {
                             val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
                             if (recommended.isNotEmpty()) {
                                 _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
