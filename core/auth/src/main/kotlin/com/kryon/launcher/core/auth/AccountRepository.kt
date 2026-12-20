@@ -6,6 +6,7 @@ import com.kryon.launcher.core.model.AuthType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -34,19 +35,36 @@ private data class YggdrasilAuthRequest(
     val username: String,
     val password: String,
     val clientToken: String,
-    val requestUser: Boolean = true
+    val requestUser: Boolean = true,
+    /**
+     * Ely.by requires explicit ToS acceptance on `/auth/authenticate`; other
+     * Yggdrasil servers get null so the field is omitted entirely (encodeDefaults
+     * is off — only a non-null value different from the default is written).
+     */
+    @SerialName("accept_agreement") val acceptAgreement: Boolean? = null
 )
 
 @Serializable
-private data class YggdrasilProfile(
+internal data class YggdrasilProfile(
     val id: String,
     val name: String
 )
 
 @Serializable
-private data class YggdrasilAuthResponse(
+internal data class YggdrasilAuthResponse(
     val accessToken: String,
-    val selectedProfile: YggdrasilProfile? = null
+    val selectedProfile: YggdrasilProfile? = null,
+    /** Fallback: some Yggdrasil servers only return the list, not the selection. */
+    val availableProfiles: List<YggdrasilProfile> = emptyList()
+) {
+    /** Preferred profile: explicit selection, else the first available nickname. */
+    fun selectProfile(): YggdrasilProfile? = selectedProfile ?: availableProfiles.firstOrNull()
+}
+
+@Serializable
+internal data class YggdrasilAuthError(
+    val error: String? = null,
+    val errorMessage: String? = null
 )
 
 class AccountRepository(
@@ -256,6 +274,40 @@ class AccountRepository(
         }
     }
 
+    /**
+     * Wire payload for `/auth/authenticate`. Ely.by needs `accept_agreement=true`
+     * (without it their API rejects the login before checking credentials);
+     * other Yggdrasil servers receive no such field.
+     */
+    internal fun yggdrasilRequestBody(
+        authType: AuthType,
+        login: String,
+        password: String,
+        clientToken: String
+    ): String = json.encodeToString(
+        YggdrasilAuthRequest(
+            username = login.trim(),
+            password = password,
+            clientToken = clientToken,
+            acceptAgreement = if (authType == AuthType.ELY_BY) true else null
+        )
+    )
+
+    /**
+     * Yggdrasil errors are JSON bodies (`{"error":…,"errorMessage":…}`) — the
+     * server's own text ("Invalid credentials", agreement required, …) is what
+     * the user needs; the HTTP code alone hides the real reason.
+     */
+    internal fun yggdrasilFailureMessage(rawBody: String, httpCode: Int): String {
+        val server = runCatching { json.decodeFromString<YggdrasilAuthError>(rawBody) }.getOrNull()
+        val message = server?.errorMessage?.trim()?.takeIf { it.isNotEmpty() }
+            ?: server?.error?.trim()?.takeIf { it.isNotEmpty() }
+        return message ?: "Auth failed (HTTP $httpCode)"
+    }
+
+    internal fun decodeYggdrasilAuth(rawBody: String): YggdrasilAuthResponse? =
+        runCatching { json.decodeFromString<YggdrasilAuthResponse>(rawBody) }.getOrNull()
+
     suspend fun authenticateYggdrasil(
         authType: AuthType,
         authServerBaseUrl: String,
@@ -270,28 +322,35 @@ class AccountRepository(
                 "Authentication server must use HTTPS: $baseUrl"
             }
             val endpoint = "$baseUrl/auth/authenticate"
-            val payload = YggdrasilAuthRequest(
-                username = login.trim(),
+            val body = yggdrasilRequestBody(
+                authType = authType,
+                login = login,
                 password = password,
                 clientToken = UUID.randomUUID().toString()
-            )
-            val body = json.encodeToString(payload)
-                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            ).toRequestBody("application/json; charset=utf-8".toMediaType())
 
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body)
-                .header("User-Agent", "KryonLauncher/0.6.8")
+                .header("User-Agent", "KryonLauncher/0.7.11")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    error("Auth failed (HTTP ${response.code})")
+                    error(yggdrasilFailureMessage(raw, response.code))
                 }
-                val parsed = json.decodeFromString<YggdrasilAuthResponse>(raw)
-                val profile = parsed.selectedProfile
-                    ?: error("No Minecraft profile returned by auth server.")
+                val parsed = decodeYggdrasilAuth(raw)
+                    ?: error("Auth server sent an unreadable response — try again.")
+                val profile = parsed.selectProfile()
+                    ?: error(
+                        if (authType == AuthType.ELY_BY) {
+                            "No Minecraft profile on this Ely.by account — " +
+                                "pick a nickname on ely.by first, then sign in again."
+                        } else {
+                            "No Minecraft profile returned by auth server."
+                        }
+                    )
 
                 val account = Account(
                     id = UUID.randomUUID().toString(),
