@@ -112,6 +112,6 @@ class MinecraftRconTest {
     }
 
     private fun assertArrayEqualsBytes(expected: ByteArray, actual: ByteArray) {
-        assertTrue("expected ${expected.toList()} got ${actual.toList}", expected.contentEquals(actual))
+        assertTrue("expected ${expected.toList()} got ${actual.toList()}", expected.contentEquals(actual))
     }
 }

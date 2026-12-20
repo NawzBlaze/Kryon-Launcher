@@ -1370,10 +1370,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val cleaned = motd.replace(Regex("[\\r\\n]+"), " ").trim().take(48)
                 val updated = current.copy(settings = current.settings.copy(serverMotd = cleaned))
                 app.instanceManager.saveInstance(updated)
+                // activeInstance is derived from `instances` — refreshing the
+                // list re-derives it with the new settings.
                 _uiState.update {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
-                        activeInstance = updated,
                         statusBanner = "Server name saved — applies at next start."
                     )
                 }
