@@ -146,12 +146,18 @@ object PotatoOptimizer {
             // Android Go certification is the strongest weak-GPU signal — keep the
             // proven compatibility wrapper on those devices.
             device.isLowRamDevice -> RendererBackend.GL4ES
-            // Old GLES2-era stacks (pre-Android 10), 32-bit processes and PowerVR
-            // driver quirks can't run the core-profile backend reliably — keep the
-            // compatibility wrapper there too.
+            // Old GLES2-era stacks (pre-Android 10) and 32-bit processes can't run
+            // the core-profile backends reliably (32-bit packs also lack the modern
+            // libraries) — keep the compatibility wrapper there too.
             device.androidApiLevel < 29 -> RendererBackend.GL4ES
-            device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
             !device.is64Bit -> RendererBackend.GL4ES
+            // Mali on the weak tiers: GL4ES has well-known Mali quirks and MobileGlues
+            // costs more than it wins below Balanced. NG-GL4ES reports GL 3.1 over the
+            // GPU's native GLES 3.1 (P0-A renderer matrix: Mali potato/low → NG-GL4ES).
+            device.gpuVendor == GpuVendor.MALI &&
+                (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) ->
+                RendererBackend.NG_GL4ES
+            device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
             // Everything modern gets MobileGlues: GL4ES emulates GL 1.2 on top of
             // GLES and costs 30-50% frame time on current Minecraft. Routing
             // non-Fabric tiers through GL4ES made Balanced bench BELOW High

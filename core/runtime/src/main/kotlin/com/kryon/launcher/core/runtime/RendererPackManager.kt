@@ -76,9 +76,10 @@ class RendererPackManager(
         }
 
         val hasGl = findRendererLib(RendererBackend.GL4ES) != null ||
-            findRendererLib(RendererBackend.MOBILE_GLUES) != null
+            findRendererLib(RendererBackend.MOBILE_GLUES) != null ||
+            findRendererLib(RendererBackend.NG_GL4ES) != null
         if (!hasGl) {
-            missing.add("renderer (libgl4es_114.so or libmobileglues.so)")
+            missing.add("renderer (libgl4es_114.so, libmobileglues.so or libng_gl4es.so)")
         }
 
         if (!isLwjglBundleValid("3.3.3", abi)) {
@@ -135,6 +136,7 @@ class RendererPackManager(
         return listOf(
             RendererBackend.GL4ES,
             RendererBackend.MOBILE_GLUES,
+            RendererBackend.NG_GL4ES,
             RendererBackend.ZINK
         ).map { backend ->
             val file = findRendererLib(backend)
@@ -151,6 +153,9 @@ class RendererPackManager(
             val targetNames = when (backend) {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> listOf("libgl4es_114.so", "libgl4es.so")
                 RendererBackend.MOBILE_GLUES -> listOf("libmobileglues.so", "libMG.so")
+                // Ships inside the Zalith runtime pack via Zalith's NG-GL4ES-release.aar;
+                // the renderer contract (name + env) mirrors Zalith's NGGL4ESRenderer.
+                RendererBackend.NG_GL4ES -> listOf("libng_gl4es.so")
                 RendererBackend.ZINK -> listOf("libglxshim.so")
             }
             // Zink is a two-library stack (GLX shim + Mesa EGL): both must exist or the
@@ -627,6 +632,12 @@ class RendererPackManager(
         val ALLOWED_ENGINE_LIBS = REQUIRED_ENGINE_LIBS + setOf(
             "libgl4es_114.so",
             "libmobileglues.so",
+            // NG-GL4ES ("Krypton Wrapper" upstream): the modern GL 3.1 fork used for
+            // the Mali / modern-Minecraft path. Ships inside the Zalith runtime pack
+            // via Zalith's NG-GL4ES-release.aar and is covered by the pack's per-ABI
+            // SHA-256 pin. Optional — packs from before it existed keep diagnosing
+            // ready (REQUIRED_ENGINE_LIBS deliberately does not list it).
+            "libng_gl4es.so",
             "libSimpleFPEWrapper.so",
             "libshaderconv.so",
             "libspirv-cross-c-shared.so",

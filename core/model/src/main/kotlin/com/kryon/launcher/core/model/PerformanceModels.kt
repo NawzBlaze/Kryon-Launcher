@@ -39,6 +39,11 @@ enum class RendererBackend(val id: String, val displayName: String, val descript
     AUTO("auto", "Auto (Smart Detect)", "Picks the fastest & safest renderer for your phone"),
     GL4ES("gl4es", "GL4ES (Potato Friendly)", "Lowest overhead OpenGL wrapper for weak GPUs & older MC"),
     MOBILE_GLUES("mobileglues", "MobileGlues (Sodium / Shaders)", "Modern OpenGL on GLES 3.2; best for Sodium & Iris shaders"),
+    NG_GL4ES(
+        "nggl4es",
+        "NG-GL4ES (Mali / Modern MC)",
+        "GL 3.1 reported over the GPU's native GLES 3.1 — built for Mali GPUs & current Minecraft"
+    ),
     ZINK(
         "zink",
         "Kopper Zink (Vulkan)",

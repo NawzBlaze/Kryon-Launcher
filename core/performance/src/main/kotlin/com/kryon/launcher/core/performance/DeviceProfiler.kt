@@ -70,7 +70,10 @@ object DeviceProfiler {
             "powervr" in normalized || "ge8" in normalized || "img" in normalized || "rogue" in normalized -> GpuVendor.POWERVR
             "mali" in normalized || "exynos" in normalized || "universal" in normalized || "kirin" in normalized ||
                 "mediatek" in normalized || "mt6" in normalized || "mt8" in normalized ||
-                "unisoc" in normalized || "ums" in normalized || "spreadtrum" in normalized -> GpuVendor.MALI
+                "unisoc" in normalized || "ums" in normalized || "spreadtrum" in normalized ||
+                // Google Tensor SoCs use Mali-G710/G720 GPUs; their board ids are
+                // "gs101"-style, which no other pattern here matches.
+                "tensor" in normalized || Regex("\\bgs\\d{3}").containsMatchIn(normalized) -> GpuVendor.MALI
             else -> GpuVendor.UNKNOWN
         }
     }

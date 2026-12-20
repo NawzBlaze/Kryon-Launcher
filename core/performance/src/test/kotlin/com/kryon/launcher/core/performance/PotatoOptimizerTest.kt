@@ -150,6 +150,43 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `Mali potato and low tiers recommend NG-GL4ES while balanced and high stay MobileGlues`() {
+        // P0-A renderer matrix: Mali has well-known GL4ES quirks, so the weak tiers
+        // route to NG-GL4ES (GL 3.1 over the GPU's native GLES 3.1). Modern Mali on
+        // Balanced/High keeps MobileGlues — no untested switches on capable GPUs.
+        val maliPhone = DeviceProfile(
+            deviceName = "Budget Mali",
+            totalRamMb = 6144,
+            availableRamMb = 3000,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.MALI,
+            gpuRendererName = "mali-g52"
+        )
+
+        assertEquals(RendererBackend.NG_GL4ES,
+            PotatoOptimizer.buildPlanForTier(maliPhone, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+        assertEquals(RendererBackend.NG_GL4ES,
+            PotatoOptimizer.buildPlanForTier(maliPhone, PerformanceTier.LOW, ModLoader.FABRIC).recommendedRenderer)
+        assertEquals(RendererBackend.MOBILE_GLUES,
+            PotatoOptimizer.buildPlanForTier(maliPhone, PerformanceTier.BALANCED, ModLoader.FABRIC).recommendedRenderer)
+        assertEquals(RendererBackend.MOBILE_GLUES,
+            PotatoOptimizer.buildPlanForTier(maliPhone, PerformanceTier.HIGH, ModLoader.FABRIC).recommendedRenderer)
+
+        // Android Go stays on the proven compatibility wrapper even with a Mali GPU.
+        val goMali = maliPhone.copy(isLowRamDevice = true, totalRamMb = 3072, availableRamMb = 1500)
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(goMali, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // 32-bit Mali never picks NG — 32-bit packs lack the modern libraries.
+        val thirtyTwoBit = maliPhone.copy(is64Bit = false)
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(thirtyTwoBit, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+    }
+
+    @Test
     fun `buildPlanForTier recomputes consistent heap, GC, renderer, scale, and FPS across tiers`() {
         val midPhone = DeviceProfile(
             deviceName = "Mid Phone",

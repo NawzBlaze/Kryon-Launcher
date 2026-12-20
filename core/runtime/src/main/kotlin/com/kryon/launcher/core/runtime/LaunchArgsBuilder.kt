@@ -65,9 +65,10 @@ object LaunchArgsBuilder {
         }
         // Iris needs a modern GL stack — on the potato GL4ES backend shaderpacks
         // fail outright (Batch8: "non-BSL shaderpacks fail on the potato stack").
-        // With an active pack, upgrade GL4ES → MobileGlues so shaders just work;
-        // MobileGlues is the documented shader-capable renderer.
-        if (effectiveRenderer == RendererBackend.GL4ES &&
+        // With an active pack, upgrade GL4ES/NG-GL4ES → MobileGlues so shaders just
+        // work; NG-GL4ES reports GL 3.1 while Iris needs GL 3.3+, and MobileGlues
+        // is the documented shader-capable renderer.
+        if ((effectiveRenderer == RendererBackend.GL4ES || effectiveRenderer == RendererBackend.NG_GL4ES) &&
             ShaderMobileTuner.hasActiveShaderPack(instanceDir)
         ) {
             effectiveRenderer = RendererBackend.MOBILE_GLUES
@@ -129,6 +130,7 @@ object LaunchArgsBuilder {
 
         val rendererLibNameOrPath = when (effectiveRenderer) {
             RendererBackend.MOBILE_GLUES -> rendererLibPath ?: "libmobileglues.so"
+            RendererBackend.NG_GL4ES -> rendererLibPath ?: "libng_gl4es.so"
             RendererBackend.GL4ES, RendererBackend.AUTO -> rendererLibPath ?: "libgl4es_114.so"
             RendererBackend.ZINK -> rendererLibPath ?: "libglxshim.so"
         }
@@ -335,6 +337,19 @@ object LaunchArgsBuilder {
                     if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
                         put("LIBGL_SHRINK", "2")
                     }
+                }
+                RendererBackend.NG_GL4ES -> {
+                    // NG-GL4ES contract, mirrored exactly from Zalith's NGGL4ESRenderer
+                    // ("Krypton Wrapper"): GL 3.1 reported over the GPU's native GLES 3.1.
+                    // libng_gl4es.so is dlopened via rendererLibPath and PojavRendererInit
+                    // routes any libng_gl4es/libgl4es library through the gl4es internals.
+                    // No LIBGL_MIPMAP — same G4 quality rule as the GL4ES arm.
+                    put("POJAV_RENDERER", "opengles3")
+                    put("LIBGL_ES", "3")
+                    put("LIBGL_GL", "31")
+                    put("LIBGL_USE_MC_COLOR", "1")
+                    put("LIBGL_NORMALIZE", "1")
+                    put("LIBGL_NOERROR", "1")
                 }
                 RendererBackend.MOBILE_GLUES -> {
                     put("POJAV_RENDERER", "opengles3_mobileglues")
