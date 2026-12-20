@@ -162,10 +162,17 @@ class LocalServerManager(
     }
 
     /** Lean server JVM: SerialGC + C1-only on weak devices, G1 otherwise. */
-    fun serverJvmArgs(heapMb: Int, weakDevice: Boolean): List<String> = buildList {
+    fun serverJvmArgs(heapMb: Int, weakDevice: Boolean, cpuCores: Int = 4): List<String> = buildList {
+        // FIRST: ancient Java 8 builds (pre-8u191) don't know ActiveProcessorCount
+        // and would refuse to boot without this (SERVER_ARCHITECTURE §2.2).
+        add("-XX:+IgnoreUnrecognizedVMOptions")
         add("-Xms${minOf(128, heapMb)}M")
         add("-Xmx${heapMb}M")
-        add("-XX:+IgnoreUnrecognizedVMOptions")
+        // Pool-sizing override, not a hard core cap (Oracle java(1)): vanilla
+        // sizes chunk/netty/GC/JIT pools from availableProcessors — cap them so
+        // the game client keeps cores while hosting on the same device.
+        val activeProcessors = if (weakDevice) 2 else (cpuCores - 2).coerceIn(2, 6)
+        add("-XX:ActiveProcessorCount=$activeProcessors")
         if (weakDevice) {
             add("-XX:+UseSerialGC")
             add("-XX:TieredStopAtLevel=1")
@@ -180,6 +187,19 @@ class LocalServerManager(
         }
         add("-XX:+DisableExplicitGC")
         add("-Djava.awt.headless=true")
+    }
+
+    /**
+     * Server heap step-down when the game client is already running on this
+     * device (SERVER_ARCHITECTURE §2.1): keeps client heap + server heap + OS
+     * inside the 55 % budget. Live re-plan after both are up is impossible
+     * without kicking players — this runs once, at server start.
+     */
+    fun coRunHeapMb(heapMb: Int): Int = when {
+        heapMb >= 700 -> 512
+        heapMb >= 450 -> 384
+        heapMb >= 300 -> 256
+        else -> heapMb
     }
 
     /** Spawn the server JVM in [serverDir]; log lines stream to [onLine]. */

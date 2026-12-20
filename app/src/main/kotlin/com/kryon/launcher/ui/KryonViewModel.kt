@@ -700,6 +700,34 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * server download must not block Play for minutes. Guards against double
      * start via [serverPhase].
      */
+    /**
+     * True while this app's `:game` process is alive. GameActivity runs in a
+     * separate process, so in-process statics don't cross — we ask
+     * ActivityManager for our own processes (no permission needed for own
+     * apps). A lingering cached process only over-triggers the harmless
+     * server-heap step-down; never the reverse.
+     */
+    private fun isGameProcessAlive(): Boolean = try {
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val processes = am?.runningAppProcesses
+        val gameProcessName = "${app.packageName}:game"
+        processes?.any { it.processName == gameProcessName } == true
+    } catch (t: Throwable) {
+        false
+    }
+
+    /**
+     * Client tier override while hosting on this device
+     * (SERVER_ARCHITECTURE §2.1): POTATO on ≤3 GB so the server gets the
+     * cores, LOW otherwise so bigger phones keep most quality. Null = not
+     * hosting; the user's selected tier applies.
+     */
+    private fun hostingClientTier(): PerformanceTier? {
+        if (_uiState.value.serverPhase != ServerPhase.RUNNING) return null
+        val totalRam = _uiState.value.deviceProfile?.totalRamMb ?: return PerformanceTier.POTATO
+        return if (totalRam <= 3000) PerformanceTier.POTATO else PerformanceTier.LOW
+    }
+
     fun serverStart(copyWorld: Boolean) {
         val phase = _uiState.value.serverPhase
         if (phase == ServerPhase.PREPARING || phase == ServerPhase.RUNNING || phase == ServerPhase.STOPPING) return
@@ -751,11 +779,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                val heapMb = app.localServerManager.serverHeapMb(device.totalRamMb, mcVersion)
+                val heapBase = app.localServerManager.serverHeapMb(device.totalRamMb, mcVersion)
+                val coRun = isGameProcessAlive()
+                val heapMb = if (coRun) app.localServerManager.coRunHeapMb(heapBase) else heapBase
                 val weak = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
-                val jvmArgs = app.localServerManager.serverJvmArgs(heapMb, weak)
+                val jvmArgs = app.localServerManager.serverJvmArgs(heapMb, weak, device.cpuCores)
                 check(jar.isFile) { "Server jar missing after download." }
-                postServerMessage("Starting server (${heapMb} MB heap)…")
+                postServerMessage(
+                    if (coRun) {
+                        "Game is running on this device — server heap re-planned to $heapMb MB, CPU capped for smooth play-while-host."
+                    } else {
+                        "Starting server ($heapMb MB heap)…"
+                    }
+                )
 
                 val process = app.localServerManager.launchServer(javaBin, serverDir, jvmArgs) { line ->
                     appendServerLog(line)
@@ -1241,7 +1277,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     val activeInstance = app.instanceManager.listInstances().find { it.id == instance.id } ?: instance
-                    val activePlan = planForInstance(state.deviceProfile ?: DeviceProfile(), plan.tier, activeInstance)
+                    // Play-while-host (SERVER_ARCHITECTURE §2.1): while the local
+                    // server runs, the client launches under the hosting tier
+                    // override instead of the profile's selected tier.
+                    val launchTier = hostingClientTier() ?: plan.tier
+                    val activePlan = planForInstance(state.deviceProfile ?: DeviceProfile(), launchTier, activeInstance)
                     syncActiveSkinResourcePack(activeInstance, activeAccount, state.activeSkin)
                     val spec = buildSpecForInstance(activeInstance, activeAccount, activePlan, authlibPath, preparedFiles)
                     val matchingJre = app.runtimePackManager.findBestJre(preparedFiles.requiredJavaMajor)
@@ -1643,7 +1683,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { state ->
                         val active = state.activeInstance
                         val account = state.activeAccount
-                        val plan = state.optimizationPlan
+                        // Mirror the launch-time hosting override in the refreshed
+                        // preview spec so preview and launch never disagree.
+                        val hostingTier = hostingClientTier()
+                        val plan = state.optimizationPlan?.let { p ->
+                            hostingTier?.let { p.copy(tier = it) } ?: p
+                        }
                         val refreshedSpec = if (active != null && account != null && plan != null) {
                             buildSpecForInstance(
                                 instance = active,
@@ -1666,10 +1711,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             engineMissingItems = engineDiagAfter.missingItems,
                             readyLibJliPath = jrePath,
                             launchPreviewSpec = refreshedSpec,
-                            statusBanner = if (engineDiagAfter.isReady) {
-                                "Java & engine verified! Tap Start Game."
-                            } else {
-                                "Setup incomplete: ${engineDiagAfter.missingItems.joinToString()}"
+                            statusBanner = buildString {
+                                hostingClientTier()?.let { hosted ->
+                                    append("Play-while-hosting: client tier auto-tuned to $hosted. ")
+                                }
+                                if (engineDiagAfter.isReady) {
+                                    append("Java & engine verified! Tap Start Game.")
+                                } else {
+                                    append("Setup incomplete: ${engineDiagAfter.missingItems.joinToString()}")
+                                }
                             }
                         )
                     }
