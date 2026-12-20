@@ -1,8 +1,5 @@
 package com.kryon.launcher.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +34,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
@@ -106,7 +102,6 @@ fun InstancesScreen(
     onCreateInstance: (String, String, ModLoader) -> Unit,
     onRenameInstance: (String, String) -> Unit,
     onDeleteInstance: (String) -> Unit,
-    onImportWorld: (Uri, String) -> Unit,
     onToggleMod: (String) -> Unit,
     onRequestModVersions: (InstalledResource) -> Unit,
     onChangeModVersion: (InstalledResource, String) -> Unit,
@@ -155,18 +150,6 @@ fun InstancesScreen(
         JavaRuntimeCompatibility.isMajorCompatible(jre.majorVersion, requiredJavaForActive)
     }
     val actionsLocked = state.isBusyOperation || installProgress != null
-    // World import: remember WHICH instance was selected when the picker opened — the
-    // SAF callback fires after the picker closes and must not read a possibly changed
-    // active instance.
-    var importTargetId by remember { mutableStateOf<String?>(null) }
-    val worldImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        val targetId = importTargetId
-        if (uri != null && targetId != null) onImportWorld(uri, targetId)
-        importTargetId = null
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -244,19 +227,6 @@ fun InstancesScreen(
                         }
                         if (active != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = {
-                                        importTargetId = active.id
-                                        worldImportLauncher.launch(null)
-                                    },
-                                    enabled = !actionsLocked
-                                ) {
-                                    Icon(
-                                        Icons.Default.FolderOpen,
-                                        contentDescription = "Import a world into ${active.name}",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
-                                    )
-                                }
                                 IconButton(
                                     onClick = { renameTarget = active },
                                     enabled = !actionsLocked
@@ -380,13 +350,16 @@ fun InstancesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
+                        // Two clear instance actions only — Explore lives in the bottom
+                        // nav, and world import/export moved to Settings → Worlds so the
+                        // hero card stops cramming four clipped buttons into one row.
                         Button(
                             onClick = onPlayInstance,
                             enabled = active != null && !actionsLocked,
                             shape = RoundedCornerShape(15.dp),
                             contentPadding = PaddingValues(vertical = 15.dp),
                             modifier = Modifier
-                                .weight(1.25f)
+                                .weight(1.6f)
                                 .height(52.dp)
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
@@ -398,61 +371,18 @@ fun InstancesScreen(
                                 maxLines = 1
                             )
                         }
-                        OutlinedButton(
-                            onClick = onOpenDiscover,
-                            enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(15.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                        ) {
-                            Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Explore",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
-                        // Visible entry point for world import — the hero-card folder icon
-                        // alone was too easy to miss ("copy a PC world in and play").
-                        OutlinedButton(
-                            onClick = {
-                                active?.id?.let { id ->
-                                    importTargetId = id
-                                    worldImportLauncher.launch(null)
-                                }
-                            },
-                            enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(15.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
-                            modifier = Modifier
-                                .weight(0.9f)
-                                .height(52.dp)
-                        ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Import",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
                         // Local server (Batch 11 S1): host this instance's world on-device.
                         OutlinedButton(
                             onClick = { showServerDialog = true },
                             enabled = active != null && !actionsLocked,
                             shape = RoundedCornerShape(15.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                             modifier = Modifier
-                                .weight(0.9f)
+                                .weight(1f)
                                 .height(52.dp)
                         ) {
-                            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Server",
                                 style = MaterialTheme.typography.labelLarge,

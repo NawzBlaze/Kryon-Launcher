@@ -265,7 +265,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onCreateInstance = viewModel::createInstance,
                         onRenameInstance = viewModel::renameInstance,
                         onDeleteInstance = viewModel::deleteInstance,
-                        onImportWorld = viewModel::importWorldFromTree,
                         onToggleMod = viewModel::toggleInstalledMod,
                         onRequestModVersions = viewModel::requestModVersions,
                         onChangeModVersion = viewModel::changeInstalledModVersion,
@@ -320,7 +319,9 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onInstallRecommendedJre = viewModel::installRecommendedJre,
                         onImportLocalJreUri = viewModel::importLocalJreUri,
                         onImportRendererZipUri = viewModel::importRendererZipUri,
-                        onImportLwjglZipUri = viewModel::importLwjglZipUri
+                        onImportLwjglZipUri = viewModel::importLwjglZipUri,
+                        onImportWorld = viewModel::importWorldFromTree,
+                        onExportWorld = viewModel::exportWorldToTree
                     )
                 }
             }

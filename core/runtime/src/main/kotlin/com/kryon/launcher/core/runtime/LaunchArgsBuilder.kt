@@ -241,8 +241,9 @@ object LaunchArgsBuilder {
 
             // AppCDS (Java 17/21): map previously-loaded classes from a shared archive
             // instead of re-reading them from flash on every launch — the largest slice
-            // of "Starting JVM" once JLI is alive. The first run writes the archive at
-            // clean JVM exit (-XX:+ArchiveClassesAtExit); later runs map it read-only.
+            // of "Starting JVM" once JLI is alive. Dump run:
+            // -XX:ArchiveClassesAtExit=<path> (ccstr path flag — NOT the boolean "+"
+            // form, which aborts JVM startup); use run: -XX:SharedArchiveFile=<path>.
             // -Xshare:auto downgrades any stale/unusable archive (JRE update, changed
             // classpath) to a logged warning, so a bad archive can never block a launch.
             // Java 8 has no dynamic archiving (needs a separate dump run) — skipped.
@@ -420,12 +421,18 @@ object LaunchArgsBuilder {
      * JVM flags for dynamic AppCDS on Java 17/21 (empty list on Java 8 or when the
      * JRE/cache locations are unknown).
      *
-     * The archive file name embeds the exact JRE version (from the JRE's `release`
+     * Official two-step dynamic-CDS flow (openjdk `cds_globals.hpp` declares
+     * `ArchiveClassesAtExit` as a **ccstr path**, NOT a boolean — the `-XX:+` form
+     * aborts JVM startup with "Unexpected +/- setting in VM option"):
+     *   dump run: `-XX:ArchiveClassesAtExit=<path>`  (clean exit writes the archive)
+     *   use run:  `-XX:SharedArchiveFile=<path>`     (maps it read-only)
+     *
+     * The archive name embeds the exact JRE version (from the JRE's `release`
      * file) and the java.home path, so a JRE upgrade or a second install naturally
      * switches to a fresh file; leftover `kryon-cds-*.jsa` files from older JREs are
-     * swept to keep cache usage bounded. While an archive is absent (or oversized)
-     * the run also passes `-XX:+ArchiveClassesAtExit` so a clean JVM exit writes it
-     * for the next launch; an existing healthy archive is only mapped, never rewritten.
+     * swept to keep cache usage bounded. A missing / oversized / truncated archive
+     * means this run dumps; a healthy one is only mapped, never rewritten.
+     * `-Xshare:auto` keeps any stale or unusable archive a warning, never a crash.
      */
     internal fun cdsArchiveArgs(javaMajor: Int, javaHomeDir: String, cacheDir: File): List<String> {
         if (javaMajor < 17 || javaHomeDir.isBlank()) return emptyList()
@@ -443,12 +450,19 @@ object LaunchArgsBuilder {
             f.isFile && f.name.startsWith("kryon-cds-") && f.name != archive.name
         }?.forEach { stale -> runCatching { stale.delete() } }
 
-        val needsDump = !archive.isFile || archive.length() > MAX_CDS_ARCHIVE_BYTES
+        // Below MIN a "successful" dump is really a truncated/corrupt leftover — re-dump.
+        val minHealthyBytes = 256L * 1024
+        val needsDump = !archive.isFile ||
+            archive.length() > MAX_CDS_ARCHIVE_BYTES ||
+            archive.length() < minHealthyBytes
         if (needsDump) runCatching { archive.delete() }
         return buildList {
             add("-Xshare:auto")
-            add("-XX:SharedArchiveFile=${archive.absolutePath}")
-            if (needsDump) add("-XX:+ArchiveClassesAtExit")
+            if (needsDump) {
+                add("-XX:ArchiveClassesAtExit=${archive.absolutePath}")
+            } else {
+                add("-XX:SharedArchiveFile=${archive.absolutePath}")
+            }
         }
     }
 

@@ -239,6 +239,13 @@ research first, magic optimization, minimal quality loss.
 - Follow-up: verify on device that `BOOT` lines show a shorter
   first-frame window on launch 2+; add Java 8 CDS only if1.8 startup
   still hurts.
+- **v0.7.8 hotfix (0.7.9)**: `-XX:+ArchiveClassesAtExit` aborted ALL
+  Java 17/21 launches ("Unexpected +/- setting in VM option") —
+  `ArchiveClassesAtExit` is a **ccstr path flag** (openjdk
+  `cds_globals.hpp`), not a boolean. Corrected to the official two-step
+  flow: dump run `-XX:ArchiveClassesAtExit=<path>`, use run
+  `-XX:SharedArchiveFile=<path>`; added <256 KB truncated-archive
+  re-dump guard.
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.

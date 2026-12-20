@@ -10,6 +10,7 @@ import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -506,28 +507,38 @@ class LaunchArgsBuilderTest {
         File(javaHome, "release").writeText("JAVA_VERSION=\"21.0.4\"\nIMPLEMENTOR=\"Test\"\n")
         val cache = Files.createTempDirectory("kryon-cache").toFile()
 
-        // Fresh install: no archive yet → map + dump-at-exit on the first clean exit.
+        // Fresh install: no archive yet → official dynamic-CDS dump run.
+        // ArchiveClassesAtExit is a ccstr PATH flag (openjdk cds_globals.hpp);
+        // the boolean "-XX:+ArchiveClassesAtExit" form aborts JVM startup.
         val fresh = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
         assertTrue(fresh.contains("-Xshare:auto"))
-        assertTrue(fresh.any { it.startsWith("-XX:SharedArchiveFile=") && it.endsWith(".jsa") })
-        assertTrue(fresh.contains("-XX:+ArchiveClassesAtExit"))
-        val archivePath = fresh.first { it.startsWith("-XX:SharedArchiveFile=") }.substringAfter('=')
+        val dumpFlag = fresh.firstOrNull { it.startsWith("-XX:ArchiveClassesAtExit=") }
+        assertNotNull("dump run must carry -XX:ArchiveClassesAtExit=<path>", dumpFlag)
+        val archivePath = dumpFlag!!.substringAfter('=')
         // The file name pins the exact JRE version so an upgrade starts a new archive.
         assertTrue(archivePath.contains("21.0.4"))
+        assertFalse(fresh.any { it.startsWith("-XX:SharedArchiveFile=") })
+        assertFalse(fresh.contains("-XX:+ArchiveClassesAtExit"))
 
-        // Healthy archive (small) → mapped without rewriting it at every exit.
-        File(archivePath).writeText("dummy")
+        // Healthy archive (>= 256 KB) → mapped via SharedArchiveFile, never rewritten.
+        File(archivePath).outputStream().use { out -> out.write(ByteArray(300 * 1024)) }
         val reuse = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
         assertTrue(reuse.contains("-Xshare:auto"))
-        assertTrue(reuse.any { it.startsWith("-XX:SharedArchiveFile=") })
-        assertFalse(reuse.contains("-XX:+ArchiveClassesAtExit"))
+        assertTrue(reuse.any { it.startsWith("-XX:SharedArchiveFile=") && it.endsWith(".jsa") })
+        assertFalse(reuse.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
+
+        // Truncated leftover (< 256 KB) → discarded and re-dumped.
+        File(archivePath).writeText("tiny")
+        val retiny = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
+        assertTrue(retiny.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
+        assertFalse(File(archivePath).exists())
 
         // Oversized archive → discarded so the next clean exit re-dumps a bounded one.
         java.io.RandomAccessFile(File(archivePath), "rw").use { raf ->
             raf.setLength(401L * 1024 * 1024)
         }
         val redump = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
-        assertTrue(redump.contains("-XX:+ArchiveClassesAtExit"))
+        assertTrue(redump.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
         assertFalse(File(archivePath).exists())
     }
 
@@ -545,7 +556,7 @@ class LaunchArgsBuilderTest {
         val javaHome = Files.createTempDirectory("kryon-jre-sweep").toFile()
         File(javaHome, "release").writeText("JAVA_VERSION=\"21.0.4\"\n")
         val args = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
-        assertTrue(args.any { it.startsWith("-XX:SharedArchiveFile=") })
+        assertTrue(args.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
         assertFalse(stale.exists())
     }
 
@@ -584,8 +595,8 @@ class LaunchArgsBuilderTest {
             cacheDirPath = cache.absolutePath
         )
         assertTrue(spec.jvmArgs.contains("-Xshare:auto"))
-        assertTrue(spec.jvmArgs.any { it.startsWith("-XX:SharedArchiveFile=") })
-        assertTrue(spec.jvmArgs.contains("-XX:+ArchiveClassesAtExit"))
+        assertTrue(spec.jvmArgs.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
+        assertFalse(spec.jvmArgs.contains("-XX:+ArchiveClassesAtExit"))
         // JVM options must precede -cp / the main class.
         val cdsIdx = spec.jvmArgs.indexOf("-Xshare:auto")
         assertTrue(cdsIdx in 1 until spec.jvmArgs.indexOf("net.minecraft.client.main.Main"))

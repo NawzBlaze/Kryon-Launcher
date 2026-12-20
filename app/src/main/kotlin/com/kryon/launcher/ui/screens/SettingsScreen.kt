@@ -29,6 +29,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,10 +82,30 @@ fun SettingsScreen(
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
     onImportRendererZipUri: (RendererBackend, Uri) -> Unit,
-    onImportLwjglZipUri: (Uri) -> Unit
+    onImportLwjglZipUri: (Uri) -> Unit,
+    onImportWorld: (Uri, String) -> Unit,
+    onExportWorld: (Uri, String) -> Unit
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
+    }
+    // World import/export pickers — these live in Settings → Worlds (moved off the
+    // Play hero card so every action has one sensible home).
+    var worldImportTargetId by remember { mutableStateOf<String?>(null) }
+    var worldExportTargetId by remember { mutableStateOf<String?>(null) }
+    val worldImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        val targetId = worldImportTargetId
+        if (uri != null && targetId != null) onImportWorld(uri, targetId)
+        worldImportTargetId = null
+    }
+    val worldExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val targetId = worldExportTargetId
+        if (uri != null && targetId != null) onExportWorld(uri, targetId)
+        worldExportTargetId = null
     }
     val lwjglPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLwjglZipUri(uri)
@@ -331,6 +354,104 @@ fun SettingsScreen(
                     Switch(
                         checked = state.reducedAnimations,
                         onCheckedChange = { onToggleReducedAnimations(it) }
+                    )
+                }
+            }
+        }
+
+        // ── Worlds: import / export (moved here from the Play hero card) ──
+        item {
+            SectionHeader("Worlds")
+        }
+
+        item {
+            val activeWorld = state.activeInstance
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(enabled = activeWorld != null) {
+                        worldImportTargetId = activeWorld?.id
+                        worldImportLauncher.launch(null)
+                    }
+                    .animateItem()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Import world", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (activeWorld != null) {
+                                "Copy a world folder (it must contain level.dat) into ${activeWorld.name}"
+                            } else {
+                                "Pick a profile on the Play screen first"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            val activeWorld = state.activeInstance
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(enabled = activeWorld != null) {
+                        val target = activeWorld ?: return@clickable
+                        worldExportTargetId = target.id
+                        worldExportLauncher.launch("${target.name.replace('/', '_')}-world.zip")
+                    }
+                    .animateItem()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Share,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Export world", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (activeWorld != null) {
+                                "Save ${activeWorld.name}'s latest world as a .zip to share or back up"
+                            } else {
+                                "Pick a profile on the Play screen first"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
