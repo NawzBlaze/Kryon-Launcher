@@ -120,10 +120,11 @@ class PotatoOptimizerTest {
         val plan = PotatoOptimizer.buildPlan(busyPotato, ModLoader.FABRIC)
 
         assertEquals(PerformanceTier.POTATO, plan.tier)
-        // 80% of 700 free = 560, minus 128 MB launcher/surface headroom = 432 MB live budget,
-        // which wins over the 512 MB tier default: no more mid-game kills on crowded devices.
-        assertEquals(432, plan.recommendedMaxMemoryMb)
-        assertTrue(plan.jvmArgs.contains("-Xmx432M"))
+        // P0-C 7.3: 80% of 700 free = 560, minus 128 MB launcher/surface headroom,
+        // minus the 64 MB NG-GL4ES native reserve = 368 MB, floored at the 384 MB
+        // safety floor — still below the 512 MB tier default, so the budget wins.
+        assertEquals(384, plan.recommendedMaxMemoryMb)
+        assertTrue(plan.jvmArgs.contains("-Xmx384M"))
     }
 
     @Test
@@ -288,10 +289,11 @@ class PotatoOptimizerTest {
         val plan = PotatoOptimizer.buildPlan(fourGbPhoneBusy, ModLoader.FABRIC)
 
         assertEquals(PerformanceTier.BALANCED, plan.tier)
-        // Live budget = 80% of 1800 free - 128 headroom = 1440 - 128 = 1312 MB.
-        // This wins over the 1536 MB Balanced default, so the heap is reduced to 1312 MB.
-        assertEquals(1312, plan.recommendedMaxMemoryMb)
-        assertTrue(plan.jvmArgs.contains("-Xmx1312M"))
+        // P0-C 7.3: live budget = 80% of 1800 free - 128 headroom - 128 MobileGlues
+        // native reserve = 1440 - 256 = 1184 MB. This wins over the 1536 MB Balanced
+        // default, so the heap is reduced to 1184 MB (driver memory stays accounted).
+        assertEquals(1184, plan.recommendedMaxMemoryMb)
+        assertTrue(plan.jvmArgs.contains("-Xmx1184M"))
         // The tip must explain the reduction so the user understands why the heap shrank.
         assertTrue(plan.tips.any { it.contains("1800 MB of RAM was free") })
     }
@@ -410,19 +412,22 @@ class PotatoOptimizerTest {
         )
 
         // Modern MC on a 6 GB device: the Potato default (768) is raised to the 1.21
-        // floor (1400) because the live budget (80% × 3200 − 128 = 2432) can afford it.
+        // floor (1400) because the live budget (80% × 3200 − 128 − 128 MobileGlues
+        // reserve = 2304) can afford it.
         val potatoPlan = PotatoOptimizer.buildPlanForTier(
             fourGb, PerformanceTier.POTATO, ModLoader.FABRIC, instanceVersion = "1.21.1"
         )
         assertEquals(1400, potatoPlan.recommendedMaxMemoryMb)
         assertTrue(potatoPlan.jvmArgs.contains("-Xmx1400M"))
 
-        // Busy device: the floor can never push the heap past the live budget.
+        // Busy device: the floor can never push the heap past the live budget
+        // (80% × 700 − 128 headroom − 128 MobileGlues native reserve = 304 MB,
+        // floored at the 384 MB safety floor).
         val busy = fourGb.copy(availableRamMb = 700)
         val busyPlan = PotatoOptimizer.buildPlanForTier(
             busy, PerformanceTier.POTATO, ModLoader.FABRIC, instanceVersion = "1.21.1"
         )
-        assertEquals(432, busyPlan.recommendedMaxMemoryMb)
+        assertEquals(384, busyPlan.recommendedMaxMemoryMb)
 
         // Without a version the legacy tier default is untouched (existing callers/tests).
         val legacyPlan = PotatoOptimizer.buildPlanForTier(fourGb, PerformanceTier.POTATO, ModLoader.FABRIC)

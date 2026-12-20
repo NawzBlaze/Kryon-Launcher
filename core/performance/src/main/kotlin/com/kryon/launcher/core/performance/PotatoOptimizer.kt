@@ -102,46 +102,9 @@ object PotatoOptimizer {
         val requestedHeapMb = (overrideMaxMemoryMb ?: tierDefaultHeapMb)
             .coerceIn(384, maxSafeForDevice)
 
-        // Live free-RAM budget: sizing the heap from total RAM alone is the classic recipe for a
-        // mid-game LMK kill on 1-2 GB phones, because system_server + launcher + surfaces quietly
-        // eat a third of the RAM before the JVM even starts collecting. On Minimal/Low/Balanced
-        // tiers (and on every device with <= 4.5 GB total) the heap must also fit in what the OS
-        // can spare right now: 80% of available RAM minus 128 MB headroom, floored at 384 MB.
-        //
-        // The threshold was raised from 3.5 GB to 4.5 GB and BALANCED was added to the explicit
-        // tier list so that 4 GB phones on the Balanced tier also get the live clamp. Previously
-        // a 4 GB phone with only 1.8 GB free would still get the full 1536 MB Balanced default,
-        // leaving ~260 MB for the OS + surfaces + launcher — a guaranteed LMK on Android 12+.
-        val liveBudgetMb = if (
-            tier == PerformanceTier.POTATO ||
-            tier == PerformanceTier.LOW ||
-            tier == PerformanceTier.BALANCED ||
-            device.totalRamMb <= 4500
-        ) {
-            val safeFloor = minOf(384, (device.availableRamMb * 0.75f).toInt().coerceAtLeast(256))
-            ((device.availableRamMb * 0.80f).toInt() - 128)
-                .coerceAtLeast(safeFloor)
-                .coerceAtMost(maxSafeForDevice)
-        } else {
-            null
-        }
-        val safeHeapMb = if (liveBudgetMb != null) minOf(requestedHeapMb, liveBudgetMb) else requestedHeapMb
-
-        // Version heap floor: modern worlds need real headroom (1.16+ chunk systems,
-        // 1.18+ worldgen caches). Raise a tiny tier/override heap toward the floor, but
-        // never past the live budget or the device ceiling — a busy or 32-bit device
-        // keeps exactly the heap it can afford.
-        val heapFloorMb = instanceVersion
-            ?.let { ver -> com.kryon.launcher.core.model.MinecraftVersion.parseOrNull(ver) }
-            ?.recommendedHeapFloorMb
-            ?: 0
-        val finalHeapMb = if (heapFloorMb > 0) {
-            val capMb = if (liveBudgetMb != null) minOf(liveBudgetMb, maxSafeForDevice) else maxSafeForDevice
-            minOf(maxOf(safeHeapMb, heapFloorMb), capMb)
-        } else {
-            safeHeapMb
-        }
-
+        // Renderer first: the live budget below needs the native-memory reserve
+        // (P0-C 7.3) — driver memory for Zink/MobileGlues/gl4es lives OUTSIDE the
+        // JVM heap and can trigger LMKD kills if the heap eats all free RAM.
         val renderer = when {
             // Android Go certification is the strongest weak-GPU signal — keep the
             // proven compatibility wrapper on those devices.
@@ -163,6 +126,56 @@ object PotatoOptimizer {
             // non-Fabric tiers through GL4ES made Balanced bench BELOW High
             // (High forced MobileGlues while Balanced fell into GL4ES).
             else -> RendererBackend.MOBILE_GLUES
+        }
+
+        // P0-C 7.3: per-renderer native reserve, subtracted from the live budget
+        // before -Xmx is computed (Zink's Mesa/Vulkan stack is the heaviest).
+        val nativeReserveMb = when (renderer) {
+            RendererBackend.ZINK -> 256
+            RendererBackend.MOBILE_GLUES -> 128
+            else -> 64 // GL4ES / NG-GL4ES / AUTO — gl4es-class wrappers
+        }
+
+        // Live free-RAM budget: sizing the heap from total RAM alone is the classic recipe for a
+        // mid-game LMK kill on 1-2 GB phones, because system_server + launcher + surfaces quietly
+        // eat a third of the RAM before the JVM even starts collecting. On Minimal/Low/Balanced
+        // tiers (and on every device with <= 4.5 GB total) the heap must also fit in what the OS
+        // can spare right now: 80% of available RAM minus 128 MB headroom, floored at 384 MB.
+        //
+        // The threshold was raised from 3.5 GB to 4.5 GB and BALANCED was added to the explicit
+        // tier list so that 4 GB phones on the Balanced tier also get the live clamp. Previously
+        // a 4 GB phone with only 1.8 GB free would still get the full 1536 MB Balanced default,
+        // leaving ~260 MB for the OS + surfaces + launcher — a guaranteed LMK on Android 12+.
+        val liveBudgetMb = if (
+            tier == PerformanceTier.POTATO ||
+            tier == PerformanceTier.LOW ||
+            tier == PerformanceTier.BALANCED ||
+            device.totalRamMb <= 4500
+        ) {
+            val safeFloor = minOf(384, (device.availableRamMb * 0.75f).toInt().coerceAtLeast(256))
+            // P0-C 7.3: -128 launcher/surface headroom, then the renderer's native
+            // reserve so driver memory cannot LMK-kill the game mid-session.
+            ((device.availableRamMb * 0.80f).toInt() - 128 - nativeReserveMb)
+                .coerceAtLeast(safeFloor)
+                .coerceAtMost(maxSafeForDevice)
+        } else {
+            null
+        }
+        val safeHeapMb = if (liveBudgetMb != null) minOf(requestedHeapMb, liveBudgetMb) else requestedHeapMb
+
+        // Version heap floor: modern worlds need real headroom (1.16+ chunk systems,
+        // 1.18+ worldgen caches). Raise a tiny tier/override heap toward the floor, but
+        // never past the live budget or the device ceiling — a busy or 32-bit device
+        // keeps exactly the heap it can afford.
+        val heapFloorMb = instanceVersion
+            ?.let { ver -> com.kryon.launcher.core.model.MinecraftVersion.parseOrNull(ver) }
+            ?.recommendedHeapFloorMb
+            ?: 0
+        val finalHeapMb = if (heapFloorMb > 0) {
+            val capMb = if (liveBudgetMb != null) minOf(liveBudgetMb, maxSafeForDevice) else maxSafeForDevice
+            minOf(maxOf(safeHeapMb, heapFloorMb), capMb)
+        } else {
+            safeHeapMb
         }
 
         val resolutionScale = when (tier) {
@@ -246,7 +259,9 @@ object PotatoOptimizer {
     fun safeDeviceHeapCeilingMb(device: DeviceProfile): Int {
         // Leave room for ART, the launcher, surfaces/EGL buffers, and Android itself.
         val totalRamBudget = (device.totalRamMb * 0.55f).toInt()
-        val abiCeiling = if (device.is64Bit) 4096 else 700
+        // P0-C 7.3: 3584 MB cap — heaps past ~3.5 GB on Android trade nothing for
+        // LMK risk (the report's [768M, 3584M] clamp ceiling).
+        val abiCeiling = if (device.is64Bit) 3584 else 700
         // Keep a usable minimum; the actual 32-bit cap remains lower than the 64-bit cap.
         return totalRamBudget.coerceIn(384, abiCeiling)
     }

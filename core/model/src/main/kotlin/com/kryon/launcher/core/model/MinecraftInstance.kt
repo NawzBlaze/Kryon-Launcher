@@ -35,6 +35,12 @@ data class InstanceSettings(
     val customJvmArgs: String = "",
     val potatoBoostApplied: Boolean = false,
     /**
+     * P0-C 7.1: FPS boost mods (Sodium, Lithium, FerriteCore, ModernFix, Krypton…)
+     * auto-install on the first Fabric launch by default. The opt-out toggle flips
+     * this to false; instances saved before the field existed keep the default (on).
+     */
+    val potatoBoostAutoInstall: Boolean = true,
+    /**
      * Minecraft GUI scale controlling inventory/menu size: 0 = keep Minecraft's own
      * (auto) choice, 1-4 = fixed scale. Essential on tablets and tall phones where
      * the default inventory is too small or too large.

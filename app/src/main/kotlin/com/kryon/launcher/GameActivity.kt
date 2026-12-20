@@ -126,6 +126,8 @@ import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.HudButtonSlot
 import com.kryon.launcher.core.model.ToggleMode
 import com.kryon.launcher.core.runtime.AbiUtils
+import com.kryon.launcher.core.runtime.BenchmarkRecorder
+import com.kryon.launcher.core.runtime.BenchmarkStats
 import com.kryon.launcher.core.runtime.GlfwInputMapper
 import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
@@ -605,6 +607,56 @@ class GameActivity : ComponentActivity() {
                 while (true) {
                     currentFps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                     delay(500)
+                }
+            }
+
+            // P0-C 7.4: auto-run the 60-second benchmark once per instance (marker =
+            // result file). Samples the same real-frame counter the FPS chip uses;
+            // the JSON lands in <instance>/benchmark/latest.json for the ±5%
+            // repeatability gate and the per-tier decision tables. Delete the file
+            // to re-run.
+            LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
+                if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                val benchDir = File(config.workingDir, "benchmark")
+                val resultFile = File(benchDir, "latest.json")
+                if (resultFile.isFile) return@LaunchedEffect
+                val recorder = BenchmarkRecorder()
+                appendLog("Benchmark: recording ${recorder.durationSeconds}s of FPS (auto-run on first launch)...")
+                while (!recorder.isFinished) {
+                    recorder.addSample(runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0))
+                    delay(1000)
+                }
+                val totalRamMb = runCatching {
+                    val memInfo = android.app.ActivityManager.MemoryInfo()
+                    (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                        .getMemoryInfo(memInfo)
+                    memInfo.totalMem / (1024L * 1024L)
+                }.getOrDefault(0L)
+                val json = recorder.toJson(
+                    device = mapOf(
+                        "model" to (Build.MODEL ?: "unknown"),
+                        "manufacturer" to (Build.MANUFACTURER ?: "unknown"),
+                        "api" to Build.VERSION.SDK_INT.toString(),
+                        "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
+                        "totalRamMb" to totalRamMb.toString(),
+                        "cpuCores" to Runtime.getRuntime().availableProcessors().toString()
+                    ),
+                    settings = mapOf(
+                        "instanceId" to config.instanceId,
+                        "minecraftVersion" to config.minecraftVersion,
+                        "renderer" to config.rendererId,
+                        "scalePercent" to config.scalePercent.toString(),
+                        "javaMajor" to config.javaMajor.toString()
+                    )
+                ) ?: return@LaunchedEffect
+                val avg = BenchmarkStats.average(recorder.samples)
+                runCatching {
+                    benchDir.mkdirs()
+                    resultFile.writeText(json)
+                }.onSuccess {
+                    appendLog("Benchmark: done — avg $avg FPS over ${recorder.durationSeconds}s → benchmark/latest.json (delete the file to re-run)")
+                }.onFailure {
+                    appendLog("Benchmark: failed to write result: ${it.message}")
                 }
             }
 

@@ -78,6 +78,7 @@ fun SettingsScreen(
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
+    onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -516,6 +517,27 @@ fun SettingsScreen(
                         valueRange = 2f..16f,
                         steps = 13
                     )
+                    // P0-C 7.1: boost mods auto-install on the first Fabric launch by
+                    // default; this is the opt-out. Saved immediately per profile.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto FPS Boost Mods", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Installs Sodium, Lithium, FerriteCore and friends automatically on this profile's first launch. Turn off if you manage mods yourself.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = activeInstance?.settings?.potatoBoostAutoInstall ?: true,
+                            enabled = activeInstance != null,
+                            onCheckedChange = onTogglePotatoBoostAuto
+                        )
+                    }
                     Button(
                         onClick = {
                             val roundedHeap = ((heapMb.roundToInt() + 32) / 64) * 64
