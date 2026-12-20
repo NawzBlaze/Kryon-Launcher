@@ -45,6 +45,7 @@ import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.LocalServerManager
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -65,6 +66,9 @@ import java.io.File
 
 private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
 
+/** Lifecycle of the on-device local server (Batch 11 S1). */
+enum class ServerPhase { IDLE, PREPARING, RUNNING, STOPPING, ERROR }
+
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
     val reducedAnimations: Boolean = false,
@@ -73,6 +77,10 @@ data class KryonUiState(
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
     /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
     val pendingShaderInstall: ModProject? = null,
+    val serverPhase: ServerPhase = ServerPhase.IDLE,
+    val serverMessage: String = "",
+    val serverAddress: String? = null,
+    val serverLog: List<String> = emptyList(),
     val installedJres: List<InstalledJre> = emptyList(),
     val rendererStatuses: List<RendererPackStatus> = emptyList(),
     val lwjglJarCount: Int = 0,
@@ -128,6 +136,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KryonApplication
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
     private val operationMutex = Mutex()
+    /** Local server (Batch 11): the second OS process + stop-intent flag. */
+    // Fully qualified: this file imports android.os.Process (killMyProcess).
+    private var serverProcess: java.lang.Process? = null
+    private var serverStopping = false
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
     private val _uiState = MutableStateFlow(KryonUiState())
@@ -678,6 +690,130 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissPendingShaderInstall() {
         _uiState.update { it.copy(pendingShaderInstall = null) }
+    }
+
+    // --- Local server (Batch 11 S1) -----------------------------------------
+
+    /**
+     * Prepare (jar + props + optional world copy) and start the local server as
+     * a second OS process. Deliberately does NOT take [operationMutex]: a slow
+     * server download must not block Play for minutes. Guards against double
+     * start via [serverPhase].
+     */
+    fun serverStart(copyWorld: Boolean) {
+        val phase = _uiState.value.serverPhase
+        if (phase == ServerPhase.PREPARING || phase == ServerPhase.RUNNING || phase == ServerPhase.STOPPING) return
+        val instance = _uiState.value.activeInstance ?: return
+        val device = _uiState.value.deviceProfile ?: DeviceProfile()
+        val tier = _uiState.value.performanceTier
+
+        _uiState.update {
+            it.copy(
+                serverPhase = ServerPhase.PREPARING,
+                serverMessage = "Preparing…",
+                serverLog = emptyList()
+            )
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val mcVersion = instance.minecraftVersion
+                val requiredJava = MinecraftVersion.parseOrNull(mcVersion)?.requiredJavaMajor ?: 21
+                val jre = app.runtimePackManager.findBestJre(requiredJava)
+                    ?: error("Java $requiredJava is not installed — press Play once on this instance to fetch it.")
+                val javaBin = listOf(
+                    File(jre.rootDir, "bin/java"),
+                    File(jre.rootDir, "jre/bin/java")
+                ).firstOrNull(File::isFile)
+                    ?: error("Java executable missing from the installed runtime.")
+
+                val instanceDir = app.instanceManager.instanceDir(instance.id)
+                val serverDir = File(instanceDir, "server")
+
+                val jar = app.localServerManager.ensureServerJar(mcVersion, serverDir) { message ->
+                    postServerMessage(message)
+                }
+
+                val maxPlayers = if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) 4 else 8
+                File(serverDir, "server.properties").writeText(
+                    app.localServerManager.serverProperties(tier, maxPlayers, "Kryon • ${instance.name}")
+                )
+                if (!File(serverDir, "eula.txt").isFile) {
+                    app.localServerManager.writeEula(serverDir)
+                }
+
+                if (copyWorld) {
+                    postServerMessage("Copying your latest world…")
+                    val copied = app.localServerManager.copyLatestWorld(instanceDir, serverDir)
+                    postServerMessage(
+                        if (copied != null) "World '$copied' copied into the server."
+                        else "No singleplayer world found — starting a fresh one."
+                    )
+                }
+
+                val heapMb = app.localServerManager.serverHeapMb(device.totalRamMb, mcVersion)
+                val weak = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
+                val jvmArgs = app.localServerManager.serverJvmArgs(heapMb, weak)
+                check(jar.isFile) { "Server jar missing after download." }
+                postServerMessage("Starting server (${heapMb} MB heap)…")
+
+                val process = app.localServerManager.launchServer(javaBin, serverDir, jvmArgs) { line ->
+                    appendServerLog(line)
+                }
+                serverProcess = process
+                serverStopping = false
+                val address = app.localServerManager.lanAddress()
+                _uiState.update {
+                    it.copy(
+                        serverPhase = ServerPhase.RUNNING,
+                        serverMessage = "Running",
+                        serverAddress = "${address ?: "0.0.0.0"}:${LocalServerManager.SERVER_PORT}"
+                    )
+                }
+
+                // Block this IO thread until the server exits, then settle the phase.
+                val exitCode = process.waitFor()
+                val wasStopping = serverStopping
+                serverStopping = false
+                serverProcess = null
+                _uiState.update {
+                    it.copy(
+                        serverPhase = if (wasStopping) ServerPhase.IDLE else ServerPhase.ERROR,
+                        serverMessage = if (wasStopping) "Server stopped — world saved."
+                        else "Server exited (code $exitCode). See the log below.",
+                        serverAddress = if (wasStopping) null else it.serverAddress
+                    )
+                }
+            } catch (t: Throwable) {
+                serverProcess = null
+                serverStopping = false
+                _uiState.update {
+                    it.copy(
+                        serverPhase = ServerPhase.ERROR,
+                        serverMessage = t.message ?: "Server failed to start."
+                    )
+                }
+            }
+        }
+    }
+
+    fun serverStop() {
+        val process = serverProcess ?: return
+        serverStopping = true
+        _uiState.update { it.copy(serverPhase = ServerPhase.STOPPING, serverMessage = "Stopping — saving the world…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.localServerManager.stopGracefully(process)
+        }
+    }
+
+    private fun postServerMessage(message: String) {
+        _uiState.update { it.copy(serverMessage = message) }
+    }
+
+    private fun appendServerLog(line: String) {
+        _uiState.update {
+            it.copy(serverLog = (it.serverLog + line.take(400)).takeLast(200))
+        }
     }
 
     fun updateInstanceRenderer(renderer: RendererBackend, scalePercent: Int, maxMemoryMb: Int? = null) {

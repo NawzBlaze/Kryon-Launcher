@@ -51,7 +51,44 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests
-        run: ./gradlew test --no-daemon
+        run: ./gradlew test --no-daemon 2>&1 | tee gradle-test.log; exit ${PIPESTATUS[0]}
+
+      # Diagnostic: surface the failing task / compile error / test as an
+      # annotation (the console log host is not reachable from the sandbox).
+      - name: Report failing tests
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, re, xml.etree.ElementTree as ET
+          # 1) JUnit XML failure nodes
+          for path in glob.glob("**/build/test-results/**/*.xml", recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for tc in root.iter("testcase"):
+                  for node in tc:
+                      if node.tag in ("failure", "error"):
+                          msg = ((node.get("message") or node.text or "")[:700]).replace("\n", " | ")
+                          print(f"::error title={tc.get('classname') or '?'}::{tc.get('name') or '?'} — {msg}")
+          # 2) Kotlin compile errors and failed tasks from the captured log
+          try:
+              lines = open("gradle-test.log", errors="replace").read().splitlines()
+          except OSError:
+              lines = []
+          seen = set()
+          for i, line in enumerate(lines):
+              interesting = (
+                  line.startswith("e: ")
+                  or re.search(r"> Task .* FAILED", line)
+                  or "Compilation error" in line
+                  or re.search(r"^\S+Test > .+ FAILED", line)
+              )
+              if interesting and line not in seen:
+                  seen.add(line)
+                  ctx = " ".join(lines[i:i+3])[:700]
+                  print(f"::error title=gradle::{ctx}")
+          PY
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon

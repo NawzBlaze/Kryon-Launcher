@@ -15,6 +15,7 @@ import com.kryon.launcher.core.installer.MojangInstaller
 import com.kryon.launcher.core.instances.InstanceManager
 import com.kryon.launcher.core.modplatform.ModrinthClient
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.LocalServerManager
 import com.kryon.launcher.core.runtime.RendererPackManager
 import com.kryon.launcher.core.runtime.RuntimePackManager
 import com.kryon.launcher.core.skins.SkinRepository
@@ -53,6 +54,9 @@ class KryonApplication : Application(), ImageLoaderFactory {
     }
     val rendererPackManager: RendererPackManager by lazy {
         RendererPackManager(File(filesDir, "runtimes"))
+    }
+    val localServerManager: LocalServerManager by lazy {
+        LocalServerManager()
     }
 
     override fun onCreate() {
