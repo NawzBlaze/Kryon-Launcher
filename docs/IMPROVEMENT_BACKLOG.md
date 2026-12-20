@@ -121,9 +121,12 @@ Findings (user field report + research):
       four synthetic events in one instant → MC never saw F3 held during F4);
       second F3 tap restores the debug-overlay state; on-screen keyboard's
       green Enter key now shows a Send icon (pill label "Send" too).
-- [ ] Pre-warn before installing a shader when the tier is POTATO/LOW:
-      measured 4–8 FPS with BSL on Potato (unplayable, poor quality) —
-      suggest Balanced for shaders with a one-tap switch.
+- [x] Shader pre-warn shipped: `requestInstallProject` gates SHADER installs
+      when `performanceTier` is POTATO/LOW → AlertDialog with the measured
+      "4–8 FPS on Potato" warning, one-tap **Switch to Balanced & install**
+      (`applyPerformancePreset(BALANCED)` mutex-ordered before the install),
+      Install anyway, and Cancel. Tier now tracked in UiState (bootstrap,
+      onboarding, preset switch).
 - [ ] Investigate why non-BSL shaderpacks fail on the potato stack.
 
 ## Batch 9 — HUD editor & controls premium pass
@@ -133,6 +136,50 @@ Findings (user field report + research):
 ## Batch 10 — Premium UI sweep
 - [ ] Replace remaining "cheap"-looking UI with premium treatments across
       screens (user report 2026-12-20), after Batches 7–9 land.
+
+## Batch 11 — Local Server Hosting (NEW FEATURE, spec 2026-12-20)
+Spec: host a MC Java server locally from the launcher; smooth on2 GB entry
+phones; owner plays on the same device while hosting; friends who already
+played get a way to start the server even when the owner isn't playing;
+research first, magic optimization, minimal quality loss.
+
+### Research & architecture (read before coding)
+- **Process model**: client JLI runs in-process; the server must be a
+  **second OS process** (`ProcessBuilder` on the JRE's `java` binary —
+  reuse `runtimePackManager.findBestJre(serverMcVersion.requiredJavaMajor)`).
+  Lifecycle held in an app singleton so it survives navigation; graceful
+  stop = stdin `stop` → destroy timeout.
+- **Server jar**: vanilla via Mojang piston-meta version manifest
+  (`downloads.server.url` + sha1 verify) downloaded on-device. PaperMC
+  (`api.papermc.io`) = big CPU wins on weak phones (async chunk IO, mob
+  caps) → planned v1.1 toggle, vanilla first for simplicity.
+- **"Magic" server.properties preset** (biggest levers, least visible loss):
+  `view-distance`4 weak /6 mid (per-player chunk load = the CPU killer),
+  `simulation-distance`5 (vanilla floor), `max-players`2-4 by tier,
+  `sync-chunk-writes=false` (async region IO — removes save hitches),
+  `online-mode=false` v1 (friends join with launcher usernames; Ely.by
+  server-side validation via authlib-injector javaagent = phase2; security
+  model = LAN/trusted-friends only).
+- **Play-while-hosting budget**: client heap + server heap ≤55% of total
+  RAM minus OS reserve.2 GB phone: client Potato512 + server256 + OS →
+  warn and force Potato client + view-distance4 server (older MC hosts
+  much lighter:1.16.5 server runs in256-384 MB).
+- **LAN join**: dedicated servers do NOT broadcast LAN discovery — show a
+  shareable `192.168.x.x:25565` string via Android share sheet.
+- **Remote start (friends)**: phone is behind carrier NAT — control plane
+  and data plane are separate problems:
+  - Control: **public MQTT broker over TLS** (no backend we must run):
+    owner gate = Android foreground service (battery-whitelist prompt)
+    subscribes `<inviteToken>/cmd`; friends' Kryon launchers (invite token
+    issued when they disconnect from a session) publish `start/stop/status`;
+   128-bit token = authorization, rotate to revoke. Document broker-operator
+    visibility in the threat model.
+  - Data: remote friends still can't reach25565 through NAT → v1 remote
+    start targets **same-WiFi friends** (LAN IP) first; Tailscale/playit
+    tunnel research = phase2b.
+- **Phasing**: S1 = ServerManager core (download+verify, preset, JRE,
+  process lifecycle) + Start/Stop UI + share address; S2 = play-while-host
+  budget + console + tier polish; S3 = MQTT invite gate + remote start.
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
