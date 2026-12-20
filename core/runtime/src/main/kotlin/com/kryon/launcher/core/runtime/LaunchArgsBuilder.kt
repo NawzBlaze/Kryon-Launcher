@@ -163,7 +163,7 @@ object LaunchArgsBuilder {
         // is only a label, so a bare "java" is used; the non-in-process form keeps the on-disk
         // launcher path, matching how a normal `bin/java` invocation names itself.
         val jliNeedsExecutableArgv0 = !inProcessJli && !javaHomeDir.isNullOrBlank()
-        val jvmArgs = buildList {
+        val jvmArgs = reconcileCdsWithAgents(buildList {
             add(if (jliNeedsExecutableArgv0) "$javaHomeDir/bin/java" else "java")
             addAll(effectiveJvmMemoryAndGcArgs)
             add("-XX:ErrorFile=$hsErrPath")
@@ -293,7 +293,7 @@ object LaunchArgsBuilder {
                 add("mio.Wrapper")
             }
             add(mainClass)
-        }
+        }, requiredJava)
 
         val needsSession = account.authType == AuthType.MICROSOFT ||
             account.authType == AuthType.ELY_BY ||
@@ -473,6 +473,31 @@ object LaunchArgsBuilder {
             } else {
                 add("-XX:SharedArchiveFile=${archive.absolutePath}")
             }
+        }
+    }
+
+    /**
+     * A dump run (`-XX:ArchiveClassesAtExit`) plus any `-javaagent` is fatal on
+     * unpatched JDKs — the JVM aborts with "Must enable
+     * AllowArchivingWithJavaAgent in order to run Java agent during CDS
+     * dumping", which the player sees as "game stopped unexpectedly" right at
+     * JLI_Launch (the launch never reaches the first frame). The agents are
+     * real: authlib-injector (Ely.by), MioLibPatcher, cacio.
+     *
+     * JDK 20+ can dump with agents when the diagnostic opt-in is set;
+     * JDK 17-19 cannot at all. A failed dump must never block a launch:
+     * - Java ≥ 20 + agent → keep the dump and opt in.
+     * - Java < 20 + agent  → drop the whole CDS set (no dump, no map).
+     * - No agent / use run → untouched (mapping an archive with an agent is fine).
+     */
+    internal fun reconcileCdsWithAgents(args: List<String>, javaMajor: Int): List<String> {
+        if (args.none { it.startsWith("-XX:ArchiveClassesAtExit=") }) return args
+        if (args.none { it.startsWith("-javaagent") }) return args
+        if (javaMajor >= 20) return args + "-XX:+AllowArchivingWithJavaAgent"
+        return args.filterNot {
+            it == "-Xshare:auto" ||
+                it.startsWith("-XX:ArchiveClassesAtExit=") ||
+                it.startsWith("-XX:SharedArchiveFile=")
         }
     }
 

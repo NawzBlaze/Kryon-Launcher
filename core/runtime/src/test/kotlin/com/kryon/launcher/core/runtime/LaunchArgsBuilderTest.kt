@@ -567,6 +567,43 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `dump run with a java agent opts in on Java21 and drops CDS on Java17`() {
+        // Regression: agent + ArchiveClassesAtExit aborted EVERY launch at
+        // JLI_Launch with "Must enable AllowArchivingWithJavaAgent…" — the
+        // player saw "game stopped unexpectedly" before the first frame.
+        val dumpRun = listOf(
+            "-Xshare:auto",
+            "-XX:ArchiveClassesAtExit=/cache/kryon-cds-x.jsa",
+            "-javaagent:/data/MioLibPatcher.jar"
+        )
+
+        // Java 21 (user's crash): keep the dump, opt in to agent archiving.
+        val fixed21 = LaunchArgsBuilder.reconcileCdsWithAgents(dumpRun, 21)
+        assertTrue(fixed21.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
+        assertTrue("Java20+ dump with an agent must pass the opt-in flag",
+            fixed21.contains("-XX:+AllowArchivingWithJavaAgent"))
+
+        // Java 17-19 cannot dump with an agent at all — drop the CDS set
+        // instead of crashing; the next no-agent launch can still build it.
+        val fixed17 = LaunchArgsBuilder.reconcileCdsWithAgents(dumpRun, 17)
+        assertFalse(fixed17.any { it.startsWith("-XX:ArchiveClassesAtExit=") })
+        assertFalse(fixed17.contains("-Xshare:auto"))
+        assertFalse(fixed17.contains("-XX:+AllowArchivingWithJavaAgent"))
+
+        // No agent → dump args untouched.
+        val noAgent = listOf("-Xshare:auto", "-XX:ArchiveClassesAtExit=/cache/a.jsa")
+        assertEquals(noAgent, LaunchArgsBuilder.reconcileCdsWithAgents(noAgent, 21))
+
+        // Use run (mapped archive) + agent → untouched; mapping needs no opt-in.
+        val useRun = listOf(
+            "-Xshare:auto",
+            "-XX:SharedArchiveFile=/cache/a.jsa",
+            "-javaagent:/data/MioLibPatcher.jar"
+        )
+        assertEquals(useRun, LaunchArgsBuilder.reconcileCdsWithAgents(useRun, 21))
+    }
+
+    @Test
     fun `cds archive args dump on first run and only map a healthy existing archive`() {
         val javaHome = Files.createTempDirectory("kryon-jre").toFile()
         File(javaHome, "release").writeText("JAVA_VERSION=\"21.0.4\"\nIMPLEMENTOR=\"Test\"\n")
