@@ -8,6 +8,7 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.performance.ShaderMobileTuner
 import java.io.File
 import java.util.TimeZone
 
@@ -57,10 +58,19 @@ object LaunchArgsBuilder {
         surfaceHeight: Int = 720,
         inProcessJli: Boolean = true
     ): LaunchSpec {
-        val effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
+        var effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
             plan.recommendedRenderer
         } else {
             instance.settings.renderer
+        }
+        // Iris needs a modern GL stack — on the potato GL4ES backend shaderpacks
+        // fail outright (Batch8: "non-BSL shaderpacks fail on the potato stack").
+        // With an active pack, upgrade GL4ES → MobileGlues so shaders just work;
+        // MobileGlues is the documented shader-capable renderer.
+        if (effectiveRenderer == RendererBackend.GL4ES &&
+            ShaderMobileTuner.hasActiveShaderPack(instanceDir)
+        ) {
+            effectiveRenderer = RendererBackend.MOBILE_GLUES
         }
 
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)

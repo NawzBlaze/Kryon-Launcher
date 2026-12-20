@@ -2524,9 +2524,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
                 // Shader render-scale caps: ≤4.2 GB devices are GPU-bound in the
                 // shader pass (field report: 5-7 FPS), so they render at 40% and let
-                // FSR1 upscale; other sub-7.5 GB devices keep the 55% cap.
+                // FSR1 upscale; the mid step (4.2-6 GB) renders at 50% for peak
+                // shader FPS without the full low-end cut; other sub-7.5 GB
+                // devices keep the 55% cap.
                 val effectiveScalePercent = if (shadersActive && deviceRamMb < 7500) {
-                    minOf(active.settings.resolutionScalePercent, if (deviceRamMb <= 4200) 40 else 55)
+                    minOf(
+                        active.settings.resolutionScalePercent,
+                        when {
+                            deviceRamMb <= 4200 -> 40
+                            deviceRamMb <= 6000 -> 50
+                            else -> 55
+                        }
+                    )
                 } else {
                     active.settings.resolutionScalePercent
                 }

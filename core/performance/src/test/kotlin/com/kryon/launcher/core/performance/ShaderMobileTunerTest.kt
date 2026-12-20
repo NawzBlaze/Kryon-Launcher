@@ -97,6 +97,34 @@ class ShaderMobileTunerTest {
     }
 
     @Test
+    fun `mid-range devices get the stepped-down shadow profile between low and high`() {
+        //4.2-6 GB phones: shadow-pass geometry is still the top shader cost, so
+        // shadows step down one level (3-chunk /384px /24-block) while the rest
+        // keeps the default mobile profile — peak shader FPS without the low-end
+        // quality cut.
+        val dir = tempFolder.newFolder("mid-shaders")
+        File(File(dir, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(dir, "options.txt").writeText("renderDistance:16\nsimulationDistance:8\n")
+
+        ShaderMobileTuner.tuneForExtremePerformance(
+            dir, cpuCores = 6, minecraftVersion = "1.21.1", totalRamMb = 5000
+        )
+
+        val options = File(dir, "options.txt").readText()
+        assertTrue("4-chunk view distance with shaders on mid-range",
+            options.contains("renderDistance:4"))
+        assertFalse("mid-range must not take the low-end fast-graphics cut",
+            options.contains("graphicsMode:0"))
+        val iris = File(dir, "config/iris.properties").readText()
+        assertTrue("shadow pass capped at3 chunks on mid-range",
+            iris.contains("maxShadowRenderDistance=3"))
+        val pack = File(dir, "shaderpacks/fast.zip.txt").readText()
+        assertTrue("384px shadow maps on mid-range", pack.contains("shadowMapResolution=384"))
+        assertTrue("24-block shadow distance on mid-range", pack.contains("shadowDistance=24.0"))
+    }
+
+    @Test
     fun `low-end devices get the aggressive shader profile and upgrades refresh ours`() {
         val dir = tempFolder.newFolder("lowend-shaders")
         File(File(dir, "config").apply { mkdirs() }, "iris.properties")

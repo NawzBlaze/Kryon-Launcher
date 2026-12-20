@@ -127,7 +127,14 @@ Findings (user field report + research):
       (`applyPerformancePreset(BALANCED)` mutex-ordered before the install),
       Install anyway, and Cancel. Tier now tracked in UiState (bootstrap,
       onboarding, preset switch).
-- [ ] Investigate why non-BSL shaderpacks fail on the potato stack.
+- [x] Investigate why non-BSL shaderpacks fail on the potato stack — root
+  cause: the potato stack is GL4ES and Iris needs a modern GL. Fixed by
+  auto-upgrading the launch renderer GL4ES → MobileGlues whenever an active
+  shaderpack is present (LaunchArgsBuilder, with test), so shader installs
+  work on every tier instead of only after a manual preset switch.
+- [x] Peak shader performance pass (v0.7.10): mid-range (4.2–6 GB) profile —
+  shadow pass 3-chunk / 384px / 24-block (between low-end and default),
+  shader render-scale mid step50% (was40% low /55% higher), Iris shadow RD3.
 
 ## Batch 9 — HUD editor & controls premium pass ✅ (PR D+E)
 - [x] HUD editor redesigned: gradient accent strip, sectioned layout
