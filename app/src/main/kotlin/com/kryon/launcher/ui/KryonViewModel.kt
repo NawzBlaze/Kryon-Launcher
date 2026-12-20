@@ -137,7 +137,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
     private val operationMutex = Mutex()
     /** Local server (Batch 11): the second OS process + stop-intent flag. */
-    private var serverProcess: Process? = null
+    // Fully qualified: this file imports android.os.Process (killMyProcess).
+    private var serverProcess: java.lang.Process? = null
     private var serverStopping = false
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 

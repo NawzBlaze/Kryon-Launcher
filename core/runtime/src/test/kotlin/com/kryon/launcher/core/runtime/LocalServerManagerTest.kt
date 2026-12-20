@@ -40,7 +40,8 @@ class LocalServerManagerTest {
     }
 
     @Test
-    fun `server heap scales with RAM and the1.18 worldgen floor`() {
+    fun `server heap scales with RAM and the modern worldgen floor`() {
+        // "Modern" = MC 1.18+, whose worldgen is markedly hungrier.
         assertEquals(256, manager.serverHeapMb(2000, "1.16.5"))
         assertEquals(384, manager.serverHeapMb(2000, "1.21.1"))
         assertEquals(384, manager.serverHeapMb(4000, "1.16.5"))
