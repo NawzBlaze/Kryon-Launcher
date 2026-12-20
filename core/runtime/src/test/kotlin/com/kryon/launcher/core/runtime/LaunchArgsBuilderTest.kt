@@ -523,7 +523,9 @@ class LaunchArgsBuilderTest {
         assertFalse(reuse.contains("-XX:+ArchiveClassesAtExit"))
 
         // Oversized archive → discarded so the next clean exit re-dumps a bounded one.
-        File(archivePath).setLength(401L * 1024 * 1024)
+        java.io.RandomAccessFile(File(archivePath), "rw").use { raf ->
+            raf.setLength(401L * 1024 * 1024)
+        }
         val redump = LaunchArgsBuilder.cdsArchiveArgs(21, javaHome.absolutePath, cache)
         assertTrue(redump.contains("-XX:+ArchiveClassesAtExit"))
         assertFalse(File(archivePath).exists())
