@@ -58,6 +58,7 @@ import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
 
@@ -148,11 +149,7 @@ fun SettingsScreen(
 
         // Accounts Section
         item {
-            Text(
-                text = "Accounts",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
+            SectionHeader("Accounts")
         }
 
         items(state.accounts, key = { it.id }) { account ->
@@ -266,11 +263,7 @@ fun SettingsScreen(
 
         // Visual Themes with Color Swatches
         item {
-            Text(
-                text = "Appearance & Themes",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
+            SectionHeader("Appearance & Themes")
         }
 
         items(ThemePreset.entries) { preset ->

@@ -151,10 +151,15 @@ fun BedrockControlsOverlay(
                     onDragStart = { onSelectHudId(id) },
                     onDrag = { _, dragAmount ->
                         val cur = currentLayoutConfig.slotFor(id)
-                        val updated = cur.copy(
-                            offsetX = cur.offsetX + dragAmount.x,
-                            offsetY = cur.offsetY + dragAmount.y
-                        )
+                        var nextX = cur.offsetX + dragAmount.x
+                        var nextY = cur.offsetY + dragAmount.y
+                        if (currentLayoutConfig.snapToGrid) {
+                            //8 px grid: positions snap to absolute multiples so
+                            // elements line up with each other while dragging.
+                            nextX = (nextX / 8f).roundToInt() * 8f
+                            nextY = (nextY / 8f).roundToInt() * 8f
+                        }
+                        val updated = cur.copy(offsetX = nextX, offsetY = nextY)
                         currentOnUpdateLayout(
                             currentLayoutConfig.copy(
                                 buttonSlots = currentLayoutConfig.buttonSlots + (id to updated)

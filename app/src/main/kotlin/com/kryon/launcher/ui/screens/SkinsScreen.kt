@@ -58,6 +58,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.skins.OnlineSkinCatalog
 import com.kryon.launcher.core.skins.OnlineSkinItem
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import com.kryon.launcher.ui.components.SkinHeadPreview
 
@@ -400,11 +401,7 @@ fun SkinsScreen(
         }
 
         item {
-            Text(
-                text = "Saved Skins (${state.skins.size})",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
+            SectionHeader("Saved Skins (${state.skins.size})")
         }
 
         items(state.skins, key = { it.id }) { skin ->

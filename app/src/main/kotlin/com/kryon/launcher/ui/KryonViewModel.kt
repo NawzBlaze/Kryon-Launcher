@@ -1339,6 +1339,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 else -> settings.targetFpsCap.coerceIn(30, 260)
             }
             if (fpsCap > 0) put("maxFps", fpsCap.toString())
+            // Auto-jump: launcher-managed like maxFps — the HUD editor toggle is
+            // written on every launch so the in-game setting always matches it
+            // (ON → true, OFF → remove; MC defaults to off). Key exists 1.11+.
+            val hudConfig = ControlLayoutStore.load(app.filesDir)
+            val autoJumpSupported = MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.11")
+            if (hudConfig.autoJump && autoJumpSupported) {
+                put("autoJump", "true")
+            } else {
+                val idx = lines.indexOfFirst { it.startsWith("autoJump:") }
+                if (idx >= 0) lines.removeAt(idx)
+            }
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
     }
