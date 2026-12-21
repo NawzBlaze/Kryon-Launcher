@@ -214,7 +214,7 @@ data class ControlLayoutConfig(
     /** Deprecated: kept for JSON backwards compatibility; native hotbar touch is always used. */
     val showHotbarWidget: Boolean = false,
     /** Kryon PVP HUD: launcher-rendered keystrokes / CPS / FPS overlay (ROADMAP Phase 3). */
-    val showPvpHud: Boolean = false
+    val showPvpHud: Boolean = false,
     /** When true, the in-game HUD shows a live FPS chip fed by the native frame counter. */
     val showFps: Boolean = false,
     /** GLFW key code fired by the extra "Key" HUD button (default 86 = V, Simple Voice Chat). */
