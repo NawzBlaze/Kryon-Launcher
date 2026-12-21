@@ -155,8 +155,8 @@ internal object Nbt {
 
     private fun writePayload(output: DataOutputStream, tag: NbtTag) {
         when (tag) {
-            is NbtTag.NbtByte -> output.writeByte(tag.value)
-            is NbtTag.NbtShort -> output.writeShort(tag.value)
+            is NbtTag.NbtByte -> output.writeByte(tag.value.toInt())
+            is NbtTag.NbtShort -> output.writeShort(tag.value.toInt())
             is NbtTag.NbtInt -> output.writeInt(tag.value)
             is NbtTag.NbtLong -> output.writeLong(tag.value)
             is NbtTag.NbtFloat -> output.writeFloat(tag.value)
