@@ -75,8 +75,11 @@ class DynamicScaleControllerTest {
         assertEquals(35, c.onSample(30.0))
         repeat(6) { c.onSample(40.0) }
         assertEquals(30, c.currentPercent)
-        // …and the cap is still a hard ceiling on the way back up.
-        repeat(40) { c.onSample(8.0) }
+        // …and the cap is still a hard ceiling on the way back up. The EMA
+        // has to travel from ~40 ms down through the band to under 13 ms first
+        // (alpha=1/30 ≈ 59 samples) before the up-streak even starts — give it
+        // room, then verify the ceiling holds.
+        repeat(120) { c.onSample(8.0) }
         assertEquals(40, c.currentPercent)
     }
 
