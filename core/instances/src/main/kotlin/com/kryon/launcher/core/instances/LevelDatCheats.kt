@@ -47,9 +47,9 @@ object LevelDatCheats {
                     Nbt.readCompound(DataInputStream(gzip))
                 }
             }
-            val data = root["Data"] as? NbtCompound ?: return false
+            val data = root["Data"] as? NbtTag.NbtCompound ?: return false
             val current = data["allowCommands"]
-            if (current is NbtByte && current.value != 0.toByte()) return false
+            if (current is NbtTag.NbtByte && current.value != 0.toByte()) return false
 
             // Keep the first original next to the world; never overwrite it.
             val backup = File(levelDat.parentFile, "level.dat.bak")
@@ -57,7 +57,7 @@ object LevelDatCheats {
                 runCatching { levelDat.copyTo(backup, overwrite = false) }
             }
 
-            val updated = root.withChild("Data", data.withChild("allowCommands", NbtByte(1)))
+            val updated = root.withChild("Data", data.withChild("allowCommands", NbtTag.NbtByte(1)))
             val tmp = File(levelDat.parentFile, "level.dat.kryontmp")
             tmp.outputStream().use { raw ->
                 GZIPOutputStream(raw).use { gzip ->
@@ -107,14 +107,14 @@ internal object Nbt {
     private const val TAG_END = 0
     private const val TAG_COMPOUND = 10
 
-    fun readCompound(input: DataInputStream): NbtCompound {
+    fun readCompound(input: DataInputStream): NbtTag.NbtCompound {
         val type = input.readByte().toInt()
         require(type == TAG_COMPOUND) { "level.dat root must be a compound (got tag $type)" }
         input.readUTF() // root name (usually empty)
-        return readPayload(TAG_COMPOUND, input) as NbtCompound
+        return readPayload(TAG_COMPOUND, input) as NbtTag.NbtCompound
     }
 
-    fun writeCompound(output: DataOutputStream, compound: NbtCompound) {
+    fun writeCompound(output: DataOutputStream, compound: NbtTag.NbtCompound) {
         output.writeByte(TAG_COMPOUND)
         output.writeUTF("") // root name
         writePayload(output, compound)
