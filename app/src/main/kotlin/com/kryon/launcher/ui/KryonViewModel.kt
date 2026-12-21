@@ -2214,9 +2214,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     },
                     onFailure = { err ->
+                        val raw = err.message.orEmpty()
+                        // Ely.by's Yggdrasil rejects 2FA accounts until the TOTP
+                        // code rides along in the password field (password:token);
+                        // tell the user exactly what to do instead of failing blind.
+                        val hint = if (raw.contains("two factor", ignoreCase = true)) {
+                            " — this account has 2FA on: type the code from your " +
+                                "authenticator app in the 2FA field and sign in again."
+                        } else {
+                            ""
+                        }
                         state.copy(
                             isBusyAuthOrSkin = false,
-                            statusBanner = "Ely.by sign-in failed: ${err.message}"
+                            statusBanner = "Ely.by sign-in failed: $raw$hint"
                         )
                     }
                 )

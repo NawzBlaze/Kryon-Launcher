@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -91,6 +92,7 @@ fun SettingsScreen(
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
     }
+    val uriHandler = LocalUriHandler.current
     // World import/export pickers — these live in Settings → Worlds (moved off the
     // Play hero card so every action has one sensible home).
     var worldImportTargetId by remember { mutableStateOf<String?>(null) }
@@ -123,6 +125,7 @@ fun SettingsScreen(
 
     var offlineUsername by remember { mutableStateOf("") }
     var elyLogin by remember { mutableStateOf("") }
+    var elyTwoFactor by remember { mutableStateOf("") }
     var elyPassword by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(false) }
     var pendingRemoveAccountId by remember { mutableStateOf<String?>(null) }
@@ -273,15 +276,46 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = elyTwoFactor,
+                        onValueChange = { elyTwoFactor = it },
+                        label = { Text("2FA Code (if enabled)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Button(
                         onClick = {
-                            onSignInElyBy(elyLogin, elyPassword)
+                            // Ely.by Yggdrasil has no TOTP parameter: docs say to
+                            // concatenate it onto the password as `password:token`.
+                            val wirePassword = if (elyTwoFactor.isNotBlank()) {
+                                "$elyPassword:${elyTwoFactor.trim()}"
+                            } else {
+                                elyPassword
+                            }
+                            onSignInElyBy(elyLogin, wirePassword)
                             elyPassword = ""
+                            elyTwoFactor = ""
                         },
                         enabled = elyLogin.isNotBlank() && elyPassword.isNotBlank() && !state.isBusyAuthOrSkin,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Sign in with Ely.by") }
+                    // Account self-service lives on Ely.by's own site — surface it
+                    // here instead of making users hunt for it (field report:
+                    // "forget password wagera ka koi option bhi nahi hai").
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { uriHandler.openUri("https://account.ely.by/forgot-password") }) {
+                            Text("Forgot password?", style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(onClick = { uriHandler.openUri("https://account.ely.by/register") }) {
+                            Text("Create account", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
