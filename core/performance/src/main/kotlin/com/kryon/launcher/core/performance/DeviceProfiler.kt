@@ -34,7 +34,18 @@ object DeviceProfiler {
             append(Build.HARDWARE).append(' ').append(Build.BOARD)
         }.trim()
 
-        val gpuVendor = detectGpuVendor(socHint)
+        // P2 GPU probe: prefer the real GL strings when a fresh probe cache
+        // exists (and schedule the one-shot background probe otherwise). The
+        // SoC hint stays the primary signal for ENTRY_SOC_TOKENS — the probe
+        // only ADDS vendor/renderer truth on top of it.
+        val probe = GpuProbe.obtain(context)
+        val combinedHint = if (probe != null) {
+            "$socHint ${probe.vendor} ${probe.renderer}"
+        } else {
+            socHint
+        }
+
+        val gpuVendor = detectGpuVendor(combinedHint)
         val deviceName = listOfNotNull(
             Build.MANUFACTURER?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() },
             Build.MODEL?.takeIf { it.isNotBlank() }
@@ -50,6 +61,8 @@ object DeviceProfiler {
             androidApiLevel = Build.VERSION.SDK_INT,
             gpuVendor = gpuVendor,
             gpuRendererName = socHint.ifBlank { primaryAbi },
+            gpuGlRendererName = probe?.renderer.orEmpty(),
+            gpuGlEsVersion = probe?.let { it.esMajor * 10 + it.esMinor } ?: 0,
             isLowRamDevice = isLowRamDevice
         )
     }

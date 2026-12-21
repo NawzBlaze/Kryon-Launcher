@@ -115,6 +115,12 @@ object PotatoOptimizer {
             // libraries) — keep the compatibility wrapper there.
             !device.is64Bit -> RendererBackend.GL4ES
             device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            // P2 GPU probe: a measured GLES < 3.1 stack cannot host the
+            // core-profile backends (MobileGlues' EGL contract needs 3.1+) —
+            // route to the GL4ES compatibility wrapper regardless of tier.
+            // 0 = probe not run yet → rule inactive, zero behavior change
+            // until the device has actually been probed.
+            device.gpuGlEsVersion in 1..30 -> RendererBackend.GL4ES
             device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
             // Mali on the weak tiers: GL4ES has well-known Mali quirks and MobileGlues
             // costs more than it wins below Balanced. NG-GL4ES reports GL 3.1 over the
@@ -353,6 +359,15 @@ object PotatoOptimizer {
                 // adapts to the pause target — the "start janky, settles later"
                 // curve.10% gives the warmup phase room; G1 still sizes within
                 // MaxGCPauseMillis afterwards.
+                //
+                // G1NewSizePercent is EXPERIMENTAL on HotSpot: without the
+                // unlock in front of it the JVM refuses to start outright
+                // ("VM option 'G1NewSizePercent' is experimental and must be
+                // enabled via -XX:+UnlockExperimentalVMOptions" — field crash
+                // on v0.7.19, exit 1 before the first frame). IgnoreUnrecognized
+                // does NOT cover this: the option is known, just locked — and
+                // the unlock MUST precede the option it unlocks.
+                "-XX:+UnlockExperimentalVMOptions",
                 "-XX:G1NewSizePercent=10",
                 "-XX:+UseStringDeduplication"
             )

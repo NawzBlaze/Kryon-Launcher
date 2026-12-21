@@ -14,6 +14,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +89,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
+import com.kryon.launcher.ui.KryonPacks
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
@@ -106,6 +110,8 @@ fun InstancesScreen(
     onChangeModVersion: (InstalledResource, String) -> Unit,
     onDismissModVersions: () -> Unit,
     onApplyPreset: (PerformanceTier) -> Unit,
+    onApplyPack: (String) -> Unit,
+    onImportMrpack: (Uri) -> Unit,
     onOpenDiscover: () -> Unit,
     onPlayInstance: () -> Unit,
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
@@ -117,6 +123,10 @@ fun InstancesScreen(
     var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val active = state.activeInstance
+
+    val mrpackPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportMrpack(uri)
+    }
     val plan = state.optimizationPlan
     // Real per-tier numbers for the profile chips: the old hardcoded labels ("Potato
     // ≤30 FPS", "Low 75%") contradicted the actual plan (60 FPS, 55%) and made every
@@ -443,6 +453,89 @@ fun InstancesScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Mod packs (Phase 1): curated one-tap installs + .mrpack import —
+        // the pack page from docs/ROADMAP.md, in the instance flow.
+        item(key = "packs", contentType = "packs") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Extension,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Mod packs",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "Curated one-tap setups for this profile. Every mod is checked against your " +
+                        "Minecraft version — anything that doesn't fit is skipped, never forced.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (active == null) {
+                    Text(
+                        text = "Pick a profile on the Play screen first.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    KryonPacks.forInstance(active.minecraftVersion, active.modLoader)
+                        .filter { pack -> pack.entries.isNotEmpty() }
+                        .forEach { pack ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(pack.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        pack.tagline,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        pack.fixes,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                    )
+                                    Button(
+                                        onClick = { onApplyPack(pack.id) },
+                                        enabled = !actionsLocked,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Apply pack (${pack.entries.size} mods)", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    OutlinedButton(
+                        onClick = {
+                            mrpackPicker.launch(
+                                arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")
+                            )
+                        },
+                        enabled = !actionsLocked,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import .mrpack file...", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

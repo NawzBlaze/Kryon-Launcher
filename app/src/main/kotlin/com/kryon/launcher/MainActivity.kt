@@ -270,6 +270,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onChangeModVersion = viewModel::changeInstalledModVersion,
                         onDismissModVersions = viewModel::dismissModVersions,
                         onApplyPreset = viewModel::applyPerformancePreset,
+                        onApplyPack = viewModel::applyKryonPack,
+                        onImportMrpack = viewModel::importMrpack,
                         onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
                         onPlayInstance = viewModel::playActiveInstance,
                         onLaunchGameSurface = { spec, jliPath ->
