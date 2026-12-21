@@ -1114,6 +1114,27 @@ class GameActivity : ComponentActivity() {
                         onUpdateLayout = { layoutConfig = it }
                     )
 
+                    // Kryon PVP HUD (Phase 3): keystrokes/CPS/FPS overlay.
+                    // heldGlfwKeys is a plain MutableSet — poll it into
+                    // snapshot state so the keycaps recompose while the set
+                    // itself stays thread-friendly for the input path.
+                    if (layoutConfig.showPvpHud && !editMode) {
+                        var pvpHeldKeys by remember { mutableStateOf(heldGlfwKeys.toSet()) }
+                        LaunchedEffect(layoutConfig.showPvpHud) {
+                            while (true) {
+                                pvpHeldKeys = heldGlfwKeys.toSet()
+                                kotlinx.coroutines.delay(100)
+                            }
+                        }
+                        KryonPvpHud(
+                            heldKeys = pvpHeldKeys,
+                            fps = currentFps,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = 104.dp, start = 10.dp)
+                        )
+                    }
+
                     // Long-lived scope for injected chat commands (game mode
                     // switcher): declared OUTSIDE the menu's if-block so it
                     // survives the menu closing — every action dismisses the
@@ -1157,6 +1178,10 @@ class GameActivity : ComponentActivity() {
                             },
                             onAdjustLookSensitivity = { newSens ->
                                 layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                            },
+                            onTogglePvpHud = {
+                                layoutConfig = layoutConfig.copy(showPvpHud = !layoutConfig.showPvpHud)
                                 ControlLayoutStore.save(filesDir, layoutConfig)
                             },
                             onToggleConsole = { showConsole = !showConsole },

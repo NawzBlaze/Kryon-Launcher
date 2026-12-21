@@ -58,5 +58,26 @@ object KryonPacks {
                 )
             )
         )
+        add(
+            KryonPack(
+                id = "pvp",
+                title = "Kryon PVP Pack",
+                tagline = "Fight-ready — FPS, visibility and combat QoL in one tap",
+                fixes = "Sodium + Entity Culling keep frames high when a fight starts; " +
+                    "Toggle Sprint keeps you sprinting through clicks; Low Fire and HitColor " +
+                    "keep the screen readable while trading hits; Gamma Utils lights up caves " +
+                    "and night fights. Keystrokes, CPS and the FPS slot come from the PVP HUD " +
+                    "in the quick menu — launcher-drawn, no mods needed. Entries your Minecraft " +
+                    "version doesn't support are skipped with a visible count, never forced.",
+                entries = listOf(
+                    "sodium" to "Sodium",
+                    "entityculling" to "Entity Culling",
+                    "toggle-sprint" to "Toggle Sprint",
+                    "low-fire" to "Low Fire",
+                    "hitcolor" to "HitColor",
+                    "gamma-utils" to "Gamma Utils (Fullbright)"
+                )
+            )
+        )
     }
 }

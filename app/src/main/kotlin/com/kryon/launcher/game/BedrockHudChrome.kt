@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flash
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -467,6 +468,7 @@ fun BoxScope.BedrockQuickMenu(
     onToggleFps: () -> Unit,
     onToggleConsole: () -> Unit,
     onAdjustLookSensitivity: (Float) -> Unit,
+    onTogglePvpHud: () -> Unit,
     onExitGame: () -> Unit
 ) {
     var showGamemode by remember { mutableStateOf(false) }
@@ -662,6 +664,16 @@ fun BoxScope.BedrockQuickMenu(
                         val next = (layoutConfig.lookSensitivity + 0.1f).coerceIn(0.1f, 5.0f)
                         onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
                     }
+                }
+                // Kryon PVP HUD toggle: keystrokes/CPS/FPS overlay drawn by
+                // the launcher (no game mods involved).
+                QuickGridTile(
+                    icon = Icons.Default.Flash,
+                    label = if (layoutConfig.showPvpHud) "PVP HUD: On" else "PVP HUD: Off",
+                    active = layoutConfig.showPvpHud,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    onTogglePvpHud()
                 }
                 // Opens the game-mode page; the command itself runs after the
                 // menu closes, on the caller's long-lived scope.
