@@ -460,6 +460,13 @@ class PotatoOptimizerTest {
         assertTrue(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=64m"))
         assertFalse(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
         assertTrue(potato.jvmArgs.contains("-XX:G1NewSizePercent=10"))
+        // The unlock must PRECEDE the experimental option — order is load-bearing:
+        // a JVM that sees G1NewSizePercent first exits before the first frame
+        // (field crash on v0.7.19: "must be enabled via -XX:+Unlock...").
+        val unlockIdx = potato.jvmArgs.indexOf("-XX:+UnlockExperimentalVMOptions")
+        val newSizeIdx = potato.jvmArgs.indexOf("-XX:G1NewSizePercent=10")
+        assertTrue("G1NewSizePercent must be preceded by UnlockExperimentalVMOptions", unlockIdx >= 0)
+        assertTrue("UnlockExperimentalVMOptions must precede G1NewSizePercent", unlockIdx < newSizeIdx)
 
         val low = PotatoOptimizer.buildPlanForTier(
             sixGbPhone, PerformanceTier.LOW, ModLoader.FABRIC, instanceVersion = "1.21.1"

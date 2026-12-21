@@ -353,6 +353,15 @@ object PotatoOptimizer {
                 // adapts to the pause target — the "start janky, settles later"
                 // curve.10% gives the warmup phase room; G1 still sizes within
                 // MaxGCPauseMillis afterwards.
+                //
+                // G1NewSizePercent is EXPERIMENTAL on HotSpot: without the
+                // unlock in front of it the JVM refuses to start outright
+                // ("VM option 'G1NewSizePercent' is experimental and must be
+                // enabled via -XX:+UnlockExperimentalVMOptions" — field crash
+                // on v0.7.19, exit 1 before the first frame). IgnoreUnrecognized
+                // does NOT cover this: the option is known, just locked — and
+                // the unlock MUST precede the option it unlocks.
+                "-XX:+UnlockExperimentalVMOptions",
                 "-XX:G1NewSizePercent=10",
                 "-XX:+UseStringDeduplication"
             )
