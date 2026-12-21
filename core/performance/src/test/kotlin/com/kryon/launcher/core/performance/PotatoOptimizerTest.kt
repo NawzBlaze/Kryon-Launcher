@@ -13,7 +13,7 @@ import org.junit.Test
 class PotatoOptimizerTest {
 
     @Test
-    fun `2GB device selects Potato Mode, uncapped 260 FPS ceiling, SerialGC, and live-RAM heap budget`() {
+    fun `2GB device selects Potato Mode, uncapped 260 FPS ceiling, tiny-G1, full tiered JIT, and live-RAM heap budget`() {
         val potatoPhone = DeviceProfile(
             deviceName = "Redmi 9A",
             totalRamMb = 2048,
@@ -42,14 +42,24 @@ class PotatoOptimizerTest {
         // Fixed heap: Xms == Xmx — the old256 MB floor + shrink ratios caused
         // SerialGC shrink→grow thrash (the 1-2 s full-GC hitch while walking).
         assertTrue(plan.jvmArgs.contains("-Xms512M"))
-        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
-        // Lean potato JVM footprint: C1-only, one compiler thread, fixed heap.
-        assertTrue(plan.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
-        assertTrue(plan.jvmArgs.contains("-XX:CICompilerCount=1"))
+        // 64-bit now always runs G1 — the 512 MB heap gets the tiny profile
+        // (4M regions, 20 ms target) instead of Serial's whole-eden copy
+        // (the documented "40 → 2 FPS for 1-2 s" walking hitch).
+        assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
+        assertFalse(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        assertTrue(plan.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
+        assertTrue(plan.jvmArgs.contains("-XX:MaxGCPauseMillis=20"))
+        // Full tiered JIT: the old ≤2600 C1-only gate kept exactly this 2-3 GB
+        // target class off C2 (20-40% steady-state FPS). 2048 > 1700 → C2 with
+        // the shortened warmup.
+        assertFalse(plan.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
+        assertTrue(plan.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
+        assertTrue(plan.jvmArgs.contains("-XX:Tier4InvocationThreshold=10000"))
+        assertTrue(plan.jvmArgs.contains("-XX:CICompilerCount=2"))
+        assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=64m"))
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MaxHeapFreeRatio") })
         assertTrue(plan.jvmArgs.contains("-XX:MaxMetaspaceSize=256m"))
-        assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
         assertTrue(plan.jvmArgs.none { it.contains("AlwaysPreTouch") })
         // New: explicit-GC disable + tenuring/survivor tuning for SerialGC.
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
@@ -106,6 +116,10 @@ class PotatoOptimizerTest {
         assertTrue(PotatoOptimizer.isEntryLevelSoc("SM4250"))
         assertTrue(PotatoOptimizer.isEntryLevelSoc("trinket"))
         assertTrue(PotatoOptimizer.isEntryLevelSoc("mali-g52 MC2"))
+        // Unisoc T6xx-class (ums9230 board / model strings):4 GB T616 phones
+        // were stranded on Balanced at ~26 FPS without these tokens.
+        assertTrue(PotatoOptimizer.isEntryLevelSoc("ums9230"))
+        assertTrue(PotatoOptimizer.isEntryLevelSoc("UMS9630"))
         assertFalse(PotatoOptimizer.isEntryLevelSoc("sm8150 kona"))
         assertFalse(PotatoOptimizer.isEntryLevelSoc("mt6895 Dimensity 1200"))
         assertFalse(PotatoOptimizer.isEntryLevelSoc(""))
@@ -156,7 +170,10 @@ class PotatoOptimizerTest {
         val plan = PotatoOptimizer.buildPlan(goEdition, ModLoader.FABRIC)
 
         assertEquals(PerformanceTier.POTATO, plan.tier)
-        assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
+        // Go certification no longer forces GL4ES: Go hardware is 64-bit,
+        // API 29+, GLES3-capable, while GL4ES reports GL 2.1 (Sodium refuses
+        // to start, FSR1 disabled). Mali potato still routes to NG-GL4ES.
+        assertEquals(RendererBackend.NG_GL4ES, plan.recommendedRenderer)
     }
 
     @Test
@@ -185,9 +202,10 @@ class PotatoOptimizerTest {
         assertEquals(RendererBackend.MOBILE_GLUES,
             PotatoOptimizer.buildPlanForTier(maliPhone, PerformanceTier.HIGH, ModLoader.FABRIC).recommendedRenderer)
 
-        // Android Go stays on the proven compatibility wrapper even with a Mali GPU.
+        // Android Go no longer forces GL4ES (Go = 64-bit/API29+/GLES3; GL4ES's
+        // GL 2.1 blocks Sodium + FSR1) — Mali potato keeps NG-GL4ES.
         val goMali = maliPhone.copy(isLowRamDevice = true, totalRamMb = 3072, availableRamMb = 1500)
-        assertEquals(RendererBackend.GL4ES,
+        assertEquals(RendererBackend.NG_GL4ES,
             PotatoOptimizer.buildPlanForTier(goMali, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
 
         // 32-bit Mali never picks NG — 32-bit packs lack the modern libraries.
@@ -214,7 +232,10 @@ class PotatoOptimizerTest {
         assertEquals(PerformanceTier.POTATO, potatoPlan.tier)
         assertEquals(768, potatoPlan.recommendedMaxMemoryMb)
         assertTrue(potatoPlan.jvmArgs.contains("-Xmx768M"))
-        assertTrue(potatoPlan.jvmArgs.contains("-XX:+UseSerialGC"))
+        // 64-bit tiny heap (768 ≤ 1024): tiny G1 profile, not Serial.
+        assertTrue(potatoPlan.jvmArgs.contains("-XX:+UseG1GC"))
+        assertTrue(potatoPlan.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
+        assertFalse(potatoPlan.jvmArgs.contains("-XX:+UseSerialGC"))
         // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
         // emulation is what made Potato bench below expectations on mid-range SoCs.
         assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
@@ -368,9 +389,10 @@ class PotatoOptimizerTest {
     }
 
     @Test
-    fun `Low tier on a small fixed heap keeps SerialGC, tenuring tuning, and Xms = Xmx`() {
-        // Small free-RAM fixture → heap ≤1 GB → the Serial path (big-heap Low
-        // takes G1 instead; covered by the6 GB G1 test above).
+    fun `Low tier on a small fixed heap runs the tiny G1 profile and keeps Xms = Xmx`() {
+        // Small free-RAM fixture → heap ≤1 GB on 64-bit → the TINY G1 profile
+        // (Serial is now 32-bit-only; big-heap Low takes the lean profile,
+        // covered by the 6 GB G1 test below).
         val phone = DeviceProfile(
             deviceName = "Low Phone",
             totalRamMb = 3072,
@@ -385,16 +407,17 @@ class PotatoOptimizerTest {
 
         val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.LOW, ModLoader.FABRIC)
 
-        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        // 64-bit ≤1 GB → tiny G1 (4M regions, 20 ms target): Serial's young
+        // copy is the 1-2 s walking hitch even on small heaps.
+        assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
+        assertTrue(plan.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
+        assertFalse(plan.jvmArgs.contains("-XX:+UseSerialGC"))
         // Shrink ratios are gone on Low too — fixed heap (Xms == Xmx) instead of
         // shrink→grow thrash; Xms must match Xmx exactly.
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MaxHeapFreeRatio") })
         val lowXmx = plan.jvmArgs.first { it.startsWith("-Xmx") }
         assertTrue(plan.jvmArgs.contains(lowXmx.replace("-Xmx", "-Xms")))
-        // Tenuring/survivor tuning prevents premature promotion of short-lived chunk objects.
-        assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
-        assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
     }
 
@@ -428,11 +451,13 @@ class PotatoOptimizerTest {
         // The lean-JVM extras survive the GC swap.
         assertTrue(potato.jvmArgs.contains("-XX:+DisableExplicitGC"))
         // Warmup contract (field: "17 FPS at start, settles at ~30 after
-        // minutes"): sooner Tier3, a third compiler thread, C2 codecache
-        // headroom, and a bigger initial young gen to avoid early GC storms.
+        // minutes"): sooner Tier3 + explicit Tier4, two compiler threads, a 64m
+        // C2 code cache (no mid-session sweep+recompile dips), and a bigger
+        // initial young gen to avoid early GC storms.
         assertTrue(potato.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
-        assertTrue(potato.jvmArgs.contains("-XX:CICompilerCount=3"))
-        assertTrue(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=48m"))
+        assertTrue(potato.jvmArgs.contains("-XX:Tier4InvocationThreshold=10000"))
+        assertTrue(potato.jvmArgs.contains("-XX:CICompilerCount=2"))
+        assertTrue(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=64m"))
         assertFalse(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
         assertTrue(potato.jvmArgs.contains("-XX:G1NewSizePercent=10"))
 
@@ -442,15 +467,31 @@ class PotatoOptimizerTest {
         assertTrue("Big-heap Low must run G1", low.jvmArgs.contains("-XX:+UseG1GC"))
         assertFalse(low.jvmArgs.contains("-XX:+UseSerialGC"))
 
-        // Tiny heaps still get Serial: G1's bookkeeping costs more than it
-        // saves below ~1 GB (and32-bit stays Serial unconditionally).
+        // Tiny 64-bit heaps: tiny G1 profile (Serial is 32-bit-only now) and
+        // full tiered JIT — 2048 > the 1700 C1 gate, so the 2-3 GB class gets C2.
         val tiny = PotatoOptimizer.buildPlanForTier(
             sixGbPhone.copy(totalRamMb = 2048, availableRamMb = 900),
             PerformanceTier.POTATO,
             ModLoader.FABRIC
         )
-        assertTrue(tiny.jvmArgs.contains("-XX:+UseSerialGC"))
-        assertFalse(tiny.jvmArgs.contains("-XX:+UseG1GC"))
+        assertTrue(tiny.jvmArgs.contains("-XX:+UseG1GC"))
+        assertTrue(tiny.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
+        assertFalse(tiny.jvmArgs.contains("-XX:+UseSerialGC"))
+        assertTrue(tiny.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
+        assertTrue(tiny.jvmArgs.contains("-XX:CICompilerCount=2"))
+        assertFalse(tiny.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
+
+        // 32-bit keeps BOTH old contracts unconditionally: Serial GC and the
+        // C1-only JIT (G1/C2 bookkeeping costs more than it saves there).
+        val thirtyTwo = PotatoOptimizer.buildPlanForTier(
+            sixGbPhone.copy(is64Bit = false, totalRamMb = 2048, availableRamMb = 900),
+            PerformanceTier.POTATO,
+            ModLoader.FABRIC
+        )
+        assertTrue(thirtyTwo.jvmArgs.contains("-XX:+UseSerialGC"))
+        assertFalse(thirtyTwo.jvmArgs.contains("-XX:+UseG1GC"))
+        assertTrue(thirtyTwo.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
+        assertTrue(thirtyTwo.jvmArgs.contains("-XX:CICompilerCount=1"))
     }
 
     @Test
@@ -533,7 +574,9 @@ class PotatoOptimizerTest {
 
         val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.POTATO, ModLoader.FABRIC)
 
-        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        // 64-bit tiny heap → tiny G1; potato keeps tenuring/survivor tuning
+        // (harmless under G1, essential on the 32-bit Serial path).
+        assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
         assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
