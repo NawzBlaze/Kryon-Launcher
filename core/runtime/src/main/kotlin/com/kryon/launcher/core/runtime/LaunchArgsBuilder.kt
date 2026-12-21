@@ -169,6 +169,19 @@ object LaunchArgsBuilder {
             add(if (jliNeedsExecutableArgv0) "$javaHomeDir/bin/java" else "java")
             addAll(effectiveJvmMemoryAndGcArgs)
             add("-XX:ErrorFile=$hsErrPath")
+
+            // Field evidence for FPS dips: every pause lands in the instance's
+            // gc.log (same root-level pattern as hs_err.log, so the existing
+            // log-share flow can ship it). Java9+ uses -Xlog; Java8 (1.16.5-era)
+            // uses -verbose:gc/-Xloggc. Unknown-to-old-JVM flags are harmless
+            // anyway thanks to IgnoreUnrecognizedVMOptions in the base args.
+            val gcLogPath = File(instanceDir, "gc.log").absolutePath
+            if (requiredJava >= 9) {
+                add("-Xlog:gc*:file=$gcLogPath:time,uptime")
+            } else {
+                add("-verbose:gc")
+                add("-Xloggc:$gcLogPath")
+            }
             if (!javaHomeDir.isNullOrBlank()) {
                 add("-Djava.home=$javaHomeDir")
             }

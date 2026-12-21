@@ -272,6 +272,9 @@ class PotatoOptimizerTest {
         assertFalse("phosphor" in b1201)
         assertTrue("noisium" in b1201)
         assertTrue("moreculling" in b1201)
+        // Dynamic FPS's unfocused cap misfired under our overlay window setup
+        // ("stuck at ~17 FPS until the session settles") — must stay gone.
+        assertFalse("dynamic-fps" in b1201)
 
         val b263 = PotatoBoostCatalog.forLoaderAndVersion(ModLoader.FABRIC, "26.3").map { it.modrinthSlug }
         assertTrue("sodium" in b263)
@@ -424,6 +427,14 @@ class PotatoOptimizerTest {
         assertFalse(potato.jvmArgs.contains("-XX:+UseSerialGC"))
         // The lean-JVM extras survive the GC swap.
         assertTrue(potato.jvmArgs.contains("-XX:+DisableExplicitGC"))
+        // Warmup contract (field: "17 FPS at start, settles at ~30 after
+        // minutes"): sooner Tier3, a third compiler thread, C2 codecache
+        // headroom, and a bigger initial young gen to avoid early GC storms.
+        assertTrue(potato.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
+        assertTrue(potato.jvmArgs.contains("-XX:CICompilerCount=3"))
+        assertTrue(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=48m"))
+        assertFalse(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
+        assertTrue(potato.jvmArgs.contains("-XX:G1NewSizePercent=10"))
 
         val low = PotatoOptimizer.buildPlanForTier(
             sixGbPhone, PerformanceTier.LOW, ModLoader.FABRIC, instanceVersion = "1.21.1"
