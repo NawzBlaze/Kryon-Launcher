@@ -44,6 +44,7 @@ import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
@@ -1556,10 +1557,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     mod.fileName.contains("iris", ignoreCase = true)
                 )
         }
+        // P3 renderer A/B (renderer_ab.txt): flip_pending launches the B leg,
+        // done launches the measured winner. Applied ONLY when hasGl3Mod did
+        // not force MobileGlues — Sodium/Iris hard-require it and a performance
+        // pick must never break the shader stack.
         val requestedRenderer = when {
             hasGl3Mod -> RendererBackend.MOBILE_GLUES
-            instance.settings.renderer == RendererBackend.AUTO -> plan.recommendedRenderer
-            else -> instance.settings.renderer
+            else -> RendererAutoPick.effectiveRenderer(
+                dir,
+                if (instance.settings.renderer == RendererBackend.AUTO) {
+                    plan.recommendedRenderer
+                } else {
+                    instance.settings.renderer
+                }
+            )
         }
         // One-shot self-heal armed by checkLastGameCrash after a death BEFORE the first
         // frame: the previous backend likely cannot initialize on this device — the
@@ -1617,6 +1628,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveInstance = if (effectiveRenderer != instance.settings.renderer) {
             instance.copy(settings = instance.settings.copy(renderer = effectiveRenderer))
         } else instance
+        // P3 A/B closed: persist the measured winner so the settings UI shows
+        // the backend the next launch will actually use (the launch itself
+        // already honors it via effectiveRenderer above; this syncs state).
+        if (!hasGl3Mod) {
+            RendererAutoPick.winnerOrNull(dir)?.let { winner ->
+                if (winner != instance.settings.renderer) {
+                    runCatching {
+                        app.instanceManager.saveInstance(
+                            instance.copy(settings = instance.settings.copy(renderer = winner))
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(statusBanner = "Renderer A/B: kept ${winner.displayName} — it measured fastest on this phone.")
+                    }
+                }
+            }
+        }
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         val reqJava = preparedFiles?.requiredJavaMajor ?: parsedMc?.requiredJavaMajor ?: 21
         val lwjglVer = parsedMc?.lwjglComponentVersion ?: "3.3.3"

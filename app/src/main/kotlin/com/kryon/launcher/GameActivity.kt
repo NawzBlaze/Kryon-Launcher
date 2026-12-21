@@ -124,7 +124,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.HudButtonSlot
+import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ToggleMode
+import com.kryon.launcher.core.performance.GpuProbe
+import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.BenchmarkRecorder
 import com.kryon.launcher.core.runtime.BenchmarkStats
@@ -235,6 +238,10 @@ class GameActivity : ComponentActivity() {
 
     /** Wall-clock origin for startup stage measurements (Activity construction). */
     private val bootStartedAtMs = android.os.SystemClock.elapsedRealtime()
+    // P4 fail-safe clock: every boot mark and console line proves the session
+    // is alive; a pre-frame stretch with NO progress for20 s is a hang, not a
+    // slow device (healthy boots stream JVM log lines the whole time).
+    private var lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
     private var bootLogFile: File? = null
 
     /** One-shot marker so the boot timeline shows when the JVM first produced output. */
@@ -247,6 +254,7 @@ class GameActivity : ComponentActivity() {
      */
     @Synchronized
     private fun bootMark(stage: String) {
+        lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
         val line = "BOOT[+${android.os.SystemClock.elapsedRealtime() - bootStartedAtMs}ms] $stage"
         android.util.Log.i("KryonBoot", line)
         runCatching {
@@ -435,6 +443,7 @@ class GameActivity : ComponentActivity() {
             val consoleLines = remember { mutableStateListOf<String>() }
 
             fun appendLog(line: String) {
+                lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
                 runOnUiThread {
                     // Ring buffer: cap at 200 lines without O(n) shift + full recompose.
                     // The old removeAt(0) on a mutableStateListOf is O(n) and triggers a
@@ -664,6 +673,127 @@ class GameActivity : ComponentActivity() {
                     appendLog("Benchmark: done — avg $avg FPS over ${recorder.durationSeconds}s → benchmark/latest.json (delete the file to re-run)")
                 }.onFailure {
                     appendLog("Benchmark: failed to write result: ${it.message}")
+                }
+
+                // P3 renderer A/B auto-pick: this60 s window IS the A-leg
+                // measurement. Below the DoD floor and with a safe alternative
+                // (GPU-probe-proven ES 3.2 for MobileGlues) the flip is written
+                // for the NEXT launch — a GL context cannot swap backends live.
+                // Sodium/Iris sessions are excluded: those mods force
+                // MobileGlues, so a flip would never actually run (mirrors the
+                // buildSpec hasGl3Mod guard).
+                val modsDir = File(config.workingDir, "mods")
+                val hasGl3Mod = runCatching {
+                    modsDir.listFiles()?.any { f ->
+                        val n = f.name.lowercase()
+                        "sodium" in n || "iris" in n
+                    } == true
+                }.getOrDefault(false)
+                val abState = RendererAutoPick.read(config.workingDir)
+                when {
+                    abState == null && !hasGl3Mod && avg < RendererAutoPick.TARGET_FPS -> {
+                        val current = RendererBackend.entries.firstOrNull { it.id == config.rendererId }
+                            ?: RendererBackend.AUTO
+                        val probe = runCatching { GpuProbe.readCache(applicationContext) }.getOrNull()
+                        val alt = RendererAutoPick.pickAlternative(
+                            current,
+                            probe?.esMajor ?: 0,
+                            probe?.esMinor ?: 0
+                        )
+                        if (current != RendererBackend.AUTO && alt != null) {
+                            RendererAutoPick.writeFlipPending(config.workingDir, current, avg, alt)
+                            // Clear the benchmark marker so the B-leg session
+                            // re-measures instead of skipping on the marker.
+                            runCatching { resultFile.delete() }
+                            appendLog(
+                                "Renderer A/B: avg $avg FPS < ${RendererAutoPick.TARGET_FPS} — " +
+                                    "next launch tries ${alt.displayName} (delete renderer_ab.txt to cancel)."
+                            )
+                        } else {
+                            appendLog(
+                                "Renderer A/B: avg $avg FPS below target but no safe alternative — " +
+                                    "keeping ${config.rendererId}."
+                            )
+                        }
+                    }
+
+                    abState?.get("phase") == "flip_pending" -> {
+                        // This session was the B leg (its marker was cleared).
+                        val avgA = abState["avgA"]?.toIntOrNull() ?: avg
+                        val rendererA = runCatching {
+                            RendererBackend.valueOf(abState["rendererA"] ?: "")
+                        }.getOrNull()
+                        val rendererB = runCatching {
+                            RendererBackend.valueOf(abState["rendererB"] ?: "")
+                        }.getOrNull()
+                        val winner = when {
+                            rendererA == null || rendererB == null -> null
+                            avg >= avgA -> rendererB
+                            else -> rendererA
+                        }
+                        if (winner != null) {
+                            RendererAutoPick.writeDone(config.workingDir, abState, avg, winner)
+                            appendLog(
+                                "Renderer A/B done: A=${rendererA.name} ${avgA} FPS vs " +
+                                    "B=${rendererB.name} ${avg} FPS → ${winner.name} (applies next launch)."
+                            )
+                        } else {
+                            RendererAutoPick.cancel(config.workingDir)
+                            appendLog("Renderer A/B: unreadable state — cancelled.")
+                        }
+                    }
+                }
+            }
+
+            // P4 fail-safe, pre-frame leg: a session that goes SILENT for20 s
+            // before the first frame is hung, not loading — healthy boots keep
+            // streaming boot marks and JVM log lines (both reset the clock),
+            // and the minimum-age guard covers the quiet JLI stretch before
+            // Minecraft's first stdout. Fires once: aborts to the launcher
+            // with the reason in the log instead of sitting on the boot
+            // overlay forever. (20 s of silence, not "20 s to first frame" —
+            // a slow-but-progressing device must never be killed.)
+            LaunchedEffect(isPreviewOnly) {
+                if (isPreviewOnly) return@LaunchedEffect
+                while (!firstFrameRendered && jvmExitedCode == null) {
+                    delay(1000)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val silentMs = now - lastBootProgressAtMs
+                    val ageMs = now - bootStartedAtMs
+                    if (ageMs >= 30_000 && silentMs >= 20_000) {
+                        appendLog(
+                            "Fail-safe: no frame and no boot progress for ${silentMs / 1000}s — aborting the session."
+                        )
+                        delay(500)
+                        exitToLauncher(config)
+                        return@LaunchedEffect
+                    }
+                }
+            }
+
+            // P4 fail-safe, post-frame leg: frames existed, then the counter
+            // sat at0 for20 s while the window had focus — the render loop is
+            // dead (the A14 black-screen class: surface gone, process alive).
+            // Focus check excludes Home/backgrounding and the IME stealing
+            // focus in chat; JVM exit is handled elsewhere.
+            LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
+                if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                var zeroStreak = 0
+                while (true) {
+                    delay(1000)
+                    if (jvmExitedCode != null || isFinishing) return@LaunchedEffect
+                    if (!hasWindowFocus()) {
+                        zeroStreak = 0
+                        continue
+                    }
+                    val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                    zeroStreak = if (fps <= 0) zeroStreak + 1 else 0
+                    if (zeroStreak >= 20) {
+                        appendLog("Fail-safe: no rendered frames for 20s while focused (fps=0) — aborting.")
+                        delay(500)
+                        exitToLauncher(config)
+                        return@LaunchedEffect
+                    }
                 }
             }
 
