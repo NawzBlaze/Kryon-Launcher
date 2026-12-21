@@ -99,6 +99,31 @@ object PotatoBoostCatalog {
             summary = "Reduces memory leaks and speeds up launch times",
             supportedLoaders = setOf(ModLoader.FABRIC),
             minMcVersion = "1.18"
+        ),
+        // Chunk-load trio (field report: "chunks load very late while walking").
+        // c2me parallelises chunk management/worldgen, noisium speeds worldgen,
+        // MoreCulling skips rendering you cannot see — all client-side, all
+        // version-gated (no matching release = skipped, never a failure).
+        PotatoBoostMod(
+            modrinthSlug = "c2me",
+            displayName = "C2ME (chunk loading)",
+            summary = "Parallel chunk loading & worldgen — fixes late chunk pop-in",
+            supportedLoaders = setOf(ModLoader.FABRIC),
+            minMcVersion = "1.16"
+        ),
+        PotatoBoostMod(
+            modrinthSlug = "noisium",
+            displayName = "Noisium",
+            summary = "Faster world generation while exploring",
+            supportedLoaders = setOf(ModLoader.FABRIC),
+            minMcVersion = "1.18"
+        ),
+        PotatoBoostMod(
+            modrinthSlug = "moreculling",
+            displayName = "MoreCulling",
+            summary = "Skips hidden blocks/entities you cannot see",
+            supportedLoaders = setOf(ModLoader.FABRIC),
+            minMcVersion = "1.17"
         )
     )
 

@@ -16,6 +16,7 @@ import com.kryon.launcher.KryonApplication
 import com.kryon.launcher.PendingLaunchConfig
 import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.installer.PreparedGameFiles
+import com.kryon.launcher.core.instances.LevelDatCheats
 import com.kryon.launcher.core.instances.TrackedModRecord
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.core.model.AtomicFileWriter
@@ -136,6 +137,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
     private val operationMutex = Mutex()
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
+
+    /**
+     * Per-launch human notes (FPS Boost outcome, cheats patch) prepended to the
+     * post-install status banner — the install happens long before the final
+     * banner is built, so results are carried here instead of overwriting it.
+     */
+    @Volatile
+    private var launchNotes: String = ""
 
     private val _uiState = MutableStateFlow(KryonUiState())
     val uiState: StateFlow<KryonUiState> = _uiState.asStateFlow()
@@ -752,6 +761,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstanceCheatsOnLaunch(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(enableCheatsOnLaunch = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "Game mode switcher will enable cheats in this profile's worlds on next launch."
+                        } else {
+                            "Automatic cheats off — the Game mode button needs worlds with cheats enabled."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceGuiScale(guiScale: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -1086,6 +1115,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val account = state.activeAccount!!
         val plan = state.optimizationPlan!!
 
+        launchNotes = ""
+        // Game-mode switcher needs cheats; level.dat is only read when a world
+        // loads, so patch it before the JVM starts (best-effort — a broken
+        // level.dat must never block Play). Java has no achievements lockout
+        // for cheats, so this costs the player nothing.
+        if (instance.settings.enableCheatsOnLaunch) {
+            val worldsPatched = runCatching {
+                LevelDatCheats.enableCheatsForWorlds(app.instanceManager.instanceDir(instance.id))
+            }.getOrDefault(0)
+            if (worldsPatched > 0) {
+                launchNotes += "Cheats enabled in $worldsPatched world(s) — Game mode switcher ready. "
+            }
+        }
+
         val parsedVersion = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         if (parsedVersion == null) {
             _uiState.update {
@@ -1260,13 +1303,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * and the vanilla→Fabric conversion path.
      */
     private suspend fun applyFpsBoostMods(target: MinecraftInstance, plan: OptimizationPlan): Boolean {
-        if (target.settings.potatoBoostApplied || !target.settings.potatoBoostAutoInstall) {
+        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
+        // Self-heal: the one-shot flag alone can lie (mods deleted, a half-written
+        // batch, a restored backup). Sodium is the marker mod — if it vanished
+        // entirely, reinstall even when the flag says done. A user-disabled
+        // (.disabled) Sodium still counts as present: that choice is respected.
+        val sodiumPresent = destDir.listFiles()?.any {
+            it.name.contains("sodium", ignoreCase = true)
+        } == true
+        if (target.settings.potatoBoostApplied && sodiumPresent) {
+            return true
+        }
+        if (!target.settings.potatoBoostAutoInstall) {
             return target.settings.potatoBoostApplied
         }
         val recommended = PotatoBoostCatalog.forLoaderAndVersion(target.modLoader, target.minecraftVersion)
         if (recommended.isEmpty()) return false
         _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
-        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
         val existing = buildExistingMap(target.id)
         val outcome = modCoordinator.installBatch(
             targets = recommended.map { it.modrinthSlug to it.displayName },
@@ -1303,6 +1356,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             target.minecraftVersion,
             deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
         )
+        // Carried into the post-install banner (launchNotes): the install runs
+        // long before the final "Java & engine verified" banner is built, so a
+        // failure here used to disappear without a trace.
+        launchNotes += when {
+            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() ->
+                "FPS Boost active — ${outcome.installed.size} performance mods. "
+            outcome.failed.isEmpty() ->
+                "FPS Boost verified — performance mods in place. "
+            else ->
+                "FPS Boost incomplete (${outcome.failed.joinToString { it.first }}) — will retry next launch. "
+        }
         return outcome.failed.isEmpty()
     }
 
@@ -1686,6 +1750,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             readyLibJliPath = jrePath,
                             launchPreviewSpec = refreshedSpec,
                             statusBanner = buildString {
+                                append(launchNotes)
                                 if (engineDiagAfter.isReady) {
                                     append("Java & engine verified! Tap Start Game.")
                                 } else {
