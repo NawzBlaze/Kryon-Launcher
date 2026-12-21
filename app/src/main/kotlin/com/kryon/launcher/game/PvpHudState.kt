@@ -47,14 +47,17 @@ object PvpHudState {
     fun leftCps(): Int = cps(leftStamps)
     fun rightCps(): Int = cps(rightStamps)
 
-    private fun stamp(stamps: ArrayDeque<Long>, now: Long) {
+    // Input paths can arrive off the main thread (key listeners); the HUD
+    // reads on the main thread — synchronize per-deque so a click landing
+    // during a CPS read can never corrupt the queue.
+    private fun stamp(stamps: ArrayDeque<Long>, now: Long) = synchronized(stamps) {
         stamps.addLast(now)
         if (stamps.size > MAX_STAMPS) stamps.removeFirst()
     }
 
-    private fun cps(stamps: ArrayDeque<Long>): Int {
+    private fun cps(stamps: ArrayDeque<Long>): Int = synchronized(stamps) {
         val cutoff = SystemClock.elapsedRealtime() - CPS_WINDOW_MS
         while (stamps.isNotEmpty() && stamps.first() < cutoff) stamps.removeFirst()
-        return stamps.size
+        stamps.size
     }
 }
