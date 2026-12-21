@@ -38,6 +38,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.modplatform.ModInstallCoordinator
+import com.kryon.launcher.core.modplatform.MrpackInstaller
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
@@ -797,6 +798,131 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Phase 1 pack page: one-tap apply of a curated pack into the ACTIVE
+     * profile, with a verify step — the banner reports how many of the
+     * pack's mods are actually present afterwards, so a partial install
+     * is visible instead of silent (roadmap acceptance: failures surface a
+     * readable reason, never a silent no-op).
+     */
+    fun applyKryonPack(packId: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance ?: return@launch
+            val pack = KryonPacks.forInstance(instance.minecraftVersion, instance.modLoader)
+                .firstOrNull { it.id == packId } ?: return@launch
+            if (pack.entries.isEmpty()) {
+                _uiState.update { it.copy(statusBanner = "${pack.title}: no entries for this profile.") }
+                return@launch
+            }
+            _installProgress.value = InstallProgress("Applying ${pack.title}...", 0, pack.entries.size)
+            try {
+                val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+                val outcome = modCoordinator.installBatch(
+                    targets = pack.entries,
+                    minecraftVersion = instance.minecraftVersion,
+                    modLoader = instance.modLoader,
+                    resourceKind = ResourceKind.MOD,
+                    destinationDir = destDir,
+                    existingByProjectOrSlug = buildExistingMap(instance.id)
+                )
+                outcome.installed.forEach { item ->
+                    app.instanceManager.saveTrackedRecord(
+                        instance.id,
+                        TrackedModRecord(
+                            projectId = item.projectId,
+                            slug = item.slug,
+                            fileName = item.fileName,
+                            title = item.title,
+                            versionNumber = item.versionNumber,
+                            kind = ResourceKind.MOD
+                        )
+                    )
+                }
+                // Verify step: count the pack's mods actually present (tracked
+                // record or a matching jar on disk — .disabled counts, that
+                // choice is respected).
+                val refreshed = buildExistingMap(instance.id)
+                val present = pack.entries.count { (slug, _) ->
+                    refreshed.keys.any { it.equals(slug, ignoreCase = true) } ||
+                        destDir.listFiles()?.any { f -> f.name.contains(slug, ignoreCase = true) } == true
+                }
+                val missing = pack.entries.size - present
+                _uiState.update {
+                    it.copy(
+                        statusBanner = when {
+                            outcome.failed.isEmpty() && missing == 0 ->
+                                "${pack.title} applied — all ${pack.entries.size} mods present."
+                            outcome.failed.isEmpty() ->
+                                "${pack.title}: $present/${pack.entries.size} mods present; " +
+                                    "$missing not available for MC ${instance.minecraftVersion} (skipped)."
+                            else ->
+                                "${pack.title} incomplete: ${outcome.failed.joinToString { f -> f.first }} — " +
+                                    "tap Apply pack again to retry."
+                        }
+                    )
+                }
+            } finally {
+                _installProgress.value = null
+            }
+        }
+    }
+
+    /**
+     * Phase 1 .mrpack import into the ACTIVE profile: read the Modrinth pack
+     * (hash-verified downloads + overrides), then report loader mismatches
+     * explicitly — a Fabric pack on a Vanilla profile installs its files but
+     * says so, instead of failing at launch with a cryptic loader error.
+     */
+    fun importMrpack(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance
+            if (instance == null) {
+                _uiState.update { it.copy(statusBanner = "Pick a profile first — the pack installs into it.") }
+                return@launch
+            }
+            _installProgress.value = InstallProgress("Reading pack...", 0, 1)
+            val tmp = File(app.cacheDir, "import-${System.currentTimeMillis()}.mrpack")
+            try {
+                val copied = app.contentResolver.openInputStream(uri)?.use { input ->
+                    tmp.outputStream().use { out -> input.copyTo(out) }
+                } != null
+                if (!copied) error("Could not read the selected file")
+
+                val installer = MrpackInstaller()
+                val instanceDir = app.instanceManager.instanceDir(instance.id)
+                val summary = installer.install(tmp, instanceDir) { done, total ->
+                    _installProgress.value = InstallProgress("Installing pack files...", done, total.coerceAtLeast(1))
+                }
+
+                val loaderNeeded = summary.requiredLoader == "fabric-loader"
+                val loaderMismatch = loaderNeeded && instance.modLoader != ModLoader.FABRIC
+                val base = when {
+                    summary.failed.isEmpty() && summary.installedFiles > 0 ->
+                        "${summary.packName} installed — ${summary.installedFiles} files."
+                    summary.failed.isEmpty() ->
+                        "${summary.packName}: nothing new to install."
+                    else ->
+                        "${summary.packName}: ${summary.failed.size} file(s) failed " +
+                            "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }})."
+                }
+                val loaderNote = if (loaderMismatch) {
+                    " This pack needs Fabric — this profile is ${instance.modLoader.displayName}; " +
+                        "create a Fabric profile to play it."
+                } else {
+                    ""
+                }
+                _uiState.update { it.copy(statusBanner = base + loaderNote) }
+            } catch (err: Throwable) {
+                _uiState.update {
+                    it.copy(statusBanner = "Pack import failed: ${err.message ?: "unreadable file"}")
+                }
+            } finally {
+                tmp.delete()
+                _installProgress.value = null
             }
         }
     }
