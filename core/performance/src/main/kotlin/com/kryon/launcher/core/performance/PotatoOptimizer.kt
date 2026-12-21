@@ -326,6 +326,13 @@ object PotatoOptimizer {
                 "-XX:G1HeapRegionSize=16M",
                 "-XX:G1ReservePercent=20",
                 "-XX:InitiatingHeapOccupancyPercent=35",
+                // Floor the young generation at 10% (default 5%): at a fixed
+                // 1.4-2 GB heap that is a ~70 MB eden, which turns the first
+                // minutes of chunk generation into a young-GC storm until G1
+                // adapts to the pause target — the "start janky, settles later"
+                // curve.10% gives the warmup phase room; G1 still sizes within
+                // MaxGCPauseMillis afterwards.
+                "-XX:G1NewSizePercent=10",
                 "-XX:+UseStringDeduplication"
             )
         }
@@ -340,9 +347,20 @@ object PotatoOptimizer {
                 if (totalRamMb == null || totalRamMb <= 2600) {
                     add("-XX:TieredStopAtLevel=1")
                     add("-XX:CICompilerCount=1")
+                    add("-XX:ReservedCodeCacheSize=32m")
+                } else {
+                    // Full tiered on 4GB+ potato (field report: "17 FPS at the
+                    // start, only settles at ~30 after minutes"): shorten the
+                    // warmup window — Tier3 compiles at2000 (the same value
+                    // Balanced/High ship) instead of the default5000, a third
+                    // compiler thread finishes hot loops sooner, and the code
+                    // cache grows to48m so full-tiered C2 never saturates it
+                    // mid-session (a full cache sweeps and recompiles = dips).
+                    add("-XX:Tier3CompileThreshold=2000")
+                    add("-XX:CICompilerCount=3")
+                    add("-XX:ReservedCodeCacheSize=48m")
                 }
                 add("-XX:MaxMetaspaceSize=256m")
-                add("-XX:ReservedCodeCacheSize=32m")
                 add("-XX:MaxTenuringThreshold=15")
                 add("-XX:SurvivorRatio=8")
             }
@@ -362,8 +380,10 @@ object PotatoOptimizer {
                     )
                 }
                 if (is64Bit && cpuCores >= 4) {
-                    // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and ticks run at full speed.
-                    base + lowBase + listOf("-XX:CICompilerCount=2")
+                    // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and
+                    // ticks run at full speed; Tier3 at2000 (same as Balanced)
+                    // shortens the slow warmup minutes.
+                    base + lowBase + listOf("-XX:CICompilerCount=2", "-XX:Tier3CompileThreshold=2000")
                 } else {
                     base + lowBase + listOf("-XX:TieredStopAtLevel=1", "-XX:CICompilerCount=1")
                 }

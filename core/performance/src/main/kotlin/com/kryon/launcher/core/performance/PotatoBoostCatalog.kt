@@ -56,13 +56,10 @@ object PotatoBoostCatalog {
             supportedLoaders = setOf(ModLoader.FABRIC),
             minMcVersion = "1.16"
         ),
-        PotatoBoostMod(
-            modrinthSlug = "dynamic-fps",
-            displayName = "Dynamic FPS",
-            summary = "Reduces background FPS to save battery & heat",
-            supportedLoaders = setOf(ModLoader.FABRIC),
-            minMcVersion = "1.16"
-        ),
+        // Dynamic FPS removed (field report: "starting stuck at ~17 FPS, only
+        // settles later"): its unfocused/background cap (~20 FPS) can misfire
+        // under our Compose-over-GLSurfaceView window setup, and a battery
+        // saver must never decide the frame rate of an foreground game.
         PotatoBoostMod(
             modrinthSlug = "krypton",
             displayName = "Krypton",

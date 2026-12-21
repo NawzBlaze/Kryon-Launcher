@@ -152,6 +152,10 @@ class LaunchArgsBuilderTest {
         assertFalse(gl4esSpec.jvmArgs.contains("-Xmx4096M"))
         assertFalse(gl4esSpec.jvmArgs.contains("-XX:+UseParallelGC"))
         assertTrue(gl4esSpec.jvmArgs.contains("-Dcustom.option=kept"))
+        // Field diagnostics: every launch streams GC pauses to the instance's
+        // gc.log (Java 9+ form; Java 8 instances get -verbose:gc instead).
+        assertTrue(gl4esSpec.jvmArgs.any { it.startsWith("-Xlog:gc*:file=") })
+        assertTrue(gl4esSpec.jvmArgs.any { it.startsWith("-Xlog:gc*:file=") && it.endsWith("gc.log:time,uptime") })
 
         val mgInstance = gl4esInstance.copy(
             settings = gl4esInstance.settings.copy(renderer = RendererBackend.MOBILE_GLUES, maxMemoryMb = 2048)
