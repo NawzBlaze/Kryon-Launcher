@@ -75,7 +75,21 @@ data class DeviceProfile(
      * Total RAM alone is not a reliable signal - Go devices can report 2-3 GB while still
      * being potato-grade - so this flag forces the Minimal tier regardless of the RAM number.
      */
-    val isLowRamDevice: Boolean = false
+    val isLowRamDevice: Boolean = false,
+    /**
+     * P2 GPU probe: real GL_RENDERER from an offscreen EGL pbuffer context
+     * (empty until the first successful probe). Kept separate from
+     * [gpuRendererName] on purpose — that field holds the SoC hint the
+     * entry-level matcher (ENTRY_SOC_TOKENS) is built on, and swapping it for
+     * a GL string would strand the T6xx/Atoll-class tokens again.
+     */
+    val gpuGlRendererName: String = "",
+    /**
+     * GLES level from the probe as major*10+minor (32 = GLES 3.2); 0 = no
+     * probe yet. Renderer routing uses it to keep MobileGlues (needs GLES
+     * 3.1+) off stacks that cannot host it.
+     */
+    val gpuGlEsVersion: Int = 0
 )
 
 @Serializable

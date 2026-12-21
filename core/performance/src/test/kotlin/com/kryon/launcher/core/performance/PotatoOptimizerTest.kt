@@ -215,6 +215,46 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `P2 GPU probe gates MobileGlues on the measured GLES level`() {
+        val adrenoPhone = DeviceProfile(
+            deviceName = "Probed Adreno",
+            totalRamMb = 6144,
+            availableRamMb = 3000,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 34,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom atoll SM6115"
+        )
+
+        // No probe yet (gpuGlEsVersion = 0): the gate is inactive — behavior
+        // must be exactly what shipped before P2.
+        assertEquals(RendererBackend.MOBILE_GLUES,
+            PotatoOptimizer.buildPlanForTier(adrenoPhone, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // Measured GLES 3.0: MobileGlues' EGL contract needs 3.1+ — the
+        // compatibility wrapper wins regardless of tier or SoC hint.
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(adrenoPhone.copy(gpuGlEsVersion = 30), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // Measured GLES 3.2: MobileGlues stays unlocked (the modern path).
+        assertEquals(RendererBackend.MOBILE_GLUES,
+            PotatoOptimizer.buildPlanForTier(adrenoPhone.copy(gpuGlEsVersion = 32), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // Mali weak tier: NG-GL4ES only when the stack can actually host it
+        // (NG reports GL 3.1 over native GLES 3.1); GLES 3.0 falls to GL4ES.
+        val maliPhone = adrenoPhone.copy(
+            gpuVendor = GpuVendor.MALI,
+            gpuRendererName = "mali-g52"
+        )
+        assertEquals(RendererBackend.NG_GL4ES,
+            PotatoOptimizer.buildPlanForTier(maliPhone.copy(gpuGlEsVersion = 32), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(maliPhone.copy(gpuGlEsVersion = 30), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+    }
+
+    @Test
     fun `buildPlanForTier recomputes consistent heap, GC, renderer, scale, and FPS across tiers`() {
         val midPhone = DeviceProfile(
             deviceName = "Mid Phone",
