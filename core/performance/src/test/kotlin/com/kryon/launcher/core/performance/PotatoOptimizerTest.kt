@@ -263,10 +263,15 @@ class PotatoOptimizerTest {
         val b1165 = PotatoBoostCatalog.forLoaderAndVersion(ModLoader.FABRIC, "1.16.5").map { it.modrinthSlug }
         assertTrue("phosphor" in b1165)
         assertFalse("starlight" in b1165)
+        // Chunk-load trio must be offered on the oldest supported line too —
+        // that is exactly where late pop-in hurts most.
+        assertTrue("c2me" in b1165)
 
         val b1201 = PotatoBoostCatalog.forLoaderAndVersion(ModLoader.FABRIC, "1.20.1").map { it.modrinthSlug }
         assertTrue("starlight" in b1201)
         assertFalse("phosphor" in b1201)
+        assertTrue("noisium" in b1201)
+        assertTrue("moreculling" in b1201)
 
         val b263 = PotatoBoostCatalog.forLoaderAndVersion(ModLoader.FABRIC, "26.3").map { it.modrinthSlug }
         assertTrue("sodium" in b263)

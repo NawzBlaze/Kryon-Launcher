@@ -876,12 +876,19 @@ class GameActivity : ComponentActivity() {
                         onUpdateLayout = { layoutConfig = it }
                     )
 
+                    // Long-lived scope for injected chat commands (game mode
+                    // switcher): declared OUTSIDE the menu's if-block so it
+                    // survives the menu closing — every action dismisses the
+                    // menu first, and an inner scope would cancel mid-command
+                    // (see runChatCommand).
+                    val menuCommandScope = androidx.compose.runtime.rememberCoroutineScope()
                     if (showHudMenu && !editMode) {
                         BedrockQuickMenu(
                             layoutConfig = layoutConfig,
                             showControls = showControls,
                             showConsole = showConsole,
                             hostBridgeLoaded = hostBridgeLoaded,
+                            commandScope = menuCommandScope,
                             onDismiss = { showHudMenu = false },
                             onOpenKeyboard = {
                                 chatDraft = ""

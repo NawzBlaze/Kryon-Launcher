@@ -78,7 +78,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
@@ -410,28 +409,46 @@ fun BoxScope.BedrockTopBar(
  *
  * This replaces the old F3+F4 synthetic hold — Minecraft gates that combo on
  * raw GLFW key state, which synthetic events never update, so the button
- * silently did nothing (field report: "gamemode switch hi nahi ho raha"). The
- * chat path uses the same injection the on-screen keyboard already uses, and
- * if cheats are off the game shows its own error in chat instead of silence.
+ * silently did nothing. The chat path uses the same injection the on-screen
+ * keyboard already uses, and if cheats are off the game shows its own error
+ * in chat instead of silence.
+ *
+ * Two field-proven constraints:
+ *  - [scope] MUST outlive this menu. A scope remembered inside the menu is
+ *    cancelled the instant the menu dismisses — and every action dismisses
+ *    first — so the command died before its first delay (field report:
+ *    "game mode switch work ni kar raha"). Callers pass a scope from the
+ *    HUD composition, which lives as long as the game session.
+ *  - Timing is generous: potato phones render the chat screen at 12-20 FPS,
+ *    so a 300 ms wait swallowed the first characters on slow devices.
  */
 private fun runChatCommand(hostBridgeLoaded: Boolean, scope: CoroutineScope, command: String) {
     if (!hostBridgeLoaded) return
     scope.launch {
         CallbackBridge.sendKeyPress(GLFW_KEY_SLASH, true)
         CallbackBridge.sendKeyPress(GLFW_KEY_SLASH, false)
-        delay(300) // chat screen opens
+        delay(700) // chat screen needs a few frames to open on slow phones
         for (ch in command) {
             CallbackBridge.sendChar(ch)
-            delay(15)
+            delay(20)
         }
-        delay(250)
+        delay(450) // let the game render the typed line before Enter
         CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, true)
         CallbackBridge.sendKeyPress(GLFW_KEY_ENTER, false)
     }
 }
 
 /**
- * Clean, minimal 2-column quick menu for the 3-dots button.
+ * Quick menu for the 3-dots button.
+ *
+ * Visual language: neutral monochrome tiles on a near-black panel — flat
+ * surfaces, hairline border, no neon glow (the old cyan-chip grid read as
+ * template/AI output). State lives in the label text; active tiles only get
+ * a brighter surface. The gamemode entry swaps to its own page so the menu
+ * never reflows mid-command.
+ *
+ * [commandScope] is provided by the HUD composition so injected chat
+ * commands survive the menu closing (see [runChatCommand]).
  */
 @Composable
 fun BoxScope.BedrockQuickMenu(
@@ -439,6 +456,7 @@ fun BoxScope.BedrockQuickMenu(
     showControls: Boolean,
     showConsole: Boolean,
     hostBridgeLoaded: Boolean,
+    commandScope: CoroutineScope,
     onDismiss: () -> Unit,
     onOpenKeyboard: () -> Unit,
     onToggleControls: () -> Unit,
@@ -448,120 +466,55 @@ fun BoxScope.BedrockQuickMenu(
     onToggleConsole: () -> Unit,
     onExitGame: () -> Unit
 ) {
-    // Scope for the chat-command injection (gamemode switcher), which spans frames.
-    val gamemodeScope = rememberCoroutineScope()
     var showGamemode by remember { mutableStateOf(false) }
     Surface(
-        color = Color(0xEC0B0F17),
-        shape = RoundedCornerShape(18.dp),
+        color = Color(0xF20C1016),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .padding(top = 48.dp)
-            .width(276.dp)
-            .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(18.dp))
+            .padding(top = 44.dp)
+            .width(288.dp)
+            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp))
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "QUICK ACTIONS",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0x6694A3B8),
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp,
-                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuickGridTile(
-                    icon = Icons.Default.Keyboard,
-                    label = "Keyboard",
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onDismiss()
-                    onOpenKeyboard()
-                }
-                QuickGridTile(
-                    icon = Icons.Default.Videocam,
-                    label = "Camera (F5)",
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onDismiss()
-                    if (hostBridgeLoaded) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuickGridTile(
-                    icon = Icons.Default.SwapHoriz,
-                    label = "Offhand (F)",
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onDismiss()
-                    if (hostBridgeLoaded) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_F, false)
-                    }
-                }
-                QuickGridTile(
-                    icon = Icons.Default.Gamepad,
-                    label = if (layoutConfig.useJoystick) "Use D-Pad" else "Use Joystick",
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onToggleMovementStyle()
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuickGridTile(
-                    icon = if (showControls) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    label = if (showControls) "Hide Pad" else "Show Pad",
-                    active = showControls,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onToggleControls()
-                }
-                QuickGridTile(
-                    icon = Icons.Default.Tune,
-                    label = "Edit HUD",
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onDismiss()
-                    onEnterEditMode()
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuickGridTile(
-                    icon = Icons.Default.Speed,
-                    label = if (layoutConfig.showFps) "FPS: On" else "FPS: Off",
-                    active = layoutConfig.showFps,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onToggleFps()
-                }
-                QuickGridTile(
-                    icon = Icons.Default.Terminal,
-                    label = if (showConsole) "Hide Logs" else "Logs",
-                    active = showConsole,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onDismiss()
-                    onToggleConsole()
-                }
-            }
-            // Gamemode switcher: expands a 4-way picker that runs the command
-            // through chat (see runChatCommand — the old F3+F4 synthetic hold
-            // never registered with the game and did nothing).
-            QuickGridTile(
-                icon = Icons.Default.Refresh,
-                label = if (showGamemode) "Close gamemodes" else "Gamemode",
-                active = showGamemode,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                showGamemode = !showGamemode
-            }
             if (showGamemode) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        onClick = { showGamemode = false },
+                        color = Color(0x12FFFFFF),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.KeyboardArrowLeft,
+                                contentDescription = "Back",
+                                tint = Color(0xFFCBD5E1),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "GAME MODE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0x6494A3B8),
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                }
+                Text(
+                    text = "Runs through in-game chat — singleplayer worlds.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0x4D94A3B8),
+                    modifier = Modifier.padding(start = 2.dp)
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.Favorite,
@@ -569,7 +522,7 @@ fun BoxScope.BedrockQuickMenu(
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode survival")
+                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode survival")
                     }
                     QuickGridTile(
                         icon = Icons.Default.Star,
@@ -577,7 +530,7 @@ fun BoxScope.BedrockQuickMenu(
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode creative")
+                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode creative")
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -587,7 +540,7 @@ fun BoxScope.BedrockQuickMenu(
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode adventure")
+                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode adventure")
                     }
                     QuickGridTile(
                         icon = Icons.Default.Visibility,
@@ -595,72 +548,178 @@ fun BoxScope.BedrockQuickMenu(
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
-                        runChatCommand(hostBridgeLoaded, gamemodeScope, "gamemode spectator")
+                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode spectator")
                     }
                 }
-            }
-            QuickGridTile(
-                icon = Icons.AutoMirrored.Filled.ExitToApp,
-                label = "Exit Game",
-                tint = Color(0xFFFB7185),
-                bgColor = Color(0x337F1D1D),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                onDismiss()
-                onExitGame()
+            } else {
+                Text(
+                    text = "QUICK ACTIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0x5564748B),
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = Icons.Default.Keyboard,
+                        label = "Keyboard",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        onOpenKeyboard()
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Videocam,
+                        label = "Camera (F5)",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        if (hostBridgeLoaded) {
+                            CallbackBridge.sendKeyPress(GLFW_KEY_F5, true)
+                            CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = Icons.Default.SwapHoriz,
+                        label = "Offhand (F)",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        if (hostBridgeLoaded) {
+                            CallbackBridge.sendKeyPress(GLFW_KEY_F, true)
+                            CallbackBridge.sendKeyPress(GLFW_KEY_F, false)
+                        }
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Gamepad,
+                        label = if (layoutConfig.useJoystick) "Use D-Pad" else "Use Joystick",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onToggleMovementStyle()
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = if (showControls) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        label = if (showControls) "Hide Pad" else "Show Pad",
+                        active = showControls,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onToggleControls()
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Tune,
+                        label = "Edit HUD",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        onEnterEditMode()
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = Icons.Default.Speed,
+                        label = if (layoutConfig.showFps) "FPS: On" else "FPS: Off",
+                        active = layoutConfig.showFps,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onToggleFps()
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Terminal,
+                        label = if (showConsole) "Hide Logs" else "Logs",
+                        active = showConsole,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onDismiss()
+                        onToggleConsole()
+                    }
+                }
+                // Opens the game-mode page; the command itself runs after the
+                // menu closes, on the caller's long-lived scope.
+                QuickGridTile(
+                    icon = Icons.Default.Refresh,
+                    label = "Game mode",
+                    trailing = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    showGamemode = true
+                }
+                QuickGridTile(
+                    icon = Icons.AutoMirrored.Filled.ExitToApp,
+                    label = "Exit Game",
+                    danger = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    onDismiss()
+                    onExitGame()
+                }
             }
         }
     }
 }
 
+/**
+ * Flat menu tile: icon + label on a neutral surface. `active` = brighter
+ * surface + white content (state is also in the label); `danger` = red;
+ * `trailing` adds a chevron hint that the row opens a sub-page.
+ */
 @Composable
 private fun QuickGridTile(
     icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
-    tint: Color = Color(0xFFE2E8F0),
-    bgColor: Color = Color(0x551E293B),
-    /** ON-state highlight: cyan border + tinted icon chip for live toggles. */
     active: Boolean = false,
+    danger: Boolean = false,
+    trailing: Boolean = false,
     onClick: () -> Unit
 ) {
-    val accent = Color(0xFF38BDF8)
+    val contentColor = when {
+        danger -> Color(0xFFF87171)
+        active -> Color(0xFFF8FAFC)
+        else -> Color(0xFFCBD5E1)
+    }
     Surface(
         onClick = onClick,
-        color = if (active) Color(0x3338BDF8) else bgColor,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.then(
-            if (active) Modifier.border(1.dp, Color(0x9938BDF8), RoundedCornerShape(14.dp))
-            else Modifier
-        )
+        color = when {
+            danger -> Color(0x1FFECACA)
+            active -> Color(0x1FFFFFFF)
+            else -> Color(0x12FFFFFF)
+        },
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (active) Color(0x5538BDF8) else Color(0x330F172A),
-                modifier = Modifier.size(26.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        icon,
-                        contentDescription = null,
-                        tint = if (active) accent else tint,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(17.dp)
+            )
             Text(
                 text = label,
-                color = if (active) Color(0xFFBAE6FD) else tint,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = true)
             )
+            if (trailing) {
+                Icon(
+                    Icons.Default.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color(0x6494A3B8),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

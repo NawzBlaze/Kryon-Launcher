@@ -1,58 +1,181 @@
-# Kryon Launcher — Roadmap
+# Kryon Launcher — Product & Engineering Plan
 
-> Adapted 2026-12-20 from an external product-vision draft (written without
-> repository access, desktop-oriented) to Kryon's actual Android reality.
-> Phases are ordered by user-visible impact per unit of risk. Each perf phase
-> ships alone, with a before/after field benchmark, per
-> `Kryon_Potato_Performance_Handoff.md` §11.
+> Living plan, rewritten 2026-12-21 from: the external product-vision draft
+> (written without repository access — desktop assumptions filtered out), the
+> field report on v0.7.16 (19–30 FPS, late chunk loads, broken game-mode
+> switch, "AI-looking" quick menu), and an outside Minecraft expert's review
+> (weak performance, no modpacks, no PVP story, no client-style features).
+> Every claim below is sourced in `## Research digest`; every phase has an
+> acceptance bar. No FPS number is ever claimed that was not measured on a
+> device.
 
-## P0 — Lag & quality (SHIPPED in v0.7.16)
+---
 
-- [x] Root-cause the "potato still lags" field report: SerialGC young
-      collections on the fixed 1.4–2 GB heap = 300–800 ms freezes. Fix:
-      heap-aware GC (G1 ≥1 GB on 64-bit, pause target 35 ms).
-- [x] Quality-first restore: vanilla mipmap level (4) on ≥4 GB devices —
-      mipmaps cut aliasing and sampling cost, i.e. free quality.
-- [x] (v0.7.15) fixed Xms=Xmx heap, preset render distances, readiness-gated
-      server join, gamemode picker, HUD/exit-dialog polish.
+## 1. Research digest (A-to-Z, 2026-12)
 
-## P1 — Frame throughput (next)
+### 1.1 Mod vs modpack (the expert's question)
 
-- **P1-A — Shader routes (biggest potato-GPU win).** Prebuilt mobile shader
-  packs selected per GPU tier instead of user-supplied ones; keeps visuals
-  while cutting fragment cost. Needs device benchmark before/after.
-- **P1-B — `Surface.setFrameRate`** so Android's scheduler stops throttling
-  the game surface mid-session (low-risk, small win).
-- **P1-C — Modern-Minecraft path**: retire the LWJGL2-era stack for 1.8.9+
-  (OptiFine-capable) so mid-range devices get the faster render pipeline.
-  Largest visual-FPS win; largest risk — ships behind its own gate.
+| | Mod | Modpack |
+|---|---|---|
+| What | One addon jar that changes the game | A **recipe**: exact MC version + loader + curated mod list + configs/resource packs |
+| Analogy | One app on your phone | A whole configured phone setup |
+| Install | Drop one jar in `mods/` | Launcher reads a manifest, downloads every pinned file with checksums, installs the right loader, copies overrides |
 
-## P2 — Management & trust (post-performance)
+Formats: **`.mrpack`** (Modrinth — open spec, `modrinth.index.json`, SHA hashes,
+any launcher can install it) and **CurseForge zip** (`manifest.json`, needs a
+CurseForge API key — secondary target). Our launcher already ships a Modrinth
+API client (`core/modplatform`) and a Fabric installer, so `.mrpack` support is
+the natural first step.
 
-- **Mod management**: in-app Modrinth search/install per instance, dependency
-  resolution, conflict warnings; per-instance mod enable/disable list.
-- **Crash diagnostics**: turn the v0.7.13-style launch report into actionable
-  in-app advice (which flag/agent failed, one-tap safe-mode relaunch).
-- **World backups**: one-tap zip of `saves/` before risky actions
-  (version switch, mod install), restore with confirmation.
-- **Storage analyzer**: per-instance breakdown (worlds vs mods vs screenshots)
-  with safe delete.
-- **Instance health dashboard**: one card per instance — last version, last
-  crash, RAM/FPS tier, storage — green/yellow/red.
-- **Safe mode**: relaunch with shaders/mods disabled + defaults restored.
+### 1.2 PVP client landscape (why the expert is right — and where the gap is)
 
-## Explicitly deferred
+| Client | Owner (2026) | Notes |
+|---|---|---|
+| Lunar Client | Moonsworth | 65+ mods, keystrokes/FPS/replay; desktop only |
+| Badlion | Moonsworth (launched inside Lunar) | 100+ PVP mods; desktop only |
+| Dawn (ex-Feather) | InPvP | 100+ modules (keystrokes, CPS, reach display); desktop only |
+| Laby Client (ex-LabyMod) | LabyMod GmbH | 300+ mods; desktop only |
+| NoRisk / Fabulously Optimized | community | desktop launchers |
 
-| Idea (from external draft) | Why not |
-|---|---|
-| Ctrl+K command palette | desktop keyboard assumption |
-| Window controls / light-dark theme toggle | not a desktop app; phone chrome |
-| Drag-drop file management | touch-first UX uses pickers |
-| Keyboard navigation requirements | touch-first |
-| Desktop perf budgets (cold start < 2 s etc.) | Android process model differs; measured on device instead |
+**Fact: every mainstream PVP client is a desktop launcher.** None runs on
+Android. Pojav/Zalith-class launchers are general-purpose, not PVP-focused.
+There is no serious **Android Java PVP launcher** — that is Kryon's opening,
+exactly what the expert described ("bohot kam PVP based launchers hain").
 
-## Release cadence
+We cannot bundle Lunar/Dawn/Badlion (closed source, desktop binaries). What we
+*can* do — and what their feature lists actually consist of — is ship the same
+capabilities as (a) launcher-rendered HUD overlays (we already draw an overlay
+over the game) and (b) curated mod packs (keystrokes/CPS/reach mods, low-fire,
+hit color, toggle-sprint…). That is the honest "client" story: **Kryon Client**
+profiles inside PVP mode.
 
-Every merged phase → in-place update (versionCode bump) with release notes in
-`docs/RELEASE_NOTES_vX.Y.Z.md` + marker in `.github/releases/`. Field test
-checklists ship with each release.
+### 1.3 Performance: what actually fixes the field report
+
+- **Sodium** (rendering rewrite): 2–5× FPS on weak hardware, multithreaded
+  chunk building, fewer micro-stutters while chunks load. Already in our
+  auto-install catalog; requires MobileGlues (we auto-flip the renderer).
+- **Chunk pop-in** ("chunks load late"): chunk building + worldgen + light.
+  Fixes = Sodium + **C2ME** (parallel chunk management) + **Noisium**
+  (worldgen) + **Starlight/Phosphor** (light engine, version-gated) + **Lithium**.
+  All added/offered by the boost catalog; this is the correct lever — settings
+  alone cannot buy chunk throughput.
+- Launcher-side keep-rules unchanged: fixed Xms=Xmx heap, G1 on >1 GB heaps,
+  FSR1 scale, uncapped 260 engine ceiling, C1-only only ≤2.6 GB RAM.
+
+### 1.4 Quality-first rule (standing)
+
+Cut render distance before texture/shader quality; restore free wins
+(mipmaps ≥4 GB) whenever RAM allows; never re-cap FPS at 60.
+
+---
+
+## 2. Product shape: two modes
+
+```
+Kryon Launcher
+├── Normal Mode  — today's launcher: profiles, play, mods, settings
+└── PVP Mode     — one tap away; a different skin + a pro feature stack
+```
+
+**Normal Mode** keeps everything current users know. **PVP Mode** is a
+first-class mode (not a buried toggle) containing:
+
+1. **Kryon PVP HUD** — launcher-rendered overlay over the game: keystrokes
+   (WASD/space/LMB/RMB state from events we already forward), CPS counter,
+   FPS + ping slot, reach display. No game mods required for these — they are
+   our own overlay, like the existing quick menu.
+2. **PVP packs** — one-tap curated mod sets (Sodium + hit-color + low-fire +
+   toggle-sprint + fullbright…) per version (1.8.9-class and 1.21-class).
+3. **PVP control presets** — touch layouts tuned for bridging/combat, with
+   the HUD editor's existing machinery.
+4. **Clients shelf** — "Kryon Client" profiles (built from1+2+3) presented
+   client-style; honest copy that Lunar/Dawn/Badlion are desktop-only, with
+   links for desktop users. Never fake an install that cannot work.
+5. **Crazy-but-real polish** — mode-specific theming, boot animation, profile
+   templates; the goal the user stated: players remember one name, *Kryon
+   Launcher*.
+
+Defer until Normal Mode's performance bar is met (see Phase gates): nothing in
+PVP Mode matters if basic play is19–30 FPS.
+
+---
+
+## 3. Phases
+
+### Phase 0 — v0.7.17 (SHIPPED in this release)
+
+- [x] Server hosting feature removed entirely (user decision) — UI, `:server`
+      process, MQTT remote-start, backups, RCON, Paper/Geyser integration.
+- [x] Game-mode switcher root-caused & fixed: menu-scoped coroutine was
+      cancelled on dismiss (command never ran) → scope hoisted to the HUD;
+      chat-injection timings raised for 12–20 FPS phones; pre-launch
+      `allowCommands` patch (`LevelDatCheats`, opt-out toggle, Java has no
+      achievements lockout) so the command is accepted.
+- [x] Quick Actions menu redesigned — neutral monochrome, flat tiles, no neon
+      glow, gamemode on its own page (the "AI look" removed).
+- [x] Chunk-load mods: **C2ME + Noisium + MoreCulling** added to the boost
+      catalog (version-gated, skip-not-fail).
+- [x] Boost self-heal (Sodium missing → reinstall even if the flag says done)
+      + visible outcome in the launch banner (success/failure was silent).
+
+### Phase 1 — Modpack engine (next, fixes FPS the packaged way)
+
+Deliverable: `.mrpack` install + **Kryon Performance Pack**.
+
+1. `.mrpack` reader: `modrinth.index.json` (files, hashes, dependencies),
+   download with SHA-1/512 verification, `overrides/` extraction.
+2. Curated in-house packs, versioned in-repo: **Kryon Performance**
+   (Sodium/Lithium/C2ME/Starlight/FerriteCore… — the boost catalog as a
+   single atomic install with a friendly progress UI) and **Kryon Vanilla+**.
+3. Pack page in the instance flow: what it is, what it fixes ("late chunks"),
+   one-tap apply, verify step (all jars present + loader present).
+4. Acceptance: on the V2031-class phone, Performance Pack on = chunk pop-in
+   visibly reduced and FPS ≥ the Phase-0 build's, measured over a 10-minute
+   walk; failures surface a readable reason, never a silent no-op.
+
+### Phase 2 — Modpacks for everyone (the expert's ask, productized)
+
+1. Modrinth modpack browser (search `.mrpack` projects) → install into an
+   instance (loader auto-installed from the manifest).
+2. In-UI education, plain words: "mod = one change; modpack = a whole setup"
+   (copy in Hindi-English the audience uses).
+3. Per-instance pack binding + "verify/repair" (re-check hashes, re-fetch
+   missing).
+4. Acceptance: a stranger installs a known Modrinth pack in ≤3 taps with no
+   terminal/jargon; wrong-loader packs are blocked with a clear message.
+
+### Phase 3 — PVP Mode (the expert's north star)
+
+Prerequisites: Phase 1 done and Phase-0 FPS bar held on device.
+
+1. Mode switcher (Normal ⇄ PVP) with distinct visual identity; persisted.
+2. Kryon PVP HUD overlay (keystrokes, CPS, reach, FPS) — launcher-side.
+3. PVP packs + control presets + profile templates (1.8.9 combat, 1.21).
+4. Clients shelf with honest positioning (see §2.4).
+5. Acceptance: a buyer on a ₹5k phone plays a bedwars-style game with
+   keystrokes/CPS visible, ≥45 FPS average in the agreed test scene, and can
+   describe the mode in one sentence: "Kryon ka PVP mode".
+
+### Phase 4 — Trust & diagnostics (carried from the vision draft)
+
+Crash triage (turn launch reports into one-line advice + safe-mode relaunch),
+world backups before risky actions, storage analyzer, instance health card.
+Deferred: command palette, window controls, themes, drag-drop, desktop perf
+budgets — desktop-only ideas, see `docs/AUDIT.md` §4.
+
+---
+
+## 4. Standing rules (do not regress)
+
+1. Quality-first cut order: render distance → cheap trims; never silently
+   lower texture/shader quality.
+2. Never re-cap FPS at 60; engine ceiling stays 260.
+3. C1-only JIT stays gated to ≤2.6 GB RAM; GC gate stays heap-based
+   (Serial ≤1 GB/32-bit, G1 above).
+4. Keep-list: AppCDS, memory budget, DisableExplicitGC, launch timeline
+   markers, log redaction, `:game` isolation.
+5. Every perf claim = before/after field benchmark (`docs/BENCHMARK_LOG.md`).
+6. Feature removals are total: no dead buttons, no orphan settings, no
+   stranded dependencies (v0.7.17 server removal:20 files, −4688 lines).
+7. Release discipline: versionCode bump + notes + marker per release;
+   field checklist ships with every release.

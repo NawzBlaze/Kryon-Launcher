@@ -46,6 +46,12 @@ data class InstanceSettings(
      * the default inventory is too small or too large.
      */
     val guiScale: Int = 0,
+    /**
+     * Pre-launch: set allowCommands=1 in this profile's worlds so the quick
+     * menu's game-mode switcher works (level.dat is only read at world load).
+     * Java Edition has no achievements lockout for cheats; set false to opt out.
+     */
+    val enableCheatsOnLaunch: Boolean = true
 )
 
 @Serializable

@@ -79,6 +79,7 @@ fun SettingsScreen(
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
+    onToggleCheatsOnLaunch: (Boolean) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -536,6 +537,28 @@ fun SettingsScreen(
                             checked = activeInstance?.settings?.potatoBoostAutoInstall ?: true,
                             enabled = activeInstance != null,
                             onCheckedChange = onTogglePotatoBoostAuto
+                        )
+                    }
+                    // Game-mode switcher support: pre-launch allowCommands patch
+                    // (LevelDatCheats). Java Edition keeps achievements with cheats
+                    // on, so the only reason to opt out is personal preference.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Game Mode Switcher", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Turn on cheats in this profile's worlds before launch so the in-game Game mode button works.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = activeInstance?.settings?.enableCheatsOnLaunch ?: true,
+                            enabled = activeInstance != null,
+                            onCheckedChange = onToggleCheatsOnLaunch
                         )
                     }
                     Button(
