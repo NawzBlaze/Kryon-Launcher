@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Flash
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -668,7 +667,7 @@ fun BoxScope.BedrockQuickMenu(
                 // Kryon PVP HUD toggle: keystrokes/CPS/FPS overlay drawn by
                 // the launcher (no game mods involved).
                 QuickGridTile(
-                    icon = Icons.Default.Flash,
+                    icon = Icons.Default.Speed,
                     label = if (layoutConfig.showPvpHud) "PVP HUD: On" else "PVP HUD: Off",
                     active = layoutConfig.showPvpHud,
                     modifier = Modifier.fillMaxWidth()

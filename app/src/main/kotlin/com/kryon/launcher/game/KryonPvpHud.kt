@@ -25,7 +25,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import org.lwjgl.glfw.GLFW
+
+// GLFW keycodes as plain ints — org.lwjgl.glfw.GLFW is not on the app
+// compile classpath (the game package already does this; see
+// BedrockControlsOverlay's private const GLFW_KEY_W = 87).
+private const val KEY_W = 87
+private const val KEY_A = 65
+private const val KEY_S = 83
+private const val KEY_D = 68
+private const val KEY_SPACE = 32
 
 /**
  * Kryon PVP HUD (ROADMAP Phase 3, item 1): a launcher-rendered overlay over
@@ -70,22 +78,22 @@ fun KryonPvpHud(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Keycap(label = "W", active = GLFW.GLFW_KEY_W in heldKeys)
+            Keycap(label = "W", active = KEY_W in heldKeys)
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Keycap(label = "A", active = GLFW.GLFW_KEY_A in heldKeys)
-                Keycap(label = "S", active = GLFW.GLFW_KEY_S in heldKeys)
-                Keycap(label = "D", active = GLFW.GLFW_KEY_D in heldKeys)
+                Keycap(label = "A", active = KEY_A in heldKeys)
+                Keycap(label = "S", active = KEY_S in heldKeys)
+                Keycap(label = "D", active = KEY_D in heldKeys)
             }
             Box(
                 modifier = Modifier
                     .width(96.dp)
                     .height(20.dp)
-                    .keycapStyle(active = GLFW.GLFW_KEY_SPACE in heldKeys),
+                    .keycapStyle(active = KEY_SPACE in heldKeys),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "SPACE",
-                    color = if (GLFW.GLFW_KEY_SPACE in heldKeys) Color.Black else Color(0xFFCBD5E1),
+                    color = if (KEY_SPACE in heldKeys) Color.Black else Color(0xFFCBD5E1),
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold
                 )

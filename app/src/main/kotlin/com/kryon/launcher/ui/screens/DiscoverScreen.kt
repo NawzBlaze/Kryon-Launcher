@@ -392,6 +392,7 @@ fun DiscoverScreen(
     }
 }
 
+@Composable
 private fun DesktopClientCard(name: String, blurb: String, site: String) {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     Surface(

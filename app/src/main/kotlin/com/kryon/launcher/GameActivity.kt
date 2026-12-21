@@ -137,6 +137,7 @@ import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.game.BedrockControlsOverlay
+import com.kryon.launcher.game.KryonPvpHud
 import com.kryon.launcher.game.BedrockHudEditorPanel
 import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
