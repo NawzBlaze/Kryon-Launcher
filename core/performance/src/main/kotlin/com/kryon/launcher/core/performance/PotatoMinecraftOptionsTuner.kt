@@ -61,6 +61,13 @@ object PotatoMinecraftOptionsTuner {
         // autoJump was added in MC 1.11 (16w32a). Gate it so older versions don't get an unknown key.
         val supportsAutoJump = MinecraftVersion.isAtLeast(minecraftVersion, "1.11")
 
+        // Quality-first (2026-12-20 field ask: "quality mein kam se kam
+        // compromises"): mipmaps cost almost no GPU — they REDUCE texture
+        // aliasing and sampling cost at distance — so devices with room to
+        // spare get the vanilla default (4). Small-RAM devices keep the lean
+        // value (VRAM headroom matters more there).
+        val mipmapLevels = if ((deviceTotalRamMb ?: 0) >= 4000) "4" else "2"
+
         val tuned = when (tier) {
             PerformanceTier.POTATO -> buildMap {
                 put("renderDistance", "4")
@@ -76,7 +83,7 @@ object PotatoMinecraftOptionsTuner {
                 put("renderClouds", "\"fast\"")
                 put("particles", "1")
                 put("entityShadows", "false")
-                put("mipmapLevels", "2")
+                put("mipmapLevels", mipmapLevels)
                 if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
                 // Uncapped (260 = engine ceiling, was 60): MC renders whatever the GPU
@@ -112,7 +119,7 @@ object PotatoMinecraftOptionsTuner {
                 put("renderClouds", "\"false\"")
                 put("particles", "2")
                 put("entityShadows", "false")
-                put("mipmapLevels", "2")
+                put("mipmapLevels", mipmapLevels)
                 if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 260).toString())
@@ -144,7 +151,7 @@ object PotatoMinecraftOptionsTuner {
                 put("renderClouds", "\"fast\"")
                 put("particles", "1")
                 put("entityShadows", "false")
-                put("mipmapLevels", "2")
+                put("mipmapLevels", mipmapLevels)
                 if (modern) put("entityDistanceScaling", "0.6")
                 put("enableVsync", "false")
                 put("maxFps", (maxFpsOverride ?: 260).toString())

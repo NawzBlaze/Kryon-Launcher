@@ -77,7 +77,10 @@ class PotatoOptimizerTest {
 
         assertEquals(PerformanceTier.LOW, plan.tier)
         assertEquals(55, plan.resolutionScalePercent)
-        assertTrue(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        // ~2.3 GB fixed heap on 64-bit → G1 (Serial young GCs copy the whole
+        // eden: the 1-2 s walking freeze the field reported on this class).
+        assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
+        assertFalse(plan.jvmArgs.contains("-XX:+UseSerialGC"))
 
         // Strong silicon with the same RAM must keep the Balanced plan.
         val flagship = entryPhone.copy(
@@ -354,11 +357,13 @@ class PotatoOptimizerTest {
     }
 
     @Test
-    fun `Low tier includes heap-shrink ratios and tenuring tuning for SerialGC`() {
+    fun `Low tier on a small fixed heap keeps SerialGC, tenuring tuning, and Xms = Xmx`() {
+        // Small free-RAM fixture → heap ≤1 GB → the Serial path (big-heap Low
+        // takes G1 instead; covered by the6 GB G1 test above).
         val phone = DeviceProfile(
             deviceName = "Low Phone",
             totalRamMb = 3072,
-            availableRamMb = 1600,
+            availableRamMb = 1200,
             cpuCores = 4,
             is64Bit = true,
             primaryAbi = "arm64-v8a",
@@ -380,6 +385,46 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
         assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
+    }
+
+    @Test
+    fun `Potato on a 6GB phone uses G1 — Serial young GCs on a big fixed heap were the1-2s freeze`() {
+        // Field report: V2031 (6 GB, heap1.4-2 GB fixed) froze40 →2 FPS for
+        // 1-2 s every few seconds while walking. SerialGC young collections
+        // copy the WHOLE eden — hundreds of ms per burst — while G1 pauses
+        // scale with the live young set (tiny). This is why Balanced (always
+        // G1) felt steadier than Potato on the same phone.
+        val sixGbPhone = DeviceProfile(
+            deviceName = "Vivo V2031",
+            totalRamMb = 6144,
+            availableRamMb = 3000,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 30,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom atoll SM6115"
+        )
+
+        val potato = PotatoOptimizer.buildPlanForTier(sixGbPhone, PerformanceTier.POTATO, ModLoader.FABRIC)
+        assertTrue("Big-heap Potato must run G1", potato.jvmArgs.contains("-XX:+UseG1GC"))
+        assertFalse(potato.jvmArgs.contains("-XX:+UseSerialGC"))
+        // The lean-JVM extras survive the GC swap.
+        assertTrue(potato.jvmArgs.contains("-XX:+DisableExplicitGC"))
+
+        val low = PotatoOptimizer.buildPlanForTier(sixGbPhone, PerformanceTier.LOW, ModLoader.FABRIC)
+        assertTrue("Big-heap Low must run G1", low.jvmArgs.contains("-XX:+UseG1GC"))
+        assertFalse(low.jvmArgs.contains("-XX:+UseSerialGC"))
+
+        // Tiny heaps still get Serial: G1's bookkeeping costs more than it
+        // saves below ~1 GB (and32-bit stays Serial unconditionally).
+        val tiny = PotatoOptimizer.buildPlanForTier(
+            sixGbPhone.copy(totalRamMb = 2048, availableRamMb = 900),
+            PerformanceTier.POTATO,
+            ModLoader.FABRIC
+        )
+        assertTrue(tiny.jvmArgs.contains("-XX:+UseSerialGC"))
+        assertFalse(tiny.jvmArgs.contains("-XX:+UseG1GC"))
     }
 
     @Test

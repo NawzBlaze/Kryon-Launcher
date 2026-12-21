@@ -212,18 +212,22 @@ object PotatoOptimizer {
             totalRamMb = device.totalRamMb
         )
 
+        // Same predicate as buildJvmArgs: big-enough heaps on 64-bit get G1
+        // (short young pauses), tiny/32-bit heaps keep Serial. Keep in sync.
+        val gcName = if (!device.is64Bit || finalHeapMb <= 1024) "SerialGC" else "G1GC"
+
         val tips = buildList {
             when (tier) {
                 PerformanceTier.POTATO -> {
-                    add("Minimal preset: $fpsCap FPS ceiling, $resolutionScale% render scale, and SerialGC. The ceiling does not guarantee that frame rate.")
-                    add("Heap set to $finalHeapMb MB with -Xms256M; Android may still stop the game under memory pressure.")
+                    add("Minimal preset: $fpsCap FPS ceiling, $resolutionScale% render scale, and $gcName. The ceiling does not guarantee that frame rate.")
+                    add("Heap set to $finalHeapMb MB (fixed start = max, no resize churn); Android may still stop the game under memory pressure.")
                     if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
                         add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB to fit current memory pressure.")
                     }
                     if (!device.is64Bit) add("32-bit ABI detected: heap clamped to <= 700 MB; older supported Minecraft versions may use less memory.")
                 }
                 PerformanceTier.LOW -> {
-                    add("Low preset: $finalHeapMb MB heap, SerialGC, $resolutionScale% scale, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
+                    add("Low preset: $finalHeapMb MB heap, $gcName, $resolutionScale% scale, and a $fpsCap FPS ceiling; actual frame rate depends on the device and game.")
                     if (liveBudgetMb != null && safeHeapMb < requestedHeapMb) {
                         add("Only ${device.availableRamMb} MB of RAM was free at planning time, so the heap was reduced from $requestedHeapMb MB to $safeHeapMb MB.")
                     }
@@ -300,9 +304,35 @@ object PotatoOptimizer {
             "-XX:+DisableExplicitGC"
         )
 
+        // GC by HEAP SIZE, not by tier. SerialGC's young collection copies the
+        // whole eden — with the fixed1.4-2 GB heap that modern Minecraft needs
+        // (v0.7.15 Xms=Xmx), every allocation burst while walking becomes a
+        // 300-800 ms stop-the-world copy: the field report's "40 → 2 FPS for
+        // 1-2 s every few seconds". G1 pauses scale with the LIVE young set
+        // (mostly dead objects → tiny), so the same burst costs 10-30 ms.
+        // This is also why Balanced felt steadier on the same phone: it always
+        // ran G1, while Potato/Low forced Serial. Pojav/Zalith ship G1 too.
+        // Serial stays where it wins: 32-bit ABIs and tiny (≤1 GB) heaps, where
+        // G1's bookkeeping costs more than it saves.
+        val leanGc = !is64Bit || heapMb <= 1024
+        fun g1LeanArgs(): List<String> {
+            val gcThreads = (cpuCores / 2).coerceIn(2, 4)
+            return listOf(
+                "-XX:+UseG1GC",
+                "-XX:+ParallelRefProcEnabled",
+                "-XX:ParallelGCThreads=$gcThreads",
+                "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
+                "-XX:MaxGCPauseMillis=35",
+                "-XX:G1HeapRegionSize=16M",
+                "-XX:G1ReservePercent=20",
+                "-XX:InitiatingHeapOccupancyPercent=35",
+                "-XX:+UseStringDeduplication"
+            )
+        }
+
         return when (tier) {
             PerformanceTier.POTATO -> base + buildList {
-                add("-XX:+UseSerialGC")
+                if (leanGc) add("-XX:+UseSerialGC") else addAll(g1LeanArgs())
                 // C1-only JIT and a single compiler thread: on 1-2 GB / 32-bit SoCs the C2 compiler
                 // threads compete with the render loop exactly during startup world generation.
                 // Gated to ≤2.6 GB RAM: a 4 GB phone forced into Potato keeps full tiered JIT —
@@ -317,13 +347,20 @@ object PotatoOptimizer {
                 add("-XX:SurvivorRatio=8")
             }
             PerformanceTier.LOW -> {
-                val lowBase = listOf(
-                    "-XX:+UseSerialGC",
-                    "-XX:MaxMetaspaceSize=320m",
-                    "-XX:ReservedCodeCacheSize=48m",
-                    "-XX:MaxTenuringThreshold=15",
-                    "-XX:SurvivorRatio=8"
-                )
+                val lowBase = if (leanGc) {
+                    listOf(
+                        "-XX:+UseSerialGC",
+                        "-XX:MaxMetaspaceSize=320m",
+                        "-XX:ReservedCodeCacheSize=48m",
+                        "-XX:MaxTenuringThreshold=15",
+                        "-XX:SurvivorRatio=8"
+                    )
+                } else {
+                    g1LeanArgs() + listOf(
+                        "-XX:MaxMetaspaceSize=320m",
+                        "-XX:ReservedCodeCacheSize=48m"
+                    )
+                }
                 if (is64Bit && cpuCores >= 4) {
                     // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and ticks run at full speed.
                     base + lowBase + listOf("-XX:CICompilerCount=2")

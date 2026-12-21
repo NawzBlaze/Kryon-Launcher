@@ -228,6 +228,30 @@ class PotatoOptionsTunerTest {
     }
 
     @Test
+    fun `4GB+ devices get vanilla mipmap quality — mipmaps cost almost no GPU`() {
+        // Quality-first field ask ("quality mein kam se kam compromises"):
+        // mipmapLevels4 is the vanilla default and REDUCES texture aliasing
+        // and sampling cost at distance; only small-RAM devices keep the lean2.
+        val dir = tempFolder.newFolder("mipmap-quality")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir, PerformanceTier.POTATO, "1.21.1", deviceTotalRamMb = 6144
+        )
+        val content = File(dir, "options.txt").readText()
+        assertTrue("6 GB device keeps full mipmaps",
+            content.contains("mipmapLevels:4"))
+        // The FPS levers are untouched by the quality lift.
+        assertTrue(content.contains("renderDistance:4"))
+        assertTrue(content.contains("graphicsMode:0"))
+
+        val leanDir = tempFolder.newFolder("mipmap-lean")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            leanDir, PerformanceTier.POTATO, "1.21.1", deviceTotalRamMb = 2048
+        )
+        assertTrue("2 GB device keeps the lean mipmaps",
+            File(leanDir, "options.txt").readText().contains("mipmapLevels:2"))
+    }
+
+    @Test
     fun `Potato tier lifts visual quality while keeping the FPS levers aggressive`() {
         // Field report: Potato looked too stripped-down. Mipmaps, fast clouds,
         // fuller particles and biome blend are the most visible cuts when missing
