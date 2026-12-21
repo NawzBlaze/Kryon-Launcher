@@ -155,78 +155,12 @@ Findings (user field report + research):
 - Remaining polish (non-blocking): OnboardingScreen sweep, Skins gallery
   card borders.
 
-## Batch 11 — Local Server Hosting (NEW FEATURE, spec 2026-12-20)
-Spec: host a MC Java server locally from the launcher; smooth on2 GB entry
-phones; owner plays on the same device while hosting; friends who already
-played get a way to start the server even when the owner isn't playing;
-research first, magic optimization, minimal quality loss.
+## Batch 11 — Local Server Hosting: SHIPPED (v0.7.15) then REMOVED (v0.7.17)
 
-### Research & architecture (read before coding)
-- **Process model**: client JLI runs in-process; the server must be a
-  **second OS process** (`ProcessBuilder` on the JRE's `java` binary —
-  reuse `runtimePackManager.findBestJre(serverMcVersion.requiredJavaMajor)`).
-  Lifecycle held in an app singleton so it survives navigation; graceful
-  stop = stdin `stop` → destroy timeout.
-- **Server jar**: vanilla via Mojang piston-meta version manifest
-  (`downloads.server.url` + sha1 verify) downloaded on-device. PaperMC
-  (`api.papermc.io`) = big CPU wins on weak phones (async chunk IO, mob
-  caps) → planned v1.1 toggle, vanilla first for simplicity.
-- **"Magic" server.properties preset** (biggest levers, least visible loss):
-  `view-distance`4 weak /6 mid (per-player chunk load = the CPU killer),
-  `simulation-distance`5 (vanilla floor), `max-players`2-4 by tier,
-  `sync-chunk-writes=false` (async region IO — removes save hitches),
-  `online-mode=false` v1 (friends join with launcher usernames; Ely.by
-  server-side validation via authlib-injector javaagent = phase2; security
-  model = LAN/trusted-friends only).
-- **Play-while-hosting budget**: client heap + server heap ≤55% of total
-  RAM minus OS reserve.2 GB phone: client Potato512 + server256 + OS →
-  warn and force Potato client + view-distance4 server (older MC hosts
-  much lighter:1.16.5 server runs in256-384 MB).
-- **LAN join**: dedicated servers do NOT broadcast LAN discovery — show a
-  shareable `192.168.x.x:25565` string via Android share sheet.
-- **Remote start (friends)**: phone is behind carrier NAT — control plane
-  and data plane are separate problems:
-  - Control: **public MQTT broker over TLS** (no backend we must run):
-    owner gate = Android foreground service (battery-whitelist prompt)
-    subscribes `<inviteToken>/cmd`; friends' Kryon launchers (invite token
-    issued when they disconnect from a session) publish `start/stop/status`;
-   128-bit token = authorization, rotate to revoke. Document broker-operator
-    visibility in the threat model.
-  - Data: remote friends still can't reach25565 through NAT → v1 remote
-    start targets **same-WiFi friends** (LAN IP) first; Tailscale/playit
-    tunnel research = phase2b.
-- **Phasing**: S1 = ServerManager core (download+verify, preset, JRE,
-  process lifecycle) + Start/Stop UI + share address; S2 = play-while-host
-  budget + console + tier polish; S3 = MQTT invite gate + remote start.
-- [x] **S1 shipped**: `LocalServerManager` (Mojang manifest → server jar with
-  SHA-1 verify + progress, tier-tuned `server.properties` with motd
-  sanitization, RAM/version-scaled server heap, SerialGC/G1 server JVM args,
-  second-process launch with log streaming, graceful `stop`, latest-world
-  copy that never clobbers, LAN IPv4 detection); `ServerPhase` UI state +
-  `serverStart`/`serverStop` in the ViewModel (no operationMutex — a slow
-  download must not block Play); **Server** button in the instance hero row →
-  dialog with EULA checkbox, world-copy checkbox, ≤3 GB warning, live
-  address + Android share sheet, stop, and log tail; unit tests for preset,
-  heap, JVM args, SHA-1 vector, world copy, EULA.
-- **Full design (read before coding): `docs/SERVER_ARCHITECTURE.md`** —
-  process model, CPU/RAM budget math, the `KRYONSYNC/1` world-backup
-  protocol (raw-socket rationale vs cleartext HTTP, single-writer
-  invariant, SHA-256 verification, zip-slip guards), S3 MQTT plan.
-- [x] **S2 shipped** (PR #39): play-while-host budget —
-  `-XX:ActiveProcessorCount` pool sizing, co-run server heap step-down,
-  launch-time client tier override POTATO/LOW with visible banner; console
-  autoscroll + Copy. → SERVER_ARCHITECTURE §2
-- [x] **S2.5 shipped** (world backup sync): owner snapshots
-  (`save-all flush` → zip → SHA-256 → manifest, keep 5, periodic 10 min +
-  on Stop + manual button) served over `KRYONSYNC/1` (raw socket, token
-  auth) with SHA-256-verified, zip-slip-guarded restore into `saves/`;
-  share line carries `host:port/token`. → SERVER_ARCHITECTURE §3
-- [x] **S3 shipped**: MQTT invite gate + remote start — `RemoteStartGate`
-  in a user-opt-in foreground service (Paho over TLS to public brokers,
-  backoff + failover), strict `reqId` protocol on `<inviteToken>/cmd`,
-  friend-side session + status polling in the Server dialog, battery-opt
-  exemption prompt, Paho R8 keeps. Reuses the S2.5 invite token.
-  → SERVER_ARCHITECTURE §4
+Removed by explicit user decision ("server host karne wala option100% remove":
+no use for it). All hosting UI, the `:server` process, MQTT remote-start,
+KRYONSYNC backups, RCON and Paper/Geyser integration were deleted from the
+codebase. Superseded by the PVP/modpack roadmap in `docs/ROADMAP.md`.
 
 ## Batch 12 — Startup: AppCDS + boot phase timing
 - [x] **AppCDS for Java 17/21** (ask: "Starting JVM" minimization):
@@ -253,28 +187,6 @@ research first, magic optimization, minimal quality loss.
   flow: dump run `-XX:ArchiveClassesAtExit=<path>`, use run
   `-XX:SharedArchiveFile=<path>`; added <256 KB truncated-archive
   re-dump guard.
-
-## Batch 13 — Server v2: in-process JLI in `:server` + RCON + MOTD
-- [x] **Exec fix (the `error=13` bug)**: Android 10+ (W^X on API 33 /
-  targetSdk 35) refuses `exec()` of `jre/bin/java` inside app-private
-  storage. New `ServerHostService` (`:server` process, specialUse FGS)
-  boots the server JVM **in-process** via `VMLauncher.launchJVM` after the
-  game's proven prepare/dlopen sequence; `chdir(serverDir)` replaces
-  `ProcessBuilder.directory()`.
-- [x] **Cross-process lifecycle**: `.kryon_status` file
-  (`starting` → `exited:<code>` / `failed:<msg>`) + `server.log` tailing
-  (LoggerBridge) replace `Process.waitFor()`; a vanished `:server` process
-  stuck on `starting` settles as a crash.
-- [x] **RCON control plane** (`MinecraftRcon`, loopback :25575, per-session
-  random password in `server/.kryon_rcon`): graceful `stop` and snapshot
-  `save-all flush` — no stdin exists anymore. `serverProperties` now writes
-  `enable-rcon=true` + port + password.
-- [x] **Custom server name (rename)**: `InstanceSettings.serverMotd` +
-  Server-dialog field ("Server name (friends see this)"); written as MOTD
-  at next server start; default `Kryon • <profile>`.
-- Removed dead exec path: `launchServer` / `stopGracefully` / `sendCommand`.
-- Follow-up: per-friend start permissions on the remote gate (token-only
-  auth today), owner-visible `:server` crash reports.
 
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.

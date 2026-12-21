@@ -45,7 +45,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.paho.mqtt)
     implementation(libs.commons.compress)
     implementation(libs.xz)
     testImplementation(libs.junit)

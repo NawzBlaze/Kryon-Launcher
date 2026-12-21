@@ -15,10 +15,6 @@ import com.kryon.launcher.core.installer.MojangInstaller
 import com.kryon.launcher.core.instances.InstanceManager
 import com.kryon.launcher.core.modplatform.ModrinthClient
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
-import com.kryon.launcher.core.runtime.LocalServerManager
-import com.kryon.launcher.core.runtime.RemoteCommand
-import com.kryon.launcher.core.runtime.RemoteStartGate
-import com.kryon.launcher.core.runtime.RemoteStatus
 import com.kryon.launcher.core.runtime.RendererPackManager
 import com.kryon.launcher.core.runtime.RuntimePackManager
 import com.kryon.launcher.core.skins.SkinRepository
@@ -58,47 +54,6 @@ class KryonApplication : Application(), ImageLoaderFactory {
     val rendererPackManager: RendererPackManager by lazy {
         RendererPackManager(File(filesDir, "runtimes"))
     }
-    val localServerManager: LocalServerManager by lazy {
-        LocalServerManager()
-    }
-
-    /**
-     * Stable 128-bit invite token (32 hex): authorizes world-backup sync
-     * (KRYONSYNC/1) now and the S3 MQTT remote-start gate later — one secret,
-     * two planes (SERVER_ARCHITECTURE §3.3/§4). Generated once, persisted in
-     * the same prefs file the ViewModel already uses.
-     */
-    val inviteToken: String by lazy {
-        val prefs = getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
-        prefs.getString("invite_token", null)
-            ?: java.util.UUID.randomUUID().toString().replace("-", "")
-                .also { prefs.edit().putString("invite_token", it).apply() }
-    }
-
-    /** Set by the ViewModel; null = no launcher UI alive (gate answers "not open"). */
-    @Volatile
-    var remoteStartHandler: ((RemoteCommand) -> RemoteStatus)? = null
-
-    /** Gate link-state fan-out into the ViewModel's UiState. */
-    @Volatile
-    var remoteGateListener: ((String) -> Unit)? = null
-
-    /**
-     * S3 remote-start gate (SERVER_ARCHITECTURE §4): one long-lived
-     * subscription on `<inviteToken>/cmd`, hosted by [RemoteStartService]
-     * only while the user's opt-in toggle is on.
-     */
-    val remoteStartGate: RemoteStartGate by lazy {
-        RemoteStartGate(
-            token = inviteToken,
-            onLinkState = { state -> remoteGateListener?.invoke(state) },
-            responder = { command ->
-                remoteStartHandler?.invoke(command)
-                    ?: RemoteStatus(command.reqId, state = "error", msg = "Launcher not open.")
-            }
-        )
-    }
-
     override fun onCreate() {
         super.onCreate()
         // Keep :game process memory footprint minimal—all repositories initialize lazily on demand.
