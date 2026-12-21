@@ -1962,6 +1962,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val shadersActive = ShaderMobileTuner.hasActiveShaderPack(spec.workingDir)
+        if (shadersActive && "black screen" !in launchNotes) {
+            // Field: some packs render black on Mali/GLES translation while
+            // the game keeps running (FPS chip still counts). Give the user
+            // the out AND ask for the pack name we need to debug it.
+            // (buildSpecForInstance runs more than once per launch — dedupe.)
+            launchNotes += "Shaders active — black screen? Video Settings > Shaders > None, then tell me the pack name. "
+        }
                 val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
                 // Shader render-scale caps: ≤4.2 GB devices are GPU-bound in the
                 // shader pass (field report: 5-7 FPS), so they render at 40% and let
@@ -2017,13 +2024,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
                     hasVoiceMod = hasVoiceMod,
-                    // P1 DRS gate: setting on AND weak tier (tier arrives via
-                    // the spec env — the plan object itself is out of scope
-                    // here) AND no shader pack (shaders own the frame budget;
-                    // DRS fighting them only churns the surface).
-                    dynamicResolution = active.settings.dynamicResolution &&
-                        !shadersActive &&
-                        run { val t = spec.environment["KRYON_TIER"]; t == "POTATO" || t == "LOW" }
+                    // DRS gate (v0.7.21): the SETTING is the only gate —
+                    // every tier gets it (field ask: "performance peak in all
+                    // modes, not just potato") and shader sessions explicitly
+                    // keep it (field ask: shaders kill even mid-end phones —
+                    // DRS borrows scale exactly when the shader pass blows the
+                    // budget, and hands it back when the scene calms). The
+                    // quality guard is unchanged: the slider (or the shader
+                    // render-scale cap, whichever is lower) stays the ceiling.
+                    dynamicResolution = active.settings.dynamicResolution
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {
@@ -2598,9 +2607,33 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Shaders require Iris (on Fabric) + MobileGlues renderer to actually render in-game.
                     if (project.resourceKind == ResourceKind.SHADER && outcome.installed.isNotEmpty()) {
-                        val shaderFileName = outcome.installed.first().fileName
+                        // Point iris.properties at the PACK the user asked for —
+                        // installed.first() can be a dependency when the version
+                        // carries any, which silently selected the wrong file
+                        // ("shader installed but doesn't apply").
+                        val shaderFileName = outcome.installed
+                            .firstOrNull { it.slug.equals(project.slug, ignoreCase = true) }
+                            ?.fileName
+                            ?: outcome.installed.first().fileName
                         val configDir = File(app.instanceManager.instanceDir(instance.id), "config").apply { mkdirs() }
-                        File(configDir, "iris.properties").writeText("shaderPack=$shaderFileName\nenableShaders=true\n")
+                        // MERGE, do not overwrite: iris.properties carries other
+                        // Iris keys (maxShadowRenderDistance from the tuner, past
+                        // in-game choices) — a wholesale write used to drop them.
+                        val irisProps = File(configDir, "iris.properties")
+                        val props = linkedMapOf<String, String>()
+                        if (irisProps.isFile) {
+                            runCatching {
+                                irisProps.readLines().forEach { line ->
+                                    val t = line.trim()
+                                    if (t.isNotEmpty() && !t.startsWith("#") && '=' in t) {
+                                        props[t.substringBefore('=').trim()] = t.substringAfter('=').trim()
+                                    }
+                                }
+                            }
+                        }
+                        props["shaderPack"] = shaderFileName
+                        props["enableShaders"] = "true"
+                        irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
 
                         if (instance.modLoader != ModLoader.FABRIC) {
                             setupNote += " (requires Fabric + Iris to render)"

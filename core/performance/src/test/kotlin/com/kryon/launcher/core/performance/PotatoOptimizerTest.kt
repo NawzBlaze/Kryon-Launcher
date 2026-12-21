@@ -288,7 +288,14 @@ class PotatoOptimizerTest {
         assertEquals(2560, highPlan.recommendedMaxMemoryMb)
         assertTrue(highPlan.jvmArgs.contains("-Xmx2560M"))
         assertTrue(highPlan.jvmArgs.contains("-XX:+UseG1GC"))
-        assertFalse(highPlan.jvmArgs.any { it.contains("G1NewSizePercent") })
+        // v0.7.21: every G1 arm ships the young-gen floor (same rationale as
+        // potato/low) — with the experimental unlock in front of it.
+        assertTrue(highPlan.jvmArgs.contains("-XX:+UnlockExperimentalVMOptions"))
+        assertTrue(highPlan.jvmArgs.contains("-XX:G1NewSizePercent=10"))
+        assertTrue(
+            highPlan.jvmArgs.indexOf("-XX:+UnlockExperimentalVMOptions") <
+                highPlan.jvmArgs.indexOf("-XX:G1NewSizePercent=10")
+        )
         assertEquals(RendererBackend.MOBILE_GLUES, highPlan.recommendedRenderer)
         assertEquals(100, highPlan.resolutionScalePercent)
         assertEquals(260, highPlan.targetFpsCap)
@@ -426,6 +433,14 @@ class PotatoOptimizerTest {
             plan.jvmArgs.contains("-XX:+UseStringDeduplication")
         )
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
+        // v0.7.21: Balanced G1 arm carries the young-gen floor too (with its
+        // unlock — order is load-bearing, see the v0.7.19 field crash).
+        assertTrue(plan.jvmArgs.contains("-XX:+UnlockExperimentalVMOptions"))
+        assertTrue(plan.jvmArgs.contains("-XX:G1NewSizePercent=10"))
+        assertTrue(
+            plan.jvmArgs.indexOf("-XX:+UnlockExperimentalVMOptions") <
+                plan.jvmArgs.indexOf("-XX:G1NewSizePercent=10")
+        )
     }
 
     @Test
@@ -452,6 +467,10 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
         assertTrue(plan.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
         assertFalse(plan.jvmArgs.contains("-XX:+UseSerialGC"))
+        // This fixture (64-bit, 4 cores) takes the full-tiered Low arm — the
+        // same warmup pair every full-tiered arm now ships (v0.7.21).
+        assertTrue(plan.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
+        assertTrue(plan.jvmArgs.contains("-XX:Tier4InvocationThreshold=10000"))
         // Shrink ratios are gone on Low too — fixed heap (Xms == Xmx) instead of
         // shrink→grow thrash; Xms must match Xmx exactly.
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })

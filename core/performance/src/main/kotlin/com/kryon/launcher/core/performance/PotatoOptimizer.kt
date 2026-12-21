@@ -419,8 +419,13 @@ object PotatoOptimizer {
                 if (is64Bit && cpuCores >= 4) {
                     // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and
                     // ticks run at full speed; Tier3 at2000 (same as Balanced)
-                    // shortens the slow warmup minutes.
-                    base + lowBase + listOf("-XX:CICompilerCount=2", "-XX:Tier3CompileThreshold=2000")
+                    // and an explicit Tier4 at10000 shorten the slow warmup
+                    // minutes — every full-tiered arm ships the same pair now.
+                    base + lowBase + listOf(
+                        "-XX:CICompilerCount=2",
+                        "-XX:Tier3CompileThreshold=2000",
+                        "-XX:Tier4InvocationThreshold=10000"
+                    )
                 } else {
                     base + lowBase + listOf("-XX:TieredStopAtLevel=1", "-XX:CICompilerCount=1")
                 }
@@ -437,6 +442,13 @@ object PotatoOptimizer {
                     "-XX:G1ReservePercent=20",
                     "-XX:InitiatingHeapOccupancyPercent=35",
                     "-XX:+UseStringDeduplication",
+                    // Same young-gen floor as the potato/low lean profile (v0.7.18
+                    // rationale): the first minutes of chunk generation turn into a
+                    // young-GC storm at the default 5% floor on a fixed heap — the
+                    // "start janky, settles later" curve. Experimental flag, so the
+                    // unlock MUST precede it (v0.7.19 field crash lesson).
+                    "-XX:+UnlockExperimentalVMOptions",
+                    "-XX:G1NewSizePercent=10",
                     // Defer heavy C2 JIT compilation until hot loops are established so
                     // Minecraft's DataFixerUpper & classloading boot much faster on mobile CPUs.
                     "-XX:Tier3CompileThreshold=2000",

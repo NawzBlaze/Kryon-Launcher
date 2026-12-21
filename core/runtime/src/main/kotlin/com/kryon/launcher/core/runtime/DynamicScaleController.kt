@@ -30,18 +30,36 @@ package com.kryon.launcher.core.runtime
  */
 class DynamicScaleController(
     val ceilingPercent: Int,
-    val minPercent: Int = 50,
+    /**
+     * Floor: the classic 50% — but shader sessions run under a static cap of
+     * 40-55% (the shader render-scale caps), where a 50 floor would sit ABOVE
+     * the ceiling and freeze the controller. For ceilings below 50 the floor
+     * becomes ceiling-10 (never under 30), so DRS keeps a working range while
+     * the slider/shader cap stays the hard ceiling.
+     */
+    val minPercent: Int = minOf(50, (ceilingPercent - 10).coerceAtLeast(30)),
     val stepPercent: Int = 5,
     val slowFrameMs: Double = 16.6,
     val fastFrameMs: Double = 13.0,
     private val downEvalStreak: Int = 2,
     private val upEvalStreak: Int = 4,
+    /**
+     * Minimum wall-clock gap between two APPLIED steps (0 = no limit, which
+     * is what the unit tests use). Production runs with10 s: without it a
+     * device whose steady state sits below the60 FPS budget (a 30 FPS phone
+     * =33 ms/frame, permanently "slow") fires a down-step every ~2 s — a
+     * resize storm of ~13 setFixedSize calls in30 s. Field report: Galaxy
+     * A14 black screen with the FPS chip still counting (the surface died
+     * mid-storm while swaps kept succeeding).
+     */
+    val minStepIntervalMs: Long = 0,
     emaAlpha: Float = 1f / 30f
 ) {
     private val alpha = emaAlpha.toDouble()
     private var emaFrameMs: Double? = null
     private var slowStreak = 0
     private var fastStreak = 0
+    private var lastStepAtMs = Long.MIN_VALUE / 2
 
     /** Current scale step; starts at the ceiling (the pinned slider value). */
     var currentPercent = ceilingPercent.coerceAtLeast(minPercent)
@@ -56,7 +74,7 @@ class DynamicScaleController(
      * would drop the scale during loading screens and fight the user's own
      * perception of quality the moment the world appears.
      */
-    fun onSample(frameTimeMs: Double): Int? {
+    fun onSample(frameTimeMs: Double, nowMs: Long = System.currentTimeMillis()): Int? {
         if (frameTimeMs <= 0.0 || frameTimeMs > 500.0) return null
         val prev = emaFrameMs
         val ema = if (prev == null) frameTimeMs else prev + alpha * (frameTimeMs - prev)
@@ -67,8 +85,15 @@ class DynamicScaleController(
                 fastStreak = 0
                 slowStreak++
                 if (slowStreak >= downEvalStreak) {
-                    slowStreak = 0
-                    stepDown()
+                    // Cooldown holds the streak AT the threshold instead of
+                    // resetting it: the step retries every evaluation until
+                    // the interval has passed, then applies exactly once.
+                    if (nowMs - lastStepAtMs >= minStepIntervalMs) {
+                        slowStreak = 0
+                        stepDown(nowMs)
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }
@@ -77,8 +102,12 @@ class DynamicScaleController(
                 slowStreak = 0
                 fastStreak++
                 if (fastStreak >= upEvalStreak) {
-                    fastStreak = 0
-                    stepUp()
+                    if (nowMs - lastStepAtMs >= minStepIntervalMs) {
+                        fastStreak = 0
+                        stepUp(nowMs)
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }
@@ -99,15 +128,17 @@ class DynamicScaleController(
         return bounded
     }
 
-    private fun stepDown(): Int? {
+    private fun stepDown(nowMs: Long): Int? {
         if (currentPercent <= minPercent) return null
         currentPercent = (currentPercent - stepPercent).coerceAtLeast(minPercent)
+        lastStepAtMs = nowMs
         return currentPercent
     }
 
-    private fun stepUp(): Int? {
+    private fun stepUp(nowMs: Long): Int? {
         if (currentPercent >= ceilingPercent) return null
         currentPercent = (currentPercent + stepPercent).coerceAtMost(ceilingPercent)
+        lastStepAtMs = nowMs
         return currentPercent
     }
 }

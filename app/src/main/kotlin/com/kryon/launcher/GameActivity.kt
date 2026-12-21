@@ -186,9 +186,9 @@ data class PendingLaunchConfig(
     /** True only when a voice-chat mod (Simple Voice Chat / Plasmo) is active on this instance. */
     val hasVoiceMod: Boolean = false,
     /**
-     * P1 DRS: true only when the launch gates all passed (setting on, Potato
-     * or Low tier, no active shader pack). GameActivity then runs the
-     * dynamic-resolution controller against [scalePercent] as the ceiling.
+     * DRS: true when the per-profile setting is on (v0.7.21: every tier,
+     * shaders included). GameActivity runs the dynamic-resolution controller
+     * against [scalePercent] as the hard ceiling.
      */
     val dynamicResolution: Boolean = false
 )
@@ -711,7 +711,15 @@ class GameActivity : ComponentActivity() {
                 // ended (bounded by the slider, which stays the ceiling).
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!config.dynamicResolution || !firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
-                    val controller = DynamicScaleController(ceilingPercent = activeScalePercent)
+                    //10 s step cooldown: a phone whose steady state is below
+                    // the60 FPS budget (30 FPS =33 ms, permanently "slow")
+                    // would otherwise fire setFixedSize every ~2 s — a resize
+                    // storm that killed the surface on the Galaxy A14 field
+                    // unit (black screen, FPS chip still counting).
+                    val controller = DynamicScaleController(
+                        ceilingPercent = activeScalePercent,
+                        minStepIntervalMs = 10_000L
+                    )
                     val stateFile = File(config.workingDir, "dynamic_scale.txt")
                     val persisted = runCatching {
                         stateFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
@@ -728,11 +736,14 @@ class GameActivity : ComponentActivity() {
                         }
                         appendLog("Dynamic resolution: resuming ${startScale}% (last stable scale)")
                     }
-                    // Loading grace: the first seconds are world-load, not
-                    // rendering — sampling them would drop the scale to the
-                    // floor before the first real frame budget exists.
-                    delay(5000)
-                    while (true) {
+                    // Loading grace: the first half-minute is world-load,
+                    // not rendering — sampling it (or resizing the surface
+                    // during terrain generation) risks the scale floor before
+                    // the first real frame budget exists, and mid-load
+                    // resizes are exactly where Mali surfaces give up.
+                    delay(30_000)
+                    var drsDisabled = false
+                    while (!drsDisabled) {
                         delay(1000)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                         if (fps <= 0) continue
@@ -740,6 +751,7 @@ class GameActivity : ComponentActivity() {
                         val newScale = controller.onSample(frameTimeMs) ?: continue
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
+                        val previousScale = activeScalePercent
                         activeScalePercent = newScale
                         val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
                         val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
@@ -755,6 +767,33 @@ class GameActivity : ComponentActivity() {
                             "Dynamic resolution: ${controller.ceilingPercent}% -> ${newScale}% " +
                                 "(${fps} FPS, ${frameTimeMs.toInt()} ms/frame)"
                         )
+                        // Health check: give the resize1.5 s, then verify the
+                        // surface still produces frames. If it died (the A14
+                        // black-screen signature: resize -> dead surface),
+                        // revert to the previous scale ONCE and switch DRS off
+                        // for the rest of the session — a broken screen is
+                        // never an acceptable trade for FPS.
+                        delay(1500)
+                        val surfaceAlive = runCatching { view.holder.surface.isValid }.getOrDefault(false)
+                        val fpsAfter = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                        if (!surfaceAlive || fpsAfter <= 0) {
+                            activeScalePercent = previousScale
+                            controller.resumeAt(previousScale)
+                            runCatching {
+                                val back = SurfaceScaleHelper.computeScaledSize(
+                                    CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1),
+                                    CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1),
+                                    previousScale
+                                )
+                                view.holder.setFixedSize(back.gameWidth, back.gameHeight)
+                                stateFile.writeText(previousScale.toString())
+                            }
+                            drsDisabled = true
+                            appendLog(
+                                "Dynamic resolution: step to ${newScale}% lost the surface " +
+                                    "(fps=$fpsAfter) — reverted to ${previousScale}%, DRS off for this session."
+                            )
+                        }
                     }
                 }
 
