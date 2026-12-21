@@ -132,15 +132,20 @@ object GpuProbe {
         } finally {
             // Best-effort teardown; every step is individually guarded so a
             // half-initialized driver cannot turn cleanup into a crash.
+            // Locals first: smart casts on captured vars inside the lambda
+            // are not allowed for vars mutated earlier in the function.
+            val d = display
+            val c = eglContext
+            val sf = surface
             runCatching {
-                if (display != null && display != EGL14.EGL_NO_DISPLAY) {
+                if (d != null && d != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(
-                        display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT
+                        d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT
                     )
-                    eglContext?.let { if (it != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, it) }
-                    surface?.let { if (it != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, it) }
+                    if (c != null && c != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(d, c)
+                    if (sf != null && sf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(d, sf)
                     EGL14.eglReleaseThread()
-                    EGL14.eglTerminate(display)
+                    EGL14.eglTerminate(d)
                 }
             }
         }
