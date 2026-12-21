@@ -12,7 +12,11 @@ enum class ModLoader(val displayName: String, val modrinthSlug: String) {
 enum class ResourceKind(val folderName: String, val displayName: String) {
     MOD("mods", "Mod"),
     SHADER("shaderpacks", "Shader"),
-    RESOURCE_PACK("resourcepacks", "Resource Pack")
+    RESOURCE_PACK("resourcepacks", "Resource Pack"),
+    // Phase 2: search-only kind — a modpack never installs INTO a profile's
+    // resource folder; it becomes its own profile (folderName only exists so
+    // createInstance's mkdirs loop stays exhaustive).
+    MODPACK("modpacks", "Modpack")
 }
 
 @Serializable

@@ -38,6 +38,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.modplatform.ModInstallCoordinator
+import com.kryon.launcher.core.modplatform.MrpackIndex
 import com.kryon.launcher.core.modplatform.MrpackInstaller
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
@@ -2531,7 +2532,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 ModSearchQuery(
                     query = state.searchQuery,
                     resourceKind = state.searchResourceKind,
-                    minecraftVersion = active?.minecraftVersion,
+                    // A modpack brings its OWN Minecraft version — filtering the
+                    // search by the active profile would hide valid packs.
+                    minecraftVersion = if (state.searchResourceKind == ResourceKind.MODPACK) {
+                        null
+                    } else {
+                        active?.minecraftVersion
+                    },
                     modLoader = active?.modLoader
                 )
             )
@@ -2546,7 +2553,129 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Phase 2 — Modrinth modpack (.mrpack) -> NEW profile. The pack's index
+     * carries its own Minecraft version and loader, so the instance is created
+     * from `modrinth.index.json` BEFORE the pack files land (the Phase 1
+     * import instead installs into an existing profile). Fabric and Vanilla
+     * only: a Forge/NeoForge pack fails with an honest message instead of
+     * producing an unbootable profile the launcher has no runtime for.
+     */
+    private fun installModpackAsNewInstance(project: ModProject) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
+            operationMutex.withLock {
+                _uiState.update {
+                    it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Preparing ${project.title}...")
+                }
+                var createdInstanceId: String? = null
+                val dlDir = File(app.cacheDir, "modpack-${project.projectId}")
+                try {
+                    if (_uiState.value.instances.any { it.name.equals(project.title, ignoreCase = true) }) {
+                        _uiState.update { it.copy(statusBanner = "You already have a profile for ${project.title}.") }
+                        return@withLock
+                    }
+                    val versions = app.modrinthClient.getCompatibleVersions(
+                        projectIdOrSlug = project.projectId,
+                        minecraftVersion = null,
+                        modLoader = null,
+                        resourceKind = ResourceKind.MODPACK
+                    ).getOrElse { err ->
+                        _uiState.update { it.copy(statusBanner = "Version lookup failed: ${err.message}") }
+                        return@withLock
+                    }
+                    val artifact = versions.firstNotNullOfOrNull { v ->
+                        v.files.firstOrNull { f -> f.fileName.endsWith(".mrpack", ignoreCase = true) }
+                    } ?: run {
+                        _uiState.update { it.copy(statusBanner = "${project.title}: no .mrpack file found.") }
+                        return@withLock
+                    }
+
+                    _uiState.update { it.copy(statusBanner = "Downloading ${project.title}...") }
+                    dlDir.mkdirs()
+                    val packFile = app.modrinthClient.downloadArtifact(artifact, dlDir).getOrElse { err ->
+                        _uiState.update { it.copy(statusBanner = "Download failed: ${err.message}") }
+                        return@withLock
+                    }
+
+                    // Read the pack index FIRST: it decides the new profile's
+                    // Minecraft version and loader — the installer needs the
+                    // instance to already exist.
+                    val index = java.util.zip.ZipFile(packFile).use { zip ->
+                        val entry = zip.getEntry("modrinth.index.json")
+                            ?: error("Not a Modrinth pack: missing modrinth.index.json")
+                        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                            .decodeFromString(
+                                MrpackIndex.serializer(),
+                                zip.getInputStream(entry).readBytes().decodeToString()
+                            )
+                    }
+                    val mcVersion = index.dependencies["minecraft"]
+                        ?.substringBefore('-')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: run {
+                            _uiState.update { it.copy(statusBanner = "${project.title}: pack declares no Minecraft version.") }
+                            return@withLock
+                        }
+                    val loaderKey = index.dependencies.keys.firstOrNull { !it.equals("minecraft", ignoreCase = true) }
+                    val loader = MrpackInstaller.loaderForPackKey(loaderKey) ?: run {
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = "${project.title} needs " +
+                                    "${(loaderKey ?: "an unknown loader").replace('-', ' ')} — " +
+                                    "Kryon runs Fabric + Vanilla packs only."
+                            )
+                        }
+                        return@withLock
+                    }
+
+                    _uiState.update { it.copy(statusBanner = "Creating profile for ${project.title}...") }
+                    val instance = app.instanceManager.createInstance(project.title, mcVersion, loader)
+                    createdInstanceId = instance.id
+
+                    val summary = MrpackInstaller().install(packFile, app.instanceManager.instanceDir(instance.id)) { done, total ->
+                        _installProgress.value = InstallProgress("Installing pack files...", done, total.coerceAtLeast(1))
+                    }
+
+                    val msg = when {
+                        summary.failed.isEmpty() && summary.installedFiles > 0 ->
+                            "${summary.packName} installed as a new profile (${summary.installedFiles} files)."
+                        summary.failed.isEmpty() ->
+                            "${summary.packName}: profile created but nothing new to install."
+                        else ->
+                            "${summary.packName}: ${summary.failed.size} file(s) failed " +
+                                "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }})."
+                    }
+                    _uiState.update {
+                        it.copy(instances = app.instanceManager.listInstances(), statusBanner = msg)
+                    }
+                    selectInstance(instance.id)
+                } catch (err: Throwable) {
+                    // Roll back the half-made profile — a broken instance in the
+                    // list is worse than no instance at all.
+                    createdInstanceId?.let { id -> runCatching { app.instanceManager.deleteInstance(id) } }
+                    _uiState.update {
+                        it.copy(statusBanner = "Modpack install failed: ${err.message ?: "unreadable pack"}")
+                    }
+                } finally {
+                    runCatching { dlDir.deleteRecursively() }
+                    _installProgress.value = null
+                    _uiState.update { it.copy(isInstallingItem = false, isBusyOperation = false) }
+                }
+            }
+        }
+    }
+
     fun installModrinthProject(project: ModProject) {
+        // Phase 2: modpacks create their OWN profile from the pack index and
+        // never touch the active one (they don't even require it to exist).
+        if (project.resourceKind == ResourceKind.MODPACK) {
+            installModpackAsNewInstance(project)
+            return
+        }
         val instance = _uiState.value.activeInstance ?: return
         if (project.resourceKind == ResourceKind.MOD && instance.modLoader == ModLoader.VANILLA) {
             _uiState.update {

@@ -342,7 +342,8 @@ fun DiscoverScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = { onInstallProject(project) },
-                                enabled = !state.isInstallingItem && !state.isBusyOperation && active != null,
+                                enabled = !state.isInstallingItem && !state.isBusyOperation &&
+                                    (active != null || project.resourceKind == ResourceKind.MODPACK),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {

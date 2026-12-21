@@ -39,6 +39,19 @@ class ModrinthClientTest {
     }
 
     @Test
+    fun `modpack search facets as project_type modpack without a version or loader filter`() {
+        val client = ModrinthClient()
+        val facets = client.buildFacetsJson(
+            ModSearchQuery(query = "fabulously optimised", resourceKind = ResourceKind.MODPACK)
+        )
+
+        assertTrue(facets.contains("project_type:modpack"))
+        // The pack brings its own Minecraft version — no versions:/categories: facets.
+        assertFalse(facets.contains("versions:"))
+        assertFalse(facets.contains("categories:"))
+    }
+
+    @Test
     fun `coordinator does not report an existing mod ready when a required dependency is unavailable`() = runBlocking {
         val modsDir = tempFolder.newFolder("missing-dependency")
         val existingParent = File(modsDir, "parent-1.0.jar").apply { writeText("jar") }

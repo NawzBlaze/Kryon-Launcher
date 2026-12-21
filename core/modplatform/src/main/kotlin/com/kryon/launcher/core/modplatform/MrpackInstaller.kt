@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.modplatform
 
+import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.NetworkRetry
 import java.io.File
 import java.security.MessageDigest
@@ -201,6 +202,17 @@ class MrpackInstaller(
         internal const val ENV_UNSUPPORTED = "unsupported"
 
         /** Canonicalizes `relativePath` under `root`; null when it escapes (zip-slip). */
+        /**
+         * Pack dependency key -> launcher loader. The launcher ships Fabric +
+         * Vanilla only, so forge/neoforge/quilt keys return null while the caller
+         * keeps the raw key for an honest error message.
+         */
+        internal fun loaderForPackKey(key: String?): ModLoader? = when (key) {
+            null -> ModLoader.VANILLA
+            "fabric-loader" -> ModLoader.FABRIC
+            else -> null
+        }
+
         internal fun resolveInside(root: File, relativePath: String): File? {
             if (relativePath.isBlank()) return null
             // Normalize separators; the spec always uses forward slashes.
