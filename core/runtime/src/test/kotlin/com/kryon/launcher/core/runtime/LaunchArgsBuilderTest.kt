@@ -144,6 +144,12 @@ class LaunchArgsBuilderTest {
         // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
         // "2: only textures which one size > 512 are / 2").
         assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
+        // P1 DRS env contract: Potato tier + default-on setting tells the game
+        // process that dynamic resolution is live, its50% floor, and the tier
+        // (KryonViewModel's launch-config DRS gate reads KRYON_TIER).
+        assertEquals("1", gl4esSpec.environment["KRYON_DYNAMIC_SCALE"])
+        assertEquals("50", gl4esSpec.environment["KRYON_MIN_SCALE"])
+        assertEquals("POTATO", gl4esSpec.environment["KRYON_TIER"])
         assertTrue(gl4esSpec.jvmArgs.contains(
             "-javaagent:/data/authlib-injector.jar=https://authserver.ely.by/api/authlib-injector"
         ))

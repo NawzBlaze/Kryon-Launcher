@@ -69,8 +69,12 @@ object PotatoOptimizer {
         // MediaTek Helio P/G entry + old MT67xx (Mali-G51/G52 entry class)
         "mt6735", "mt6737", "mt6739", "mt6750", "mt6753", "mt6757",
         "mt6761", "mt6762", "mt6765", "mt6768", "mt6769", "mt6771",
-        // Unisoc entry platforms
+        // Unisoc entry platforms. ums92/ums93 cover the ums9230/ums9310 boards
+        // (T606/T608/T612/T616/T618-class: 4 GB T616 phones were invisible here
+        // and stranded on Balanced at ~26 FPS); bare t606/t612/t616/t618 catch
+        // the model strings Android reports for them (e.g. "sm-t606").
         "sc9863a", "sc9832e", "ums31", "ums63", "ums71", "ums89", "ums96",
+        "ums92", "ums93", "t606", "t612", "t616", "t618",
         // Samsung entry Exynos, HiSilicon entry Kirin
         "exynos7870", "exynos7880", "exynos7904", "exynos850",
         "kirin659", "kirin710",
@@ -106,21 +110,24 @@ object PotatoOptimizer {
         // (P0-C 7.3) — driver memory for Zink/MobileGlues/gl4es lives OUTSIDE the
         // JVM heap and can trigger LMKD kills if the heap eats all free RAM.
         val renderer = when {
-            // Android Go certification is the strongest weak-GPU signal — keep the
-            // proven compatibility wrapper on those devices.
-            device.isLowRamDevice -> RendererBackend.GL4ES
-            // Old GLES2-era stacks (pre-Android 10) and 32-bit processes can't run
+            // 32-bit processes and old GLES2-era stacks (pre-Android 10) can't run
             // the core-profile backends reliably (32-bit packs also lack the modern
-            // libraries) — keep the compatibility wrapper there too.
-            device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            // libraries) — keep the compatibility wrapper there.
             !device.is64Bit -> RendererBackend.GL4ES
+            device.androidApiLevel < 29 -> RendererBackend.GL4ES
+            device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
             // Mali on the weak tiers: GL4ES has well-known Mali quirks and MobileGlues
             // costs more than it wins below Balanced. NG-GL4ES reports GL 3.1 over the
             // GPU's native GLES 3.1 (P0-A renderer matrix: Mali potato/low → NG-GL4ES).
             device.gpuVendor == GpuVendor.MALI &&
                 (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) ->
                 RendererBackend.NG_GL4ES
-            device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
+            // NOTE: the old `isLowRamDevice -> GL4ES` rule is gone on purpose.
+            // Android Go hardware is 64-bit, API 29+, GLES3-capable — but GL4ES
+            // reports GL 2.1, which makes Sodium refuse to start and disables
+            // FSR1, i.e. the rule cost the target class its two biggest FPS
+            // levers while buying only a compatibility wrapper those devices
+            // do not need (the API<29 rule still catches genuine old stacks).
             // Everything modern gets MobileGlues: GL4ES emulates GL 1.2 on top of
             // GLES and costs 30-50% frame time on current Minecraft. Routing
             // non-Fabric tiers through GL4ES made Balanced bench BELOW High
@@ -212,9 +219,9 @@ object PotatoOptimizer {
             totalRamMb = device.totalRamMb
         )
 
-        // Same predicate as buildJvmArgs: big-enough heaps on 64-bit get G1
-        // (short young pauses), tiny/32-bit heaps keep Serial. Keep in sync.
-        val gcName = if (!device.is64Bit || finalHeapMb <= 1024) "SerialGC" else "G1GC"
+        // Same predicate as buildJvmArgs: every 64-bit device runs G1 (tiny or
+        // lean profile by heap size); 32-bit keeps Serial. Keep in sync.
+        val gcName = if (!device.is64Bit) "SerialGC" else "G1GC"
 
         val tips = buildList {
             when (tier) {
@@ -312,9 +319,23 @@ object PotatoOptimizer {
         // (mostly dead objects → tiny), so the same burst costs 10-30 ms.
         // This is also why Balanced felt steadier on the same phone: it always
         // ran G1, while Potato/Low forced Serial. Pojav/Zalith ship G1 too.
-        // Serial stays where it wins: 32-bit ABIs and tiny (≤1 GB) heaps, where
-        // G1's bookkeeping costs more than it saves.
-        val leanGc = !is64Bit || heapMb <= 1024
+        // Serial stays only where it wins: 32-bit ABIs (G1's bookkeeping costs
+        // more than it saves in a 32-bit process). Heaps <= 1 GB on 64-bit now
+        // run a TINY G1 profile instead of Serial: even a 512 MB heap's Serial
+        // young collection copies the whole eden (the documented "40 → 2 FPS
+        // for 1-2 s while walking" hitch), and G1 with 4M regions / a 20 ms
+        // target keeps those pauses at 10-30 ms.
+        val serialGc = !is64Bit
+        fun g1TinyArgs(): List<String> = listOf(
+            "-XX:+UseG1GC",
+            "-XX:ParallelGCThreads=2",
+            "-XX:ConcGCThreads=1",
+            "-XX:MaxGCPauseMillis=20",
+            "-XX:G1HeapRegionSize=4M",
+            "-XX:G1ReservePercent=25",
+            "-XX:InitiatingHeapOccupancyPercent=40",
+            "-XX:+UseStringDeduplication"
+        )
         fun g1LeanArgs(): List<String> {
             val gcThreads = (cpuCores / 2).coerceIn(2, 4)
             return listOf(
@@ -339,46 +360,47 @@ object PotatoOptimizer {
 
         return when (tier) {
             PerformanceTier.POTATO -> base + buildList {
-                if (leanGc) add("-XX:+UseSerialGC") else addAll(g1LeanArgs())
-                // C1-only JIT and a single compiler thread: on 1-2 GB / 32-bit SoCs the C2 compiler
-                // threads compete with the render loop exactly during startup world generation.
-                // Gated to ≤2.6 GB RAM: a 4 GB phone forced into Potato keeps full tiered JIT —
-                // C1-only there showed up as "Potato can't hold 60 FPS" on mid-range SoCs.
-                if (totalRamMb == null || totalRamMb <= 2600) {
+                if (serialGc) add("-XX:+UseSerialGC")
+                else if (heapMb <= 1024) addAll(g1TinyArgs())
+                else addAll(g1LeanArgs())
+                // C1-only JIT gate (was ≤2600 MB): the old gate put C1-only on
+                // exactly the 2-3 GB target class, and C1-only trades 20-40%
+                // steady-state FPS (project gate: avg ≥45 FPS @ RD4 needs C2 on
+                // these phones). Now only 32-bit ABIs and ≤1.7 GB devices stay
+                // C1-only; everything else compiles hot loops to C2 with a
+                // shortened warmup (Tier3 at 2000 like Balanced/High, explicit
+                // Tier4 at 10000) and a 64m code cache so full-tiered C2 never
+                // saturates it mid-session (a full cache sweeps and recompiles
+                // = the "settles then dips" pattern).
+                val c1Only = serialGc || (totalRamMb != null && totalRamMb <= 1700)
+                if (c1Only) {
                     add("-XX:TieredStopAtLevel=1")
                     add("-XX:CICompilerCount=1")
                     add("-XX:ReservedCodeCacheSize=32m")
                 } else {
-                    // Full tiered on 4GB+ potato (field report: "17 FPS at the
-                    // start, only settles at ~30 after minutes"): shorten the
-                    // warmup window — Tier3 compiles at2000 (the same value
-                    // Balanced/High ship) instead of the default5000, a third
-                    // compiler thread finishes hot loops sooner, and the code
-                    // cache grows to48m so full-tiered C2 never saturates it
-                    // mid-session (a full cache sweeps and recompiles = dips).
                     add("-XX:Tier3CompileThreshold=2000")
-                    add("-XX:CICompilerCount=3")
-                    add("-XX:ReservedCodeCacheSize=48m")
+                    add("-XX:Tier4InvocationThreshold=10000")
+                    add("-XX:CICompilerCount=2")
+                    add("-XX:ReservedCodeCacheSize=64m")
                 }
                 add("-XX:MaxMetaspaceSize=256m")
                 add("-XX:MaxTenuringThreshold=15")
                 add("-XX:SurvivorRatio=8")
             }
             PerformanceTier.LOW -> {
-                val lowBase = if (leanGc) {
-                    listOf(
+                val lowGcArgs = when {
+                    serialGc -> listOf(
                         "-XX:+UseSerialGC",
-                        "-XX:MaxMetaspaceSize=320m",
-                        "-XX:ReservedCodeCacheSize=48m",
                         "-XX:MaxTenuringThreshold=15",
                         "-XX:SurvivorRatio=8"
                     )
-                } else {
-                    g1LeanArgs() + listOf(
-                        "-XX:MaxMetaspaceSize=320m",
-                        "-XX:ReservedCodeCacheSize=48m"
-                    )
+                    heapMb <= 1024 -> g1TinyArgs()
+                    else -> g1LeanArgs()
                 }
+                val lowBase = lowGcArgs + listOf(
+                    "-XX:MaxMetaspaceSize=320m",
+                    "-XX:ReservedCodeCacheSize=48m"
+                )
                 if (is64Bit && cpuCores >= 4) {
                     // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and
                     // ticks run at full speed; Tier3 at2000 (same as Balanced)

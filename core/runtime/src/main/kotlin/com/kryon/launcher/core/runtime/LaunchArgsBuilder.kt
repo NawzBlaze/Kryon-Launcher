@@ -411,6 +411,19 @@ object LaunchArgsBuilder {
                 put("LD_LIBRARY_PATH", ldLibraryPath)
             }
             put("KRYON_RESOLUTION_SCALE", instance.settings.resolutionScalePercent.toString())
+            // P1 Dynamic Resolution Scaling: tell the game process that the
+            // launcher-side controller is live and where its floor is. The
+            // stepping itself happens through the SurfaceView resize path —
+            // KRYON_RESOLUTION_SCALE above is launch-time only and stays the
+            // hard ceiling (the controller never renders above it).
+            val drsTier = plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW
+            if (instance.settings.dynamicResolution && drsTier) {
+                put("KRYON_DYNAMIC_SCALE", "1")
+                put("KRYON_MIN_SCALE", "50")
+            }
+            // The launch config's DRS gate needs the tier outside this builder
+            // (KryonViewModel builds PendingLaunchConfig after the spec exists).
+            put("KRYON_TIER", plan.tier.name)
         }
 
         return LaunchSpec(

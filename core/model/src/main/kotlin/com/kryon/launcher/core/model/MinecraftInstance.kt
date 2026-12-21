@@ -51,7 +51,16 @@ data class InstanceSettings(
      * menu's game-mode switcher works (level.dat is only read at world load).
      * Java Edition has no achievements lockout for cheats; set false to opt out.
      */
-    val enableCheatsOnLaunch: Boolean = true
+    val enableCheatsOnLaunch: Boolean = true,
+    /**
+     * P1 Dynamic Resolution Scaling (field brief): while on, the game surface
+     * may step DOWN from this profile's resolution scale in heavy scenes to
+     * hold the frame budget, and step back up when the scene calms — never
+     * above the slider value. The launcher only enables it on the Potato/Low
+     * tiers and while no shader pack is active (both enforced at launch).
+     * Defaults on; instances saved before the field existed keep the default.
+     */
+    val dynamicResolution: Boolean = true
 )
 
 @Serializable
