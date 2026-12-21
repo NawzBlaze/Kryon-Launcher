@@ -1028,6 +1028,10 @@ class GameActivity : ComponentActivity() {
                                 layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
                                 ControlLayoutStore.save(filesDir, layoutConfig)
                             },
+                            onAdjustLookSensitivity = { newSens ->
+                                layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                            },
                             onToggleConsole = { showConsole = !showConsole },
                             onExitGame = {
                                 if (isPreviewOnly || jvmExitedCode != null) {

@@ -42,6 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -464,6 +466,7 @@ fun BoxScope.BedrockQuickMenu(
     onEnterEditMode: () -> Unit,
     onToggleFps: () -> Unit,
     onToggleConsole: () -> Unit,
+    onAdjustLookSensitivity: (Float) -> Unit,
     onExitGame: () -> Unit
 ) {
     var showGamemode by remember { mutableStateOf(false) }
@@ -636,6 +639,28 @@ fun BoxScope.BedrockQuickMenu(
                     ) {
                         onDismiss()
                         onToggleConsole()
+                    }
+                }
+                // Live look-sensitivity ±0.1x (the full slider lives in the
+                // HUD editor; this is the mid-game kam/jyada control). Same
+                // 0.1–5.0 clamp the touch path enforces; rounded to 1 decimal
+                // so the stored value never drifts (0.30000000000000004).
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    QuickGridTile(
+                        icon = Icons.Default.Remove,
+                        label = "Look − ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val next = (layoutConfig.lookSensitivity - 0.1f).coerceIn(0.1f, 5.0f)
+                        onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Add,
+                        label = "Look + ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val next = (layoutConfig.lookSensitivity + 0.1f).coerceIn(0.1f, 5.0f)
+                        onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
                     }
                 }
                 // Opens the game-mode page; the command itself runs after the
