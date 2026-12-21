@@ -689,7 +689,8 @@ class GameActivity : ComponentActivity() {
                         "sodium" in n || "iris" in n
                     } == true
                 }.getOrDefault(false)
-                val abState = RendererAutoPick.read(config.workingDir)
+                val abDir = File(config.workingDir)
+                val abState = RendererAutoPick.read(abDir)
                 when {
                     abState == null && !hasGl3Mod && avg < RendererAutoPick.TARGET_FPS -> {
                         val current = RendererBackend.entries.firstOrNull { it.id == config.rendererId }
@@ -701,7 +702,7 @@ class GameActivity : ComponentActivity() {
                             probe?.esMinor ?: 0
                         )
                         if (current != RendererBackend.AUTO && alt != null) {
-                            RendererAutoPick.writeFlipPending(config.workingDir, current, avg, alt)
+                            RendererAutoPick.writeFlipPending(abDir, current, avg.toInt(), alt)
                             // Clear the benchmark marker so the B-leg session
                             // re-measures instead of skipping on the marker.
                             runCatching { resultFile.delete() }
@@ -719,26 +720,22 @@ class GameActivity : ComponentActivity() {
 
                     abState?.get("phase") == "flip_pending" -> {
                         // This session was the B leg (its marker was cleared).
-                        val avgA = abState["avgA"]?.toIntOrNull() ?: avg
+                        val avgA = abState["avgA"]?.toIntOrNull() ?: avg.toInt()
                         val rendererA = runCatching {
                             RendererBackend.valueOf(abState["rendererA"] ?: "")
                         }.getOrNull()
                         val rendererB = runCatching {
                             RendererBackend.valueOf(abState["rendererB"] ?: "")
                         }.getOrNull()
-                        val winner = when {
-                            rendererA == null || rendererB == null -> null
-                            avg >= avgA -> rendererB
-                            else -> rendererA
-                        }
-                        if (winner != null) {
-                            RendererAutoPick.writeDone(config.workingDir, abState, avg, winner)
+                        if (rendererA != null && rendererB != null) {
+                            val winner = if (avg >= avgA) rendererB else rendererA
+                            RendererAutoPick.writeDone(abDir, abState, avg.toInt(), winner)
                             appendLog(
                                 "Renderer A/B done: A=${rendererA.name} ${avgA} FPS vs " +
-                                    "B=${rendererB.name} ${avg} FPS → ${winner.name} (applies next launch)."
+                                    "B=${rendererB.name} ${avg.toInt()} FPS → ${winner.name} (applies next launch)."
                             )
                         } else {
-                            RendererAutoPick.cancel(config.workingDir)
+                            RendererAutoPick.cancel(abDir)
                             appendLog("Renderer A/B: unreadable state — cancelled.")
                         }
                     }

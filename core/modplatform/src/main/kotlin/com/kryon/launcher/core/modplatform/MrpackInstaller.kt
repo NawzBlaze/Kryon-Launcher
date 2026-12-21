@@ -207,7 +207,7 @@ class MrpackInstaller(
          * Vanilla only, so forge/neoforge/quilt keys return null while the caller
          * keeps the raw key for an honest error message.
          */
-        internal fun loaderForPackKey(key: String?): ModLoader? = when (key) {
+        fun loaderForPackKey(key: String?): ModLoader? = when (key) {
             null -> ModLoader.VANILLA
             "fabric-loader" -> ModLoader.FABRIC
             else -> null
