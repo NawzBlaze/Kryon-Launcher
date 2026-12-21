@@ -131,6 +131,7 @@ import com.kryon.launcher.core.runtime.BenchmarkStats
 import com.kryon.launcher.core.runtime.GlfwInputMapper
 import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
@@ -183,7 +184,13 @@ data class PendingLaunchConfig(
     /** True when the launch needs a Microsoft/Ely.by session token from the account store. */
     val needsSessionToken: Boolean = false,
     /** True only when a voice-chat mod (Simple Voice Chat / Plasmo) is active on this instance. */
-    val hasVoiceMod: Boolean = false
+    val hasVoiceMod: Boolean = false,
+    /**
+     * P1 DRS: true only when the launch gates all passed (setting on, Potato
+     * or Low tier, no active shader pack). GameActivity then runs the
+     * dynamic-resolution controller against [scalePercent] as the ceiling.
+     */
+    val dynamicResolution: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -682,9 +689,74 @@ class GameActivity : ComponentActivity() {
             // Floor 50 → 35: the low-end shader path passes 40% (FSR1 upscales the
             // result). Manual slider values are still ≥50 by construction.
             val scalePercent = config.scalePercent.coerceIn(35, 100)
+            // P1 DRS: the LIVE scale. Starts at the user's pinned value (the
+            // hard quality ceiling) and only ever steps down toward the
+            // controller's50% floor. Every surface/touch path reads THIS so
+            // the buffer size, CallbackBridge.windowWidth and the input
+            // mapping can never disagree after a step.
+            var activeScalePercent by remember { mutableStateOf(scalePercent) }
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
+
+                // P1 Dynamic Resolution Scaling (field brief, biggest lever):
+                // the engine already exposes REAL rendered frames via
+                // CallbackBridge.getCurrentFps (the FPS chip and the
+                // auto-benchmark sample the same counter), so DRS reads it
+                // once a second — measured, zero native swap-hook changes.
+                // 30-sample EMA of frame time; down a5% step when > 16.6 ms
+                // twice running, up when < 13 ms four times running; range
+                // [50%, user's pinned scale]. The last stable scale persists
+                // per instance so the next session resumes where this one
+                // ended (bounded by the slider, which stays the ceiling).
+                LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
+                    if (!config.dynamicResolution || !firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                    val controller = DynamicScaleController(ceilingPercent = activeScalePercent)
+                    val stateFile = File(config.workingDir, "dynamic_scale.txt")
+                    val persisted = runCatching {
+                        stateFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+                    }.getOrNull()
+                    val startScale = persisted?.let { controller.resumeAt(it) }
+                    if (startScale != null && startScale < activeScalePercent) {
+                        activeScalePercent = startScale
+                        val view = gameSurfaceView
+                        if (view != null) {
+                            val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
+                            val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
+                            val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, startScale)
+                            view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                        }
+                        appendLog("Dynamic resolution: resuming ${startScale}% (last stable scale)")
+                    }
+                    // Loading grace: the first seconds are world-load, not
+                    // rendering — sampling them would drop the scale to the
+                    // floor before the first real frame budget exists.
+                    delay(5000)
+                    while (true) {
+                        delay(1000)
+                        val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                        if (fps <= 0) continue
+                        val frameTimeMs = 1000.0 / fps
+                        val newScale = controller.onSample(frameTimeMs) ?: continue
+                        if (newScale == activeScalePercent) continue
+                        val view = gameSurfaceView ?: continue
+                        activeScalePercent = newScale
+                        val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
+                        val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
+                        val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, newScale)
+                        // Same path as the initial sizing: setFixedSize →
+                        // surfaceChanged → CallbackBridge.windowWidth/Height →
+                        // nativeSendScreenSize — so the game resize and the
+                        // touch mapping (viewToGameCoords reads windowWidth)
+                        // stay coherent with the buffer automatically.
+                        view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                        runCatching { stateFile.writeText(newScale.toString()) }
+                        appendLog(
+                            "Dynamic resolution: ${controller.ceilingPercent}% -> ${newScale}% " +
+                                "(${fps} FPS, ${frameTimeMs.toInt()} ms/frame)"
+                        )
+                    }
+                }
 
                 AndroidView(
                     factory = { ctx ->
@@ -696,7 +768,7 @@ class GameActivity : ComponentActivity() {
                                 val physW = v.width
                                 val physH = v.height
                                 if (physW > 0 && physH > 0) {
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, activeScalePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -711,7 +783,7 @@ class GameActivity : ComponentActivity() {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
                                     val physW = width.coerceAtLeast(1)
                                     val physH = height.coerceAtLeast(1)
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, scalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, activeScalePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight

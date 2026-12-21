@@ -781,6 +781,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstanceDynamicResolution(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(dynamicResolution = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "Dynamic resolution on — heavy scenes borrow render scale to hold FPS, and give it back when calm."
+                        } else {
+                            "Dynamic resolution off — fixed render scale from your slider."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceGuiScale(guiScale: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -1870,7 +1890,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     environment = spec.environment,
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
-                    hasVoiceMod = hasVoiceMod
+                    hasVoiceMod = hasVoiceMod,
+                    // P1 DRS gate: setting on AND weak tier (tier arrives via
+                    // the spec env — the plan object itself is out of scope
+                    // here) AND no shader pack (shaders own the frame budget;
+                    // DRS fighting them only churns the surface).
+                    dynamicResolution = active.settings.dynamicResolution &&
+                        !shadersActive &&
+                        run { val t = spec.environment["KRYON_TIER"]; t == "POTATO" || t == "LOW" }
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {

@@ -81,6 +81,7 @@ fun SettingsScreen(
     onUpdateRenderDistance: (Int) -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
+    onToggleDynamicResolution: (Boolean) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -516,6 +517,28 @@ fun SettingsScreen(
                         valueRange = 50f..100f,
                         steps = 9
                     )
+                    // P1 DRS: the ceiling stays the slider above; in heavy
+                    // scenes the surface steps down5% at a time to hold the
+                    // frame budget and climbs back when the scene calms.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Dynamic Resolution", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Borrows render scale in heavy scenes to keep FPS up and restores it when calm — never above your slider value. Active on Minimal/Low profiles; turns itself off while shaders are on.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = activeInstance?.settings?.dynamicResolution ?: true,
+                            enabled = activeInstance != null,
+                            onCheckedChange = onToggleDynamicResolution
+                        )
+                    }
                     Text(
                         "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto" else "GUI $it" }}",
                         style = MaterialTheme.typography.bodySmall,
