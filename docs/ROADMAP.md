@@ -118,18 +118,18 @@ PVP Mode matters if basic play is19–30 FPS.
 - [x] Boost self-heal (Sodium missing → reinstall even if the flag says done)
       + visible outcome in the launch banner (success/failure was silent).
 
-### Phase 1 — Modpack engine (next, fixes FPS the packaged way)
+### Phase 1 — Modpack engine (code SHIPPED in v0.7.20; acceptance pending field)
 
 Deliverable: `.mrpack` install + **Kryon Performance Pack**.
 
-1. `.mrpack` reader: `modrinth.index.json` (files, hashes, dependencies),
+1. [x] `.mrpack` reader (`MrpackInstaller`: zip-slip guarded, hash-verified, per-file failure reasons): `modrinth.index.json` (files, hashes, dependencies),
    download with SHA-1/512 verification, `overrides/` extraction.
-2. Curated in-house packs, versioned in-repo: **Kryon Performance**
+2. [x] Curated in-house packs, versioned in-repo (`KryonPacks`): **Kryon Performance**
    (Sodium/Lithium/C2ME/Starlight/FerriteCore… — the boost catalog as a
    single atomic install with a friendly progress UI) and **Kryon Vanilla+**.
-3. Pack page in the instance flow: what it is, what it fixes ("late chunks"),
-   one-tap apply, verify step (all jars present + loader present).
-4. Acceptance: on the V2031-class phone, Performance Pack on = chunk pop-in
+3. [x] Pack page in the instance flow (+ "Import .mrpack file…" picker): what it is, what it fixes ("late chunks"),
+   one-tap apply with entry count, verify step (present-mods count in the banner).
+4. [ ] Acceptance (field, pending): on the V2031-class phone, Performance Pack on = chunk pop-in
    visibly reduced and FPS ≥ the Phase-0 build's, measured over a 10-minute
    walk; failures surface a readable reason, never a silent no-op.
 
@@ -170,8 +170,12 @@ budgets — desktop-only ideas, see `docs/AUDIT.md` §4.
 1. Quality-first cut order: render distance → cheap trims; never silently
    lower texture/shader quality.
 2. Never re-cap FPS at 60; engine ceiling stays 260.
-3. C1-only JIT stays gated to ≤2.6 GB RAM; GC gate stays heap-based
-   (Serial ≤1 GB/32-bit, G1 above).
+3. JIT/GC gates (updated v0.7.20): C1-only only on 32-bit or ≤1.7 GB
+   RAM — every 64-bit device above that runs full tiered C2; GC is
+   Serial on 32-bit only, G1 everywhere on 64-bit (tiny profile ≤1 GB,
+   lean above). Experimental JVM flags require
+   `-XX:+UnlockExperimentalVMOptions` in front of them (v0.7.19 field
+   crash) — every new flag ships with an order-sensitive test.
 4. Keep-list: AppCDS, memory budget, DisableExplicitGC, launch timeline
    markers, log redaction, `:game` isolation.
 5. Every perf claim = before/after field benchmark (`docs/BENCHMARK_LOG.md`).
