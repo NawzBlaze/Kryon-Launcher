@@ -48,33 +48,5 @@
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
             android:theme="@style/Theme.KryonLauncher" />
-        <!--
-            S3 remote start gate host: keeps the MQTT <inviteToken>/cmd
-            subscription alive while the launcher is idle so invited friends
-            can start the server. Started ONLY by explicit user opt-in
-            (Server dialog toggle); specialUse because the command channel
-            to invited friends is the point of the service.
-        -->
-        <service
-            android:name=".RemoteStartService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="MQTT control channel so invited friends can start this device's game server while the launcher is idle." />
-        </service>
-        <!-- Dedicated Minecraft server host (SERVER_ARCHITECTURE §2 v2): the
-             server JVM runs in-process via JLI inside this isolated process —
-             Android10+ blocks exec() of app-private binaries, and keeping the
-             JVM out of :game is what lets the owner play while hosting. -->
-        <service
-            android:name=".ServerHostService"
-            android:exported="false"
-            android:process=":server"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs the owner's Minecraft server JVM so friends can join while the launcher plays." />
-        </service>
     </application>
 </manifest>

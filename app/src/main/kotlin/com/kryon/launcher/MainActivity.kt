@@ -278,20 +278,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onInstallJre = viewModel::installCompleteRuntime,
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
                         onBlockedPlay = viewModel::reportLaunchBlocked,
-                        onStartServer = viewModel::serverStart,
-                        onStopServer = viewModel::serverStop,
-                        onSyncCheck = viewModel::syncCheckBackups,
-                        onSyncRestore = viewModel::syncRestoreBackup,
-                        onSnapshotNow = viewModel::serverSnapshotNow,
-                        onToggleRemoteStart = viewModel::toggleRemoteStart,
-                        onUpdateServerMotd = viewModel::updateInstanceServerMotd,
-                        onUpdateServerEngine = viewModel::updateInstanceServerEngine,
-                        onUpdateServerCrossplay = viewModel::updateInstanceServerCrossplay,
-                        onUpdateServerVersionBridge = viewModel::updateInstanceServerVersionBridge,
-                        onPickWorld = viewModel::updateInstanceServerWorld,
-                        listWorlds = viewModel::listInstanceWorlds,
-                        onToggleRemoteFriend = viewModel::setRemoteFriendAllowed,
-                        onRemoteStart = viewModel::remoteOwnerRequest
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,
