@@ -38,11 +38,13 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.modplatform.ModInstallCoordinator
+import com.kryon.launcher.core.modplatform.MrpackIndex
 import com.kryon.launcher.core.modplatform.MrpackInstaller
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
@@ -1555,10 +1557,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     mod.fileName.contains("iris", ignoreCase = true)
                 )
         }
+        // P3 renderer A/B (renderer_ab.txt): flip_pending launches the B leg,
+        // done launches the measured winner. Applied ONLY when hasGl3Mod did
+        // not force MobileGlues — Sodium/Iris hard-require it and a performance
+        // pick must never break the shader stack.
         val requestedRenderer = when {
             hasGl3Mod -> RendererBackend.MOBILE_GLUES
-            instance.settings.renderer == RendererBackend.AUTO -> plan.recommendedRenderer
-            else -> instance.settings.renderer
+            else -> RendererAutoPick.effectiveRenderer(
+                dir,
+                if (instance.settings.renderer == RendererBackend.AUTO) {
+                    plan.recommendedRenderer
+                } else {
+                    instance.settings.renderer
+                }
+            )
         }
         // One-shot self-heal armed by checkLastGameCrash after a death BEFORE the first
         // frame: the previous backend likely cannot initialize on this device — the
@@ -1616,6 +1628,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveInstance = if (effectiveRenderer != instance.settings.renderer) {
             instance.copy(settings = instance.settings.copy(renderer = effectiveRenderer))
         } else instance
+        // P3 A/B closed: persist the measured winner so the settings UI shows
+        // the backend the next launch will actually use (the launch itself
+        // already honors it via effectiveRenderer above; this syncs state).
+        if (!hasGl3Mod) {
+            RendererAutoPick.winnerOrNull(dir)?.let { winner ->
+                if (winner != instance.settings.renderer) {
+                    runCatching {
+                        app.instanceManager.saveInstance(
+                            instance.copy(settings = instance.settings.copy(renderer = winner))
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(statusBanner = "Renderer A/B: kept ${winner.displayName} — it measured fastest on this phone.")
+                    }
+                }
+            }
+        }
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         val reqJava = preparedFiles?.requiredJavaMajor ?: parsedMc?.requiredJavaMajor ?: 21
         val lwjglVer = parsedMc?.lwjglComponentVersion ?: "3.3.3"
@@ -1962,6 +1991,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val shadersActive = ShaderMobileTuner.hasActiveShaderPack(spec.workingDir)
+        if (shadersActive && "black screen" !in launchNotes) {
+            // Field: some packs render black on Mali/GLES translation while
+            // the game keeps running (FPS chip still counts). Give the user
+            // the out AND ask for the pack name we need to debug it.
+            // (buildSpecForInstance runs more than once per launch — dedupe.)
+            launchNotes += "Shaders active — black screen? Video Settings > Shaders > None, then tell me the pack name. "
+        }
                 val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
                 // Shader render-scale caps: ≤4.2 GB devices are GPU-bound in the
                 // shader pass (field report: 5-7 FPS), so they render at 40% and let
@@ -2017,13 +2053,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
                     hasVoiceMod = hasVoiceMod,
-                    // P1 DRS gate: setting on AND weak tier (tier arrives via
-                    // the spec env — the plan object itself is out of scope
-                    // here) AND no shader pack (shaders own the frame budget;
-                    // DRS fighting them only churns the surface).
-                    dynamicResolution = active.settings.dynamicResolution &&
-                        !shadersActive &&
-                        run { val t = spec.environment["KRYON_TIER"]; t == "POTATO" || t == "LOW" }
+                    // DRS gate (v0.7.21): the SETTING is the only gate —
+                    // every tier gets it (field ask: "performance peak in all
+                    // modes, not just potato") and shader sessions explicitly
+                    // keep it (field ask: shaders kill even mid-end phones —
+                    // DRS borrows scale exactly when the shader pass blows the
+                    // budget, and hands it back when the scene calms). The
+                    // quality guard is unchanged: the slider (or the shader
+                    // render-scale cap, whichever is lower) stays the ceiling.
+                    dynamicResolution = active.settings.dynamicResolution
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {
@@ -2522,7 +2560,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 ModSearchQuery(
                     query = state.searchQuery,
                     resourceKind = state.searchResourceKind,
-                    minecraftVersion = active?.minecraftVersion,
+                    // A modpack brings its OWN Minecraft version — filtering the
+                    // search by the active profile would hide valid packs.
+                    minecraftVersion = if (state.searchResourceKind == ResourceKind.MODPACK) {
+                        null
+                    } else {
+                        active?.minecraftVersion
+                    },
                     modLoader = active?.modLoader
                 )
             )
@@ -2537,7 +2581,129 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Phase 2 — Modrinth modpack (.mrpack) -> NEW profile. The pack's index
+     * carries its own Minecraft version and loader, so the instance is created
+     * from `modrinth.index.json` BEFORE the pack files land (the Phase 1
+     * import instead installs into an existing profile). Fabric and Vanilla
+     * only: a Forge/NeoForge pack fails with an honest message instead of
+     * producing an unbootable profile the launcher has no runtime for.
+     */
+    private fun installModpackAsNewInstance(project: ModProject) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
+            operationMutex.withLock {
+                _uiState.update {
+                    it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Preparing ${project.title}...")
+                }
+                var createdInstanceId: String? = null
+                val dlDir = File(app.cacheDir, "modpack-${project.projectId}")
+                try {
+                    if (_uiState.value.instances.any { it.name.equals(project.title, ignoreCase = true) }) {
+                        _uiState.update { it.copy(statusBanner = "You already have a profile for ${project.title}.") }
+                        return@withLock
+                    }
+                    val versions = app.modrinthClient.getCompatibleVersions(
+                        projectIdOrSlug = project.projectId,
+                        minecraftVersion = null,
+                        modLoader = null,
+                        resourceKind = ResourceKind.MODPACK
+                    ).getOrElse { err ->
+                        _uiState.update { it.copy(statusBanner = "Version lookup failed: ${err.message}") }
+                        return@withLock
+                    }
+                    val artifact = versions.firstNotNullOfOrNull { v ->
+                        v.files.firstOrNull { f -> f.fileName.endsWith(".mrpack", ignoreCase = true) }
+                    } ?: run {
+                        _uiState.update { it.copy(statusBanner = "${project.title}: no .mrpack file found.") }
+                        return@withLock
+                    }
+
+                    _uiState.update { it.copy(statusBanner = "Downloading ${project.title}...") }
+                    dlDir.mkdirs()
+                    val packFile = app.modrinthClient.downloadArtifact(artifact, dlDir).getOrElse { err ->
+                        _uiState.update { it.copy(statusBanner = "Download failed: ${err.message}") }
+                        return@withLock
+                    }
+
+                    // Read the pack index FIRST: it decides the new profile's
+                    // Minecraft version and loader — the installer needs the
+                    // instance to already exist.
+                    val index = java.util.zip.ZipFile(packFile).use { zip ->
+                        val entry = zip.getEntry("modrinth.index.json")
+                            ?: error("Not a Modrinth pack: missing modrinth.index.json")
+                        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                            .decodeFromString(
+                                MrpackIndex.serializer(),
+                                zip.getInputStream(entry).readBytes().decodeToString()
+                            )
+                    }
+                    val mcVersion = index.dependencies["minecraft"]
+                        ?.substringBefore('-')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: run {
+                            _uiState.update { it.copy(statusBanner = "${project.title}: pack declares no Minecraft version.") }
+                            return@withLock
+                        }
+                    val loaderKey = index.dependencies.keys.firstOrNull { !it.equals("minecraft", ignoreCase = true) }
+                    val loader = MrpackInstaller.loaderForPackKey(loaderKey) ?: run {
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = "${project.title} needs " +
+                                    "${(loaderKey ?: "an unknown loader").replace('-', ' ')} — " +
+                                    "Kryon runs Fabric + Vanilla packs only."
+                            )
+                        }
+                        return@withLock
+                    }
+
+                    _uiState.update { it.copy(statusBanner = "Creating profile for ${project.title}...") }
+                    val instance = app.instanceManager.createInstance(project.title, mcVersion, loader)
+                    createdInstanceId = instance.id
+
+                    val summary = MrpackInstaller().install(packFile, app.instanceManager.instanceDir(instance.id)) { done, total ->
+                        _installProgress.value = InstallProgress("Installing pack files...", done, total.coerceAtLeast(1))
+                    }
+
+                    val msg = when {
+                        summary.failed.isEmpty() && summary.installedFiles > 0 ->
+                            "${summary.packName} installed as a new profile (${summary.installedFiles} files)."
+                        summary.failed.isEmpty() ->
+                            "${summary.packName}: profile created but nothing new to install."
+                        else ->
+                            "${summary.packName}: ${summary.failed.size} file(s) failed " +
+                                "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }})."
+                    }
+                    _uiState.update {
+                        it.copy(instances = app.instanceManager.listInstances(), statusBanner = msg)
+                    }
+                    selectInstance(instance.id)
+                } catch (err: Throwable) {
+                    // Roll back the half-made profile — a broken instance in the
+                    // list is worse than no instance at all.
+                    createdInstanceId?.let { id -> runCatching { app.instanceManager.deleteInstance(id) } }
+                    _uiState.update {
+                        it.copy(statusBanner = "Modpack install failed: ${err.message ?: "unreadable pack"}")
+                    }
+                } finally {
+                    runCatching { dlDir.deleteRecursively() }
+                    _installProgress.value = null
+                    _uiState.update { it.copy(isInstallingItem = false, isBusyOperation = false) }
+                }
+            }
+        }
+    }
+
     fun installModrinthProject(project: ModProject) {
+        // Phase 2: modpacks create their OWN profile from the pack index and
+        // never touch the active one (they don't even require it to exist).
+        if (project.resourceKind == ResourceKind.MODPACK) {
+            installModpackAsNewInstance(project)
+            return
+        }
         val instance = _uiState.value.activeInstance ?: return
         if (project.resourceKind == ResourceKind.MOD && instance.modLoader == ModLoader.VANILLA) {
             _uiState.update {
@@ -2598,9 +2764,33 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Shaders require Iris (on Fabric) + MobileGlues renderer to actually render in-game.
                     if (project.resourceKind == ResourceKind.SHADER && outcome.installed.isNotEmpty()) {
-                        val shaderFileName = outcome.installed.first().fileName
+                        // Point iris.properties at the PACK the user asked for —
+                        // installed.first() can be a dependency when the version
+                        // carries any, which silently selected the wrong file
+                        // ("shader installed but doesn't apply").
+                        val shaderFileName = outcome.installed
+                            .firstOrNull { it.slug.equals(project.slug, ignoreCase = true) }
+                            ?.fileName
+                            ?: outcome.installed.first().fileName
                         val configDir = File(app.instanceManager.instanceDir(instance.id), "config").apply { mkdirs() }
-                        File(configDir, "iris.properties").writeText("shaderPack=$shaderFileName\nenableShaders=true\n")
+                        // MERGE, do not overwrite: iris.properties carries other
+                        // Iris keys (maxShadowRenderDistance from the tuner, past
+                        // in-game choices) — a wholesale write used to drop them.
+                        val irisProps = File(configDir, "iris.properties")
+                        val props = linkedMapOf<String, String>()
+                        if (irisProps.isFile) {
+                            runCatching {
+                                irisProps.readLines().forEach { line ->
+                                    val t = line.trim()
+                                    if (t.isNotEmpty() && !t.startsWith("#") && '=' in t) {
+                                        props[t.substringBefore('=').trim()] = t.substringAfter('=').trim()
+                                    }
+                                }
+                            }
+                        }
+                        props["shaderPack"] = shaderFileName
+                        props["enableShaders"] = "true"
+                        irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
 
                         if (instance.modLoader != ModLoader.FABRIC) {
                             setupNote += " (requires Fabric + Iris to render)"

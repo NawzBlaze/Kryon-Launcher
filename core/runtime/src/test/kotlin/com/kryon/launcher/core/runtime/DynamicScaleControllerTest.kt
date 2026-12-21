@@ -62,6 +62,45 @@ class DynamicScaleControllerTest {
     }
 
     @Test
+    fun `shader sessions get a working range below the classic50 floor`() {
+        // The shader render-scale cap can pin the ceiling at 40% — a fixed 50
+        // floor would sit above the ceiling and freeze the controller. The
+        // adaptive floor becomes ceiling-10 (30 here) so DRS still has a range
+        // while never exceeding the cap.
+        val c = DynamicScaleController(ceilingPercent = 40)
+        assertEquals(30, c.minPercent)
+        assertEquals(40, c.currentPercent)
+        // Slow frames step down to the floor…
+        assertNull(c.onSample(30.0))
+        assertEquals(35, c.onSample(30.0))
+        repeat(6) { c.onSample(40.0) }
+        assertEquals(30, c.currentPercent)
+        // …and the cap is still a hard ceiling on the way back up. The EMA
+        // has to travel from ~40 ms down through the band to under 13 ms first
+        // (alpha=1/30 ≈ 59 samples) before the up-streak even starts — give it
+        // room, then verify the ceiling holds.
+        repeat(120) { c.onSample(8.0) }
+        assertEquals(40, c.currentPercent)
+    }
+
+    @Test
+    fun `step cooldown prevents resize storms on devices below the60fps budget`() {
+        // Field: a 30 FPS phone (33 ms/frame) is PERMANENTLY above the16.6 ms
+        // down-threshold — without a cooldown it fired setFixedSize every ~2 s
+        // (a ~13-step resize storm in30 s) and the Galaxy A14 surface died
+        // mid-storm: black screen with the FPS chip still counting.
+        val c = DynamicScaleController(ceilingPercent = 75, minStepIntervalMs = 10_000L)
+        assertNull(c.onSample(30.0, nowMs = 0L))          // streak1
+        assertEquals(70, c.onSample(30.0, nowMs = 1_000L)) // fires; lastStep=1000
+        // Permanently-slow evals: the next step must wait out the cooldown.
+        assertNull(c.onSample(30.0, nowMs = 2_000L))
+        assertNull(c.onSample(30.0, nowMs = 5_000L))
+        assertEquals(70, c.currentPercent)
+        // Interval elapsed (11000-1000 =10000): exactly one step applies.
+        assertEquals(65, c.onSample(30.0, nowMs = 11_000L))
+    }
+
+    @Test
     fun `loading stalls and garbage samples are ignored`() {
         val c = DynamicScaleController(ceilingPercent = 75)
         // Pause-menu / world-load stall: > 500 ms is not rendering load.

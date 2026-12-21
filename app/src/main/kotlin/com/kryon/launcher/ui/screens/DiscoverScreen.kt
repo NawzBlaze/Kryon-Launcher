@@ -342,7 +342,8 @@ fun DiscoverScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = { onInstallProject(project) },
-                                enabled = !state.isInstallingItem && !state.isBusyOperation && active != null,
+                                enabled = !state.isInstallingItem && !state.isBusyOperation &&
+                                    (active != null || project.resourceKind == ResourceKind.MODPACK),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
@@ -355,7 +356,73 @@ fun DiscoverScreen(
                         }
                     }
                 }
+
+                // Desktop PVP clients shelf (ROADMAP Phase 3 #4): honest
+                // cards, never a fake install. Every mainstream PVP client
+                // is a desktop launcher — the shelf says so and points at
+                // Kryon's Android alternative instead of a dead end.
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader("PVP clients — desktop only")
+                        DesktopClientCard(
+                            name = "Lunar Client",
+                            blurb = "65+ mods — keystrokes, FPS, replay. Windows/macOS/Linux only; it cannot run on Android.",
+                            site = "https://lunarclient.com"
+                        )
+                        DesktopClientCard(
+                            name = "Badlion Client",
+                            blurb = "100+ PVP mods, launched inside Lunar. Desktop only — no Android build exists.",
+                            site = "https://badlion.com"
+                        )
+                        DesktopClientCard(
+                            name = "Dawn (ex-Feather)",
+                            blurb = "Keystrokes, CPS, reach display — desktop only. Kryon's PVP HUD covers the overlay side on Android.",
+                            site = "https://featherclient.org"
+                        )
+                        Text(
+                            text = "Kryon's Android alternative: PVP HUD (keystrokes + CPS + FPS) in the quick menu, plus the Kryon PVP Pack on the Play screen.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopClientCard(name: String, blurb: String, site: String) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "DESKTOP ONLY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(
+                blurb,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                site.removePrefix("https://"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { uriHandler.openUri(site) }
+            )
         }
     }
 }

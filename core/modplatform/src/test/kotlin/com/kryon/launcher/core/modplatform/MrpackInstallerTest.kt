@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.modplatform
 
+import com.kryon.launcher.core.model.ModLoader
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -147,6 +148,18 @@ class MrpackInstallerTest {
         val err = runCatching { installer.install(pack, instance) }.exceptionOrNull()
         assertNotNull(err)
         assertTrue(err!!.message!!.contains("terraria"))
+    }
+
+    @Test
+    fun `loaderForPackKey maps pack dependencies to supported loaders`() {
+        // No loader key at all = a Vanilla pack.
+        assertEquals(ModLoader.VANILLA, MrpackInstaller.loaderForPackKey(null))
+        assertEquals(ModLoader.FABRIC, MrpackInstaller.loaderForPackKey("fabric-loader"))
+        // Everything else is unsupported — null, and the caller keeps the raw
+        // key so the user sees exactly what the pack needs.
+        assertNull(MrpackInstaller.loaderForPackKey("forge"))
+        assertNull(MrpackInstaller.loaderForPackKey("neoforge"))
+        assertNull(MrpackInstaller.loaderForPackKey("quilt"))
     }
 
     @Test

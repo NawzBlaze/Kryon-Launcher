@@ -240,7 +240,15 @@ object ShaderMobileTuner {
                 }
             }
         }
-        packs.forEach { pack -> tuneShaderPack(shaderpacksDir, pack, lowEnd, ultraLow, midRange) }
+        packs.forEach { pack ->
+            // Self-heal first: a wrapper-folder zip (shaders/ not at root) is
+            // listed by Iris but loads nothing — repack it before tuning so
+            // packs installed before this fix start applying too.
+            if (pack.endsWith(".zip", ignoreCase = true)) {
+                ShaderPackNormalizer.normalizeIfNested(File(shaderpacksDir, pack))
+            }
+            tuneShaderPack(shaderpacksDir, pack, lowEnd, ultraLow, midRange)
+        }
     }
 
     private fun tuneShaderPack(

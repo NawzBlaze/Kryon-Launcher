@@ -428,8 +428,8 @@ fun BedrockControlsOverlay(
                     label = "Attack / Mine",
                     size = btnSize * attackSlot.scale,
                     enabled = !editMode,
-                    onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, true) },
-                    onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, false) }
+                    onPress = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true) },
+                    onRelease = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false) }
                 )
             }
         }
@@ -455,8 +455,8 @@ fun BedrockControlsOverlay(
                     label = "Use / Place",
                     size = secondaryBtnSize * useSlot.scale,
                     enabled = !editMode,
-                    onPress = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_RIGHT, true) },
-                    onRelease = { if (hostBridgeLoaded) CallbackBridge.sendMouseButton(GLFW_MOUSE_RIGHT, false) }
+                    onPress = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true) },
+                    onRelease = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false) }
                 )
             }
         }

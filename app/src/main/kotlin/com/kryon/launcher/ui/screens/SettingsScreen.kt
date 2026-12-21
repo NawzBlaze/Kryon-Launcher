@@ -527,7 +527,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Dynamic Resolution", fontWeight = FontWeight.Bold)
                             Text(
-                                "Borrows render scale in heavy scenes to keep FPS up and restores it when calm — never above your slider value. Active on Minimal/Low profiles; turns itself off while shaders are on.",
+                                "Borrows render scale in heavy scenes to keep FPS up and restores it when calm — never above your slider value. Works on every profile, with or without shaders.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

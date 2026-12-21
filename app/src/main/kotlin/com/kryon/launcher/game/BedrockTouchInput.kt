@@ -86,9 +86,9 @@ fun Modifier.bedrockGameTouchInput(
                         }
                         if (!rightClickSent) {
                             if (!leftButtonDown) {
-                                CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, true)
+                                PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true)
                             }
-                            CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, false)
+                            PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false)
                             if (!movedSignificantly) {
                                 onMenuTapCompleted()
                             }
@@ -102,7 +102,7 @@ fun Modifier.bedrockGameTouchInput(
                     if (!movedSignificantly && distFromDown > 12f) {
                         movedSignificantly = true
                         if (!rightClickSent && !leftButtonDown) {
-                            CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, true)
+                            PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true)
                             leftButtonDown = true
                         }
                     }
@@ -111,8 +111,8 @@ fun Modifier.bedrockGameTouchInput(
                     ) {
                         rightClickSent = true
                         CallbackBridge.sendCursorPos(cx, cy)
-                        CallbackBridge.sendMouseButton(GLFW_MOUSE_RIGHT, true)
-                        CallbackBridge.sendMouseButton(GLFW_MOUSE_RIGHT, false)
+                        PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true)
+                        PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false)
                     }
                     if (change.position != prevPos) {
                         CallbackBridge.sendCursorPos(cx, cy)
@@ -121,7 +121,7 @@ fun Modifier.bedrockGameTouchInput(
                 }
             } finally {
                 if (leftButtonDown) {
-                    CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, false)
+                    PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false)
                 }
             }
         } else {
@@ -148,8 +148,8 @@ fun Modifier.bedrockGameTouchInput(
                         val elapsed = System.currentTimeMillis() - downTimeMs
                         if (touchToInteract && !movedSignificantly && !miningHoldActive && elapsed < 260L) {
                             // Bedrock tap: Use / Place / Interact
-                            CallbackBridge.sendMouseButton(GLFW_MOUSE_RIGHT, true)
-                            CallbackBridge.sendMouseButton(GLFW_MOUSE_RIGHT, false)
+                            PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true)
+                            PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false)
                         }
                         break
                     }
@@ -159,7 +159,7 @@ fun Modifier.bedrockGameTouchInput(
                     ) {
                         // Bedrock hold: Mine / Attack continuously until finger lifts
                         miningHoldActive = true
-                        CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, true)
+                        PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true)
                     }
 
                     if (event.type == PointerEventType.Move) {
@@ -176,7 +176,7 @@ fun Modifier.bedrockGameTouchInput(
                 }
             } finally {
                 if (miningHoldActive) {
-                    CallbackBridge.sendMouseButton(GLFW_MOUSE_LEFT, false)
+                    PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false)
                 }
             }
         }

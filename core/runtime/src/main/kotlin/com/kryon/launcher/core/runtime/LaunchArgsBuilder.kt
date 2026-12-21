@@ -416,8 +416,10 @@ object LaunchArgsBuilder {
             // stepping itself happens through the SurfaceView resize path —
             // KRYON_RESOLUTION_SCALE above is launch-time only and stays the
             // hard ceiling (the controller never renders above it).
-            val drsTier = plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW
-            if (instance.settings.dynamicResolution && drsTier) {
+            // v0.7.21: DRS runs on every tier (and during shader sessions) —
+            // the setting alone is the gate; the controller never exceeds the
+            // pinned scale either way.
+            if (instance.settings.dynamicResolution) {
                 put("KRYON_DYNAMIC_SCALE", "1")
                 put("KRYON_MIN_SCALE", "50")
             }
