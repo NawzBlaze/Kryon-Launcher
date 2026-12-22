@@ -270,7 +270,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onChangeModVersion = viewModel::changeInstalledModVersion,
                         onDismissModVersions = viewModel::dismissModVersions,
                         onApplyPreset = viewModel::applyPerformancePreset,
-                        onApplyPack = viewModel::applyKryonPack,
+                        onBrowseModpacks = {
+                            viewModel.selectSearchResourceKind(com.kryon.launcher.core.model.ResourceKind.MODPACK)
+                            selectedTabIndex = KryonTab.DISCOVER.ordinal
+                        },
                         onImportMrpack = viewModel::importMrpack,
                         onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
                         onPlayInstance = viewModel::playActiveInstance,

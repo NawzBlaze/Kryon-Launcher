@@ -811,68 +811,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * is visible instead of silent (roadmap acceptance: failures surface a
      * readable reason, never a silent no-op).
      */
-    fun applyKryonPack(packId: String) {
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            val instance = _uiState.value.activeInstance ?: return@launch
-            val pack = KryonPacks.forInstance(instance.minecraftVersion, instance.modLoader)
-                .firstOrNull { it.id == packId } ?: return@launch
-            if (pack.entries.isEmpty()) {
-                _uiState.update { it.copy(statusBanner = "${pack.title}: no entries for this profile.") }
-                return@launch
-            }
-            _installProgress.value = InstallProgress("Applying ${pack.title}...", 0, pack.entries.size)
-            try {
-                val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
-                val outcome = modCoordinator.installBatch(
-                    targets = pack.entries,
-                    minecraftVersion = instance.minecraftVersion,
-                    modLoader = instance.modLoader,
-                    resourceKind = ResourceKind.MOD,
-                    destinationDir = destDir,
-                    existingByProjectOrSlug = buildExistingMap(instance.id)
-                )
-                outcome.installed.forEach { item ->
-                    app.instanceManager.saveTrackedRecord(
-                        instance.id,
-                        TrackedModRecord(
-                            projectId = item.projectId,
-                            slug = item.slug,
-                            fileName = item.fileName,
-                            title = item.title,
-                            versionNumber = item.versionNumber,
-                            kind = ResourceKind.MOD
-                        )
-                    )
-                }
-                // Verify step: count the pack's mods actually present (tracked
-                // record or a matching jar on disk — .disabled counts, that
-                // choice is respected).
-                val refreshed = buildExistingMap(instance.id)
-                val present = pack.entries.count { (slug, _) ->
-                    refreshed.keys.any { it.equals(slug, ignoreCase = true) } ||
-                        destDir.listFiles()?.any { f -> f.name.contains(slug, ignoreCase = true) } == true
-                }
-                val missing = pack.entries.size - present
-                _uiState.update {
-                    it.copy(
-                        statusBanner = when {
-                            outcome.failed.isEmpty() && missing == 0 ->
-                                "${pack.title} applied — all ${pack.entries.size} mods present."
-                            outcome.failed.isEmpty() ->
-                                "${pack.title}: $present/${pack.entries.size} mods present; " +
-                                    "$missing not available for MC ${instance.minecraftVersion} (skipped)."
-                            else ->
-                                "${pack.title} incomplete: ${outcome.failed.joinToString { f -> f.first }} — " +
-                                    "tap Apply pack again to retry."
-                        }
-                    )
-                }
-            } finally {
-                _installProgress.value = null
-            }
-        }
-    }
-
     /**
      * Phase 1 .mrpack import into the ACTIVE profile: read the Modrinth pack
      * (hash-verified downloads + overrides), then report loader mismatches

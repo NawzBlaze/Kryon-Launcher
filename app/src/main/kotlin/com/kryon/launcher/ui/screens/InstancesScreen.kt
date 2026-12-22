@@ -89,7 +89,6 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
-import com.kryon.launcher.ui.KryonPacks
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
@@ -110,7 +109,7 @@ fun InstancesScreen(
     onChangeModVersion: (InstalledResource, String) -> Unit,
     onDismissModVersions: () -> Unit,
     onApplyPreset: (PerformanceTier) -> Unit,
-    onApplyPack: (String) -> Unit,
+    onBrowseModpacks: () -> Unit,
     onImportMrpack: (Uri) -> Unit,
     onOpenDiscover: () -> Unit,
     onPlayInstance: () -> Unit,
@@ -477,8 +476,8 @@ fun InstancesScreen(
                     )
                 }
                 Text(
-                    text = "Curated one-tap setups for this profile. Every mod is checked against your " +
-                        "Minecraft version — anything that doesn't fit is skipped, never forced.",
+                    text = "Download modpacks from Modrinth or install a new client for this " +
+                        "profile — nothing is suggested or installed for you automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -489,40 +488,26 @@ fun InstancesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    KryonPacks.forInstance(active.minecraftVersion, active.modLoader)
-                        .filter { pack -> pack.entries.isNotEmpty() }
-                        .forEach { pack ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(pack.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        pack.tagline,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        pack.fixes,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                    )
-                                    Button(
-                                        onClick = { onApplyPack(pack.id) },
-                                        enabled = !actionsLocked,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Apply pack (${pack.entries.size} mods)", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
+                    OutlinedButton(
+                        onClick = onBrowseModpacks,
+                        enabled = !actionsLocked,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Browse modpacks to download", fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { showCreateDialog = true },
+                        enabled = !actionsLocked,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install client (new profile)", fontWeight = FontWeight.SemiBold)
+                    }
                     OutlinedButton(
                         onClick = {
                             mrpackPicker.launch(
