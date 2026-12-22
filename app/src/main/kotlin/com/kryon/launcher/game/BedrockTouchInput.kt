@@ -26,17 +26,8 @@ fun Modifier.bedrockGameTouchInput(
     lookSensitivity: Float,
     invertY: Boolean,
     touchToInteract: Boolean = true,
-    // PVP Mode smart aim (per-instance, read from the launch config).
-    pvpMode: Boolean = false,
-    pvpSmartAim: Boolean = true,
-    aimFovDegrees: Float = 70f,
-    aimSensitivity: Float = 0.5f,
-    aimInvertYMouse: Boolean = false,
     onMenuTapCompleted: () -> Unit = {}
-): Modifier = pointerInput(
-    editMode, hostBridgeLoaded, lookSensitivity, invertY, touchToInteract,
-    pvpMode, pvpSmartAim, aimFovDegrees, aimSensitivity, aimInvertYMouse
-) {
+): Modifier = pointerInput(editMode, hostBridgeLoaded, lookSensitivity, invertY, touchToInteract) {
     if (editMode || !hostBridgeLoaded) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -135,21 +126,11 @@ fun Modifier.bedrockGameTouchInput(
             }
         } else {
             // In-world grabbed camera mode: look + Bedrock touch-to-interact (tap = use/place, hold = mine/attack).
-            // PVP Mode replaces the tap/hold semantics with the smart-aim engine
-            // (hold attack/place + tap = aim snaps there and acts; bare taps do nothing).
             val sensitivity = lookSensitivity.coerceIn(0.1f, 5.0f)
             val downTimeMs = System.currentTimeMillis()
             var prevPos = down.position
             var movedSignificantly = false
             var miningHoldActive = false
-            val pvp = pvpMode && pvpSmartAim
-            val (downGx, downGy) = SurfaceScaleHelper.viewToGameCoords(
-                down.position.x, down.position.y, viewW, viewH, gameW, gameH
-            )
-            fun pvpSnap() = PvpHudState.pvpSmartTouch(
-                downGx, downGy, size.width, size.height,
-                aimFovDegrees, aimSensitivity, aimInvertYMouse
-            )
 
             try {
                 while (true) {
@@ -165,12 +146,7 @@ fun Modifier.bedrockGameTouchInput(
 
                     if (!change.pressed) {
                         val elapsed = System.currentTimeMillis() - downTimeMs
-                        if (pvp) {
-                            // PVP Mode: only a held action button turns a tap into
-                            // snap-aim + act; a bare tap does nothing (the regular
-                            // tap-place path is suspended for this mode — spec).
-                            if (!movedSignificantly && !miningHoldActive) pvpSnap()
-                        } else if (touchToInteract && !movedSignificantly && !miningHoldActive && elapsed < 260L) {
+                        if (touchToInteract && !movedSignificantly && !miningHoldActive && elapsed < 260L) {
                             // Bedrock tap: Use / Place / Interact
                             PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true)
                             PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false)
@@ -181,18 +157,9 @@ fun Modifier.bedrockGameTouchInput(
                     if (touchToInteract && !movedSignificantly && !miningHoldActive &&
                         System.currentTimeMillis() - downTimeMs >= 300L
                     ) {
-                        if (pvp) {
-                            // PVP Mode: a held stationary finger mines/acts at its
-                            // spot only while the attack button is held (armed).
-                            if (PvpHudState.pvpAttackArmed) {
-                                miningHoldActive = true
-                                pvpSnap()
-                            }
-                        } else {
-                            // Bedrock hold: Mine / Attack continuously until finger lifts
-                            miningHoldActive = true
-                            PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true)
-                        }
+                        // Bedrock hold: Mine / Attack continuously until finger lifts
+                        miningHoldActive = true
+                        PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true)
                     }
 
                     if (event.type == PointerEventType.Move) {
@@ -208,9 +175,7 @@ fun Modifier.bedrockGameTouchInput(
                     }
                 }
             } finally {
-                // In PVP Mode the smart-engaged left button belongs to the attack
-                // button's lifecycle (pvpReleaseAttack), not to finger lift.
-                if (miningHoldActive && !pvp) {
+                if (miningHoldActive) {
                     PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false)
                 }
             }

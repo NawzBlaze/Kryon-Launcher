@@ -254,9 +254,11 @@ tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
 - [x] P7a FSR1 default-on below native scale — already shipped earlier.
 - [x] P7b timer query extended to Mali (field-verify: revert on regression).
 - [x] P7c maxGlslCacheSize 256 -> 512 (int contract kept).
-- [x] PVP controls preset RETIRED (v0.7.24 field: keep the screen empty) —
-      one-time ControlLayoutStore.load migration reverts leftHanded/scales and
-      clears showPvpHud; card row + VM plumbing removed; smart aim kept.
+- [x] PVP feature RETIRED ENTIRELY (v0.7.24 field: keep the screen empty) —
+      card, smart-aim engine, keystrokes/CPS overlay, launch-config plumbing
+      and all model fields removed; one-time ControlLayoutStore.load migration
+      reverts the preset's leftHanded/scale changes; touch input is pure
+      Bedrock parity again.
 - [ ] P5 Zink AUTO gating + field verify; P8 MAX tier (opt-in, quality-trade —
       held back until explicitly requested); P9 thermal notice; P6c big-core
       affinity (needs in-tree bridge source — skipped while bridge ships

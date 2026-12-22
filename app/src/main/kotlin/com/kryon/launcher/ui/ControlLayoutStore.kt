@@ -15,16 +15,15 @@ object ControlLayoutStore {
         val config = runCatching {
             json.decodeFromString<ControlLayoutConfig>(file.readText())
         }.getOrDefault(ControlLayoutConfig())
-        // One-time cleanup (field: "remove this system entirely for now"): the
-        // PVP controls preset (left-side actions + auto PVP HUD) is retired.
-        // Revert exactly what it changed and clear the keystrokes overlay so
-        // the screen stays as empty as possible; PVP HUD can still be switched
-        // back on from the PVP card. Idempotent — the flags clear themselves.
-        if (config.pvpPresetApplied || config.showPvpHud) {
+        // One-time cleanup (field: "remove this system entirely"): the retired
+        // PVP controls preset left leftHanded flipped and the attack/place
+        // scales bumped — revert exactly that so layouts are the user's own
+        // again and the screen stays as empty as possible. Idempotent: the
+        // flag clears on the first revert, so this never fires twice.
+        if (config.pvpPresetApplied) {
             val reverted = config.copy(
-                leftHanded = if (config.pvpPresetApplied) false else config.leftHanded,
+                leftHanded = false,
                 pvpPresetApplied = false,
-                showPvpHud = false,
                 buttonSlots = if (config.pvpPresetApplied) {
                     config.buttonSlots
                         .plus("attack" to config.slotFor("attack").copy(scale = 1.0f))

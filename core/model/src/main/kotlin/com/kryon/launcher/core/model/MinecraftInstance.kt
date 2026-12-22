@@ -64,18 +64,7 @@ data class InstanceSettings(
      * tiers and while no shader pack is active (both enforced at launch).
      * Defaults on; instances saved before the field existed keep the default.
      */
-    val dynamicResolution: Boolean = true,
-    /**
-     * PVP Mode (first-class, per profile): enables the combat control scheme —
-     * hold attack/place + tap anywhere = snap aim + act on the spot, the
-     * left-side controls preset, and the PVP HUD. Off by default: regular
-     * profiles keep the untouched Bedrock-parity controls.
-     */
-    val pvpMode: Boolean = false,
-    /** The hold+tap smart-aim engine itself; can be disabled while PVP Mode stays on. */
-    val pvpSmartAim: Boolean = true,
-    /** Apply the PVP controls preset (actions on the left, bigger attack/place) for this profile. */
-    val pvpControlsPreset: Boolean = true
+    val dynamicResolution: Boolean = true
 )
 
 @Serializable
