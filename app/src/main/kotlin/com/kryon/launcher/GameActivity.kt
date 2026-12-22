@@ -292,8 +292,9 @@ class GameActivity : ComponentActivity() {
     /**
      * P6b (CPU saturation, API 31+): scheduler hint session for the JVM's
      * render thread. Java exposes no cross-thread tid, but Linux keeps every
-     * tid in /proc/self/task/*/comm and Minecraft's render thread has used the
-     * stable name "Render thread" since 1.9 (fits the 15-char comm field).
+     * tid directory under /proc/self/task with its name in the comm file, and
+     * Minecraft's render thread has used the stable name "Render thread" since
+     * 1.9 (fits the 15-char comm field).
      * Created lazily once the thread exists; the DRS sampler feeds the real
      * frame time every second so the scheduler holds boost clocks on exactly
      * the cores running the game. No-op below API 31; any failure is silent —

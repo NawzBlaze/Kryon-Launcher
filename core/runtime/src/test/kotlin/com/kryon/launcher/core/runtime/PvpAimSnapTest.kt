@@ -55,20 +55,21 @@ class PvpAimSnapTest {
 
     @Test
     fun `fov parse handles both options txt eras`() {
-        assertEquals(70.0, PvpAimSnap.parseFovDegrees(null).toDouble(), 0.0)
-        assertEquals(70.0, PvpAimSnap.parseFovDegrees("0.0").toDouble(), 0.0) // normalized era default
-        assertEquals(30.0, PvpAimSnap.parseFovDegrees("-1").toDouble(), 0.0)
-        assertEquals(110.0, PvpAimSnap.parseFovDegrees("1").toDouble(), 0.0)
-        assertEquals(90.0, PvpAimSnap.parseFovDegrees("90").toDouble(), 0.0) // raw-degrees era
-        assertEquals(70.0, PvpAimSnap.parseFovDegrees("garbage").toDouble(), 0.0)
+        // Deltas absorb Float->Double widening (0.8f.toDouble() = 0.8000000119...).
+        assertEquals(70.0, PvpAimSnap.parseFovDegrees(null).toDouble(), 1e-6)
+        assertEquals(70.0, PvpAimSnap.parseFovDegrees("0.0").toDouble(), 1e-6) // normalized era default
+        assertEquals(30.0, PvpAimSnap.parseFovDegrees("-1").toDouble(), 1e-6)
+        assertEquals(110.0, PvpAimSnap.parseFovDegrees("1").toDouble(), 1e-6)
+        assertEquals(90.0, PvpAimSnap.parseFovDegrees("90").toDouble(), 1e-6) // raw-degrees era
+        assertEquals(70.0, PvpAimSnap.parseFovDegrees("garbage").toDouble(), 1e-6)
     }
 
     @Test
     fun `sensitivity parse defaults sanely`() {
-        assertEquals(0.5, PvpAimSnap.parseSensitivity(null).toDouble(), 0.0)
-        assertEquals(0.8, PvpAimSnap.parseSensitivity("0.8").toDouble(), 0.0)
-        assertEquals(0.5, PvpAimSnap.parseSensitivity("nonsense").toDouble(), 0.0)
-        assertEquals(0.5, PvpAimSnap.parseSensitivity("99").toDouble(), 0.0) // hand-edited out-of-range
+        assertEquals(0.5, PvpAimSnap.parseSensitivity(null).toDouble(), 1e-6)
+        assertEquals(0.8, PvpAimSnap.parseSensitivity("0.8").toDouble(), 1e-6)
+        assertEquals(0.5, PvpAimSnap.parseSensitivity("nonsense").toDouble(), 1e-6)
+        assertEquals(0.5, PvpAimSnap.parseSensitivity("99").toDouble(), 1e-6) // hand-edited out-of-range
     }
 
     @Test

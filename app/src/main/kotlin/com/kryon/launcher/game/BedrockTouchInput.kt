@@ -143,7 +143,9 @@ fun Modifier.bedrockGameTouchInput(
             var movedSignificantly = false
             var miningHoldActive = false
             val pvp = pvpMode && pvpSmartAim
-            val (downGx, downGy) = viewToGameCoords(down.position, size, configuredGuiScale)
+            val (downGx, downGy) = SurfaceScaleHelper.viewToGameCoords(
+                down.position.x, down.position.y, viewW, viewH, gameW, gameH
+            )
             fun pvpSnap() = PvpHudState.pvpSmartTouch(
                 downGx, downGy, size.width, size.height,
                 aimFovDegrees, aimSensitivity, aimInvertYMouse
