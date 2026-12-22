@@ -223,7 +223,43 @@ exploration-stutter source; the old "quality" assertion conflated block
 order with build scheduling. Plus matrix-lock tests: CDS-on-Java-25,
 tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
 
-## Batch 14 — Peak performance vs ZL2/Mojo (ask, v0.7.23)
+## Batch 14 — PVP Mode: smart aim + professional controls (ask, v0.7.23)
+
+- [x] `PvpAimSnap`: tap -> mouse-count delta using Minecraft's exact turn
+      curve `1.2·(0.6s+0.2)³` deg/count (1.8→26.x verified) + vertical-FOV
+      projection; options.txt `fov` parsed across BOTH era encodings
+      (normalized -1..1 and raw 30–110 degrees).
+- [x] Hold-to-smart-aim engine: hold Attack + tap anywhere -> aim snaps and
+      the hit engages until release; hold Place + tap -> snap + one place.
+      Gated entirely on button hold — bare taps do nothing in PVP Mode and
+      the whole engine is off outside it, so survival mining/breaking is
+      untouched. CPS HUD counts smart taps.
+- [x] Controls preset: Attack/Place (and the action cluster) move LEFT via
+      the existing `leftHanded` layout flag at 1.2x size; `pvpPresetApplied`
+      records the change so toggle-off reverts exactly what toggle-on set
+      (offsets never touched).
+- [x] Play-screen PVP card (top slot): master switch, smart-aim / left-
+      controls / PVP HUD toggles, aim-sensitivity slider written straight to
+      options.txt, one-tap PVP pack, Fight button.
+- [x] Quick Actions menu redesign: titled header + hairline divider, light-
+      on-dark tiles (white 10% fill, hairline border) for daylight
+      legibility, sky accent for active state; PVP HUD tile removed — PVP
+      lives only on its card (standing rule: never in the quick menu).
+
+### P6/P7 follow-ups from the performance brief (same release)
+
+- [x] P6a game-thread priority (boot + world-load re-apply).
+- [x] P6b PerformanceHintManager session, frame times from the DRS sampler
+      (tid via /proc comm scan — Java exposes no cross-thread tid).
+- [x] P7a FSR1 default-on below native scale — already shipped earlier.
+- [x] P7b timer query extended to Mali (field-verify: revert on regression).
+- [x] P7c maxGlslCacheSize 256 -> 512 (int contract kept).
+- [ ] P5 Zink AUTO gating + field verify; P8 MAX tier (opt-in, quality-trade —
+      held back until explicitly requested); P9 thermal notice; P6c big-core
+      affinity (needs in-tree bridge source — skipped while bridge ships
+      prebuilt).
+
+## Batch 15 — Peak performance vs ZL2/Mojo (ask, v0.7.23)
 
 **Ask (2026-12-22):** *"Kryon ki in-game performance kaafi weak hai — wahi ZL2
 aur Mojo mein kaafi high [same hardware]. Boost it 2-4x, as much as you can,

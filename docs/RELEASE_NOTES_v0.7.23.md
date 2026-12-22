@@ -1,4 +1,4 @@
-# Kryon Launcher v0.7.23 — Peak Performance: Full C2 JIT, Every Core, Leaner Flags
+# Kryon Launcher v0.7.23 — Peak Performance: Full C2 JIT, Every Core + PVP Mode: Smart Aim, Quick Menu Reborn
 
 The ask (field report): *"Kryon ki in-game performance kaafi weak hai — wahi
 ZL2 aur Mojo mein kaafi high [on the same hardware]. Boost it 2-4x, as much as
@@ -62,9 +62,10 @@ preserved, 55–75 % render scale + FSR1), so the gap was JVM-side:
   `KRYON_BIGCORE=0`. Uniform SoCs and unreadable cpufreq sysfs are silent
   no-ops. (Zalith's `bigcoreaffinity.c` is dead code; Mojo ships the same
   trick only as an opt-in pref.)
-- **Game thread priority raised to `THREAD_PRIORITY_DISPLAY`** on that same
-  thread — standard Android render-thread practice so the frame loop wins
-  CPU against background apps; best-effort (the kernel may clamp).
+- **Game thread priority raised to `THREAD_PRIORITY_URGENT_DISPLAY`** on
+  that same thread — pairs with P6a's UI-thread boost so both frame-critical
+  threads of the `:game` process outrank background apps; best-effort (the
+  kernel may clamp).
 - **No LWJGL Debug flags** on the 3.4.1 (26.x) path.
 
 ## What deliberately did NOT change (quality-first)
@@ -100,10 +101,73 @@ preserved, 55–75 % render scale + FSR1), so the gap was JVM-side:
 
 - **ZL2 2.9.3 engine**: its two SDL/GLFW context fixes matter for 26.x;
   queued as a follow-up with SHA-pin updates + an on-device smoke test.
-- **Android ADPF** (`PerformanceHintManager` frame-duration hints): a real
-  lever on supported SoCs but it needs per-frame work reporting the engine
-  doesn't expose yet — queued as a follow-up, not shipped blind.
 - **Tier-option inversions** (Potato `particles:1` is heavier than Low's
   `:2`; Low `entityDistanceScaling:0.75` is farther than Balanced's `:0.6`):
   documented as available dials — both flips are visible cuts, so they wait
   for field data instead of shipping under the quality-first rule.
+
+---
+
+## PVP Mode — a real first-class combat feature
+
+**Hold Attack + tap anywhere → the aim snaps to that exact spot and the hit lands.**
+Hold Place + tap → aim snaps first, then the block places there. Same moment,
+zero delay — the snap rides the same input channel the camera already uses, and
+the math is Minecraft's own turn curve (`1.2·(0.6·s+0.2)³` degrees per mouse
+count, verified 1.8 → 26.x), so the crosshair goes exactly where you tapped.
+
+- **Fight-gated by design**: the smart aim only exists while the Attack/Place
+  button is held. Release → nothing armed. PVP Mode off → the whole engine is
+  off. Your survival mining, breaking and placing are untouched.
+- **Attack & Place on the left**, slightly bigger (1.2×) — one-tap toggle in
+  the PVP card, cleanly reverted when you switch it off (your custom HUD
+  positions are never touched).
+- **Aim sensitivity slider** in the card writes straight to the profile's
+  `options.txt`, and the snap reads your real FOV/sensitivity/invert settings
+  at launch — the engine and the game always agree.
+- **PVP HUD** (keystrokes / CPS / FPS) toggle + curated **PVP pack** button +
+  a **Fight** shortcut, all in one card — right at the top of the Play screen,
+  under the hero card. PVP is a launcher feature, not a quick-menu afterthought.
+
+## Quick Actions menu, reborn
+
+The menu was rebuilt around one problem: buttons you can't see. Tiles are now
+light-on-dark (white 10% fill + hairline borders) so they read in daylight,
+under a titled header with a hairline divider, one consistent tile system with
+a sky accent for active states and red for danger — no neon, no template look.
+The old dark-on-dark PVP tile is gone; PVP lives on its card where it belongs.
+
+## Performance: CPU/GPU pressure rebalance (zero quality cost)
+
+Your observation — CPU pegged, GPU idle — is exactly this launcher's known
+profile (the GL→GLES translation + JVM + tick loop are CPU-bound while the GPU
+naps at 50–75% render scale). This release divides the pressure:
+
+- **Game-thread priority**: the :game main thread (surface, input, Choreographer
+  delivery) now runs at urgent-display priority from boot and again after world
+  load — the scheduler stops parking frame-critical work behind background noise.
+- **Scheduler hint session (Android 12+)**: the JVM's render thread is registered
+  with PerformanceHintManager and fed the real frame time every second from the
+  DRS sampler — the kernel holds boost clocks on exactly the cores running the
+  game. Silent no-op on older Android.
+- **Mali GPU timer queries**: `enableExtTimerQuery` now also arms on Mali (all
+  MobileGlues config writers) — field-verify flag: revert if a Mali device
+  regresses.
+- **Shader cache doubled**: `maxGlslCacheSize` 256 → 512 across all config
+  writers — fewer shader-recompile hitches after world load.
+- **Already in place** (shipped earlier, verified): FSR1 default-on whenever
+  rendering below native (the idle GPU does the upscale — free quality), DRS
+  walks scale back to your pinned value when both CPU and GPU have headroom,
+  renderer A/B auto-pick and the
+  20 s fail-safe.
+
+Honesty note: these levers target the exact bottleneck you measured; actual FPS
+gains are claimed only after a field run lands in `BENCHMARK_LOG.md`.
+
+## Unchanged
+
+Renderer policy, quality rules and every standing
+keep-list item (Xms==Xmx, DisableExplicitGC, heap clamps, fpsCap 260,
+`POJAV_RENDERER`/`LIBGL_*` contract) are untouched.
+
+Ship notes: Android 8.0+ (minSdk 26), tests + assembleDebug green in CI.

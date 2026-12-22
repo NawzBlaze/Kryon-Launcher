@@ -8,6 +8,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PerformanceHintManager
 import android.os.Process
 import android.system.Os
 import android.view.InputDevice
@@ -146,6 +147,7 @@ import com.kryon.launcher.game.ConsoleLogsDrawer
 import com.kryon.launcher.game.GameBootOverlay
 import com.kryon.launcher.game.GameKeyboardBar
 import com.kryon.launcher.game.bedrockGameTouchInput
+import com.kryon.launcher.game.PvpHudState
 import kotlinx.coroutines.launch
 import com.kryon.launcher.ui.ControlLayoutStore
 import com.movtery.zalithlauncher.bridge.LoggerBridge
@@ -195,7 +197,19 @@ data class PendingLaunchConfig(
      * shaders included). GameActivity runs the dynamic-resolution controller
      * against [scalePercent] as the hard ceiling.
      */
-    val dynamicResolution: Boolean = false
+    val dynamicResolution: Boolean = false,
+    /** PVP Mode: hold+tap smart aim + PVP control semantics are active this session. */
+    val pvpMode: Boolean = false,
+    /** PVP Mode's smart-aim engine switch (independent of the master mode flag). */
+    val pvpSmartAim: Boolean = true,
+    /**
+     * Aim-snap inputs read from the instance's ACTUAL options.txt at launch:
+     * the snap math must match what the game does with the delta (MC turns
+     * 1.2·(0.6·s+0.2)³ degrees per mouse count; FOV is vertical degrees).
+     */
+    val aimFovDegrees: Float = 70f,
+    val aimSensitivity: Float = 0.5f,
+    val aimInvertYMouse: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -277,9 +291,66 @@ class GameActivity : ComponentActivity() {
         setIntent(intent)
     }
 
+    /**
+     * P6b (CPU saturation, API 31+): scheduler hint session for the JVM's
+     * render thread. Java exposes no cross-thread tid, but Linux keeps every
+     * tid directory under /proc/self/task with its name in the comm file, and
+     * Minecraft's render thread has used the stable name "Render thread" since
+     * 1.9 (fits the 15-char comm field).
+     * Created lazily once the thread exists; the DRS sampler feeds the real
+     * frame time every second so the scheduler holds boost clocks on exactly
+     * the cores running the game. No-op below API 31; any failure is silent —
+     * a missing hint session must never break a launch.
+     */
+    @Volatile
+    private var perfHintSession: android.os.PerformanceHintManager.Session? = null
+
+    private fun findThreadTid(commName: String): Int? = runCatching {
+        File("/proc/self/task").listFiles()?.firstOrNull { dir ->
+            runCatching { File(dir, "comm").readText().trim() == commName }.getOrDefault(false)
+        }?.name?.toIntOrNull()
+    }.getOrDefault(null)
+
+    private fun reportFrameToScheduler(frameTimeMs: Double) {
+        if (Build.VERSION.SDK_INT < 31) return
+        runCatching {
+            val existing = perfHintSession
+            val session = if (existing != null) {
+                existing
+            } else {
+                val tid = findThreadTid("Render thread") ?: return
+                // Same string-service pattern the rest of this file uses; the
+                // Class overload resolves unreliably against these stubs; keep
+                // the as? on ONE line — getSystemService(String) is <T>-generic
+                // and a line break severs the inference (ClipboardManager below
+                // uses the same single-line pattern).
+                val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE) as? PerformanceHintManager ?: return
+                // Target one 60 Hz frame; reportActualWorkDuration tells the kernel
+                // how much of it was actually spent. The SDK stub types
+                // createHintSession as nullable — safe-call it either way.
+                phm.createHintSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
+            }
+            session?.reportActualWorkDuration((frameTimeMs * 1_000_000.0).toLong())
+        }
+    }
+
+    /**
+     * P6a (CPU saturation): urgent-display priority for the :game main thread —
+     * it drives surface, input and Choreographer delivery, so starving it
+     * directly inflates frame pacing on little-core SoCs. Pure Java API, no
+     * permission; GC threads are deliberately untouched (the G1 pause targets
+     * already cover them). Re-applied after world load as a guard.
+     */
+    private fun boostMainThreadPriority() {
+        runCatching {
+            Process.setThreadPriority(Process.myTid(), Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        boostMainThreadPriority()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC
 
@@ -350,10 +421,15 @@ class GameActivity : ComponentActivity() {
                 mgDir.mkdirs()
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
-                val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                // P7b: GPU timer queries also on Mali (these writers only run
+                // under MG_DIR_PATH = MobileGlues active) so MG gets disjoint
+                // timer-query timestamps for frame pacing on Mali drivers.
+                // Field-verify: revert if a Mali device regresses (A/B rule).
+                val enableTimerQuery =
+                    gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE" || gpuVendor == "MALI"
                 val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
                 mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
                 )
             }
         }
@@ -483,6 +559,7 @@ class GameActivity : ComponentActivity() {
                 val held = heldGlfwKeys.toList()
                 if (hostBridgeLoaded) {
                     held.forEach { CallbackBridge.sendKeyPress(it, false) }
+                    PvpHudState.resetPvp()
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
                     CallbackBridge.resetInputState()
@@ -871,12 +948,18 @@ class GameActivity : ComponentActivity() {
                     // the first real frame budget exists, and mid-load
                     // resizes are exactly where Mali surfaces give up.
                     delay(30_000)
+                    // P6a re-apply after world load (guard against any bridge reset).
+                    runOnUiThread { boostMainThreadPriority() }
                     var drsDisabled = false
                     while (!drsDisabled) {
                         delay(1000)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                         if (fps <= 0) continue
                         val frameTimeMs = 1000.0 / fps
+                        // P6b: hand the real frame time to the scheduler hint
+                        // session (API 31+, lazily created once the render
+                        // thread is up); retries itself every second.
+                        reportFrameToScheduler(frameTimeMs)
                         val newScale = controller.onSample(frameTimeMs) ?: continue
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
@@ -1047,6 +1130,11 @@ class GameActivity : ComponentActivity() {
                             hostBridgeLoaded = hostBridgeLoaded,
                             lookSensitivity = layoutConfig.lookSensitivity,
                             invertY = layoutConfig.invertY,
+                            pvpMode = config.pvpMode,
+                            pvpSmartAim = config.pvpSmartAim,
+                            aimFovDegrees = config.aimFovDegrees,
+                            aimSensitivity = config.aimSensitivity,
+                            aimInvertYMouse = config.aimInvertYMouse,
                             touchToInteract = true,
                             onMenuTapCompleted = {
                                 if (!isGrabbed && hostBridgeLoaded) {
@@ -1182,10 +1270,6 @@ class GameActivity : ComponentActivity() {
                                 layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
                                 ControlLayoutStore.save(filesDir, layoutConfig)
                             },
-                            onTogglePvpHud = {
-                                layoutConfig = layoutConfig.copy(showPvpHud = !layoutConfig.showPvpHud)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                            },
                             onToggleConsole = { showConsole = !showConsole },
                             onExitGame = {
                                 if (isPreviewOnly || jvmExitedCode != null) {
@@ -1300,6 +1384,7 @@ class GameActivity : ComponentActivity() {
                             selectedHotbarSlot = selectedSlot,
                             configuredGuiScale = configuredGuiScale,
                             hasVoiceMod = config.hasVoiceMod,
+                            pvpMode = config.pvpMode,
                             onSelectHudId = { selectedHudId = it },
                             onUpdateLayout = { layoutConfig = it },
                             onSneakLockChanged = { sneakLocked = it },
@@ -1688,10 +1773,15 @@ class GameActivity : ComponentActivity() {
                 mgDir.mkdirs()
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
-                val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                // P7b: GPU timer queries also on Mali (these writers only run
+                // under MG_DIR_PATH = MobileGlues active) so MG gets disjoint
+                // timer-query timestamps for frame pacing on Mali drivers.
+                // Field-verify: revert if a Mali device regresses (A/B rule).
+                val enableTimerQuery =
+                    gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE" || gpuVendor == "MALI"
                 val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
                 mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
                 )
             }
 
@@ -1781,12 +1871,12 @@ class GameActivity : ComponentActivity() {
             // every thread the game spawns afterwards inherits both settings.
             // (1) Pin it to the SoC's big cluster so the frame loop can never
             // land on a little core (Zalith ships no affinity; Mojo's is an
-            // opt-in pref). (2) Raise its scheduling priority so the game
-            // wins CPU against background apps — standard Android render-thread
-            // practice, best-effort (kernel may clamp).
+            // opt-in pref). (2) Urgent-display priority — P6a boosts the
+            // Activity's UI thread; this boosts the JVM/game thread that
+            // actually renders the frames. Best-effort (kernel may clamp).
             NativeBridge.pinCurrentThreadToBigCluster()
             runCatching {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             }
 
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())

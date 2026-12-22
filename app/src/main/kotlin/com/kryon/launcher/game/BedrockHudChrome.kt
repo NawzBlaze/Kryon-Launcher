@@ -89,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -443,11 +444,13 @@ private fun runChatCommand(hostBridgeLoaded: Boolean, scope: CoroutineScope, com
 /**
  * Quick menu for the 3-dots button.
  *
- * Visual language: neutral monochrome tiles on a near-black panel — flat
- * surfaces, hairline border, no neon glow (the old cyan-chip grid read as
- * template/AI output). State lives in the label text; active tiles only get
- * a brighter surface. The gamemode entry swaps to its own page so the menu
- * never reflows mid-command.
+ * Visual language (redesigned for legibility first): a slate panel with a
+ * titled header + hairline divider, and tiles that are genuinely VISIBLE —
+ * light-on-dark fills (white 10%) with hairline borders, so buttons read
+ * even in daylight. Active state = sky accent fill + border; danger = red
+ * tint. No neon glow, no template look: one consistent tile system, one
+ * accent, generous spacing. The gamemode entry swaps to its own page so
+ * the menu never reflows mid-command.
  *
  * [commandScope] is provided by the HUD composition so injected chat
  * commands survive the menu closing (see [runChatCommand]).
@@ -467,23 +470,39 @@ fun BoxScope.BedrockQuickMenu(
     onToggleFps: () -> Unit,
     onToggleConsole: () -> Unit,
     onAdjustLookSensitivity: (Float) -> Unit,
-    onTogglePvpHud: () -> Unit,
     onExitGame: () -> Unit
 ) {
     var showGamemode by remember { mutableStateOf(false) }
     Surface(
-        color = Color(0xF20C1016),
-        shape = RoundedCornerShape(16.dp),
+        color = Color(0xF2111827),
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = 44.dp)
-            .width(288.dp)
-            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp))
+            .width(300.dp)
+            .border(1.dp, Color(0x3364748B), RoundedCornerShape(20.dp))
+            .shadow(18.dp, RoundedCornerShape(20.dp), clip = false)
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (!showGamemode) {
+                Text(
+                    text = "QUICK ACTIONS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFF8FAFC),
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.4.sp,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0x14FFFFFF))
+                )
+            }
             if (showGamemode) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -507,10 +526,10 @@ fun BoxScope.BedrockQuickMenu(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "GAME MODE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0x6494A3B8),
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFF8FAFC),
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.4.sp
                     )
                 }
                 Text(
@@ -519,7 +538,7 @@ fun BoxScope.BedrockQuickMenu(
                     color = Color(0x4D94A3B8),
                     modifier = Modifier.padding(start = 2.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.Favorite,
                         label = "Survival",
@@ -537,7 +556,7 @@ fun BoxScope.BedrockQuickMenu(
                         runChatCommand(hostBridgeLoaded, commandScope, "gamemode creative")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.Map,
                         label = "Adventure",
@@ -556,15 +575,7 @@ fun BoxScope.BedrockQuickMenu(
                     }
                 }
             } else {
-                Text(
-                    text = "QUICK ACTIONS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0x5564748B),
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.Keyboard,
                         label = "Keyboard",
@@ -585,7 +596,7 @@ fun BoxScope.BedrockQuickMenu(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.SwapHoriz,
                         label = "Offhand (F)",
@@ -605,7 +616,7 @@ fun BoxScope.BedrockQuickMenu(
                         onToggleMovementStyle()
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = if (showControls) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                         label = if (showControls) "Hide Pad" else "Show Pad",
@@ -623,7 +634,7 @@ fun BoxScope.BedrockQuickMenu(
                         onEnterEditMode()
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.Speed,
                         label = if (layoutConfig.showFps) "FPS: On" else "FPS: Off",
@@ -646,7 +657,7 @@ fun BoxScope.BedrockQuickMenu(
                 // HUD editor; this is the mid-game kam/jyada control). Same
                 // 0.1–5.0 clamp the touch path enforces; rounded to 1 decimal
                 // so the stored value never drifts (0.30000000000000004).
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.Remove,
                         label = "Look − ${"%.1f".format(layoutConfig.lookSensitivity)}x",
@@ -663,16 +674,6 @@ fun BoxScope.BedrockQuickMenu(
                         val next = (layoutConfig.lookSensitivity + 0.1f).coerceIn(0.1f, 5.0f)
                         onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
                     }
-                }
-                // Kryon PVP HUD toggle: keystrokes/CPS/FPS overlay drawn by
-                // the launcher (no game mods involved).
-                QuickGridTile(
-                    icon = Icons.Default.Speed,
-                    label = if (layoutConfig.showPvpHud) "PVP HUD: On" else "PVP HUD: Off",
-                    active = layoutConfig.showPvpHud,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    onTogglePvpHud()
                 }
                 // Opens the game-mode page; the command itself runs after the
                 // menu closes, on the caller's long-lived scope.
@@ -714,30 +715,37 @@ private fun QuickGridTile(
     onClick: () -> Unit
 ) {
     val contentColor = when {
-        danger -> Color(0xFFF87171)
-        active -> Color(0xFFF8FAFC)
-        else -> Color(0xFFCBD5E1)
+        danger -> Color(0xFFFCA5A5)
+        active -> Color(0xFFBAE6FD)
+        else -> Color(0xFFF1F5F9)
+    }
+    val borderColor = when {
+        danger -> Color(0x52FECACA)
+        active -> Color(0x7338BDF8)
+        else -> Color(0x1FFFFFFF)
     }
     Surface(
         onClick = onClick,
         color = when {
-            danger -> Color(0x1FFECACA)
-            active -> Color(0x1FFFFFFF)
-            else -> Color(0x12FFFFFF)
+            danger -> Color(0x2FFECACA)
+            active -> Color(0x3338BDF8)
+            // Light-on-dark: white 10% keeps tiles readable in daylight —
+            // the old near-black-on-near-black buttons vanished outdoors.
+            else -> Color(0x1AFFFFFF)
         },
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.border(1.dp, borderColor, RoundedCornerShape(14.dp))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Icon(
                 icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
@@ -838,7 +846,7 @@ fun BoxScope.BedrockHudEditorPanel(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmallHudPill(if (layoutConfig.useJoystick) "Joystick" else "D-Pad") {
                             onUpdateLayout(layoutConfig.copy(useJoystick = !layoutConfig.useJoystick))
                         }
