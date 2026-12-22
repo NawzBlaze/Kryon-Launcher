@@ -321,11 +321,11 @@ class GameActivity : ComponentActivity() {
                 // Class overload resolves unreliably against these stubs.
                 val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE)
                     as? android.os.PerformanceHintManager ?: return
-                // Target one 60 Hz frame; reportActualDuration tells the kernel
+                // Target one 60 Hz frame; reportActualWorkDuration tells the kernel
                 // how much of it was actually spent.
-                phm.createSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
+                phm.createHintSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
             }
-            session.reportActualDurationNs((frameTimeMs * 1_000_000.0).toLong())
+            session.reportActualWorkDuration((frameTimeMs * 1_000_000.0).toLong())
         }
     }
 
