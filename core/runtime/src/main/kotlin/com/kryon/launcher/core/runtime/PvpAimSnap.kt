@@ -65,7 +65,7 @@ object PvpAimSnap {
         val h = gameH.coerceAtLeast(1).toDouble()
         val nx = (tapX.toDouble() - w / 2.0) / (w / 2.0)
         val ny = (tapY.toDouble() - h / 2.0) / (h / 2.0)
-        val halfV = Math.toRadians(fovDegrees.coerceIn(30.0, 110.0) / 2.0)
+        val halfV = Math.toRadians(fovDegrees.coerceIn(30f, 110f) / 2.0)
         val aspect = w / h
         val thetaX = Math.toDegrees(atan(nx * tan(halfV) * aspect))
         val thetaY = Math.toDegrees(atan(ny * tan(halfV)))

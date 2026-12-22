@@ -9,9 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * PVP smart-aim math: the tap→counts conversion must match Minecraft's own
- * turn curve (1.2·(0.6s+0.2)³ deg/count) and the two era encodings of the
+ * PVP smart-aim math: the tap->counts conversion must match Minecraft's own
+ * turn curve (1.2*(0.6s+0.2)^3 deg/count) and the two era encodings of the
  * `fov` options.txt key — otherwise the crosshair lands next to the target.
+ * Assertions are Double-explicit: JUnit4 carries no float-delta overload and
+ * Kotlin does not widen Float to Double implicitly.
  */
 class PvpAimSnapTest {
 
@@ -23,8 +25,8 @@ class PvpAimSnapTest {
     @Test
     fun `center tap needs no rotation`() {
         val (dx, dy) = PvpAimSnap.deltaCounts(400f, 200f, 800, 400, 70f, 0.5f, false)
-        assertEquals(0f, dx, 1e-4f)
-        assertEquals(0f, dy, 1e-4f)
+        assertEquals(0.0, dx.toDouble(), 1e-4)
+        assertEquals(0.0, dy.toDouble(), 1e-4)
     }
 
     @Test
@@ -36,37 +38,37 @@ class PvpAimSnapTest {
 
     @Test
     fun `right edge tap matches the closed-form angle at default fov`() {
-        // nx = 1 (right edge): θx = atan(tan(fovV/2) · aspect), counts = θx / 0.15.
+        // nx = 1 (right edge): theta_x = atan(tan(fovV/2) * aspect), counts = theta_x / 0.15.
         val (dx, _) = PvpAimSnap.deltaCounts(800f, 200f, 800, 400, 70f, 0.5f, false)
         val aspect = 2.0
         val expected = Math.toDegrees(atan(tan(Math.toRadians(35.0)) * aspect)) / 0.15
-        assertEquals(expected.toFloat(), dx, 0.5f)
+        assertEquals(expected, dx.toDouble(), 0.5)
     }
 
     @Test
     fun `invertYMouse flips the pitch component only`() {
         val plain = PvpAimSnap.deltaCounts(600f, 300f, 800, 400, 70f, 0.5f, false)
         val inverted = PvpAimSnap.deltaCounts(600f, 300f, 800, 400, 70f, 0.5f, true)
-        assertEquals(plain.first, inverted.first, 1e-4f)
-        assertEquals(-plain.second, inverted.second, 1e-4f)
+        assertEquals(plain.first.toDouble(), inverted.first.toDouble(), 1e-4)
+        assertEquals((-plain.second).toDouble(), inverted.second.toDouble(), 1e-4)
     }
 
     @Test
     fun `fov parse handles both options txt eras`() {
-        assertEquals(70f, PvpAimSnap.parseFovDegrees(null), 0f)
-        assertEquals(70f, PvpAimSnap.parseFovDegrees("0.0"), 0f) // normalized era default
-        assertEquals(30f, PvpAimSnap.parseFovDegrees("-1"), 0f)
-        assertEquals(110f, PvpAimSnap.parseFovDegrees("1"), 0f)
-        assertEquals(90f, PvpAimSnap.parseFovDegrees("90"), 0f) // raw-degrees era
-        assertEquals(70f, PvpAimSnap.parseFovDegrees("garbage"), 0f)
+        assertEquals(70.0, PvpAimSnap.parseFovDegrees(null).toDouble(), 0.0)
+        assertEquals(70.0, PvpAimSnap.parseFovDegrees("0.0").toDouble(), 0.0) // normalized era default
+        assertEquals(30.0, PvpAimSnap.parseFovDegrees("-1").toDouble(), 0.0)
+        assertEquals(110.0, PvpAimSnap.parseFovDegrees("1").toDouble(), 0.0)
+        assertEquals(90.0, PvpAimSnap.parseFovDegrees("90").toDouble(), 0.0) // raw-degrees era
+        assertEquals(70.0, PvpAimSnap.parseFovDegrees("garbage").toDouble(), 0.0)
     }
 
     @Test
     fun `sensitivity parse defaults sanely`() {
-        assertEquals(0.5f, PvpAimSnap.parseSensitivity(null), 0f)
-        assertEquals(0.8f, PvpAimSnap.parseSensitivity("0.8"), 0f)
-        assertEquals(0.5f, PvpAimSnap.parseSensitivity("nonsense"), 0f)
-        assertEquals(0.5f, PvpAimSnap.parseSensitivity("99"), 0f) // hand-edited out-of-range
+        assertEquals(0.5, PvpAimSnap.parseSensitivity(null).toDouble(), 0.0)
+        assertEquals(0.8, PvpAimSnap.parseSensitivity("0.8").toDouble(), 0.0)
+        assertEquals(0.5, PvpAimSnap.parseSensitivity("nonsense").toDouble(), 0.0)
+        assertEquals(0.5, PvpAimSnap.parseSensitivity("99").toDouble(), 0.0) // hand-edited out-of-range
     }
 
     @Test

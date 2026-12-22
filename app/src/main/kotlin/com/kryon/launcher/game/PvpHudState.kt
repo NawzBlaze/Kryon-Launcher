@@ -19,6 +19,11 @@ import org.lwjgl.glfw.CallbackBridge
  */
 object PvpHudState {
 
+    // GLFW3 mouse button codes — private copy, same convention as
+    // BedrockControlsOverlay/BedrockTouchInput (each keeps its own).
+    private const val GLFW_MOUSE_LEFT = 0
+    private const val GLFW_MOUSE_RIGHT = 1
+
     val leftDown = androidx.compose.runtime.mutableStateOf(false)
     val rightDown = androidx.compose.runtime.mutableStateOf(false)
 
