@@ -923,6 +923,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 if (idx >= 0) lines[idx] = "$key:$value" else lines.add("$key:$value")
             }
             if (scale in 1..4) put("guiScale", scale.toString())
+            // 26.x picks Vulkan by default, which would skip the profile's renderer.
+            val backendKey = "preferredGraphicsBackend"
+            PotatoMinecraftOptionsTuner.graphicsBackendOverride(
+                instance.minecraftVersion,
+                lines.firstOrNull { it.startsWith("$backendKey:") }?.substringAfter(':')
+            )?.let { put(backendKey, it) }
             put("renderDistance", renderDistance.toString())
             // Simulation distance drives server-side ticking cost. It follows the view
             // distance, but never below the game's minimum: a smaller value is rejected

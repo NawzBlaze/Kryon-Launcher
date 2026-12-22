@@ -323,7 +323,8 @@ class PotatoOptionsTunerTest {
         // Quality lifts...
         assertTrue("Potato keeps mipmaps (no texture shimmer)",
             content.contains("mipmapLevels:2"))
-        assertTrue("Potato keeps fast clouds", content.contains("renderClouds:\"fast\""))
+        // Unquoted: up to 1.18 the game compares the raw text.
+        assertTrue("Potato keeps fast clouds", content.contains("renderClouds:fast\n"))
         assertTrue("Potato keeps fuller particles", content.contains("particles:1"))
         assertTrue("Potato keeps a hint of biome blend",
             content.contains("biomeBlendRadius:1"))
@@ -333,5 +334,35 @@ class PotatoOptionsTunerTest {
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("entityShadows:false"))
         assertTrue(content.contains("entityDistanceScaling:0.5"))
+    }
+
+    @Test
+    fun `writes the split graphics options from 1_21_11 on`() {
+        val old = tempFolder.newFolder("pre-split")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(old, PerformanceTier.POTATO, "1.21.10")
+        assertFalse(File(old, "options.txt").readText().contains("cutoutLeaves:"))
+
+        val dir = tempFolder.newFolder("split")
+        // A file the game has already saved: graphicsMode would be ignored here.
+        File(dir, "options.txt").writeText("version:4671\ncutoutLeaves:true\nweatherRadius:10\n")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.POTATO, "1.21.11")
+        val content = File(dir, "options.txt").readText()
+        assertTrue(content.contains("version:4671"))
+        assertTrue(content.contains("cutoutLeaves:false"))
+        assertTrue(content.contains("weatherRadius:5\n"))
+        assertTrue(content.contains("cloudRange:32"))
+        assertTrue(content.contains("graphicsPreset:\"custom\""))
+    }
+
+    @Test
+    fun `prefers OpenGL over the Vulkan-first default but keeps a player's choice`() {
+        fun override(version: String, current: String?) =
+            PotatoMinecraftOptionsTuner.graphicsBackendOverride(version, current)
+
+        assertEquals("\"opengl\"", override("26.2", null))
+        assertEquals("\"opengl\"", override("26.3", "\"default\""))
+        assertEquals(null, override("26.3", "\"vulkan\""))
+        assertEquals(null, override("26.3", "\"opengl\""))
+        assertEquals(null, override("1.21.11", null))
     }
 }

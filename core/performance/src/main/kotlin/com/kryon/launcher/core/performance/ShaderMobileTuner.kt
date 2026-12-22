@@ -81,6 +81,16 @@ object ShaderMobileTuner {
                 // 2-4 GB devices where the shader itself is already the bottleneck.
                 overrides["graphicsMode"] = "0"
                 overrides["fancyGraphics"] = "false"
+                if (minecraftVersion != null &&
+                    MinecraftVersion.isAtLeast(
+                        minecraftVersion,
+                        PotatoMinecraftOptionsTuner.SPLIT_GRAPHICS_SINCE
+                    )
+                ) {
+                    overrides["cutoutLeaves"] = "false"
+                    overrides["weatherRadius"] = "5"
+                    overrides["improvedTransparency"] = "false"
+                }
             }
             // Chunk mesh rebuilds pre-empting frames are the #1 exploration stutter
             // source — with shaders the CPU is even busier, so block them wherever
