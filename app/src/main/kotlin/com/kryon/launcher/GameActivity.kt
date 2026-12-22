@@ -409,10 +409,15 @@ class GameActivity : ComponentActivity() {
                 mgDir.mkdirs()
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
-                val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                // P7b: GPU timer queries also on Mali (these writers only run
+                // under MG_DIR_PATH = MobileGlues active) so MG gets disjoint
+                // timer-query timestamps for frame pacing on Mali drivers.
+                // Field-verify: revert if a Mali device regresses (A/B rule).
+                val enableTimerQuery =
+                    gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE" || gpuVendor == "MALI"
                 val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
                 mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
                 )
             }
         }
@@ -1756,10 +1761,15 @@ class GameActivity : ComponentActivity() {
                 mgDir.mkdirs()
                 val mgConfig = File(mgDir, "config.json")
                 val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
-                val enableTimerQuery = gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE"
+                // P7b: GPU timer queries also on Mali (these writers only run
+                // under MG_DIR_PATH = MobileGlues active) so MG gets disjoint
+                // timer-query timestamps for frame pacing on Mali drivers.
+                // Field-verify: revert if a Mali device regresses (A/B rule).
+                val enableTimerQuery =
+                    gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE" || gpuVendor == "MALI"
                 val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
                 mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
+                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
                 )
             }
 
