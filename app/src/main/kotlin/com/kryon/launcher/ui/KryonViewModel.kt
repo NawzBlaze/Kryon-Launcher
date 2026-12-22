@@ -1695,9 +1695,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             shadersActive || effectiveInstance.settings.resolutionScalePercent < 100
         ) 1 else 0
         runCatching {
-            val enableTimerQuery = gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE"
+            val enableTimerQuery =
+                gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE" || gpuVendorName == "MALI"
             File(mobileGluesDir, "config.json").writeText(
-                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1Setting,"hideMGEnvLevel":0}"""
+                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1Setting,"hideMGEnvLevel":0}"""
             )
         }
 
