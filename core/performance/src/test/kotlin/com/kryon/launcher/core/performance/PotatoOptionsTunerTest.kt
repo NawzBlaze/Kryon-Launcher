@@ -122,7 +122,10 @@ class PotatoOptionsTunerTest {
     @Test
     fun `High tier sets prioritizeChunkUpdates for smooth exploration but keeps quality keys`() {
         val dir = tempFolder.newFolder("high-quality")
-        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.HIGH, "1.21.4")
+        // RAM known and < 6 GB -> the midRange RD8 profile the fix targets.
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            dir, PerformanceTier.HIGH, "1.21.4", deviceTotalRamMb = 5000
+        )
         val content = File(dir, "options.txt").readText()
         // Threaded chunk builds (0) are scheduling, not quality: identical meshes,
         // built on spare cores instead of pre-empting frames. The <6 GB RD8 High
