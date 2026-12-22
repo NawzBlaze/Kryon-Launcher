@@ -318,9 +318,11 @@ class GameActivity : ComponentActivity() {
             } else {
                 val tid = findThreadTid("Render thread") ?: return
                 // Same string-service pattern the rest of this file uses; the
-                // Class overload resolves unreliably against these stubs.
-                val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE)
-                    as? android.os.PerformanceHintManager ?: return
+                // Class overload resolves unreliably against these stubs; keep
+                // the as? on ONE line — getSystemService(String) is <T>-generic
+                // and a line break severs the inference (ClipboardManager below
+                // uses the same single-line pattern).
+                val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE) as? android.os.PerformanceHintManager ?: return
                 // Target one 60 Hz frame; reportActualWorkDuration tells the kernel
                 // how much of it was actually spent.
                 phm.createHintSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
