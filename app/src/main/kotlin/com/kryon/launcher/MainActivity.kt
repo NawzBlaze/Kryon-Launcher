@@ -276,7 +276,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onPlayInstance = viewModel::playActiveInstance,
                         onPvpModeChange = viewModel::setPvpMode,
                         onPvpSmartAimChange = viewModel::setPvpSmartAim,
-                        onPvpControlsChange = viewModel::setPvpControlsPreset,
                         onPvpHudChange = viewModel::setPvpHud,
                         onPvpHudRead = viewModel::readPvpHud,
                         onPvpSensitivityChange = viewModel::setPvpAimSensitivity,

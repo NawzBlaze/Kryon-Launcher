@@ -120,7 +120,6 @@ fun InstancesScreen(
     onPlayInstance: () -> Unit,
     onPvpModeChange: (Boolean) -> Unit,
     onPvpSmartAimChange: (Boolean) -> Unit,
-    onPvpControlsChange: (Boolean) -> Unit,
     onPvpHudChange: (Boolean) -> Unit,
     onPvpHudRead: () -> Boolean,
     onPvpSensitivityChange: (Float) -> Unit,
@@ -397,7 +396,6 @@ fun InstancesScreen(
                     installProgress = installProgress,
                     onModeChange = onPvpModeChange,
                     onSmartAimChange = onPvpSmartAimChange,
-                    onControlsChange = onPvpControlsChange,
                     onHudChange = onPvpHudChange,
                     readHud = onPvpHudRead,
                     onSensitivityChange = onPvpSensitivityChange,
@@ -1058,7 +1056,6 @@ private fun PvpModeCard(
     installProgress: InstallProgress?,
     onModeChange: (Boolean) -> Unit,
     onSmartAimChange: (Boolean) -> Unit,
-    onControlsChange: (Boolean) -> Unit,
     onHudChange: (Boolean) -> Unit,
     readHud: () -> Boolean,
     onSensitivityChange: (Float) -> Unit,
@@ -1126,12 +1123,6 @@ private fun PvpModeCard(
                         subtitle = "Hold Attack or Place, tap anywhere — aim snaps to that spot and the hit/place lands there.",
                         checked = settings?.pvpSmartAim ?: true,
                         onCheckedChange = onSmartAimChange
-                    )
-                    PvpSettingRow(
-                        title = "Left-side controls",
-                        subtitle = "Attack & Place move to the left and grow to 1.2x (joystick flips right).",
-                        checked = settings?.pvpControlsPreset ?: true,
-                        onCheckedChange = onControlsChange
                     )
                     PvpSettingRow(
                         title = "PVP HUD",

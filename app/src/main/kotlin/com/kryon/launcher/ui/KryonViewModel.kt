@@ -1854,21 +1854,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 "PVP Mode off — standard controls."
             }
         ) { it.copy(settings = it.settings.copy(pvpMode = enabled)) }
-        applyOrRevertPvpControlsPreset(enabled)
     }
 
     fun setPvpSmartAim(enabled: Boolean) = updateActivePvpSettings(
         if (enabled) "Smart aim on — hold a button, tap the target." else "Smart aim off — taps do nothing until re-enabled."
     ) { it.copy(settings = it.settings.copy(pvpSmartAim = enabled)) }
-
-    fun setPvpControlsPreset(enabled: Boolean) {
-        updateActivePvpSettings(
-            if (enabled) "PVP controls: Attack/Place on the left, slightly bigger." else "Standard control layout restored."
-        ) { it.copy(settings = it.settings.copy(pvpControlsPreset = enabled)) }
-        if (_uiState.value.activeInstance?.settings?.pvpMode == true) {
-            applyOrRevertPvpControlsPreset(enabled)
-        }
-    }
 
     /** PVP HUD (keystrokes / CPS / FPS) lives in the control layout, not the profile. */
     fun readPvpHud(): Boolean =
@@ -1883,44 +1873,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update {
             it.copy(statusBanner = if (enabled) "PVP HUD on — keystrokes, CPS & FPS." else "PVP HUD off.")
-        }
-    }
-
-    /**
-     * The PVP controls preset: actions (attack/place/jump/crouch) swap to the
-     * LEFT via the existing leftHanded layout flag (joystick flips right — the
-     * classic left-handed arrangement), and attack/place grow to 1.2×.
-     * [ControlLayoutConfig.pvpPresetApplied] records the change so toggle-off
-     * reverts exactly what toggle-on did, even if the user customized offsets
-     * afterwards (offsets are never touched).
-     */
-    private fun applyOrRevertPvpControlsPreset(apply: Boolean) {
-        runCatching {
-            val base = ControlLayoutStore.load(app.filesDir)
-            when {
-                apply && !base.pvpPresetApplied -> ControlLayoutStore.save(
-                    app.filesDir,
-                    base.copy(
-                        leftHanded = true,
-                        pvpPresetApplied = true,
-                        showPvpHud = true,
-                        buttonSlots = base.buttonSlots
-                            .plus("attack" to base.slotFor("attack").copy(scale = 1.2f))
-                            .plus("use" to base.slotFor("use").copy(scale = 1.2f))
-                    )
-                )
-
-                !apply && base.pvpPresetApplied -> ControlLayoutStore.save(
-                    app.filesDir,
-                    base.copy(
-                        leftHanded = false,
-                        pvpPresetApplied = false,
-                        buttonSlots = base.buttonSlots
-                            .plus("attack" to base.slotFor("attack").copy(scale = 1.0f))
-                            .plus("use" to base.slotFor("use").copy(scale = 1.0f))
-                    )
-                )
-            }
         }
     }
 
