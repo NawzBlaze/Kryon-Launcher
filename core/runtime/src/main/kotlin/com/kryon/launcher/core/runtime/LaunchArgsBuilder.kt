@@ -477,7 +477,7 @@ object LaunchArgsBuilder {
     private const val MAX_CDS_ARCHIVE_BYTES = 400L * 1024 * 1024
 
     /**
-     * JVM flags for dynamic AppCDS on Java 17/21 (empty list on Java 8 or when the
+     * JVM flags for dynamic AppCDS on Java 17/21/25 — any major >= 17 (empty list on Java 8 or when the
      * JRE/cache locations are unknown).
      *
      * Official two-step dynamic-CDS flow (openjdk `cds_globals.hpp` declares

@@ -120,14 +120,38 @@ class PotatoOptionsTunerTest {
     }
 
     @Test
-    fun `High tier does not set prioritizeChunkUpdates or showCape for quality`() {
+    fun `High tier sets prioritizeChunkUpdates for smooth exploration but keeps quality keys`() {
         val dir = tempFolder.newFolder("high-quality")
         PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.HIGH, "1.21.4")
         val content = File(dir, "options.txt").readText()
-        // High tier prioritises visual quality; it should not block chunk updates or hide capes.
-        assertFalse(content.contains("prioritizeChunkUpdates:"))
+        // Threaded chunk builds (0) are scheduling, not quality: identical meshes,
+        // built on spare cores instead of pre-empting frames. The <6 GB RD8 High
+        // profile is CPU-bound during exploration — the same #1 stutter source the
+        // lower tiers already ship this fix for (was asserted absent "for quality";
+        // that conflated block ORDER with build SCHEDULING).
+        assertTrue(
+            "High on 1.21.4 must set prioritizeChunkUpdates:0 to block chunk-rebuild stutter",
+            content.contains("prioritizeChunkUpdates:0")
+        )
+        // Quality keys stay untouched.
         assertFalse(content.contains("showCape:"))
         assertFalse(content.contains("attackIndicator:"))
+        assertTrue(content.contains("renderDistance:8"))
+        assertTrue(content.contains("graphicsMode:1"))
+    }
+
+    @Test
+    fun `High tier on year-based 26_3 gets chunk priority and modern keys`() {
+        // Locks "latest version runs tuned on every tier": the newest engine
+        // generation must receive the same stutter fix + modern option keys.
+        val dir = tempFolder.newFolder("high-26.3")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(dir, PerformanceTier.HIGH, "26.3")
+        val content = File(dir, "options.txt").readText()
+        assertTrue(content.contains("prioritizeChunkUpdates:0"))
+        assertTrue(content.contains("graphicsMode:1"))
+        assertTrue(content.contains("simulationDistance:"))
+        assertTrue(content.contains("entityShadows:"))
+        assertFalse(content.contains("fancyGraphics:"))
     }
 
     // --- Phase 3 autoJump tests ---
