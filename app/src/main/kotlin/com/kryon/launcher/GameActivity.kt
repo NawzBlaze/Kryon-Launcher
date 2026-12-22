@@ -399,6 +399,14 @@ class GameActivity : ComponentActivity() {
         boostMainThreadPriority()
         requestHighestRefreshRate()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Draw beside the camera cutout instead of leaving a black strip there; the
+        // HUD keeps clear of it through safeDrawingPadding.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         val previewRequested = intent.getBooleanExtra(EXTRA_PREVIEW_ONLY, false)
