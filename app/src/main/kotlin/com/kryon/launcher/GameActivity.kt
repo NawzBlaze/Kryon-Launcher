@@ -290,6 +290,39 @@ class GameActivity : ComponentActivity() {
     }
 
     /**
+     * P6b (CPU saturation, API 31+): scheduler hint session for the JVM's
+     * render thread. Java exposes no cross-thread tid, but Linux keeps every
+     * tid in /proc/self/task/*/comm and Minecraft's render thread has used the
+     * stable name "Render thread" since 1.9 (fits the 15-char comm field).
+     * Created lazily once the thread exists; the DRS sampler feeds the real
+     * frame time every second so the scheduler holds boost clocks on exactly
+     * the cores running the game. No-op below API 31; any failure is silent —
+     * a missing hint session must never break a launch.
+     */
+    @Volatile
+    private var perfHintSession: android.os.PerformanceHintManager.Session? = null
+
+    private fun findThreadTid(commName: String): Int? = runCatching {
+        File("/proc/self/task").listFiles()?.firstOrNull { dir ->
+            runCatching { File(dir, "comm").readText().trim() == commName }.getOrDefault(false)
+        }?.name?.toIntOrNull()
+    }.getOrDefault(null)
+
+    private fun reportFrameToScheduler(frameTimeMs: Double) {
+        if (Build.VERSION.SDK_INT < 31) return
+        runCatching {
+            val session = perfHintSession ?: run {
+                val tid = findThreadTid("Render thread") ?: return
+                val phm = getSystemService(android.os.PerformanceHintManager::class.java) ?: return
+                // Target one 60 Hz frame; the reportActualDuration values tell the
+                // kernel how much of it was actually spent.
+                phm.createSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
+            }
+            session.reportActualDurationNs((frameTimeMs * 1_000_000.0).toLong())
+        }
+    }
+
+    /**
      * P6a (CPU saturation): urgent-display priority for the :game main thread —
      * it drives surface, input and Choreographer delivery, so starving it
      * directly inflates frame pacing on little-core SoCs. Pure Java API, no
@@ -906,6 +939,10 @@ class GameActivity : ComponentActivity() {
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                         if (fps <= 0) continue
                         val frameTimeMs = 1000.0 / fps
+                        // P6b: hand the real frame time to the scheduler hint
+                        // session (API 31+, lazily created once the render
+                        // thread is up); retries itself every second.
+                        reportFrameToScheduler(frameTimeMs)
                         val newScale = controller.onSample(frameTimeMs) ?: continue
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
