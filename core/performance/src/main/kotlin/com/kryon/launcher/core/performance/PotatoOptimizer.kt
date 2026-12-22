@@ -332,16 +332,34 @@ object PotatoOptimizer {
         // for 1-2 s while walking" hitch), and G1 with 4M regions / a 20 ms
         // target keeps those pauses at 10-30 ms.
         val serialGc = !is64Bit
-        fun g1TinyArgs(): List<String> = listOf(
+        fun g1TinyArgs(): List<String> {
+            // GC threads scale with the CPU like the lean profile: a 6-8 core
+            // LOW/Balanced device with a <=1 GB heap was pinned to 2+1 GC
+            // threads while Zalith/Mojo (HotSpot ergonomics) run 4-5 there —
+            // allocation bursts (chunk meshing) queued behind two threads.
+            val gcThreads = (cpuCores / 2).coerceIn(2, 4)
+            return listOf(
             "-XX:+UseG1GC",
-            "-XX:ParallelGCThreads=2",
-            "-XX:ConcGCThreads=1",
+            // Parity with lean/balanced: parallel reference processing (MC's
+            // WeakRef-heavy heap) was the one G1 flag tiny never shipped.
+            "-XX:+ParallelRefProcEnabled",
+            "-XX:ParallelGCThreads=$gcThreads",
+            "-XX:ConcGCThreads=${(gcThreads / 2).coerceAtLeast(1)}",
             "-XX:MaxGCPauseMillis=20",
             "-XX:G1HeapRegionSize=4M",
             "-XX:G1ReservePercent=25",
             "-XX:InitiatingHeapOccupancyPercent=40",
-            "-XX:+UseStringDeduplication"
-        )
+            "-XX:+UseStringDeduplication",
+            // Same young-gen floor as lean/balanced (v0.7.18/v0.7.21 lesson,
+            // previously missed on tiny): the first minutes of chunk generation
+            // turn into a young-GC storm at the default 5% floor on a fixed
+            // heap — the "start janky, settles later" curve, worst on the
+            // 512-1024 MB potato/low heaps this profile serves. Experimental
+            // flag: the unlock MUST precede it (v0.7.19 field crash).
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:G1NewSizePercent=10"
+            )
+        }
         fun g1LeanArgs(): List<String> {
             val gcThreads = (cpuCores / 2).coerceIn(2, 4)
             return listOf(
@@ -378,26 +396,21 @@ object PotatoOptimizer {
                 if (serialGc) add("-XX:+UseSerialGC")
                 else if (heapMb <= 1024) addAll(g1TinyArgs())
                 else addAll(g1LeanArgs())
-                // C1-only JIT gate (was ≤2600 MB): the old gate put C1-only on
-                // exactly the 2-3 GB target class, and C1-only trades 20-40%
-                // steady-state FPS (project gate: avg ≥45 FPS @ RD4 needs C2 on
-                // these phones). Now only 32-bit ABIs and ≤1.7 GB devices stay
-                // C1-only; everything else compiles hot loops to C2 with a
-                // shortened warmup (Tier3 at 2000 like Balanced/High, explicit
-                // Tier4 at 10000) and a 64m code cache so full-tiered C2 never
-                // saturates it mid-session (a full cache sweeps and recompiles
-                // = the "settles then dips" pattern).
-                val c1Only = serialGc || (totalRamMb != null && totalRamMb <= 1700)
-                if (c1Only) {
-                    add("-XX:TieredStopAtLevel=1")
-                    add("-XX:CICompilerCount=1")
-                    add("-XX:ReservedCodeCacheSize=32m")
-                } else {
-                    add("-XX:Tier3CompileThreshold=2000")
-                    add("-XX:Tier4InvocationThreshold=10000")
-                    add("-XX:CICompilerCount=2")
-                    add("-XX:ReservedCodeCacheSize=64m")
-                }
+                // Full tiered C2 on EVERY device (was:32-bit / <=1.7 GB got
+                // TieredStopAtLevel=1). C1-only traded 20-40% steady-state FPS
+                // for startup speed (the P0-C handoff's own number) and its A/B
+                // never ran on device (BENCHMARK_LOG still pending) — Zalith and
+                // Mojo ship HotSpot defaults (always C2) and are the field FPS
+                // reference. Tier4 at HotSpot's default 5000 (was 10000) halves
+                // the wait before frame-loop methods promote to C2: at 60 FPS a
+                // per-frame method needs ~83 s to reach 5000 invocations vs
+                // ~167 s at 10000 — the "17 FPS at start, settles after
+                // minutes" curve. No ReservedCodeCacheSize override: HotSpot's
+                // 240 MB default cannot sweep mid-session the way the old
+                // 32-64m caps could ("settles then dips" on modded instances).
+                add("-XX:Tier3CompileThreshold=2000")
+                add("-XX:Tier4InvocationThreshold=5000")
+                add("-XX:CICompilerCount=${compilerThreads(cpuCores)}")
                 add("-XX:MaxMetaspaceSize=256m")
                 add("-XX:MaxTenuringThreshold=15")
                 add("-XX:SurvivorRatio=8")
@@ -412,23 +425,18 @@ object PotatoOptimizer {
                     heapMb <= 1024 -> g1TinyArgs()
                     else -> g1LeanArgs()
                 }
+                // C1-only arm removed (was: !is64Bit || cpuCores < 4) — same
+                // rationale as POTATO: full tiered C2 on every device, HotSpot-
+                // default Tier4 (5000, was 10000), no code-cache cap (was 48m),
+                // compiler threads scaled to the CPU.
                 val lowBase = lowGcArgs + listOf(
-                    "-XX:MaxMetaspaceSize=320m",
-                    "-XX:ReservedCodeCacheSize=48m"
+                    "-XX:MaxMetaspaceSize=320m"
                 )
-                if (is64Bit && cpuCores >= 4) {
-                    // Allow C2 JIT on 64-bit 4+ core devices so chunk meshing and
-                    // ticks run at full speed; Tier3 at2000 (same as Balanced)
-                    // and an explicit Tier4 at10000 shorten the slow warmup
-                    // minutes — every full-tiered arm ships the same pair now.
-                    base + lowBase + listOf(
-                        "-XX:CICompilerCount=2",
-                        "-XX:Tier3CompileThreshold=2000",
-                        "-XX:Tier4InvocationThreshold=10000"
-                    )
-                } else {
-                    base + lowBase + listOf("-XX:TieredStopAtLevel=1", "-XX:CICompilerCount=1")
-                }
+                base + lowBase + listOf(
+                    "-XX:CICompilerCount=${compilerThreads(cpuCores)}",
+                    "-XX:Tier3CompileThreshold=2000",
+                    "-XX:Tier4InvocationThreshold=5000"
+                )
             }
             PerformanceTier.BALANCED, PerformanceTier.HIGH -> {
                 val gcThreads = (cpuCores / 2).coerceIn(2, 4)
@@ -449,15 +457,25 @@ object PotatoOptimizer {
                     // unlock MUST precede it (v0.7.19 field crash lesson).
                     "-XX:+UnlockExperimentalVMOptions",
                     "-XX:G1NewSizePercent=10",
-                    // Defer heavy C2 JIT compilation until hot loops are established so
-                    // Minecraft's DataFixerUpper & classloading boot much faster on mobile CPUs.
+                    // Tier3/Tier4: sooner C2. The old Tier4=10000 (2x HotSpot's
+                    // default 5000) delayed frame-loop promotion by minutes
+                    // ("settles after minutes"); no ReservedCodeCacheSize —
+                    // HotSpot's 240 MB default can't sweep mid-session like the
+                    // old 48m cap could on modded instances.
                     "-XX:Tier3CompileThreshold=2000",
-                    "-XX:Tier4InvocationThreshold=10000",
-                    "-XX:CICompilerCount=${if (tier == PerformanceTier.BALANCED) 2 else 3}",
-                    "-XX:MaxMetaspaceSize=384m",
-                    "-XX:ReservedCodeCacheSize=48m"
+                    "-XX:Tier4InvocationThreshold=5000",
+                    "-XX:CICompilerCount=${compilerThreads(cpuCores)}",
+                    "-XX:MaxMetaspaceSize=384m"
                 )
             }
         }
     }
+
+    /**
+     * C2 compiler threads per HotSpot's ergonomic shape (cores/2, clamped to
+     * 2..4): 4-core stays at 2 (the old shipped value), 8-core gets 4 instead
+     * of the hardcoded 2/3 — matching what Zalith/Mojo get from HotSpot
+     * ergonomics on the same silicon, so warmup finishes sooner.
+     */
+    private fun compilerThreads(cpuCores: Int): Int = (cpuCores / 2).coerceIn(2, 4)
 }

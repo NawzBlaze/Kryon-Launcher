@@ -135,6 +135,7 @@ import com.kryon.launcher.core.runtime.BenchmarkStats
 import com.kryon.launcher.core.runtime.GlfwInputMapper
 import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.NativeBridge
 import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.game.BedrockControlsOverlay
@@ -1864,6 +1865,19 @@ class GameActivity : ComponentActivity() {
             }
             log("Phase 5/5: Launching JVM (${scaledLaunchArgs.size} args, ${width}x$height): $safeSummary ...")
             android.util.Log.e("KryonGame", "Phase 5/5 args(${scaledLaunchArgs.size}): $safeSummary")
+
+            // v0.7.23 peak-perf scheduling: this very thread blocks inside
+            // JLI_Launch and becomes Minecraft's main render/tick thread, and
+            // every thread the game spawns afterwards inherits both settings.
+            // (1) Pin it to the SoC's big cluster so the frame loop can never
+            // land on a little core (Zalith ships no affinity; Mojo's is an
+            // opt-in pref). (2) Urgent-display priority — P6a boosts the
+            // Activity's UI thread; this boosts the JVM/game thread that
+            // actually renders the frames. Best-effort (kernel may clamp).
+            NativeBridge.pinCurrentThreadToBigCluster()
+            runCatching {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            }
 
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"

@@ -251,8 +251,8 @@
           <article class="card card-wide reveal">
             <div class="card-top"><span class="card-num mono">01</span><span class="card-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg></span></div>
             <h3>Live-RAM heap budgeting</h3>
-            <p>Kryon clamps <code>-Xmx</code> to 80% of free RAM minus 128 MB at launch, then pairs SerialGC or G1GC with a C1-only JIT so 1–3 GB phones stay clear of Android's low-memory killer.</p>
-            <div class="tag-row mono"><span>-Xmx clamped</span><span>LIBGL_SHRINK=2</span><span>options.txt tuner</span><span>45 / 60 / 120 caps</span></div>
+            <p>Kryon clamps <code>-Xmx</code> to 80% of free RAM minus 128 MB at launch, then pairs SerialGC or G1GC with full tiered C2 JIT (HotSpot defaults) so 1–3 GB phones stay clear of Android's low-memory killer.</p>
+            <div class="tag-row mono"><span>-Xmx clamped</span><span>LIBGL_SHRINK=2</span><span>options.txt tuner</span><span>260 FPS ceiling</span></div>
           </article>
           <article class="card reveal">
             <div class="card-top"><span class="card-num mono">02</span><span class="card-icon violet"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span></div>
@@ -374,7 +374,7 @@
           <p>Everything people usually ask before their first launch.</p>
         </header>
         <div class="faq reveal">
-          <details open><summary>Will this actually work on my old phone?<span class="plus"></span></summary><p>That's the whole point of Kryon. Devices with 2 GB of RAM or Android Go are detected automatically and pushed to the Potato tier: smaller heap, leaner GC, GL4ES with texture shrinking and a 45 FPS ceiling. If a device can run it, Kryon finds the settings that keep it running.</p></details>
+          <details open><summary>Will this actually work on my old phone?<span class="plus"></span></summary><p>That's the whole point of Kryon. Devices with 2 GB of RAM or Android Go are detected automatically and pushed to the Potato tier: smaller heap, leaner GC, GL4ES with texture shrinking, and full C2 JIT with an uncapped 260 FPS engine ceiling. If a device can run it, Kryon finds the settings that keep it running.</p></details>
           <details><summary>How do I install Kryon Launcher?<span class="plus"></span></summary><p>Download the latest APK, install it on Android 8.0+, complete the four-step onboarding, then tap Prepare Engine once to fetch the verified Java runtime and renderer. Installing over an existing version keeps your instances and settings.</p></details>
           <details><summary>Which versions and mod loaders work?<span class="plus"></span></summary><p>Minecraft 1.13–1.21.x (LWJGL 3.3.3) and 26.1–26.3 (LWJGL 3.4.1), with Vanilla or Fabric. Older LWJGL 2 versions, Forge and NeoForge are not supported.</p></details>
           <details><summary>Can I play without Wi-Fi?<span class="plus"></span></summary><p>Yes. Once a version is downloaded and the engine is prepared, Mojang manifests and Fabric profiles are cached locally with SHA-1 verification.</p></details>

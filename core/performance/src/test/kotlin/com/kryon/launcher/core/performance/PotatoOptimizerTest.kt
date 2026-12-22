@@ -50,13 +50,14 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxGCPauseMillis=20"))
         // Full tiered JIT: the old ≤2600 C1-only gate kept exactly this 2-3 GB
-        // target class off C2 (20-40% steady-state FPS). 2048 > 1700 → C2 with
-        // the shortened warmup.
+        // target class off C2 (20-40% steady-state FPS). C1-only is gone
+        // entirely (v0.7.23) — Tier4 at HotSpot's default 5000 (was 10000), no
+        // code-cache override (the 240m default can't sweep mid-session).
         assertFalse(plan.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
         assertTrue(plan.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
-        assertTrue(plan.jvmArgs.contains("-XX:Tier4InvocationThreshold=10000"))
+        assertTrue(plan.jvmArgs.contains("-XX:Tier4InvocationThreshold=5000"))
         assertTrue(plan.jvmArgs.contains("-XX:CICompilerCount=2"))
-        assertTrue(plan.jvmArgs.contains("-XX:ReservedCodeCacheSize=64m"))
+        assertFalse(plan.jvmArgs.any { it.startsWith("-XX:ReservedCodeCacheSize") })
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MaxHeapFreeRatio") })
         assertTrue(plan.jvmArgs.contains("-XX:MaxMetaspaceSize=256m"))
@@ -467,10 +468,10 @@ class PotatoOptimizerTest {
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
         assertTrue(plan.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
         assertFalse(plan.jvmArgs.contains("-XX:+UseSerialGC"))
-        // This fixture (64-bit, 4 cores) takes the full-tiered Low arm — the
-        // same warmup pair every full-tiered arm now ships (v0.7.21).
+        // This fixture (64-bit, 4 cores) takes the full-tiered Low arm — every
+        // tier ships the same warmup pair, Tier4 at HotSpot's default (v0.7.23).
         assertTrue(plan.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
-        assertTrue(plan.jvmArgs.contains("-XX:Tier4InvocationThreshold=10000"))
+        assertTrue(plan.jvmArgs.contains("-XX:Tier4InvocationThreshold=5000"))
         // Shrink ratios are gone on Low too — fixed heap (Xms == Xmx) instead of
         // shrink→grow thrash; Xms must match Xmx exactly.
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MinHeapFreeRatio") })
@@ -509,15 +510,17 @@ class PotatoOptimizerTest {
         assertFalse(potato.jvmArgs.contains("-XX:+UseSerialGC"))
         // The lean-JVM extras survive the GC swap.
         assertTrue(potato.jvmArgs.contains("-XX:+DisableExplicitGC"))
+        assertTrue(potato.jvmArgs.contains("-XX:+ParallelRefProcEnabled"))
         // Warmup contract (field: "17 FPS at start, settles at ~30 after
-        // minutes"): sooner Tier3 + explicit Tier4, two compiler threads, a 64m
-        // C2 code cache (no mid-session sweep+recompile dips), and a bigger
-        // initial young gen to avoid early GC storms.
+        // minutes"): sooner Tier3 + HotSpot-default Tier4 (5000, was 10000 —
+        // the old value doubled the wait before frame-loop methods reached C2),
+        // compiler threads scaled to this 8-core fixture (4), no code-cache cap
+        // (the old 48-64m caps could fill on modded instances and force a
+        // mid-session sweep+recompile dip), and a bigger initial young gen.
         assertTrue(potato.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
-        assertTrue(potato.jvmArgs.contains("-XX:Tier4InvocationThreshold=10000"))
-        assertTrue(potato.jvmArgs.contains("-XX:CICompilerCount=2"))
-        assertTrue(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=64m"))
-        assertFalse(potato.jvmArgs.contains("-XX:ReservedCodeCacheSize=32m"))
+        assertTrue(potato.jvmArgs.contains("-XX:Tier4InvocationThreshold=5000"))
+        assertTrue(potato.jvmArgs.contains("-XX:CICompilerCount=4"))
+        assertFalse(potato.jvmArgs.any { it.startsWith("-XX:ReservedCodeCacheSize") })
         assertTrue(potato.jvmArgs.contains("-XX:G1NewSizePercent=10"))
         // The unlock must PRECEDE the experimental option — order is load-bearing:
         // a JVM that sees G1NewSizePercent first exits before the first frame
@@ -544,11 +547,22 @@ class PotatoOptimizerTest {
         assertTrue(tiny.jvmArgs.contains("-XX:G1HeapRegionSize=4M"))
         assertFalse(tiny.jvmArgs.contains("-XX:+UseSerialGC"))
         assertTrue(tiny.jvmArgs.contains("-XX:Tier3CompileThreshold=2000"))
-        assertTrue(tiny.jvmArgs.contains("-XX:CICompilerCount=2"))
+        assertTrue(tiny.jvmArgs.contains("-XX:CICompilerCount=4"))
         assertFalse(tiny.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
+        // v0.7.23: tiny finally ships the young-gen floor + parallel reference
+        // processing that lean/balanced already had — the 512-1024 MB heaps
+        // this profile serves are exactly where the "start janky, settles"
+        // young-GC storm bites worst.
+        assertTrue(tiny.jvmArgs.contains("-XX:+ParallelRefProcEnabled"))
+        assertTrue(tiny.jvmArgs.contains("-XX:G1NewSizePercent=10"))
+        val tinyUnlock = tiny.jvmArgs.indexOf("-XX:+UnlockExperimentalVMOptions")
+        val tinyNewSize = tiny.jvmArgs.indexOf("-XX:G1NewSizePercent=10")
+        assertTrue("tiny unlock must precede G1NewSizePercent", tinyUnlock >= 0 && tinyUnlock < tinyNewSize)
 
-        // 32-bit keeps BOTH old contracts unconditionally: Serial GC and the
-        // C1-only JIT (G1/C2 bookkeeping costs more than it saves there).
+        // 32-bit keeps the Serial GC contract (G1 bookkeeping costs more than
+        // it saves there); the JIT side changed in v0.7.23 — C1-only is gone
+        // everywhere, so 32-bit runs full tiered C2 too (Zalith/Mojo parity:
+        // they never gate JIT by bitness either).
         val thirtyTwo = PotatoOptimizer.buildPlanForTier(
             sixGbPhone.copy(is64Bit = false, totalRamMb = 2048, availableRamMb = 900),
             PerformanceTier.POTATO,
@@ -556,8 +570,8 @@ class PotatoOptimizerTest {
         )
         assertTrue(thirtyTwo.jvmArgs.contains("-XX:+UseSerialGC"))
         assertFalse(thirtyTwo.jvmArgs.contains("-XX:+UseG1GC"))
-        assertTrue(thirtyTwo.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
-        assertTrue(thirtyTwo.jvmArgs.contains("-XX:CICompilerCount=1"))
+        assertFalse(thirtyTwo.jvmArgs.contains("-XX:TieredStopAtLevel=1"))
+        assertTrue(thirtyTwo.jvmArgs.contains("-XX:CICompilerCount=4"))
     }
 
     @Test

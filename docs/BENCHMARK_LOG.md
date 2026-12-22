@@ -36,14 +36,19 @@ fill a row from memory or from a claim made in chat._
 Protocol: same device, same instance, same world — variant (a) then (b),
 one `latest.json` per run, both rows filled from those files.
 
-| Tier | (a) C1-only `TieredStopAtLevel=1` (current) | (b) full tiered C2 (`CICompilerCount=2`, `ReservedCodeCacheSize=128M` potato / 256M mid) | Decision |
+| Tier | (a) C1-only `TieredStopAtLevel=1` (removed in code v0.7.23) | (b) full tiered C2 (Tier4 = HotSpot default 5000, `CICompilerCount` scaled 2–4, no code-cache cap) | Decision |
 | --- | --- | --- | --- |
-| POTATO | pending | pending | pending |
-| LOW | pending | pending | pending |
-| BALANCED | pending | pending | pending |
+| POTATO | n/a | pending | ships (b) since v0.7.23; FPS cells pending field runs |
+| LOW | n/a | pending | ships (b) since v0.7.23; FPS cells pending field runs |
+| BALANCED | n/a | pending | ships (b) since v0.7.23; FPS cells pending field runs |
 
 Hypothesis under test (handoff §7.2): C1-only trades 20–40% steady-state FPS
-for startup speed — the table decides per tier from data. Keep-list stays
+for startup speed. Code-side decision (v0.7.23): ship (b) on every tier without
+waiting for this table — Zalith and Mojo (the field FPS reference) run plain
+HotSpot defaults on the same silicon, the old `ReservedCodeCacheSize` 48–64m
+caps could sweep mid-session on modded instances, and no device had ever run
+the (a) half of this A/B. FPS cells stay pending; if a field run ever shows
+(a) faster on a tier, reopen the decision from those rows. Keep-list stays
 untouched meanwhile: dynamic AppCDS, `-XX:+DisableExplicitGC`.
 
 ## GC A/B decision table (2 GB devices)
