@@ -116,8 +116,6 @@ fun BedrockControlsOverlay(
     selectedHotbarSlot: Int,
     configuredGuiScale: Int = 0,
     hasVoiceMod: Boolean = false,
-    /** PVP Mode: attack/place arm the smart-aim engine instead of holding raw buttons. */
-    pvpMode: Boolean = false,
     onSelectHudId: (String) -> Unit,
     onUpdateLayout: (ControlLayoutConfig) -> Unit,
     onSneakLockChanged: (Boolean) -> Unit,
@@ -430,18 +428,8 @@ fun BedrockControlsOverlay(
                     label = "Attack / Mine",
                     size = btnSize * attackSlot.scale,
                     enabled = !editMode,
-                    onPress = {
-                        if (hostBridgeLoaded) {
-                            if (pvpMode) PvpHudState.pvpPressAttack()
-                            else PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true)
-                        }
-                    },
-                    onRelease = {
-                        if (hostBridgeLoaded) {
-                            if (pvpMode) PvpHudState.pvpReleaseAttack()
-                            else PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false)
-                        }
-                    }
+                    onPress = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true) },
+                    onRelease = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false) }
                 )
             }
         }
@@ -467,18 +455,8 @@ fun BedrockControlsOverlay(
                     label = "Use / Place",
                     size = secondaryBtnSize * useSlot.scale,
                     enabled = !editMode,
-                    onPress = {
-                        if (hostBridgeLoaded) {
-                            if (pvpMode) PvpHudState.pvpPressUse()
-                            else PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true)
-                        }
-                    },
-                    onRelease = {
-                        if (hostBridgeLoaded) {
-                            if (pvpMode) PvpHudState.pvpReleaseUse()
-                            else PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false)
-                        }
-                    }
+                    onPress = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true) },
+                    onRelease = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false) }
                 )
             }
         }

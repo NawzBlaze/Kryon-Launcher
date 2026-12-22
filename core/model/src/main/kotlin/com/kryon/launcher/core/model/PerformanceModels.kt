@@ -213,12 +213,11 @@ data class ControlLayoutConfig(
     val profileName: String = "Default",
     /** Deprecated: kept for JSON backwards compatibility; native hotbar touch is always used. */
     val showHotbarWidget: Boolean = false,
-    /** Kryon PVP HUD: launcher-rendered keystrokes / CPS / FPS overlay (ROADMAP Phase 3). */
-    val showPvpHud: Boolean = false,
     /**
-     * True while the PVP controls preset (actions left, bigger attack/place) is
-     * applied — lets PVP Mode toggle-off revert exactly what toggle-on changed
-     * without clobbering a layout the user customized afterwards.
+     * One-time migration marker (v0.7.24): set while the retired PVP controls
+     * preset was applied, so ControlLayoutStore.load can revert leftHanded and
+     * the attack/place scales exactly once; the revert clears it. The legacy
+     * `showPvpHud` key is no longer a field — old files drop it on decode.
      */
     val pvpPresetApplied: Boolean = false,
     /** When true, the in-game HUD shows a live FPS chip fed by the native frame counter. */

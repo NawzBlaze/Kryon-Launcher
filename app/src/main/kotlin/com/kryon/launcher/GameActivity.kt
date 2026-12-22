@@ -139,7 +139,6 @@ import com.kryon.launcher.core.runtime.NativeBridge
 import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.game.BedrockControlsOverlay
-import com.kryon.launcher.game.KryonPvpHud
 import com.kryon.launcher.game.BedrockHudEditorPanel
 import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
@@ -147,7 +146,6 @@ import com.kryon.launcher.game.ConsoleLogsDrawer
 import com.kryon.launcher.game.GameBootOverlay
 import com.kryon.launcher.game.GameKeyboardBar
 import com.kryon.launcher.game.bedrockGameTouchInput
-import com.kryon.launcher.game.PvpHudState
 import kotlinx.coroutines.launch
 import com.kryon.launcher.ui.ControlLayoutStore
 import com.movtery.zalithlauncher.bridge.LoggerBridge
@@ -197,19 +195,7 @@ data class PendingLaunchConfig(
      * shaders included). GameActivity runs the dynamic-resolution controller
      * against [scalePercent] as the hard ceiling.
      */
-    val dynamicResolution: Boolean = false,
-    /** PVP Mode: hold+tap smart aim + PVP control semantics are active this session. */
-    val pvpMode: Boolean = false,
-    /** PVP Mode's smart-aim engine switch (independent of the master mode flag). */
-    val pvpSmartAim: Boolean = true,
-    /**
-     * Aim-snap inputs read from the instance's ACTUAL options.txt at launch:
-     * the snap math must match what the game does with the delta (MC turns
-     * 1.2·(0.6·s+0.2)³ degrees per mouse count; FOV is vertical degrees).
-     */
-    val aimFovDegrees: Float = 70f,
-    val aimSensitivity: Float = 0.5f,
-    val aimInvertYMouse: Boolean = false
+    val dynamicResolution: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -559,7 +545,6 @@ class GameActivity : ComponentActivity() {
                 val held = heldGlfwKeys.toList()
                 if (hostBridgeLoaded) {
                     held.forEach { CallbackBridge.sendKeyPress(it, false) }
-                    PvpHudState.resetPvp()
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
                     CallbackBridge.resetInputState()
@@ -1130,11 +1115,6 @@ class GameActivity : ComponentActivity() {
                             hostBridgeLoaded = hostBridgeLoaded,
                             lookSensitivity = layoutConfig.lookSensitivity,
                             invertY = layoutConfig.invertY,
-                            pvpMode = config.pvpMode,
-                            pvpSmartAim = config.pvpSmartAim,
-                            aimFovDegrees = config.aimFovDegrees,
-                            aimSensitivity = config.aimSensitivity,
-                            aimInvertYMouse = config.aimInvertYMouse,
                             touchToInteract = true,
                             onMenuTapCompleted = {
                                 if (!isGrabbed && hostBridgeLoaded) {
@@ -1203,27 +1183,6 @@ class GameActivity : ComponentActivity() {
                         },
                         onUpdateLayout = { layoutConfig = it }
                     )
-
-                    // Kryon PVP HUD (Phase 3): keystrokes/CPS/FPS overlay.
-                    // heldGlfwKeys is a plain MutableSet — poll it into
-                    // snapshot state so the keycaps recompose while the set
-                    // itself stays thread-friendly for the input path.
-                    if (layoutConfig.showPvpHud && !editMode) {
-                        var pvpHeldKeys by remember { mutableStateOf(heldGlfwKeys.toSet()) }
-                        LaunchedEffect(layoutConfig.showPvpHud) {
-                            while (true) {
-                                pvpHeldKeys = heldGlfwKeys.toSet()
-                                kotlinx.coroutines.delay(100)
-                            }
-                        }
-                        KryonPvpHud(
-                            heldKeys = pvpHeldKeys,
-                            fps = currentFps,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(top = 104.dp, start = 10.dp)
-                        )
-                    }
 
                     // Long-lived scope for injected chat commands (game mode
                     // switcher): declared OUTSIDE the menu's if-block so it
@@ -1384,7 +1343,6 @@ class GameActivity : ComponentActivity() {
                             selectedHotbarSlot = selectedSlot,
                             configuredGuiScale = configuredGuiScale,
                             hasVoiceMod = config.hasVoiceMod,
-                            pvpMode = config.pvpMode,
                             onSelectHudId = { selectedHudId = it },
                             onUpdateLayout = { layoutConfig = it },
                             onSneakLockChanged = { sneakLocked = it },

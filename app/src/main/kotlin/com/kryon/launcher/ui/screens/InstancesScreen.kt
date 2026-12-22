@@ -1,7 +1,6 @@
 package com.kryon.launcher.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -40,7 +39,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.filled.Computer
@@ -56,11 +54,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
@@ -93,7 +89,6 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
-import com.kryon.launcher.ui.KryonPacks
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
@@ -114,17 +109,10 @@ fun InstancesScreen(
     onChangeModVersion: (InstalledResource, String) -> Unit,
     onDismissModVersions: () -> Unit,
     onApplyPreset: (PerformanceTier) -> Unit,
-    onApplyPack: (String) -> Unit,
+    onBrowseModpacks: () -> Unit,
     onImportMrpack: (Uri) -> Unit,
     onOpenDiscover: () -> Unit,
     onPlayInstance: () -> Unit,
-    onPvpModeChange: (Boolean) -> Unit,
-    onPvpSmartAimChange: (Boolean) -> Unit,
-    onPvpControlsChange: (Boolean) -> Unit,
-    onPvpHudChange: (Boolean) -> Unit,
-    onPvpHudRead: () -> Boolean,
-    onPvpSensitivityChange: (Float) -> Unit,
-    onPvpSensitivityRead: () -> Float,
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
     onInstallJre: (Int) -> Unit,
     onDismissLaunchPreview: () -> Unit,
@@ -388,26 +376,6 @@ fun InstancesScreen(
             }
         }
 
-        // ── PVP MODE: first-class combat feature — top slot, right under the
-        // hero card. Never in Quick Actions (standing design rule).
-        if (active != null) {
-            item(key = "pvp", contentType = "pvp") {
-                PvpModeCard(
-                    active = active,
-                    installProgress = installProgress,
-                    onModeChange = onPvpModeChange,
-                    onSmartAimChange = onPvpSmartAimChange,
-                    onControlsChange = onPvpControlsChange,
-                    onHudChange = onPvpHudChange,
-                    readHud = onPvpHudRead,
-                    onSensitivityChange = onPvpSensitivityChange,
-                    readSensitivity = onPvpSensitivityRead,
-                    onApplyPack = onApplyPack,
-                    onPlayInstance = onPlayInstance
-                )
-            }
-        }
-
         // 4-Tier Phone Performance Switcher
         item(key = "perf", contentType = "perf") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -508,8 +476,8 @@ fun InstancesScreen(
                     )
                 }
                 Text(
-                    text = "Curated one-tap setups for this profile. Every mod is checked against your " +
-                        "Minecraft version — anything that doesn't fit is skipped, never forced.",
+                    text = "Download modpacks from Modrinth or install a new client for this " +
+                        "profile — nothing is suggested or installed for you automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -520,40 +488,26 @@ fun InstancesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    KryonPacks.forInstance(active.minecraftVersion, active.modLoader)
-                        .filter { pack -> pack.entries.isNotEmpty() }
-                        .forEach { pack ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(pack.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        pack.tagline,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        pack.fixes,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                    )
-                                    Button(
-                                        onClick = { onApplyPack(pack.id) },
-                                        enabled = !actionsLocked,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Apply pack (${pack.entries.size} mods)", fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
+                    OutlinedButton(
+                        onClick = onBrowseModpacks,
+                        enabled = !actionsLocked,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Browse modpacks to download", fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { showCreateDialog = true },
+                        enabled = !actionsLocked,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install client (new profile)", fontWeight = FontWeight.SemiBold)
+                    }
                     OutlinedButton(
                         onClick = {
                             mrpackPicker.launch(
@@ -1044,187 +998,4 @@ private fun CreateInstanceDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
-}
-
-/**
- * PVP Mode card — the launcher's first-class combat feature. Master switch,
- * smart-aim engine toggle, controls preset, PVP HUD, aim sensitivity (written
- * straight to the profile's options.txt so the snap math matches the game's
- * own curve), the curated PVP pack, and a fight-ready Play button.
- */
-@Composable
-private fun PvpModeCard(
-    active: MinecraftInstance?,
-    installProgress: InstallProgress?,
-    onModeChange: (Boolean) -> Unit,
-    onSmartAimChange: (Boolean) -> Unit,
-    onControlsChange: (Boolean) -> Unit,
-    onHudChange: (Boolean) -> Unit,
-    readHud: () -> Boolean,
-    onSensitivityChange: (Float) -> Unit,
-    readSensitivity: () -> Float,
-    onApplyPack: (String) -> Unit,
-    onPlayInstance: () -> Unit
-) {
-    val settings = active?.settings
-    val enabled = settings?.pvpMode == true
-    var expanded by remember(active?.id, enabled) { mutableStateOf(enabled) }
-    var sensitivity by remember(active?.id) { mutableStateOf(readSensitivity()) }
-    var hudOn by remember(active?.id) { mutableStateOf(readHud()) }
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = if (enabled) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant,
-        border = if (enabled) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.SportsEsports,
-                    contentDescription = null,
-                    tint = if (enabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(26.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "PVP MODE",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Black
-                    )
-                    Text(
-                        text = if (enabled) {
-                            "Combat controls armed — hold a button, tap the target."
-                        } else {
-                            "Hold Attack + tap anywhere: aim snaps and the hit lands. " +
-                                "Off keeps normal survival controls untouched."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = {
-                        onModeChange(it)
-                        expanded = it
-                    }
-                )
-            }
-
-            AnimatedVisibility(visible = expanded && enabled) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PvpSettingRow(
-                        title = "Smart aim",
-                        subtitle = "Hold Attack or Place, tap anywhere — aim snaps to that spot and the hit/place lands there.",
-                        checked = settings?.pvpSmartAim ?: true,
-                        onCheckedChange = onSmartAimChange
-                    )
-                    PvpSettingRow(
-                        title = "Left-side controls",
-                        subtitle = "Attack & Place move to the left and grow to 1.2x (joystick flips right).",
-                        checked = settings?.pvpControlsPreset ?: true,
-                        onCheckedChange = onControlsChange
-                    )
-                    PvpSettingRow(
-                        title = "PVP HUD",
-                        subtitle = "Keystrokes, CPS and live FPS overlay in-game.",
-                        checked = hudOn,
-                        onCheckedChange = {
-                            onHudChange(it)
-                            hudOn = readHud()
-                        }
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Aim sensitivity",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${(sensitivity * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Slider(
-                            value = sensitivity,
-                            onValueChange = { sensitivity = it },
-                            onValueChangeFinished = { onSensitivityChange(sensitivity) },
-                            valueRange = 0.15f..1.0f,
-                            steps = 16
-                        )
-                        Text(
-                            text = "Minecraft's own mouse curve — the tap-snap follows it exactly.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onApplyPack("pvp") },
-                            enabled = active != null,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("PVP pack", maxLines = 1)
-                        }
-                        Button(
-                            onClick = onPlayInstance,
-                            enabled = active != null && installProgress == null,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (installProgress != null) "Preparing" else "Fight", maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PvpSettingRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
 }

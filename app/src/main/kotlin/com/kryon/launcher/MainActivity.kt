@@ -270,17 +270,13 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onChangeModVersion = viewModel::changeInstalledModVersion,
                         onDismissModVersions = viewModel::dismissModVersions,
                         onApplyPreset = viewModel::applyPerformancePreset,
-                        onApplyPack = viewModel::applyKryonPack,
+                        onBrowseModpacks = {
+                            viewModel.selectSearchResourceKind(com.kryon.launcher.core.model.ResourceKind.MODPACK)
+                            selectedTabIndex = KryonTab.DISCOVER.ordinal
+                        },
                         onImportMrpack = viewModel::importMrpack,
                         onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
                         onPlayInstance = viewModel::playActiveInstance,
-                        onPvpModeChange = viewModel::setPvpMode,
-                        onPvpSmartAimChange = viewModel::setPvpSmartAim,
-                        onPvpControlsChange = viewModel::setPvpControlsPreset,
-                        onPvpHudChange = viewModel::setPvpHud,
-                        onPvpHudRead = viewModel::readPvpHud,
-                        onPvpSensitivityChange = viewModel::setPvpAimSensitivity,
-                        onPvpSensitivityRead = viewModel::readPvpAimSensitivity,
                         onLaunchGameSurface = { spec, jliPath ->
                             viewModel.launchGameSurface(context, spec, jliPath)
                         },
