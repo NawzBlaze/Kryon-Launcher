@@ -18,4 +18,13 @@ empty as possible for the best game experience.
   timer queries, shader cache), renderer routing, the redesigned Quick
   Actions menu, and every standing quality rule.
 
+## Mod packs section reworked — download and install, no suggestions
+
+- **Curated pack suggestions removed** — the launcher no longer proposes or
+  auto-installs packs of its own (catalog and Apply flow are gone).
+- The section is a plain hub now: **Browse modpacks to download** (opens
+  Discover on the Modrinth modpacks tab — installing a pack creates the
+  pack's own profile), **Install client (new profile)** (the existing
+  version picker), and **Import .mrpack file...** for local packs.
+
 Ship notes: Android 8.0+ (minSdk 26), tests + assembleDebug green in CI.

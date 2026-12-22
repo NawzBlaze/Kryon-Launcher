@@ -259,6 +259,10 @@ tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
       and all model fields removed; one-time ControlLayoutStore.load migration
       reverts the preset's leftHanded/scale changes; touch input is pure
       Bedrock parity again.
+- [x] Mod-pack suggestions RETIRED (v0.7.24 field: no self-suggested packs) —
+      KryonPacks catalog + applyKryonPack removed; the section is a hub now:
+      browse Modrinth modpacks (Discover, creates the pack's own profile),
+      install client via the existing version picker, import .mrpack.
 - [ ] P5 Zink AUTO gating + field verify; P8 MAX tier (opt-in, quality-trade —
       held back until explicitly requested); P9 thermal notice; P6c big-core
       affinity (needs in-tree bridge source — skipped while bridge ships
