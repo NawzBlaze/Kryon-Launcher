@@ -289,9 +289,23 @@ class GameActivity : ComponentActivity() {
         setIntent(intent)
     }
 
+    /**
+     * P6a (CPU saturation): urgent-display priority for the :game main thread —
+     * it drives surface, input and Choreographer delivery, so starving it
+     * directly inflates frame pacing on little-core SoCs. Pure Java API, no
+     * permission; GC threads are deliberately untouched (the G1 pause targets
+     * already cover them). Re-applied after world load as a guard.
+     */
+    private fun boostMainThreadPriority() {
+        runCatching {
+            Process.setThreadPriority(Process.myTid(), Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        boostMainThreadPriority()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC
 
@@ -884,6 +898,8 @@ class GameActivity : ComponentActivity() {
                     // the first real frame budget exists, and mid-load
                     // resizes are exactly where Mali surfaces give up.
                     delay(30_000)
+                    // P6a re-apply after world load (guard against any bridge reset).
+                    runOnUiThread { boostMainThreadPriority() }
                     var drsDisabled = false
                     while (!drsDisabled) {
                         delay(1000)
