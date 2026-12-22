@@ -215,6 +215,12 @@ data class ControlLayoutConfig(
     val showHotbarWidget: Boolean = false,
     /** Kryon PVP HUD: launcher-rendered keystrokes / CPS / FPS overlay (ROADMAP Phase 3). */
     val showPvpHud: Boolean = false,
+    /**
+     * True while the PVP controls preset (actions left, bigger attack/place) is
+     * applied — lets PVP Mode toggle-off revert exactly what toggle-on changed
+     * without clobbering a layout the user customized afterwards.
+     */
+    val pvpPresetApplied: Boolean = false,
     /** When true, the in-game HUD shows a live FPS chip fed by the native frame counter. */
     val showFps: Boolean = false,
     /** GLFW key code fired by the extra "Key" HUD button (default 86 = V, Simple Voice Chat). */

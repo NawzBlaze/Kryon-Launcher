@@ -49,6 +49,7 @@ import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.PvpAimSnap
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.CompletableDeferred
@@ -1694,9 +1695,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             shadersActive || effectiveInstance.settings.resolutionScalePercent < 100
         ) 1 else 0
         runCatching {
-            val enableTimerQuery = gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE"
+            val enableTimerQuery =
+                gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE" || gpuVendorName == "MALI"
             File(mobileGluesDir, "config.json").writeText(
-                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":256,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1Setting,"hideMGEnvLevel":0}"""
+                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1Setting,"hideMGEnvLevel":0}"""
             )
         }
 
@@ -1820,6 +1822,128 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 lines.add("resourcePacks:[\"vanilla\",$packEntry]")
             }
             AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
+        }
+    }
+
+    // ==================== PVP Mode (first-class launcher feature) ====================
+    // Per-profile combat mode: smart-aim engine + controls preset + HUD, all
+    // reachable from a dedicated card on the Play screen (never the Quick
+    // Actions menu — standing design rule).
+
+    private fun updateActivePvpSettings(banner: String, transform: (MinecraftInstance) -> MinecraftInstance) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                app.instanceManager.saveInstance(transform(current))
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = banner
+                    )
+                }
+            }
+        }
+    }
+
+    /** Master switch for the profile's PVP Mode; the controls preset follows it. */
+    fun setPvpMode(enabled: Boolean) {
+        updateActivePvpSettings(
+            if (enabled) {
+                "PVP Mode ON — hold Attack/Place + tap anywhere: aim snaps and acts."
+            } else {
+                "PVP Mode off — standard controls."
+            }
+        ) { it.copy(settings = it.settings.copy(pvpMode = enabled)) }
+        applyOrRevertPvpControlsPreset(enabled)
+    }
+
+    fun setPvpSmartAim(enabled: Boolean) = updateActivePvpSettings(
+        if (enabled) "Smart aim on — hold a button, tap the target." else "Smart aim off — taps do nothing until re-enabled."
+    ) { it.copy(settings = it.settings.copy(pvpSmartAim = enabled)) }
+
+    fun setPvpControlsPreset(enabled: Boolean) {
+        updateActivePvpSettings(
+            if (enabled) "PVP controls: Attack/Place on the left, slightly bigger." else "Standard control layout restored."
+        ) { it.copy(settings = it.settings.copy(pvpControlsPreset = enabled)) }
+        if (_uiState.value.activeInstance?.settings?.pvpMode == true) {
+            applyOrRevertPvpControlsPreset(enabled)
+        }
+    }
+
+    /** PVP HUD (keystrokes / CPS / FPS) lives in the control layout, not the profile. */
+    fun readPvpHud(): Boolean =
+        runCatching { ControlLayoutStore.load(app.filesDir).showPvpHud }.getOrDefault(false)
+
+    fun setPvpHud(enabled: Boolean) {
+        runCatching {
+            val layout = ControlLayoutStore.load(app.filesDir)
+            if (layout.showPvpHud != enabled) {
+                ControlLayoutStore.save(app.filesDir, layout.copy(showPvpHud = enabled))
+            }
+        }
+        _uiState.update {
+            it.copy(statusBanner = if (enabled) "PVP HUD on — keystrokes, CPS & FPS." else "PVP HUD off.")
+        }
+    }
+
+    /**
+     * The PVP controls preset: actions (attack/place/jump/crouch) swap to the
+     * LEFT via the existing leftHanded layout flag (joystick flips right — the
+     * classic left-handed arrangement), and attack/place grow to 1.2×.
+     * [ControlLayoutConfig.pvpPresetApplied] records the change so toggle-off
+     * reverts exactly what toggle-on did, even if the user customized offsets
+     * afterwards (offsets are never touched).
+     */
+    private fun applyOrRevertPvpControlsPreset(apply: Boolean) {
+        runCatching {
+            val base = ControlLayoutStore.load(app.filesDir)
+            when {
+                apply && !base.pvpPresetApplied -> ControlLayoutStore.save(
+                    app.filesDir,
+                    base.copy(
+                        leftHanded = true,
+                        pvpPresetApplied = true,
+                        showPvpHud = true,
+                        buttonSlots = base.buttonSlots
+                            .plus("attack" to base.slotFor("attack").copy(scale = 1.2f))
+                            .plus("use" to base.slotFor("use").copy(scale = 1.2f))
+                    )
+                )
+
+                !apply && base.pvpPresetApplied -> ControlLayoutStore.save(
+                    app.filesDir,
+                    base.copy(
+                        leftHanded = false,
+                        pvpPresetApplied = false,
+                        buttonSlots = base.buttonSlots
+                            .plus("attack" to base.slotFor("attack").copy(scale = 1.0f))
+                            .plus("use" to base.slotFor("use").copy(scale = 1.0f))
+                    )
+                )
+            }
+        }
+    }
+
+    /** Live aim sensitivity (0..1, MC's `sensitivity:` options.txt key) for the PVP card slider. */
+    fun readPvpAimSensitivity(): Float = runCatching {
+        val active = _uiState.value.activeInstance ?: return@runCatching 0.5f
+        val file = File(app.instanceManager.instanceDir(active.id), "options.txt")
+        if (!file.isFile) return@runCatching 0.5f
+        val raw = file.readLines().firstOrNull { it.startsWith("sensitivity:") }?.substringAfter(":")
+        PvpAimSnap.parseSensitivity(raw)
+    }.getOrDefault(0.5f)
+
+    fun setPvpAimSensitivity(value: Float) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            runCatching {
+                val active = _uiState.value.activeInstance ?: return@runCatching
+                val optionsFile = File(app.instanceManager.instanceDir(active.id), "options.txt")
+                val lines = if (optionsFile.isFile) optionsFile.readLines().toMutableList() else mutableListOf()
+                val entry = "sensitivity:$value"
+                val idx = lines.indexOfFirst { it.startsWith("sensitivity:") }
+                if (idx >= 0) lines[idx] = entry else lines.add(entry)
+                AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
+            }
         }
     }
 
@@ -2033,6 +2157,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                // key:value parse of the instance's options.txt (MC format);
+                // missing file/keys fall back to MC defaults inside PvpAimSnap.
+                val aimOptions: Map<String, String> = runCatching {
+                    File(spec.workingDir, "options.txt").takeIf { it.isFile }
+                        ?.readLines().orEmpty()
+                        .mapNotNull { line ->
+                            val t = line.trim()
+                            if (t.isEmpty() || t.startsWith("#") || ':' !in t) null
+                            else t.substringBefore(':').trim() to t.substringAfter(':').trim()
+                        }.toMap()
+                }.getOrDefault(emptyMap())
                 val config = PendingLaunchConfig(
                     instanceId = active.id,
                     instanceName = active.name,
@@ -2061,7 +2196,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // budget, and hands it back when the scene calms). The
                     // quality guard is unchanged: the slider (or the shader
                     // render-scale cap, whichever is lower) stays the ceiling.
-                    dynamicResolution = active.settings.dynamicResolution
+                    dynamicResolution = active.settings.dynamicResolution,
+                    pvpMode = active.settings.pvpMode,
+                    pvpSmartAim = active.settings.pvpSmartAim,
+                    // PVP smart-aim reads the instance's REAL mouse options so the
+                    // tap-snap lands exactly where the game's own turn math puts it.
+                    aimFovDegrees = PvpAimSnap.parseFovDegrees(aimOptions["fov"]),
+                    aimSensitivity = PvpAimSnap.parseSensitivity(
+                        aimOptions["sensitivity"] ?: aimOptions["mouseSensitivity"]
+                    ),
+                    aimInvertYMouse = PvpAimSnap.parseInvertY(aimOptions["invertYMouse"])
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {
