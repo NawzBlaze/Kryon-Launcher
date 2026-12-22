@@ -223,6 +223,29 @@ exploration-stutter source; the old "quality" assertion conflated block
 order with build scheduling. Plus matrix-lock tests: CDS-on-Java-25,
 tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
 
+## Batch 14 — PVP Mode: smart aim + professional controls (ask, v0.7.23)
+
+- [x] `PvpAimSnap`: tap -> mouse-count delta using Minecraft's exact turn
+      curve `1.2·(0.6s+0.2)³` deg/count (1.8→26.x verified) + vertical-FOV
+      projection; options.txt `fov` parsed across BOTH era encodings
+      (normalized -1..1 and raw 30–110 degrees).
+- [x] Hold-to-smart-aim engine: hold Attack + tap anywhere -> aim snaps and
+      the hit engages until release; hold Place + tap -> snap + one place.
+      Gated entirely on button hold — bare taps do nothing in PVP Mode and
+      the whole engine is off outside it, so survival mining/breaking is
+      untouched. CPS HUD counts smart taps.
+- [x] Controls preset: Attack/Place (and the action cluster) move LEFT via
+      the existing `leftHanded` layout flag at 1.2x size; `pvpPresetApplied`
+      records the change so toggle-off reverts exactly what toggle-on set
+      (offsets never touched).
+- [x] Play-screen PVP card (top slot): master switch, smart-aim / left-
+      controls / PVP HUD toggles, aim-sensitivity slider written straight to
+      options.txt, one-tap PVP pack, Fight button.
+- [x] Quick Actions menu redesign: titled header + hairline divider, light-
+      on-dark tiles (white 10% fill, hairline border) for daylight
+      legibility, sky accent for active state; PVP HUD tile removed — PVP
+      lives only on its card (standing rule: never in the quick menu).
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for

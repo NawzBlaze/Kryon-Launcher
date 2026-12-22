@@ -1200,10 +1200,6 @@ class GameActivity : ComponentActivity() {
                                 layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
                                 ControlLayoutStore.save(filesDir, layoutConfig)
                             },
-                            onTogglePvpHud = {
-                                layoutConfig = layoutConfig.copy(showPvpHud = !layoutConfig.showPvpHud)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                            },
                             onToggleConsole = { showConsole = !showConsole },
                             onExitGame = {
                                 if (isPreviewOnly || jvmExitedCode != null) {
