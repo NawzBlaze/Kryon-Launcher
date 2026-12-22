@@ -43,6 +43,13 @@ class DynamicScaleControllerTest {
     }
 
     @Test
+    fun `a steady 60 FPS keeps the full scale`() {
+        val c = DynamicScaleController(ceilingPercent = 75)
+        repeat(60) { assertNull(c.onSample(1000.0 / 60)) }
+        assertEquals(75, c.currentPercent)
+    }
+
+    @Test
     fun `never steps below the50 percent floor`() {
         val c = DynamicScaleController(ceilingPercent = 75, minPercent = 50)
         c.resumeAt(50)

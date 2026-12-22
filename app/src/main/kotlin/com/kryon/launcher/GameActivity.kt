@@ -242,6 +242,22 @@ class GameActivity : ComponentActivity() {
 
     /** Wall-clock origin for startup stage measurements (Activity construction). */
     private val bootStartedAtMs = android.os.SystemClock.elapsedRealtime()
+
+    /** When the player last touched, pressed or moved something (idle detection). */
+    @Volatile
+    private var lastInputAtMs = android.os.SystemClock.elapsedRealtime()
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastInputAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    // Every touch event counts: onUserInteraction only fires for the first finger down,
+    // so a held joystick would otherwise look idle.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        lastInputAtMs = android.os.SystemClock.elapsedRealtime()
+        return super.dispatchTouchEvent(event)
+    }
     // P4 fail-safe clock: every boot mark and console line proves the session
     // is alive; a pre-frame stretch with NO progress for20 s is a hang, not a
     // slow device (healthy boots stream JVM log lines the whole time).
@@ -940,7 +956,7 @@ class GameActivity : ComponentActivity() {
                 // CallbackBridge.getCurrentFps (the FPS chip and the
                 // auto-benchmark sample the same counter), so DRS reads it
                 // once a second — measured, zero native swap-hook changes.
-                // 30-sample EMA of frame time; down a5% step when > 16.6 ms
+                // 30-sample EMA of frame time; down a5% step when > 17.5 ms
                 // twice running, up when < 13 ms four times running; range
                 // [50%, user's pinned scale]. The last stable scale persists
                 // per instance so the next session resumes where this one
@@ -956,7 +972,10 @@ class GameActivity : ComponentActivity() {
                         ceilingPercent = activeScalePercent,
                         minStepIntervalMs = 10_000L
                     )
-                    val stateFile = File(config.workingDir, "dynamic_scale.txt")
+                    // v2: scales saved while menu and idle FPS caps were being
+                    // counted as load are too low, so they are dropped.
+                    File(config.workingDir, "dynamic_scale.txt").delete()
+                    val stateFile = File(config.workingDir, "dynamic_scale_v2.txt")
                     val persisted = runCatching {
                         stateFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
                     }.getOrNull()
@@ -981,6 +1000,7 @@ class GameActivity : ComponentActivity() {
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
                     var drsDisabled = false
+                    var gameplaySamples = 0
                     while (!drsDisabled) {
                         delay(1000)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
@@ -990,6 +1010,12 @@ class GameActivity : ComponentActivity() {
                         // session (API 31+, lazily created once the render
                         // thread is up); retries itself every second.
                         reportFrameToScheduler(frameTimeMs)
+                        // Only gameplay says anything about load. Minecraft caps its
+                        // menus at 60 FPS and 26.x drops to 30 after a minute without
+                        // input; the first seconds in a world are terrain generation.
+                        val idleMs = android.os.SystemClock.elapsedRealtime() - lastInputAtMs
+                        if (!isGrabbed || idleMs > 45_000L) continue
+                        if (++gameplaySamples <= 20) continue
                         val newScale = controller.onSample(frameTimeMs) ?: continue
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
@@ -1537,6 +1563,7 @@ class GameActivity : ComponentActivity() {
 
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        lastInputAtMs = android.os.SystemClock.elapsedRealtime()
         if (!hostBridgeLoaded) return super.dispatchKeyEvent(event)
 
         // Handle gamepad buttons

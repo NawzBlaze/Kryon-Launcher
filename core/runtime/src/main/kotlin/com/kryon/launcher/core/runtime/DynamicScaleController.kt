@@ -17,9 +17,10 @@ package com.kryon.launcher.core.runtime
  * FPS chip and the auto-benchmark sample), so no native swap hook is needed —
  * one sample per evaluation, measured, zero bridge changes.
  *
- * Hysteresis (per spec): down one step when the EMA sits above 16.6 ms
- * (60 FPS budget) for 2 consecutive evaluations; up one step when it sits
- * below 13 ms for 4 consecutive evaluations. The EMA spans ~30 samples
+ * Hysteresis: down one step when the EMA sits above 17.5 ms (below ~57 FPS,
+ * so a steady 60 does not cost resolution) for 2 consecutive evaluations; up
+ * one step when it sits below 13 ms for 4 consecutive evaluations. The EMA
+ * spans ~30 samples
  * (alpha = 1/30) so a single hitch cannot move the decision, and the
  * asymmetric streaks make the scale stingy about giving quality back only
  * after real headroom proves stable.
@@ -39,7 +40,7 @@ class DynamicScaleController(
      */
     val minPercent: Int = minOf(50, (ceilingPercent - 10).coerceAtLeast(30)),
     val stepPercent: Int = 5,
-    val slowFrameMs: Double = 16.6,
+    val slowFrameMs: Double = 17.5,
     val fastFrameMs: Double = 13.0,
     private val downEvalStreak: Int = 2,
     private val upEvalStreak: Int = 4,
