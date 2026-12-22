@@ -60,7 +60,7 @@ profiles inside PVP mode.
   All added/offered by the boost catalog; this is the correct lever — settings
   alone cannot buy chunk throughput.
 - Launcher-side keep-rules unchanged: fixed Xms=Xmx heap, G1 on >1 GB heaps,
-  FSR1 scale, uncapped 260 engine ceiling, full tiered C2 JIT on every
+  render scale, uncapped 260 engine ceiling, full tiered C2 JIT on every
   device (v0.7.23).
 
 ### 1.4 Quality-first rule (standing)

@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.performance
 
 import com.kryon.launcher.core.model.PerformanceTier
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -25,7 +26,7 @@ class PotatoOptionsTunerTest {
         val content = options.readText()
         assertTrue(content.contains("key_key.jump:key.keyboard.space"))
         assertTrue(content.contains("renderDistance:4"))
-        assertTrue(content.contains("simulationDistance:4"))
+        assertTrue(content.contains("simulationDistance:5"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("maxFps:260"))
@@ -155,6 +156,38 @@ class PotatoOptionsTunerTest {
         assertTrue(content.contains("simulationDistance:"))
         assertTrue(content.contains("entityShadows:"))
         assertFalse(content.contains("fancyGraphics:"))
+    }
+
+    @Test
+    fun `no tier writes a simulation distance the game would reject`() {
+        // Vanilla accepts 5 and up. A smaller value is discarded and the game runs
+        // its default of 12, the opposite of what a low tier asks for.
+        for (tier in PerformanceTier.values()) {
+            for (ramMb in listOf(2048, 5000, 8000)) {
+                val dir = tempFolder.newFolder("sim-$tier-$ramMb")
+                PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+                    dir, tier, "1.21.1", deviceTotalRamMb = ramMb
+                )
+                val lines = File(dir, "options.txt").readLines()
+                val sim = lines.first { it.startsWith("simulationDistance:") }.substringAfter(':').toInt()
+                assertTrue("$tier at $ramMb MB wrote simulationDistance:$sim", sim >= 5)
+                val view = lines.first { it.startsWith("renderDistance:") }.substringAfter(':').toInt()
+                assertEquals(PotatoMinecraftOptionsTuner.renderDistanceFor(tier, ramMb), view)
+            }
+        }
+    }
+
+    @Test
+    fun `render and simulation distance helpers cover the tiers and the game limits`() {
+        assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.POTATO, 2048))
+        assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.LOW, 3000))
+        assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.BALANCED, 5697))
+        assertEquals(8, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 5000))
+        assertEquals(12, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 8000))
+        assertEquals(5, PotatoMinecraftOptionsTuner.simulationDistanceFor(2))
+        assertEquals(5, PotatoMinecraftOptionsTuner.simulationDistanceFor(4))
+        assertEquals(6, PotatoMinecraftOptionsTuner.simulationDistanceFor(6))
+        assertEquals(8, PotatoMinecraftOptionsTuner.simulationDistanceFor(16))
     }
 
     // --- Phase 3 autoJump tests ---

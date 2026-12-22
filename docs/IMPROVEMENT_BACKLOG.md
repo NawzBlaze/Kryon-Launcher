@@ -251,9 +251,11 @@ tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
 - [x] P6a game-thread priority (boot + world-load re-apply).
 - [x] P6b PerformanceHintManager session, frame times from the DRS sampler
       (tid via /proc comm scan — Java exposes no cross-thread tid).
-- [x] P7a FSR1 default-on below native scale — already shipped earlier.
+- [x] ~~P7a FSR1 default-on below native scale~~ — reverted: FSR1 is now
+      always off (reason in `MobileGluesConfig`).
 - [x] P7b timer query extended to Mali (field-verify: revert on regression).
-- [x] P7c maxGlslCacheSize 256 -> 512 (int contract kept).
+- [x] ~~P7c maxGlslCacheSize 256 -> 512~~ — the unit is MB; now 32, as in
+      ZalithLauncher2.
 - [x] PVP feature RETIRED ENTIRELY (v0.7.24 field: keep the screen empty) —
       card, smart-aim engine, keystrokes/CPS overlay, launch-config plumbing
       and all model fields removed; one-time ControlLayoutStore.load migration

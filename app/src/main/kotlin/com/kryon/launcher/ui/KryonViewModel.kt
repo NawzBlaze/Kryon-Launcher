@@ -49,6 +49,7 @@ import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.CompletableDeferred
@@ -224,7 +225,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // Phase 4 first-run onboarding: if the user has never completed setup AND has no
         // instances, show the onboarding wizard instead of auto-creating a default instance.
         // The old code silently created a "Survival <version>" instance (later just
-        // "Minecraft <version>") with no user input â€” the user never got to name their
+        // "Minecraft <version>") with no user input — the user never got to name their
         // instance, pick a version, or choose a performance tier. Now the wizard collects
         // those three choices and calls completeOnboarding() to create the instance.
         val shouldShowOnboarding = instances.isEmpty() && !onboardingCompleted
@@ -243,7 +244,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         maxMemoryMb = basePlan.recommendedMaxMemoryMb,
                         renderer = basePlan.recommendedRenderer,
                         resolutionScalePercent = basePlan.resolutionScalePercent,
-                        targetFpsCap = basePlan.targetFpsCap
+                        targetFpsCap = basePlan.targetFpsCap,
+                        renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                            basePlan.tier,
+                            device.totalRamMb
+                        )
                     )
                 )
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
@@ -403,7 +408,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         maxMemoryMb = plan.recommendedMaxMemoryMb,
                         renderer = plan.recommendedRenderer,
                         resolutionScalePercent = plan.resolutionScalePercent,
-                        targetFpsCap = plan.targetFpsCap
+                        targetFpsCap = plan.targetFpsCap,
+                        renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(tier, device.totalRamMb)
                     )
                 )
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
@@ -552,7 +558,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
                         renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
                         resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
-                        targetFpsCap = plan?.targetFpsCap ?: 260
+                        targetFpsCap = plan?.targetFpsCap ?: 260,
+                        renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                            plan?.tier ?: PerformanceTier.POTATO,
+                            _uiState.value.deviceProfile?.totalRamMb
+                        )
                     )
                 )
                 PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
@@ -643,10 +653,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // rewrites renderDistance from settings on every launch, so a
                     // settings value of the old default (6) silently undid the tune
                     // and the profile ran at 6 chunks on Potato/Balanced.
-                    val tierRenderDistance = when (tier) {
-                        PerformanceTier.POTATO, PerformanceTier.LOW, PerformanceTier.BALANCED -> 4
-                        PerformanceTier.HIGH -> if (device.totalRamMb < 6000) 8 else 12
-                    }
+                    val tierRenderDistance =
+                        PotatoMinecraftOptionsTuner.renderDistanceFor(tier, device.totalRamMb)
                     val updated = current.copy(
                         settings = current.settings.copy(
                             maxMemoryMb = newPlan.recommendedMaxMemoryMb,
@@ -737,7 +745,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
                         optimizationPlan = updatedPlan ?: it.optimizationPlan,
-                        statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% â€¢ ${safeMem} MB heap"
+                        statusBanner = "Saved ${renderer.displayName} @ ${updated.settings.resolutionScalePercent}% • ${safeMem} MB heap"
                     )
                 }
             }
@@ -916,8 +924,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (scale in 1..4) put("guiScale", scale.toString())
             put("renderDistance", renderDistance.toString())
-            // Simulation distance drives server-side ticking cost; never exceed the view.
-            put("simulationDistance", minOf(renderDistance, 8).toString())
+            // Simulation distance drives server-side ticking cost. It follows the view
+            // distance, but never below the game's minimum: a smaller value is rejected
+            // and the game ticks its default 12 chunks instead.
+            put(
+                "simulationDistance",
+                PotatoMinecraftOptionsTuner.simulationDistanceFor(renderDistance).toString()
+            )
             // The instance's FPS cap must reach options.txt on every launch — without this
             // the profile's maxFps only applied on the first-ever tune and later preset
             // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
@@ -1246,7 +1259,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (activeAccount.accessToken.isBlank() || !app.accountRepository.validateSession(activeAccount)) {
                             _uiState.update {
                                 it.copy(
-                                    statusBanner = "Login session expired for '${activeAccount.username}'. Sign in again in Settings â†’ Accounts, then press Play.",
+                                    statusBanner = "Login session expired for '${activeAccount.username}'. Sign in again in Settings → Accounts, then press Play.",
                                     launchBlockedReason = "Session expired. Re-authenticate the account, then press Play."
                                 )
                             }
@@ -1623,21 +1636,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             instance.minecraftVersion,
             _uiState.value.deviceProfile?.totalRamMb
         )
-        val shadersActive = ShaderMobileTuner.hasActiveShaderPack(dir)
-        // FSR1 sharp-upscales whenever we render below native (render-scale
-        // slider, tier presets, shader profile caps) — a raw upscale is the
-        // blur the quality gate forbids. MobileGlues-only; GL4ES launches
-        // ignore this key.
-        val fsr1Setting = if (
-            shadersActive || effectiveInstance.settings.resolutionScalePercent < 100
-        ) 1 else 0
-        runCatching {
-            val enableTimerQuery =
-                gpuVendorName == "ADRENO" || gpuVendorName == "XCLIPSE" || gpuVendorName == "MALI"
-            File(mobileGluesDir, "config.json").writeText(
-                """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1Setting,"hideMGEnvLevel":0}"""
-            )
-        }
+        runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
 
         val baseSpec = LaunchArgsBuilder.build(
             instance = effectiveInstance,
@@ -1662,16 +1661,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         )
         return baseSpec.copy(
             runtimeLibraryPath = runtimeLibraryPath,
-            environment = baseSpec.environment + mapOf(
-                "KRYON_GPU_VENDOR" to gpuVendorName,
-                "KRYON_FSR1" to fsr1Setting.toString()
-            )
+            environment = baseSpec.environment + ("KRYON_GPU_VENDOR" to gpuVendorName)
         )
     }
 
     /**
      * Generates a lightweight local resource pack for offline accounts so the user's selected
-     * skin actually appears in-game on all supported Minecraft versions (1.13â€“26.x).
+     * skin actually appears in-game on all supported Minecraft versions (1.13–26.x).
      */
     private fun syncActiveSkinResourcePack(
         instance: MinecraftInstance,
@@ -1939,8 +1935,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
                 val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
                 // Shader render-scale caps: ≤4.2 GB devices are GPU-bound in the
-                // shader pass (field report: 5-7 FPS), so they render at 40% and let
-                // FSR1 upscale; the mid step (4.2-6 GB) renders at 50% for peak
+                // shader pass (field report: 5-7 FPS), so they render at 40% and
+                // Android scales the surface up; the mid step (4.2-6 GB) renders at 50% for peak
                 // shader FPS without the full low-end cut; other sub-7.5 GB
                 // devices keep the 55% cap.
                 val effectiveScalePercent = if (shadersActive && deviceRamMb < 7500) {
@@ -2600,7 +2596,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     _uiState.update { it.copy(statusBanner = "Creating profile for ${project.title}...") }
-                    val instance = app.instanceManager.createInstance(project.title, mcVersion, loader)
+                    // Same device-sized defaults as any other new profile; the bare
+                    // InstanceSettings() defaults give a modpack only 1 GB of heap.
+                    val plan = _uiState.value.optimizationPlan
+                    val instance = app.instanceManager.createInstance(
+                        name = project.title,
+                        minecraftVersion = mcVersion,
+                        modLoader = loader,
+                        settings = InstanceSettings(
+                            maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
+                            renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
+                            resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
+                            targetFpsCap = plan?.targetFpsCap ?: 260,
+                            renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                                plan?.tier ?: PerformanceTier.POTATO,
+                                _uiState.value.deviceProfile?.totalRamMb
+                            )
+                        )
+                    )
                     createdInstanceId = instance.id
 
                     val summary = MrpackInstaller().install(packFile, app.instanceManager.instanceDir(instance.id)) { done, total ->

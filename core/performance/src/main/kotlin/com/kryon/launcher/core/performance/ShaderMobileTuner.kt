@@ -31,7 +31,7 @@ object ShaderMobileTuner {
         totalRamMb: Int? = null
     ) {
         // Field report: shaders on 2-4 GB phones sat at 5-7 FPS. Every shader-pass
-        // pixel and chunk has to be cut on those devices — FSR1 upscales the result.
+        // pixel and chunk has to be cut on those devices.
         // ≤2.6 GB = ultra-low: a mid/low-end SoC with shaders was hitting 1-2 FPS with
         // the regular low-end profile, so world budget and shadow passes drop again.
         // 4.2-6 GB = mid: shadow-pass geometry is still the top cost, so shadows step
@@ -69,11 +69,8 @@ object ShaderMobileTuner {
                     lowEnd -> "3"
                     else -> "4"
                 },
-                "simulationDistance" to when {
-                    ultraLow -> "2"
-                    lowEnd -> "3"
-                    else -> "4"
-                },
+                // 5 is the lowest the game accepts; anything smaller runs as 12.
+                "simulationDistance" to PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE.toString(),
                 "entityDistanceScaling" to "0.5",
                 "particles" to "2",
                 "entityShadows" to "false"

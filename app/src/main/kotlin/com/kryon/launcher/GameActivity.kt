@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.PerformanceHintManager
 import android.os.Process
 import android.system.Os
+import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -135,6 +136,7 @@ import com.kryon.launcher.core.runtime.BenchmarkStats
 import com.kryon.launcher.core.runtime.GlfwInputMapper
 import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.NativeBridge
 import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
@@ -333,15 +335,72 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    /** The display mode with the highest refresh rate at the current resolution. */
+    private fun fastestDisplayMode(): Display.Mode? = runCatching {
+        @Suppress("DEPRECATION")
+        val screen = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+        val current = screen?.mode
+        screen?.supportedModes
+            ?.filter { it.physicalWidth == current?.physicalWidth && it.physicalHeight == current?.physicalHeight }
+            ?.maxByOrNull { it.refreshRate }
+    }.getOrNull()
+
+    /** Ask for the panel's fastest mode: many phones otherwise run a full-screen app at 60 Hz. */
+    private fun requestHighestRefreshRate() {
+        val best = fastestDisplayMode() ?: return
+        runCatching {
+            val attributes = window.attributes
+            if (attributes.preferredDisplayModeId != best.modeId) {
+                attributes.preferredDisplayModeId = best.modeId
+                window.attributes = attributes
+            }
+        }
+    }
+
+    /**
+     * The same request on the game's own surface. Android 15 and later can cap apps
+     * in the game category at 60 FPS unless their surface states a frame rate.
+     */
+    private fun voteHighestFrameRate(surface: android.view.Surface) {
+        if (Build.VERSION.SDK_INT < 30 || !surface.isValid) return
+        val rate = fastestDisplayMode()?.refreshRate ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(
+                    rate,
+                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    android.view.Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            } else {
+                surface.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         boostMainThreadPriority()
+        requestHighestRefreshRate()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         val previewRequested = intent.getBooleanExtra(EXTRA_PREVIEW_ONLY, false)
         val configPath = intent.getStringExtra(EXTRA_CONFIG_PATH).orEmpty()
+        // Android can end the :game process while it is in the background and rebuild
+        // this screen later. The launch file is single-use, so that is not a failed
+        // launch: go back to the launcher instead of writing a crash report.
+        if (!previewRequested && savedInstanceState != null && activeLaunchConfig == null &&
+            !File(configPath).isFile
+        ) {
+            android.widget.Toast.makeText(
+                this,
+                "The game is no longer running. Press Play to start it again.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
         var config = if (previewRequested) {
             PendingLaunchConfig()
         } else {
@@ -399,24 +458,10 @@ class GameActivity : ComponentActivity() {
         resolvedEngineDir = config.nativeEngineDir.ifBlank {
             File(filesDir, "runtimes/native_engine").absolutePath
         }
-        // Ensure MobileGlues config.json is written BEFORE NativeLibraryLoader.ensureLoaded()
-        // using the exact MobileGlues 2.0.1 types (booleans for enable*, ints for numeric settings).
+        // MobileGlues reads config.json while its library loads, so write it first.
         config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
             runCatching {
-                val mgDir = File(mgPath)
-                mgDir.mkdirs()
-                val mgConfig = File(mgDir, "config.json")
-                val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
-                // P7b: GPU timer queries also on Mali (these writers only run
-                // under MG_DIR_PATH = MobileGlues active) so MG gets disjoint
-                // timer-query timestamps for frame pacing on Mali drivers.
-                // Field-verify: revert if a Mali device regresses (A/B rule).
-                val enableTimerQuery =
-                    gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE" || gpuVendor == "MALI"
-                val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
-                mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
-                )
+                MobileGluesConfig.write(File(mgPath), config.environment["KRYON_GPU_VENDOR"].orEmpty())
             }
         }
 
@@ -500,7 +545,7 @@ class GameActivity : ComponentActivity() {
                     when {
                         isPreviewOnly -> "Controls Layout Editor"
                         !hostBridgeLoaded -> "Engine load failed"
-                        else -> "${config.instanceName} â€¢ Starting JVM..."
+                        else -> "${config.instanceName} • Starting JVM..."
                     }
                 )
             }
@@ -579,9 +624,9 @@ class GameActivity : ComponentActivity() {
                 releaseAllInputsAction = ::releaseAllKeys
                 backAction = {
                     when {
+                        showHudMenu -> showHudMenu = false
                         showChatIme -> showChatIme = false
                         showConsole -> showConsole = false
-                        showHudMenu -> showHudMenu = false
                         editMode -> {
                             ControlLayoutStore.save(filesDir, layoutConfig)
                             editMode = false
@@ -646,7 +691,7 @@ class GameActivity : ComponentActivity() {
                                     // don't falsely report a startup failure.
                                     clearLaunchCheckpoint()
                                 }
-                                jvmStatus = "${config.instanceName} â€¢ Rendering"
+                                jvmStatus = "${config.instanceName} • Rendering"
                             }
                         )
                         ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
@@ -877,8 +922,8 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
-            // Floor 50 → 35: the low-end shader path passes 40% (FSR1 upscales the
-            // result). Manual slider values are still ≥50 by construction.
+            // Floor 50 → 35: the low-end shader path passes 40%. Manual slider
+            // values are still ≥50 by construction.
             val scalePercent = config.scalePercent.coerceIn(35, 100)
             // P1 DRS: the LIVE scale. Starts at the user's pinned value (the
             // hard quality ceiling) and only ever steps down toward the
@@ -1025,6 +1070,7 @@ class GameActivity : ComponentActivity() {
                                         lastSetGameH = scaled.gameHeight
                                         holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                                     }
+                                    voteHighestFrameRate(holder.surface)
 
                                     var surfaceAttached = false
                                     if (hostBridgeLoaded) {
@@ -1184,62 +1230,6 @@ class GameActivity : ComponentActivity() {
                         onUpdateLayout = { layoutConfig = it }
                     )
 
-                    // Long-lived scope for injected chat commands (game mode
-                    // switcher): declared OUTSIDE the menu's if-block so it
-                    // survives the menu closing — every action dismisses the
-                    // menu first, and an inner scope would cancel mid-command
-                    // (see runChatCommand).
-                    val menuCommandScope = androidx.compose.runtime.rememberCoroutineScope()
-                    if (showHudMenu && !editMode) {
-                        BedrockQuickMenu(
-                            layoutConfig = layoutConfig,
-                            showControls = showControls,
-                            showConsole = showConsole,
-                            hostBridgeLoaded = hostBridgeLoaded,
-                            commandScope = menuCommandScope,
-                            onDismiss = { showHudMenu = false },
-                            onOpenKeyboard = {
-                                chatDraft = ""
-                                // In-world: open Minecraft's chat first (same as the top-bar
-                                // chat button) so typed characters land in a real text field
-                                // instead of being dropped while the pointer is still grabbed.
-                                if (isGrabbed && hostBridgeLoaded) {
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
-                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
-                                }
-                                showChatIme = true
-                            },
-                            onToggleControls = {
-                                releaseAllKeys()
-                                showControls = !showControls
-                            },
-                            onToggleMovementStyle = {
-                                layoutConfig = layoutConfig.copy(useJoystick = !layoutConfig.useJoystick)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                            },
-                            onEnterEditMode = {
-                                releaseAllKeys()
-                                editMode = true
-                            },
-                            onToggleFps = {
-                                layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                            },
-                            onAdjustLookSensitivity = { newSens ->
-                                layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                            },
-                            onToggleConsole = { showConsole = !showConsole },
-                            onExitGame = {
-                                if (isPreviewOnly || jvmExitedCode != null) {
-                                    exitToLauncher(config)
-                                } else {
-                                    showExitConfirm = true
-                                }
-                            }
-                        )
-                    }
-
                     // Top-Left Status Chip: only visible while booting (disappears once first frame renders!)
                     if (!firstFrameRendered || audioIssue != null) {
                         Column(
@@ -1351,6 +1341,64 @@ class GameActivity : ComponentActivity() {
                         )
                     }
 
+                    // The quick menu is composed after the touch controls so that it
+                    // draws above them and receives the taps.
+                    // Long-lived scope for injected chat commands (game mode
+                    // switcher): declared OUTSIDE the menu's if-block so it
+                    // survives the menu closing — every action dismisses the
+                    // menu first, and an inner scope would cancel mid-command
+                    // (see runChatCommand).
+                    val menuCommandScope = androidx.compose.runtime.rememberCoroutineScope()
+                    if (showHudMenu && !editMode) {
+                        BedrockQuickMenu(
+                            layoutConfig = layoutConfig,
+                            showControls = showControls,
+                            showConsole = showConsole,
+                            hostBridgeLoaded = hostBridgeLoaded,
+                            commandScope = menuCommandScope,
+                            onDismiss = { showHudMenu = false },
+                            onOpenKeyboard = {
+                                chatDraft = ""
+                                // In-world: open Minecraft's chat first (same as the top-bar
+                                // chat button) so typed characters land in a real text field
+                                // instead of being dropped while the pointer is still grabbed.
+                                if (isGrabbed && hostBridgeLoaded) {
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
+                                    CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
+                                }
+                                showChatIme = true
+                            },
+                            onToggleControls = {
+                                releaseAllKeys()
+                                showControls = !showControls
+                            },
+                            onToggleMovementStyle = {
+                                layoutConfig = layoutConfig.copy(useJoystick = !layoutConfig.useJoystick)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                            },
+                            onEnterEditMode = {
+                                releaseAllKeys()
+                                editMode = true
+                            },
+                            onToggleFps = {
+                                layoutConfig = layoutConfig.copy(showFps = !layoutConfig.showFps)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                            },
+                            onAdjustLookSensitivity = { newSens ->
+                                layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                            },
+                            onToggleConsole = { showConsole = !showConsole },
+                            onExitGame = {
+                                if (isPreviewOnly || jvmExitedCode != null) {
+                                    exitToLauncher(config)
+                                } else {
+                                    showExitConfirm = true
+                                }
+                            }
+                        )
+                    }
+
                     if (showExitConfirm) {
                         AlertDialog(
                             onDismissRequest = { showExitConfirm = false },
@@ -1454,6 +1502,7 @@ class GameActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             runCatching { hideSystemBars() }
+            requestHighestRefreshRate()
             if (hostBridgeLoaded) {
                 runCatching { CallbackBridge.nativeSetWindowAttrib(CallbackBridge.GLFW_FOCUSED, 1) }
             }
@@ -1725,22 +1774,8 @@ class GameActivity : ComponentActivity() {
                 error("Unsafe LD_LIBRARY_PATH includes the JRE lib/server directory; refusing JLI re-exec from app-private storage.")
             }
 
-            // Keep MobileGlues config.json in sync with the exact 2.0.1 schema.
             config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
-                val mgDir = File(mgPath)
-                mgDir.mkdirs()
-                val mgConfig = File(mgDir, "config.json")
-                val gpuVendor = config.environment["KRYON_GPU_VENDOR"].orEmpty()
-                // P7b: GPU timer queries also on Mali (these writers only run
-                // under MG_DIR_PATH = MobileGlues active) so MG gets disjoint
-                // timer-query timestamps for frame pacing on Mali drivers.
-                // Field-verify: revert if a Mali device regresses (A/B rule).
-                val enableTimerQuery =
-                    gpuVendor == "ADRENO" || gpuVendor == "XCLIPSE" || gpuVendor == "MALI"
-                val fsr1 = config.environment["KRYON_FSR1"]?.toIntOrNull() ?: 0
-                mgConfig.writeText(
-                    """{"enableAngle":false,"ignoreError":1,"enableExtTimerQuery":$enableTimerQuery,"enableExtComputeShader":true,"enableExtDirectStateAccess":true,"maxGlslCacheSize":512,"angleDepthClearFixMode":0,"bufferCoherentAsFlush":1,"fsr1Setting":$fsr1,"hideMGEnvLevel":0}"""
-                )
+                MobileGluesConfig.write(File(mgPath), config.environment["KRYON_GPU_VENDOR"].orEmpty())
             }
 
             launchStage = "Applying process environment"

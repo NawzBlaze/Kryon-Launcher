@@ -15,6 +15,27 @@ object PotatoMinecraftOptionsTuner {
     /** "Prioritize Chunk Updates" was added in 1.16.2; older versions must not receive the key. */
     private const val CHUNK_PRIORITY_SINCE = "1.16.2"
 
+    /**
+     * Lowest `simulationDistance` Minecraft accepts. A smaller value in options.txt is
+     * not clamped by the game: it is rejected and the game's default of 12 is used,
+     * which ticks far more chunks than the value that was asked for.
+     */
+    const val MIN_SIMULATION_DISTANCE = 5
+
+    /**
+     * Render distance each tier is tuned for. Profiles must also store it in their
+     * settings, because the launcher rewrites options.txt from those on every launch.
+     */
+    fun renderDistanceFor(tier: PerformanceTier, deviceTotalRamMb: Int?): Int = when (tier) {
+        PerformanceTier.POTATO, PerformanceTier.LOW, PerformanceTier.BALANCED -> 4
+        PerformanceTier.HIGH ->
+            if (deviceTotalRamMb != null && deviceTotalRamMb < 6000) 8 else 12
+    }
+
+    /** Simulation distance that goes with a view distance: never below what the game accepts. */
+    fun simulationDistanceFor(renderDistance: Int): Int =
+        renderDistance.coerceIn(MIN_SIMULATION_DISTANCE, 8)
+
     fun applyOptimalVideoOptions(
         instanceDir: File,
         tier: PerformanceTier,
@@ -67,11 +88,12 @@ object PotatoMinecraftOptionsTuner {
         // spare get the vanilla default (4). Small-RAM devices keep the lean
         // value (VRAM headroom matters more there).
         val mipmapLevels = if ((deviceTotalRamMb ?: 0) >= 4000) "4" else "2"
+        val renderDistance = renderDistanceFor(tier, deviceTotalRamMb)
 
         val tuned = when (tier) {
             PerformanceTier.POTATO -> buildMap {
-                put("renderDistance", "4")
-                if (simDist) put("simulationDistance", "4")
+                put("renderDistance", renderDistance.toString())
+                if (simDist) put("simulationDistance", simulationDistanceFor(renderDistance).toString())
                 if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
                 put("ao", if (modern) "false" else "0")
                 // Quality-first Potato: mipmaps (kills texture shimmer), fast clouds,
@@ -111,8 +133,8 @@ object PotatoMinecraftOptionsTuner {
                 put("pauseOnLostFocus", "true")
             }
             PerformanceTier.LOW -> buildMap {
-                put("renderDistance", "4")
-                if (simDist) put("simulationDistance", "4")
+                put("renderDistance", renderDistance.toString())
+                if (simDist) put("simulationDistance", simulationDistanceFor(renderDistance).toString())
                 if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
                 put("ao", if (modern) "false" else "0")
                 if (modern) put("biomeBlendRadius", "0")
@@ -143,8 +165,8 @@ object PotatoMinecraftOptionsTuner {
                 // order applies — render distance first (5 → 4), then the cheap visual
                 // trims (mipmaps 3 → 2, entity shadows off, biome blend 2 → 1).
                 // Fancy graphics, smooth lighting and clouds stay ON: quality floor.
-                put("renderDistance", "4")
-                if (simDist) put("simulationDistance", "4")
+                put("renderDistance", renderDistance.toString())
+                if (simDist) put("simulationDistance", simulationDistanceFor(renderDistance).toString())
                 if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
                 put("ao", if (modern) "true" else "1")
                 if (modern) put("biomeBlendRadius", "1")
@@ -171,7 +193,7 @@ object PotatoMinecraftOptionsTuner {
                 // Under 6 GB the full High preset is GPU-bound (12 chunks + 4× mipmaps at
                 // 100% scale); soften to 8 chunks / 3 mipmaps so the profile stays playable.
                 val midRange = deviceTotalRamMb != null && deviceTotalRamMb < 6000
-                put("renderDistance", if (midRange) "8" else "12")
+                put("renderDistance", renderDistance.toString())
                 if (simDist) put("simulationDistance", if (midRange) "6" else "8")
                 // Same #1 stutter fix as the lower tiers (field report: chunk mesh
                 // rebuilds pre-empting the render loop during exploration). Threaded
