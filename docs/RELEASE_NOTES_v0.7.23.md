@@ -29,6 +29,33 @@ under a titled header with a hairline divider, one consistent tile system with
 a sky accent for active states and red for danger — no neon, no template look.
 The old dark-on-dark PVP tile is gone; PVP lives on its card where it belongs.
 
+## Performance: CPU/GPU pressure rebalance (zero quality cost)
+
+Your observation — CPU pegged, GPU idle — is exactly this launcher's known
+profile (the GL→GLES translation + JVM + tick loop are CPU-bound while the GPU
+naps at 50–75% render scale). This release divides the pressure:
+
+- **Game-thread priority**: the :game main thread (surface, input, Choreographer
+  delivery) now runs at urgent-display priority from boot and again after world
+  load — the scheduler stops parking frame-critical work behind background noise.
+- **Scheduler hint session (Android 12+)**: the JVM's render thread is registered
+  with PerformanceHintManager and fed the real frame time every second from the
+  DRS sampler — the kernel holds boost clocks on exactly the cores running the
+  game. Silent no-op on older Android.
+- **Mali GPU timer queries**: `enableExtTimerQuery` now also arms on Mali (all
+  MobileGlues config writers) — field-verify flag: revert if a Mali device
+  regresses.
+- **Shader cache doubled**: `maxGlslCacheSize` 256 → 512 across all config
+  writers — fewer shader-recompile hitches after world load.
+- **Already in place** (shipped earlier, verified): FSR1 default-on whenever
+  rendering below native (the idle GPU does the upscale — free quality), DRS
+  walks scale back to your pinned value when both CPU and GPU have headroom,
+  full-tiered JIT + G1 on every 64-bit device, renderer A/B auto-pick and the
+  20 s fail-safe.
+
+Honesty note: these levers target the exact bottleneck you measured; actual FPS
+gains are claimed only after a field run lands in `BENCHMARK_LOG.md`.
+
 ## Unchanged
 
 Performance foundation, renderer policy, quality rules and every standing

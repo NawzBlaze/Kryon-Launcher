@@ -246,6 +246,19 @@ tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
       legibility, sky accent for active state; PVP HUD tile removed — PVP
       lives only on its card (standing rule: never in the quick menu).
 
+### P6/P7 follow-ups from the performance brief (same release)
+
+- [x] P6a game-thread priority (boot + world-load re-apply).
+- [x] P6b PerformanceHintManager session, frame times from the DRS sampler
+      (tid via /proc comm scan — Java exposes no cross-thread tid).
+- [x] P7a FSR1 default-on below native scale — already shipped earlier.
+- [x] P7b timer query extended to Mali (field-verify: revert on regression).
+- [x] P7c maxGlslCacheSize 256 -> 512 (int contract kept).
+- [ ] P5 Zink AUTO gating + field verify; P8 MAX tier (opt-in, quality-trade —
+      held back until explicitly requested); P9 thermal notice; P6c big-core
+      affinity (needs in-tree bridge source — skipped while bridge ships
+      prebuilt).
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for
