@@ -774,6 +774,30 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `cds applies on java 25 so year-based releases get the startup archive too`() {
+        // MC 26.x requires Java 25 — the dump-or-map lifecycle must work there
+        // exactly as on 17/21, or the newest versions silently lose AppCDS.
+        val javaHome25 = Files.createTempDirectory("kryon-jre25").toFile()
+        File(javaHome25, "release").writeText("JAVA_VERSION=\"25.0.2\"\n")
+        val cache25 = Files.createTempDirectory("kryon-cache25").toFile()
+
+        val args = LaunchArgsBuilder.cdsArchiveArgs(25, javaHome25.absolutePath, cache25)
+        assertTrue("Java 25 must get -Xshare:auto like 17/21", args.contains("-Xshare:auto"))
+        val dump = args.firstOrNull { it.startsWith("-XX:ArchiveClassesAtExit=") }
+        assertNotNull("Java 25 fresh install must run the dump pass", dump)
+        assertTrue(
+            "Archive name must pin the Java 25 JRE version",
+            dump!!.substringAfter('=').contains("25.0.2")
+        )
+
+        // Same blank-home contract as the older majors.
+        assertEquals(
+            emptyList<String>(),
+            LaunchArgsBuilder.cdsArchiveArgs(25, "", cache25)
+        )
+    }
+
+    @Test
     fun `cds is skipped on java 8 and sweeps stale archives from other jres`() {
         val javaHome8 = Files.createTempDirectory("kryon-jre8").toFile()
         File(javaHome8, "release").writeText("JAVA_VERSION=\"1.8.0_392\"\n")

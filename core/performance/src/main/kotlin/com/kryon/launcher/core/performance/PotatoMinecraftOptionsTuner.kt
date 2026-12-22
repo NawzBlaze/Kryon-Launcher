@@ -173,6 +173,12 @@ object PotatoMinecraftOptionsTuner {
                 val midRange = deviceTotalRamMb != null && deviceTotalRamMb < 6000
                 put("renderDistance", if (midRange) "8" else "12")
                 if (simDist) put("simulationDistance", if (midRange) "6" else "8")
+                // Same #1 stutter fix as the lower tiers (field report: chunk mesh
+                // rebuilds pre-empting the render loop during exploration). Threaded
+                // (0) is a SCHEDULING choice — identical meshes, built on spare
+                // cores instead of blocking the frame — not a quality trim; on the
+                // <6 GB RD8 profile the CPU is the bottleneck exactly here.
+                if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 if (modern) put("graphicsMode", "1") else put("fancyGraphics", "true")
                 put("ao", if (modern) "true" else "2")
                 if (modern) put("biomeBlendRadius", "2")

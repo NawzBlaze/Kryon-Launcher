@@ -68,6 +68,11 @@ class MinecraftVersionTest {
         assertEquals(21, MinecraftVersion.parse("1.21.4").requiredJavaMajor)
         assertEquals(25, MinecraftVersion.parse("26.1").requiredJavaMajor)
         assertEquals(25, MinecraftVersion.parse("26.3").requiredJavaMajor)
+        // Latest of the traditional line stays on Java 21...
+        assertEquals(21, MinecraftVersion.parse("1.21.11").requiredJavaMajor)
+        // ...while the snapshot rules move with the calendar year.
+        assertEquals(25, MinecraftVersion.parse("26w01a").requiredJavaMajor)
+        assertEquals(21, MinecraftVersion.parse("25w31a").requiredJavaMajor)
     }
 
     @Test

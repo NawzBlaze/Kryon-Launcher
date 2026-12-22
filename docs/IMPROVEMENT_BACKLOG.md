@@ -188,6 +188,41 @@ codebase. Superseded by the PVP/modpack roadmap in `docs/ROADMAP.md`.
   `-XX:SharedArchiveFile=<path>`; added <256 KB truncated-archive
   re-dump guard.
 
+## Batch 13 — "All versions run smooth, latest included, even potato" (ask, v0.7.22)
+
+End-to-end audit of the latest-version launch chain (2026-12-21), every link
+verified before changing anything:
+
+- [x] Version picker: live Mojang manifest (newest 30) + curated defaults
+      (26.3/26.1/...), pre-1.13 filtered by `isSupported`.
+- [x] `MinecraftVersion`: 26.x -> Java 25, LWJGL 3.4.1, heap floor 1400,
+      modern option keys; snapshot year rules (2026 -> 25).
+- [x] jre-25 pins checked file-by-file against the pinned Zalith commit via
+      GitHub API — arm/arm64/x86_64/universal all match; `bin-x86` absent
+      upstream on purpose (Java 25 has no 32-bit x86 build).
+- [x] First Play downloads a missing JRE (`presetForDevice` ->
+      `downloadAndInstallJre`, progress banner); create-instance banner
+      announces it.
+- [x] AppCDS gate is `< 17` -> Java 25 already included (KDoc corrected;
+      Java-25 dump lifecycle now test-locked).
+- [x] Fabric loader resolves per-version from meta.fabricmc.net (cache is
+      per MC version, new versions always fetch).
+- [x] Options tuner: all four tiers, modern/26.x keys; boost-mod catalog is
+      min-gated (latest gets every mod Modrinth actually ships; dead mods
+      keep accurate max caps only).
+- [x] AUTO renderer consumes the GPU probe (ES version / PowerVR / Mali
+      tier matrix); renderer packs carry LWJGL 3.4.1 + 26.x SDL bindings.
+- [ ] Field: first Play on a 26.x profile downloads Java 25 and reaches the
+      world (checklist in RELEASE_NOTES_v0.7.22).
+- [ ] Field: Zink manual opt-in on a Vulkan phone (P5 validation, still
+      open from Batch 5).
+
+**Fixed here:** HIGH tier was the only tier missing
+`prioritizeChunkUpdates=0` (threaded chunk builds) — the field report's #1
+exploration-stutter source; the old "quality" assertion conflated block
+order with build scheduling. Plus matrix-lock tests: CDS-on-Java-25,
+tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for
