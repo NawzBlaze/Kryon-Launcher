@@ -60,7 +60,8 @@ profiles inside PVP mode.
   All added/offered by the boost catalog; this is the correct lever — settings
   alone cannot buy chunk throughput.
 - Launcher-side keep-rules unchanged: fixed Xms=Xmx heap, G1 on >1 GB heaps,
-  FSR1 scale, uncapped 260 engine ceiling, C1-only only ≤2.6 GB RAM.
+  FSR1 scale, uncapped 260 engine ceiling, full tiered C2 JIT on every
+  device (v0.7.23).
 
 ### 1.4 Quality-first rule (standing)
 
@@ -170,10 +171,12 @@ budgets — desktop-only ideas, see `docs/AUDIT.md` §4.
 1. Quality-first cut order: render distance → cheap trims; never silently
    lower texture/shader quality.
 2. Never re-cap FPS at 60; engine ceiling stays 260.
-3. JIT/GC gates (updated v0.7.20): C1-only only on 32-bit or ≤1.7 GB
-   RAM — every 64-bit device above that runs full tiered C2; GC is
-   Serial on 32-bit only, G1 everywhere on 64-bit (tiny profile ≤1 GB,
-   lean above). Experimental JVM flags require
+3. JIT/GC gates (updated v0.7.23): full tiered C2 on EVERY device —
+   `TieredStopAtLevel=1` and `ReservedCodeCacheSize` caps are removed
+   (Tier4 at HotSpot's default 5000); GC is Serial on 32-bit only, G1
+   everywhere on 64-bit (tiny profile ≤1 GB, lean above); GC threads and
+   `CICompilerCount` scale with `cpuCores` (2–4). Experimental JVM flags
+   require
    `-XX:+UnlockExperimentalVMOptions` in front of them (v0.7.19 field
    crash) — every new flag ships with an order-sensitive test.
 4. Keep-list: AppCDS, memory budget, DisableExplicitGC, launch timeline

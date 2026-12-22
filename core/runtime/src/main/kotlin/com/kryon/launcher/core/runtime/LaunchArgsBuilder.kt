@@ -240,8 +240,10 @@ object LaunchArgsBuilder {
             if (lwjglVersion == "3.4.1") {
                 if (sdlPath != null) add("-Dorg.lwjgl.sdl.libname=$sdlPath")
                 add("-Dorg.lwjgl.spvc.libname=$spvcLibName")
-                add("-Dorg.lwjgl.util.Debug=true")
-                add("-Dorg.lwjgl.util.DebugLoader=true")
+                // Debug/DebugLoader were v0.6.5 spvc-crash diagnostics (fixed by
+                // the pin above). Debug mode instruments the LWJGL native
+                // bindings for diagnostics — per-call overhead on every GL entry
+                // for zero production value; Zalith ships neither flag.
             }
             add("-Djava.security.egd=file:/dev/urandom")
             add("-Dorg.lwjgl.vulkan.libname=libvulkan.so")
@@ -258,11 +260,14 @@ object LaunchArgsBuilder {
             add("-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false")
             add("-Dfile.encoding=UTF-8")
             add("-Dminecraft.launcher.brand=KryonLauncher")
-            // Cap ActiveProcessorCount to avoid scheduling JVM/MC worker threads across slow
-            // little-core clusters on 8+ core big.LITTLE SoCs, which increases startup & frame jitter.
+            // Pass every core (was capped at 6): the cap halved JIT/common-pool/
+            // ergonomic parallelism on 8-core SoCs while Zalith and Mojo hand
+            // HotSpot all cores — the same silicon the field FPS comparison runs
+            // on. The "little-core jitter" rationale was never validated
+            // (BENCHMARK_LOG has no rows); chunk meshing, Sodium workers and
+            // ForkJoin commonPool all read this count.
             val procs = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-            val tunedProcs = if (procs > 6) 6 else procs
-            add("-XX:ActiveProcessorCount=$tunedProcs")
+            add("-XX:ActiveProcessorCount=$procs")
 
             // AppCDS (Java 17/21): map previously-loaded classes from a shared archive
             // instead of re-reading them from flash on every launch — the largest slice
@@ -426,6 +431,11 @@ object LaunchArgsBuilder {
             // The launch config's DRS gate needs the tier outside this builder
             // (KryonViewModel builds PendingLaunchConfig after the spec exists).
             put("KRYON_TIER", plan.tier.name)
+            // v0.7.23 peak-perf: the game-side bridge reads this natively right
+            // before JLI_Launch to pin the future Minecraft main thread to the
+            // big cluster (kryon_bridge.c). "0" opts out; "1" (default) = pin
+            // when the SoC has a distinct big cluster.
+            put("KRYON_BIGCORE", "1")
         }
 
         return LaunchSpec(

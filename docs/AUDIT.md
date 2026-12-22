@@ -63,7 +63,10 @@ is a phone with touch input; these do not apply.
 1. Quality-first: cut render distance before texture/shader quality; restore
    free wins (mipmaps) whenever RAM allows.
 2. Never re-cap FPS at 60; engine ceiling stays 260.
-3. C1-only JIT stays gated to ≤2.6 GB RAM (it hurt 4 GB phones).
+3. Full tiered C2 ships on every device (v0.7.23) — C1-only
+   (`TieredStopAtLevel=1`) and the `ReservedCodeCacheSize` caps are removed;
+   never re-gate JIT by RAM or bitness (the A/B never ran on device and
+   Zalith/Mojo ship plain HotSpot defaults on the same silicon).
 4. Keep-list is inviolable: AppCDS, memory budget, DisableExplicitGC, launch
    timeline markers, log redaction, `:game` isolation.
 5. Every perf claim needs a before/after field benchmark — no estimates.

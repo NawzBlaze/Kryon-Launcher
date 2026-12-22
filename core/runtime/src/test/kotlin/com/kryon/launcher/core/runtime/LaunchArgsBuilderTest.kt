@@ -150,6 +150,9 @@ class LaunchArgsBuilderTest {
         assertEquals("1", gl4esSpec.environment["KRYON_DYNAMIC_SCALE"])
         assertEquals("50", gl4esSpec.environment["KRYON_MIN_SCALE"])
         assertEquals("POTATO", gl4esSpec.environment["KRYON_TIER"])
+        // v0.7.23: the game-side bridge reads this natively before JLI_Launch
+        // to pin the future Minecraft main thread to the big cluster.
+        assertEquals("1", gl4esSpec.environment["KRYON_BIGCORE"])
         assertTrue(gl4esSpec.jvmArgs.contains(
             "-javaagent:/data/authlib-injector.jar=https://authserver.ely.by/api/authlib-injector"
         ))
@@ -524,8 +527,10 @@ class LaunchArgsBuilderTest {
         assertEquals("3.4.1", spec.lwjglVersion)
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.sdl.libname=$engineDir/libSDL3.so"))
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared"))
-        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.Debug=true"))
-        assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.util.DebugLoader=true"))
+        // v0.7.23: the v0.6.5 spvc-crash diagnostics were removed — Debug mode
+        // instruments every LWJGL binding call for zero production value.
+        assertFalse(spec.jvmArgs.contains("-Dorg.lwjgl.util.Debug=true"))
+        assertFalse(spec.jvmArgs.contains("-Dorg.lwjgl.util.DebugLoader=true"))
     }
 
     @Test

@@ -64,6 +64,17 @@ object NativeBridge {
         return nativeLaunchJvm(workingDir, jreRoot, libJliPath, args.toTypedArray())
     }
 
+    /**
+     * v0.7.23 peak-perf: pin the calling thread to the SoC's big cluster.
+     * Call this on KryonJvmThread immediately before VMLauncher.launchJVM —
+     * that thread becomes Minecraft's main thread and every game thread it
+     * spawns inherits the mask. Kill-switch: KRYON_BIGCORE=0 in the launch
+     * env (read natively); a uniform SoC is a silent no-op.
+     */
+    fun pinCurrentThreadToBigCluster() {
+        if (loaded) nativePinCurrentThreadToBigCluster()
+    }
+
     @JvmStatic
     @Suppress("unused")
     fun onNativeLog(chunk: String) {
@@ -85,4 +96,5 @@ object NativeBridge {
     private external fun nativeSendMouseButton(button: Int, action: Int)
     private external fun nativeSendCursorDelta(dx: Float, dy: Float)
     private external fun nativeLaunchJvm(workingDir: String, jreRoot: String, libJliPath: String, args: Array<String>): Int
+    private external fun nativePinCurrentThreadToBigCluster()
 }

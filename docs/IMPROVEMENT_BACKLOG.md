@@ -268,11 +268,73 @@ tuner-on-26.3-HIGH, `1.21.11`/2026-snapshot Java buckets.
       affinity (needs in-tree bridge source — skipped while bridge ships
       prebuilt).
 
+## Batch 15 — Peak performance vs ZL2/Mojo (ask, v0.7.23)
+
+**Ask (2026-12-22):** *"Kryon ki in-game performance kaafi weak hai — wahi ZL2
+aur Mojo mein kaafi high [same hardware]. Boost it 2-4x, as much as you can,
+peak performance, without much quality compromises."*
+
+Line-by-line JVM/launch diff against ZalithLauncher2 (2.9.2/2.9.3 source) and
+Mojo — both run plain HotSpot defaults (no GC/JIT flags, full tiered C2, all
+cores) with lighter default options than Kryon. Kryon already wins on options
+(RD 4 + quality floor + 55–75 % scale/FSR1), so the gap was launcher-side
+flags:
+
+- [x] **Full tiered C2 on every device** — `TieredStopAtLevel=1`,
+      `CICompilerCount=1` and all `ReservedCodeCacheSize` caps removed;
+      Tier4 = HotSpot default 5000 (was 10000 = 2× later C2). Was: 32-bit /
+      ≤1.7 GB on POTATO and !64-bit/<4-core on LOW stuck on C1 — the
+      documented −20–40 % steady-state FPS with an A/B that never ran.
+- [x] **`ActiveProcessorCount` uncapped** (was 6) — 8-core SoCs recover
+      JIT/common-pool/ergonomic parallelism (ZL2 passes all cores; their
+      `bigcoreaffinity.c` is dead code and Mojo's affinity is default-off —
+      not the gap, not shipped).
+- [x] **G1-tiny GC threads scale** with cores (2–4 / 1–2, was hardcoded
+      2+1) — matches lean/balanced; HotSpot ergonomics run 4–5 on 8 cores.
+- [x] **LWJGL `Debug`/`DebugLoader` removed** from the 26.x (3.4.1) path —
+      v0.6.5 diagnostics; ZL2 ships neither flag.
+- [x] **`CICompilerCount` = cores/2 clamped 2–4** on every arm (was 2/3 flat).
+- [x] **G1-tiny finally gets the young-gen floor** (`Unlock` +
+      `G1NewSizePercent=10`) **and `ParallelRefProcEnabled`** — the pair
+      lean/balanced already shipped; tiny serves the 512–1024 MB potato/low
+      heaps where the "start janky, settles" storm bites worst.
+- [x] **Big-cluster affinity for the game main thread** — new
+      `nativePinCurrentThreadToBigCluster` in `kryon_bridge.c`, called on
+      `KryonJvmThread` right before `VMLauncher.launchJVM` (that thread
+      becomes MC's render/tick thread; children inherit the mask).
+      Kill-switch env contract `KRYON_BIGCORE=1` (read natively); uniform
+      SoC / missing cpufreq sysfs = silent no-op. Plus
+      `THREAD_PRIORITY_DISPLAY` on the same thread.
+- [x] Re-diffed every renderer env (GL4ES/NG/MG/Zink incl. `MESA_GLSL_CACHE_DIR`
+      and MG `config.json`) against ZL2 + Mojo — already at/above reference;
+      no change needed. GameActivity loops audited: all delay-gated, no busy
+      pumps (log pipe is blocking-read).
+- [x] Docs synced: README, ARCHITECTURE, AUDIT rail, ROADMAP standing rules,
+      site copy, BENCHMARK_LOG JIT A/B decision; `RELEASE_NOTES_v0.7.23.md`.
+- [x] Verification: shipped `buildJvmArgs` extracted and executed — 41 + 38
+      scenario checks across two passes (4 tiers × 32/64-bit × 2/4/8 cores);
+      affinity C function compiled `-Wall -Wextra` clean and executed
+      (kill-switch + no-op paths); unit tests updated (CI runs them).
+
+**Open:**
+- [ ] Field: 60-second benchmark harness per tier → fill BENCHMARK_LOG
+      JIT/GC rows; no FPS numbers estimated anywhere (guard rail 5).
+- [ ] Follow-up: engine pin 2.9.2 → 2.9.3 (SDL/GLFW context fixes, ZL2 PRs
+      #2400 et al) — needs SHA-pin updates + on-device smoke before moving.
+- [ ] Follow-up: Android ADPF (`PerformanceHintManager`) frame hints —
+      needs per-frame work reporting from the engine path.
+- [ ] Available quality dials (need field data first): Potato `particles`
+      1 → 2 (Low already ships 2 — tier inversion), Low
+      `entityDistanceScaling` 0.75 → 0.6 (Balanced ships 0.6 — inversion).
+- [ ] Follow-up: `Surface.setFrameRate` (P1-B) still queued.
+
 ## Standing rules (do not regress)
 - Never cap FPS at 60 — 260 is the engine ceiling everywhere.
 - Renderer policy: MobileGlues for modern 64-bit non-PowerVR; GL4ES only for
   Go-edition / API < 29 / PowerVR / 32-bit.
-- Potato C1-only JIT only on ≤ 2.6 GB devices.
+- Full tiered C2 JIT on every device (v0.7.23) — never re-introduce
+  `TieredStopAtLevel=1` or a `ReservedCodeCacheSize` cap; Tier4 stays at
+  HotSpot's default 5000.
 - Shader ultra-low profile (≤ 2.6 GB): RD2, 1-chunk shadows, 128 px maps.
 - Microsoft sign-in UI stays removed until the flow is reworked.
 - Quality-first tuning: cut render distance before cutting visual quality.
