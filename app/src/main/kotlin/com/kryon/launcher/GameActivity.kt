@@ -8,6 +8,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PerformanceHintManager
 import android.os.Process
 import android.system.Os
 import android.view.InputDevice
@@ -322,12 +323,13 @@ class GameActivity : ComponentActivity() {
                 // the as? on ONE line — getSystemService(String) is <T>-generic
                 // and a line break severs the inference (ClipboardManager below
                 // uses the same single-line pattern).
-                val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE) as? android.os.PerformanceHintManager ?: return
+                val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE) as? PerformanceHintManager ?: return
                 // Target one 60 Hz frame; reportActualWorkDuration tells the kernel
-                // how much of it was actually spent.
+                // how much of it was actually spent. The SDK stub types
+                // createHintSession as nullable — safe-call it either way.
                 phm.createHintSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
             }
-            session.reportActualWorkDuration((frameTimeMs * 1_000_000.0).toLong())
+            session?.reportActualWorkDuration((frameTimeMs * 1_000_000.0).toLong())
         }
     }
 
