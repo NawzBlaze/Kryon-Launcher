@@ -49,6 +49,7 @@ import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.PvpAimSnap
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.CompletableDeferred
@@ -2033,6 +2034,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                // key:value parse of the instance's options.txt (MC format);
+                // missing file/keys fall back to MC defaults inside PvpAimSnap.
+                val aimOptions: Map<String, String> = runCatching {
+                    File(spec.workingDir, "options.txt").takeIf { it.isFile }
+                        ?.readLines().orEmpty()
+                        .mapNotNull { line ->
+                            val t = line.trim()
+                            if (t.isEmpty() || t.startsWith("#") || ':' !in t) null
+                            else t.substringBefore(':').trim() to t.substringAfter(':').trim()
+                        }.toMap()
+                }.getOrDefault(emptyMap())
                 val config = PendingLaunchConfig(
                     instanceId = active.id,
                     instanceName = active.name,
@@ -2061,7 +2073,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // budget, and hands it back when the scene calms). The
                     // quality guard is unchanged: the slider (or the shader
                     // render-scale cap, whichever is lower) stays the ceiling.
-                    dynamicResolution = active.settings.dynamicResolution
+                    dynamicResolution = active.settings.dynamicResolution,
+                    pvpMode = active.settings.pvpMode,
+                    pvpSmartAim = active.settings.pvpSmartAim,
+                    // PVP smart-aim reads the instance's REAL mouse options so the
+                    // tap-snap lands exactly where the game's own turn math puts it.
+                    aimFovDegrees = PvpAimSnap.parseFovDegrees(aimOptions["fov"]),
+                    aimSensitivity = PvpAimSnap.parseSensitivity(
+                        aimOptions["sensitivity"] ?: aimOptions["mouseSensitivity"]
+                    ),
+                    aimInvertYMouse = PvpAimSnap.parseInvertY(aimOptions["invertYMouse"])
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {

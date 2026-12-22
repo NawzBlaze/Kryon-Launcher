@@ -145,6 +145,7 @@ import com.kryon.launcher.game.ConsoleLogsDrawer
 import com.kryon.launcher.game.GameBootOverlay
 import com.kryon.launcher.game.GameKeyboardBar
 import com.kryon.launcher.game.bedrockGameTouchInput
+import com.kryon.launcher.game.PvpHudState
 import kotlinx.coroutines.launch
 import com.kryon.launcher.ui.ControlLayoutStore
 import com.movtery.zalithlauncher.bridge.LoggerBridge
@@ -194,7 +195,19 @@ data class PendingLaunchConfig(
      * shaders included). GameActivity runs the dynamic-resolution controller
      * against [scalePercent] as the hard ceiling.
      */
-    val dynamicResolution: Boolean = false
+    val dynamicResolution: Boolean = false,
+    /** PVP Mode: hold+tap smart aim + PVP control semantics are active this session. */
+    val pvpMode: Boolean = false,
+    /** PVP Mode's smart-aim engine switch (independent of the master mode flag). */
+    val pvpSmartAim: Boolean = true,
+    /**
+     * Aim-snap inputs read from the instance's ACTUAL options.txt at launch:
+     * the snap math must match what the game does with the delta (MC turns
+     * 1.2·(0.6·s+0.2)³ degrees per mouse count; FOV is vertical degrees).
+     */
+    val aimFovDegrees: Float = 70f,
+    val aimSensitivity: Float = 0.5f,
+    val aimInvertYMouse: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -482,6 +495,7 @@ class GameActivity : ComponentActivity() {
                 val held = heldGlfwKeys.toList()
                 if (hostBridgeLoaded) {
                     held.forEach { CallbackBridge.sendKeyPress(it, false) }
+                    PvpHudState.resetPvp()
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_LEFT, false)
                     CallbackBridge.sendMouseButton(GLFW_MOUSE_BUTTON_RIGHT, false)
                     CallbackBridge.resetInputState()
@@ -1046,6 +1060,11 @@ class GameActivity : ComponentActivity() {
                             hostBridgeLoaded = hostBridgeLoaded,
                             lookSensitivity = layoutConfig.lookSensitivity,
                             invertY = layoutConfig.invertY,
+                            pvpMode = config.pvpMode,
+                            pvpSmartAim = config.pvpSmartAim,
+                            aimFovDegrees = config.aimFovDegrees,
+                            aimSensitivity = config.aimSensitivity,
+                            aimInvertYMouse = config.aimInvertYMouse,
                             touchToInteract = true,
                             onMenuTapCompleted = {
                                 if (!isGrabbed && hostBridgeLoaded) {
@@ -1299,6 +1318,7 @@ class GameActivity : ComponentActivity() {
                             selectedHotbarSlot = selectedSlot,
                             configuredGuiScale = configuredGuiScale,
                             hasVoiceMod = config.hasVoiceMod,
+                            pvpMode = config.pvpMode,
                             onSelectHudId = { selectedHudId = it },
                             onUpdateLayout = { layoutConfig = it },
                             onSneakLockChanged = { sneakLocked = it },
