@@ -312,11 +312,17 @@ class GameActivity : ComponentActivity() {
     private fun reportFrameToScheduler(frameTimeMs: Double) {
         if (Build.VERSION.SDK_INT < 31) return
         runCatching {
-            val session = perfHintSession ?: run {
+            val existing = perfHintSession
+            val session = if (existing != null) {
+                existing
+            } else {
                 val tid = findThreadTid("Render thread") ?: return
-                val phm = getSystemService(android.os.PerformanceHintManager::class.java) ?: return
-                // Target one 60 Hz frame; the reportActualDuration values tell the
-                // kernel how much of it was actually spent.
+                // Same string-service pattern the rest of this file uses; the
+                // Class overload resolves unreliably against these stubs.
+                val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE)
+                    as? android.os.PerformanceHintManager ?: return
+                // Target one 60 Hz frame; reportActualDuration tells the kernel
+                // how much of it was actually spent.
                 phm.createSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
             }
             session.reportActualDurationNs((frameTimeMs * 1_000_000.0).toLong())
