@@ -36,6 +36,40 @@ object SurfaceScaleHelper {
         )
     }
 
+    /**
+     * Kryon 1.0 — aspect-exact scaled size.
+     *
+     * [computeScaledSize] rounds width and height independently, which can
+     * drift the buffer aspect by a pixel on odd display sizes (e.g. 2400×1080
+     * at 55% → 1320×594 is exact, but 1919×1079 can land on a ratio the
+     * game then stretches to fill the view). This variant derives the
+     * height from the scaled width, so the buffer always matches the
+     * physical panel's aspect within one pixel. Same floors/ceiling as
+     * [computeScaledSize]; used on every dynamic-resolution resize so a
+     * DRS step never subtly stretches the world.
+     */
+    fun computeScaledSizePreserveAspect(
+        physicalWidth: Int,
+        physicalHeight: Int,
+        scalePercent: Int
+    ): ScaledSurfaceSize {
+        val safePhysW = physicalWidth.coerceAtLeast(1)
+        val safePhysH = physicalHeight.coerceAtLeast(1)
+        val scale = scalePercent.coerceIn(35, 100) / 100f
+        val minW = minOf(480, safePhysW)
+        val minH = minOf(270, safePhysH)
+        val gameW = (safePhysW * scale).roundToInt().coerceIn(minW, safePhysW)
+        // Height from width: aspect preserved by construction.
+        val gameH = (gameW.toFloat() * safePhysH / safePhysW).roundToInt()
+            .coerceIn(minH, safePhysH)
+        return ScaledSurfaceSize(
+            physicalWidth = safePhysW,
+            physicalHeight = safePhysH,
+            gameWidth = gameW,
+            gameHeight = gameH
+        )
+    }
+
     fun viewToGameCoords(
         viewX: Float,
         viewY: Float,

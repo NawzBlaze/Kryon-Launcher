@@ -45,7 +45,7 @@
 
 ## Key Features
 
-* **Potato-Phone Optimization Engine (`:core:performance`)**
+* **Adaptive Performance Engine (`:core:performance`, v1.0)** — a live layer on top of the presets: a GPU classifier (real `GL_RENDERER` → fill-rate class with a quality-first maximum scale), a thermal governor with asymmetric hysteresis (heat applies instantly, cooling steps down one level at a time), and an adaptive profile (starting scale, DRS floor, render-distance trim, FPS target) whose quality ladder cuts resolution → render distance → particles and *never* textures, mipmaps or shaders. Dynamic resolution is now thermal-aware and aspect-exact; a launch timeline stamps tap → preparing → JVM → first frame into the boot log.
   * Profiles total RAM, free RAM, 32/64-bit ABI, CPU cores, and SoC hints without stalling UI (`DeviceProfiler`); Android Go devices (`isLowRamDevice`) are forced to the Potato tier regardless of total RAM.
   * Recomputes complete, consistent `OptimizationPlan` presets (`Potato`, `Low-End`, `Balanced`, `High`) across heap `-Xmx`, GC (`SerialGC` vs `G1GC`), renderer backend, resolution scale, and FPS cap—while honoring per-profile memory overrides within safe device ceilings.
   * **Live-RAM heap budgeting**: on Potato/Low tiers (and every device with `<= 3.5 GB` total RAM) the heap is also clamped to `80% of currently free RAM - 128 MB headroom` (floor 384 MB), so a crowded device launches with a smaller JVM instead of being LMK-killed mid-game.

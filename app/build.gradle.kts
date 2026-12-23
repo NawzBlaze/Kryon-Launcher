@@ -35,8 +35,8 @@ android {
         applicationId = "com.kryon.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "0.7.25"
+        versionCode = 100
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

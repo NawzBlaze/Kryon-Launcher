@@ -139,6 +139,8 @@ import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.NativeBridge
 import com.kryon.launcher.core.runtime.DynamicScaleController
+import com.kryon.launcher.core.runtime.LaunchPhase
+import com.kryon.launcher.core.runtime.LaunchTimeline
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
@@ -262,6 +264,8 @@ class GameActivity : ComponentActivity() {
     // is alive; a pre-frame stretch with NO progress for20 s is a hang, not a
     // slow device (healthy boots stream JVM log lines the whole time).
     private var lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
+    /** Kryon 1.0: launch phase timing, summarized into the boot log at first frame. */
+    private val launchTimeline = LaunchTimeline()
     private var bootLogFile: File? = null
 
     /** One-shot marker so the boot timeline shows when the JVM first produced output. */
@@ -272,6 +276,22 @@ class GameActivity : ComponentActivity() {
      * Records one startup stage with elapsed milliseconds, to logcat and the Kryon log.
      * Users reporting a slow boot can share these lines to show exactly where time goes.
      */
+    /** Stamp a [LaunchPhase] and (for FIRST_FRAME) persist the full breakdown. */
+    private fun timelineMark(phase: LaunchPhase) {
+        launchTimeline.mark(phase)
+        if (phase == LaunchPhase.FIRST_FRAME) {
+            launchTimeline.summary().takeIf { it.isNotBlank() }?.let { summary ->
+                android.util.Log.i("KryonBoot", summary)
+                runCatching {
+                    bootLogFile?.let { file ->
+                        file.parentFile?.mkdirs()
+                        file.appendText(summary + "\n")
+                    }
+                }
+            }
+        }
+    }
+
     @Synchronized
     private fun bootMark(stage: String) {
         lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
@@ -529,6 +549,8 @@ class GameActivity : ComponentActivity() {
         }
 
         bootLogFile = logFile
+        timelineMark(LaunchPhase.LAUNCH_REQUESTED)
+        timelineMark(LaunchPhase.PREPARING)
         bootMark("GameActivity.onCreate: launch config ready (preview=$previewRequested)")
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -709,6 +731,7 @@ class GameActivity : ComponentActivity() {
                             CallbackBridge.GraphicOutputListener {
                                 if (!firstFrameRendered) {
                                     firstFrameRendered = true
+                                    timelineMark(LaunchPhase.FIRST_FRAME)
                                     bootMark("Minecraft rendered its first frame")
                                     // Launch succeeded once the first frame is on screen; clear the
                                     // launch checkpoint so normal Android background kills later
@@ -994,7 +1017,7 @@ class GameActivity : ComponentActivity() {
                         if (view != null) {
                             val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
                             val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
-                            val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, startScale)
+                            val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, startScale)
                             view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                         }
                         appendLog("Dynamic resolution: resuming ${startScale}% (last stable scale)")
@@ -1007,6 +1030,11 @@ class GameActivity : ComponentActivity() {
                     delay(30_000)
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
+                    // Kryon 1.0 thermal governor: the DRS loop polls the
+                    // SoC thermal status every tick. Heat caps the ceiling
+                    // immediately (applyThermalCap); cooling releases it
+                    // gradually through the normal hysteresis path.
+                    val thermalTracker = com.kryon.launcher.core.performance.ThermalTracker()
                     var drsDisabled = false
                     var gameplaySamples = 0
                     while (!drsDisabled) {
@@ -1024,14 +1052,30 @@ class GameActivity : ComponentActivity() {
                         val idleMs = android.os.SystemClock.elapsedRealtime() - lastInputAtMs
                         if (!isGrabbed || idleMs > 45_000L) continue
                         if (++gameplaySamples <= 20) continue
-                        val newScale = controller.onSample(frameTimeMs) ?: continue
+                        val thermalNewScale = runCatching {
+                            val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+                                    ?.currentThermalStatus ?: 0
+                            } else {
+                                0
+                            }
+                            val budget = thermalTracker.observe(status)
+                            budget.scaleCapPercent?.let { controller.applyThermalCap(it) }
+                                ?: if (budget.state == com.kryon.launcher.core.performance.ThermalState.NOMINAL) {
+                                    controller.clearThermalCap()
+                                    null
+                                } else {
+                                    null
+                                }
+                        }.getOrNull()
+                        val newScale = thermalNewScale ?: (controller.onSample(frameTimeMs) ?: continue)
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
                         val previousScale = activeScalePercent
                         activeScalePercent = newScale
                         val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
                         val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
-                        val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, newScale)
+                        val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, newScale)
                         // Same path as the initial sizing: setFixedSize →
                         // surfaceChanged → CallbackBridge.windowWidth/Height →
                         // nativeSendScreenSize — so the game resize and the
@@ -1056,7 +1100,7 @@ class GameActivity : ComponentActivity() {
                             activeScalePercent = previousScale
                             controller.resumeAt(previousScale)
                             runCatching {
-                                val back = SurfaceScaleHelper.computeScaledSize(
+                                val back = SurfaceScaleHelper.computeScaledSizePreserveAspect(
                                     CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1),
                                     CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1),
                                     previousScale
@@ -1789,6 +1833,7 @@ class GameActivity : ComponentActivity() {
         val activeAbi = AbiUtils.activeProcessAbi()
         launchStage = "JVM boot started"
         saveLaunchCheckpoint(config, launchStage)
+        timelineMark(LaunchPhase.JVM_STARTING)
         bootMark("JVM boot begin: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         log("Phase 1/5: Booting '${config.instanceName}' (${config.minecraftVersion.ifBlank { "unknown" }})")

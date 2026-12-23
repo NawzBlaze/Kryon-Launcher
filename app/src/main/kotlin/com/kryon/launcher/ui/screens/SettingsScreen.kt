@@ -62,6 +62,7 @@ import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.AdaptivePerformanceCard
 import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
@@ -174,6 +175,11 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        // Kryon 1.0: adaptive engine summary (GPU class, score, scale, thermal).
+        item {
+            AdaptivePerformanceCard(state.adaptiveProfile)
         }
 
         // Accounts Section

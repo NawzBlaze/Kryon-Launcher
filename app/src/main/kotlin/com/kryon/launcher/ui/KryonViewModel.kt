@@ -40,6 +40,8 @@ import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.modplatform.ModInstallCoordinator
 import com.kryon.launcher.core.modplatform.MrpackIndex
 import com.kryon.launcher.core.modplatform.MrpackInstaller
+import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
+import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
@@ -82,6 +84,13 @@ data class KryonUiState(
     val reducedAnimations: Boolean = false,
     val deviceProfile: DeviceProfile? = null,
     val optimizationPlan: OptimizationPlan? = null,
+    /**
+     * Kryon 1.0 adaptive layer: GPU-class + thermal profile computed from
+     * [deviceProfile] and [optimizationPlan]. Displayed in Settings and
+     * used to cap the *initial* render scale when a preset is applied —
+     * the user's explicit slider edits still win afterwards.
+     */
+    val adaptiveProfile: AdaptiveProfile? = null,
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
     /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
     val pendingShaderInstall: ModProject? = null,
@@ -289,6 +298,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = effectivePlan,
+                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, effectivePlan),
                     performanceTier = effectivePlan.tier,
                     installedJres = jres,
                     rendererStatuses = renderers,
@@ -333,6 +343,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = basePlan,
+                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, basePlan),
                     performanceTier = basePlan.tier,
                     accounts = accounts,
                     needsOnboarding = true
@@ -646,6 +657,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.edit().putString("perf_tier", tier.name).apply()
                 setReducedAnimations(newPlan.enableReducedLauncherAnimations)
 
+                // Kryon 1.0 adaptive layer: a GPU-class cap (e.g. Adreno 610
+                // cannot fill 65%) lowers the *initial* scale only. The user
+                // can still raise the slider afterwards; dynamic resolution
+                // borrows it back down under real load.
+                val adaptive = AdaptivePerformanceEngine.profile(device, newPlan)
+
                 if (current != null) {
                     // Render distance travels WITH the preset — the options.txt
                     // tuner already picks these values (field report: a V2031-class
@@ -659,7 +676,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         settings = current.settings.copy(
                             maxMemoryMb = newPlan.recommendedMaxMemoryMb,
                             renderer = newPlan.recommendedRenderer,
-                            resolutionScalePercent = newPlan.resolutionScalePercent,
+                            resolutionScalePercent = adaptive.initialScalePercent,
                             targetFpsCap = newPlan.targetFpsCap,
                             renderDistance = tierRenderDistance
                         )
@@ -677,8 +694,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         instances = app.instanceManager.listInstances(),
                         optimizationPlan = newPlan,
+                        adaptiveProfile = adaptive,
                         performanceTier = tier,
-                        statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${newPlan.resolutionScalePercent}% scale"
+                        statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${adaptive.initialScalePercent}% scale"
                     )
                 }
             }

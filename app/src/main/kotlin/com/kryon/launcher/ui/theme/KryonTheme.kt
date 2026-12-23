@@ -1,13 +1,26 @@
 package com.kryon.launcher.ui.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kryon.launcher.core.model.ThemePreset
 
 // Kryon's modern dark game-launcher palette: deep obsidian surfaces, crisp emerald
@@ -124,15 +137,75 @@ fun ThemePreset.toColorScheme(): ColorScheme = when (this) {
 
 val LocalReducedAnimations = staticCompositionLocalOf { false }
 
+/**
+ * Kryon 1.0 design system — one type scale, one shape language, one motion
+ * vocabulary, shared by every screen. Previously each screen reached for
+ * ad-hoc `titleSmall`/`RoundedCornerShape(18.dp)` values; a single source
+ * of truth keeps the remaster coherent and makes the next screen free.
+ */
+val KryonTypography = Typography(
+    headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp),
+    headlineSmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 24.sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp),
+    labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp)
+)
+
+val KryonShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
+
+/**
+ * Motion tokens. Every animation in the app reads these instead of magic
+ * numbers; [reduced] collapses durations to instant so Potato-tier devices
+ * and users who asked for reduced animations get a still, snappy UI.
+ */
+data class KryonMotion(val reduced: Boolean = false) {
+    val fastMillis: Int get() = if (reduced) 0 else 150
+    val standardMillis: Int get() = if (reduced) 0 else 300
+    val slowMillis: Int get() = if (reduced) 0 else 450
+    val easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+    val pressSpring = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
+    fun <T> tween(durationMillis: Int = if (reduced) 0 else 300): TweenSpec<T> =
+        tween(durationMillis = durationMillis, easing = easing)
+}
+
+val LocalKryonMotion = staticCompositionLocalOf { KryonMotion() }
+
+/** Signature gradients: primary → secondary, used by heroes and accent bars. */
+object KryonGradients {
+    fun accent(colorScheme: ColorScheme): Brush = Brush.horizontalGradient(
+        listOf(colorScheme.primary, colorScheme.secondary)
+    )
+    fun hero(colorScheme: ColorScheme): Brush = Brush.linearGradient(
+        listOf(colorScheme.primaryContainer, colorScheme.secondaryContainer)
+    )
+}
+
 @Composable
 fun KryonTheme(
     preset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
     reducedAnimations: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalReducedAnimations provides reducedAnimations) {
+    CompositionLocalProvider(
+        LocalReducedAnimations provides reducedAnimations,
+        LocalKryonMotion provides KryonMotion(reduced = reducedAnimations)
+    ) {
         MaterialTheme(
             colorScheme = preset.toColorScheme(),
+            typography = KryonTypography,
+            shapes = KryonShapes,
             content = content
         )
     }
