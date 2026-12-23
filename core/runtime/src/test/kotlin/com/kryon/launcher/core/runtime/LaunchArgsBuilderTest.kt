@@ -12,11 +12,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
 
 class LaunchArgsBuilderTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun `active shaderpack upgrades GL4ES to MobileGlues so Iris can run`() {
@@ -138,9 +143,11 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", gl4esSpec.environment["POJAV_RENDERER"])
         assertEquals("2", gl4esSpec.environment["LIBGL_ES"])
         assertEquals("1", gl4esSpec.environment["LIBGL_NOERROR"])
-        // G4: no forced coarse mips — LIBGL_MIPMAP stays unset so gl4es auto-mips
-        // (the old "3" was a blur trick for GPU bandwidth).
-        assertFalse(gl4esSpec.environment.containsKey("LIBGL_MIPMAP"))
+        // Potato tier restores Zalith's opengles2 mipmap contract: LIBGL_MIPMAP=3 is
+        // a deliberate quality-for-FPS trade (mip level 3 halves texture bandwidth on
+        // distant surfaces; potato GPUs are fill-rate/bandwidth bound, so this is a
+        // net FPS win exactly where a little blur is acceptable).
+        assertEquals("3", gl4esSpec.environment["LIBGL_MIPMAP"])
         // Potato-tier GL4ES gets the verified texture-shrinking knob (gl4es USAGE.md:
         // "2: only textures which one size > 512 are / 2").
         assertEquals("2", gl4esSpec.environment["LIBGL_SHRINK"])
@@ -184,7 +191,9 @@ class LaunchArgsBuilderTest {
         assertEquals("libmobileglues.so", mgSpec.environment["POJAVEXEC_EGL"])
         assertEquals("libmobileglues.so", mgSpec.environment["LIBGL_EGL"])
         assertEquals("/data/mobileglues", mgSpec.environment["MG_DIR_PATH"])
-        // gl4es knobs must never leak into the MobileGlues environment contract.
+        // gl4es knobs must never leak into the MobileGlues environment contract —
+        // the mipmap trick belongs to the opengles2/gl4es path only (Zalith's
+        // setRendererEnv), never to the modern renderer.
         assertFalse(mgSpec.environment.containsKey("LIBGL_SHRINK"))
         assertFalse(mgSpec.environment.containsKey("LIBGL_MIPMAP"))
         // The instance request cannot exceed the active plan's safe heap budget.
@@ -199,8 +208,9 @@ class LaunchArgsBuilderTest {
     @Test
     fun `ng gl4es renderer emits the Zalith Krypton Wrapper contract`() {
         // P0-A: NG-GL4ES mirrors Zalith's NGGL4ESRenderer exactly — GL 3.1 reported
-        // over the GPU's native GLES 3.1 — and never carries the blur knob
-        // (G4 quality rule: no LIBGL_MIPMAP on any gl4es-family backend).
+        // over the GPU's native GLES 3.1 — and carries the same tier-gated mipmap
+        // trade-off as the GL4ES arm on Potato/Low (it is the same gl4es translator
+        // under the hood, so LIBGL_MIPMAP=3 buys the same fill-rate headroom).
         val account = Account(
             id = "acc-1",
             username = "KryonDev",
@@ -250,9 +260,10 @@ class LaunchArgsBuilderTest {
         assertEquals("3", spec.environment["LIBGL_ES"])
         assertEquals("31", spec.environment["LIBGL_GL"])
         assertEquals("1", spec.environment["LIBGL_USE_MC_COLOR"])
+        // NG's own env stays exactly Zalith's NGGL4ESRenderer contract.
         assertEquals("1", spec.environment["LIBGL_NORMALIZE"])
         assertEquals("1", spec.environment["LIBGL_NOERROR"])
-        assertFalse(spec.environment.containsKey("LIBGL_MIPMAP"))
+        assertEquals("3", spec.environment["LIBGL_MIPMAP"])
         // Zalith's NG contract has no shrink knob either — mirror it exactly.
         assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
         assertTrue(spec.jvmArgs.contains("-Dorg.lwjgl.opengl.libname=/data/native_engine/libng_gl4es.so"))
@@ -370,8 +381,8 @@ class LaunchArgsBuilderTest {
         assertEquals("opengles2", spec.environment["POJAV_RENDERER"])
         // Texture shrinking is a Minimal-tier trade-off only; Balanced keeps full textures.
         assertFalse(spec.environment.containsKey("LIBGL_SHRINK"))
-        // G4: LIBGL_MIPMAP is never set for any tier — gl4es auto-mips keep
-        // textures at native filtering quality.
+        // The mipmap trade-off is tier-gated to Potato/Low: Balanced/High keep gl4es
+        // auto-mips and the sharp image those tiers exist for.
         assertFalse(spec.environment.containsKey("LIBGL_MIPMAP"))
     }
 
@@ -873,4 +884,157 @@ class LaunchArgsBuilderTest {
         jvmArgs = listOf("-Xms256M", "-Xmx2048M", "-XX:+UseG1GC"),
         tips = emptyList()
     )
+
+    // ---- Task 2: SFPEW (SimpleFPEWrapper) compat layer for MobileGlues ----
+
+    /**
+     * Builds a MobileGlues launch spec against a REAL temp engine dir so the SFPEW
+     * gates (wrapper file existence, FPE-mod scan) exercise the same File checks
+     * the builder performs at launch time.
+     */
+    private fun mobileGluesSpec(
+        tier: PerformanceTier,
+        engineDir: File,
+        instanceDir: File,
+        relaxedContext: Boolean = true
+    ): LaunchSpec = LaunchArgsBuilder.build(
+        instance = MinecraftInstance(
+            id = "mg-1",
+            name = "MobileGlues",
+            minecraftVersion = "1.21.1",
+            modLoader = ModLoader.FABRIC,
+            settings = com.kryon.launcher.core.model.InstanceSettings(
+                renderer = RendererBackend.MOBILE_GLUES,
+                sfpewRelaxedContext = relaxedContext
+            )
+        ),
+        instanceDir = instanceDir,
+        account = Account("acc-mg", "KryonDev", "00000000-0000-0000-0000-000000000009", AuthType.OFFLINE),
+        plan = basePlan().copy(tier = tier, recommendedRenderer = RendererBackend.MOBILE_GLUES),
+        authlibInjectorJarPath = "/data/authlib-injector.jar",
+        rendererLibPath = File(engineDir, "libmobileglues.so").absolutePath,
+        nativeEngineDir = engineDir.absolutePath
+    )
+
+    @Test
+    fun `SFPEW layer emits Zalith's env contract when the wrapper library exists`() {
+        val engineDir = tempFolder.newFolder("native_engine")
+        File(engineDir, "libSimpleFPEWrapper.so").writeBytes(ByteArray(16))
+        val instanceDir = tempFolder.newFolder("instance")
+        val spec = mobileGluesSpec(PerformanceTier.BALANCED, engineDir, instanceDir)
+
+        // Zalith's GameLauncher.setRendererEnv contract: layer on, SFPEW_EGL chained
+        // into the libmobileglues.so PATH (its chain resolves SDL_EGL_LIBRARY first,
+        // which is the full path — never the bare name), relaxed context default ON,
+        // and both SDL entry points routed through the wrapper itself.
+        assertEquals("1", spec.environment["SFPEW_LAYER"])
+        assertEquals(File(engineDir, "libmobileglues.so").absolutePath, spec.environment["SFPEW_EGL"])
+        assertEquals("1", spec.environment["SFPEW_RELAXED_CONTEXT"])
+        assertEquals(File(engineDir, "libSimpleFPEWrapper.so").absolutePath, spec.environment["SDL_OPENGL_LIBRARY"])
+        assertEquals(File(engineDir, "libSimpleFPEWrapper.so").absolutePath, spec.environment["SDL_EGL_LIBRARY"])
+        // The MobileGlues renderer contract itself is untouched by the layer.
+        assertEquals("opengles3_mobileglues", spec.environment["POJAV_RENDERER"])
+        assertEquals("libmobileglues.so", spec.environment["POJAVEXEC_EGL"])
+    }
+
+    @Test
+    fun `SFPEW is skipped silently when the wrapper library is missing from the engine dir`() {
+        val engineDir = tempFolder.newFolder("engine_without_wrapper")
+        val instanceDir = tempFolder.newFolder("instance")
+        val spec = mobileGluesSpec(PerformanceTier.POTATO, engineDir, instanceDir)
+
+        listOf("SFPEW_LAYER", "SFPEW_EGL", "SFPEW_RELAXED_CONTEXT", "SDL_OPENGL_LIBRARY", "SDL_EGL_LIBRARY")
+            .forEach { key -> assertFalse(key, spec.environment.containsKey(key)) }
+        // A stale engine pack without the optional wrapper must not degrade the
+        // renderer env — the MobileGlues contract stands exactly as before.
+        assertEquals("opengles3_mobileglues", spec.environment["POJAV_RENDERER"])
+        assertEquals("libmobileglues.so", spec.environment["POJAVEXEC_EGL"])
+    }
+
+    @Test
+    fun `SFPEW auto-disables beside an enabled FPE emulator mod and returns once it is disabled`() {
+        val engineDir = tempFolder.newFolder("native_engine")
+        File(engineDir, "libSimpleFPEWrapper.so").writeBytes(ByteArray(16))
+        val instanceDir = tempFolder.newFolder("instance")
+        val modsDir = File(instanceDir, "mods").apply { mkdirs() }
+        val angelica = File(modsDir, "angelica-1.0.jar")
+        angelica.writeBytes(ByteArray(8))
+
+        // Angelica ships its own FPE emulation for MobileGlues (Zalith's mod id set):
+        // running the layer beside it double-handles the same traps — auto-disable.
+        assertFalse(mobileGluesSpec(PerformanceTier.POTATO, engineDir, instanceDir).environment.containsKey("SFPEW_LAYER"))
+
+        // A disabled mod (Zalith's isEnabled gate, our ".disabled" marker) leaves
+        // the layer on again — the player's choice is respected.
+        angelica.renameTo(File(modsDir, "angelica-1.0.jar.disabled"))
+        assertTrue(mobileGluesSpec(PerformanceTier.POTATO, engineDir, instanceDir).environment.containsKey("SFPEW_LAYER"))
+
+        // Actinium, the second FPE emulator id, trips the auto-disable too.
+        File(modsDir, "actinium-mc.jar").writeBytes(ByteArray(8))
+        assertFalse(mobileGluesSpec(PerformanceTier.POTATO, engineDir, instanceDir).environment.containsKey("SFPEW_LAYER"))
+    }
+
+    @Test
+    fun `SFPEW relaxed context follows the instance toggle off keeps the rest of the contract`() {
+        val engineDir = tempFolder.newFolder("native_engine")
+        File(engineDir, "libSimpleFPEWrapper.so").writeBytes(ByteArray(16))
+        val instanceDir = tempFolder.newFolder("instance")
+        val spec = mobileGluesSpec(PerformanceTier.HIGH, engineDir, instanceDir, relaxedContext = false)
+
+        assertEquals("1", spec.environment["SFPEW_LAYER"])
+        assertFalse(spec.environment.containsKey("SFPEW_RELAXED_CONTEXT"))
+        assertEquals(File(engineDir, "libSimpleFPEWrapper.so").absolutePath, spec.environment["SDL_EGL_LIBRARY"])
+    }
+
+    // ---- Task 3: tier-gated LIBGL_MIPMAP on the gl4es family ----
+
+    @Test
+    fun `LIBGL_MIPMAP is tier-gated on both gl4es-family branches`() {
+        val account = Account("acc-mg", "KryonDev", "00000000-0000-0000-0000-000000000009", AuthType.OFFLINE)
+        val instanceDir = tempFolder.newFolder("instance_mipmap")
+
+        fun gl4esSpec(tier: PerformanceTier) = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "gl4es-1", name = "GL4ES", minecraftVersion = "1.21.1",
+                modLoader = ModLoader.VANILLA,
+                settings = com.kryon.launcher.core.model.InstanceSettings(renderer = RendererBackend.GL4ES)
+            ),
+            instanceDir = instanceDir,
+            account = account,
+            plan = basePlan().copy(tier = tier, recommendedRenderer = RendererBackend.GL4ES),
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            rendererLibPath = "/data/native_engine/libgl4es_114.so"
+        )
+        fun ngSpec(tier: PerformanceTier) = LaunchArgsBuilder.build(
+            instance = MinecraftInstance(
+                id = "ng-1", name = "NG", minecraftVersion = "1.21.1",
+                modLoader = ModLoader.VANILLA,
+                settings = com.kryon.launcher.core.model.InstanceSettings(renderer = RendererBackend.NG_GL4ES)
+            ),
+            instanceDir = instanceDir,
+            account = account,
+            plan = basePlan().copy(tier = tier, recommendedRenderer = RendererBackend.NG_GL4ES),
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            rendererLibPath = "/data/native_engine/libng_gl4es.so"
+        )
+
+        // Deliberate quality-for-FPS trade on the weak tiers, both branches.
+        assertEquals("3", gl4esSpec(PerformanceTier.POTATO).environment["LIBGL_MIPMAP"])
+        assertEquals("3", gl4esSpec(PerformanceTier.LOW).environment["LIBGL_MIPMAP"])
+        assertEquals("3", ngSpec(PerformanceTier.POTATO).environment["LIBGL_MIPMAP"])
+        assertEquals("3", ngSpec(PerformanceTier.LOW).environment["LIBGL_MIPMAP"])
+        // Balanced/High: never set — auto mips keep textures sharp there.
+        assertFalse(gl4esSpec(PerformanceTier.BALANCED).environment.containsKey("LIBGL_MIPMAP"))
+        assertFalse(gl4esSpec(PerformanceTier.HIGH).environment.containsKey("LIBGL_MIPMAP"))
+        assertFalse(ngSpec(PerformanceTier.BALANCED).environment.containsKey("LIBGL_MIPMAP"))
+        assertFalse(ngSpec(PerformanceTier.HIGH).environment.containsKey("LIBGL_MIPMAP"))
+        // MobileGlues never carries the knob on any tier: the mipmap trick belongs
+        // to the opengles2/gl4es path in Zalith's setRendererEnv, nothing else.
+        val mgEngine = tempFolder.newFolder("mg_engine")
+        File(mgEngine, "libSimpleFPEWrapper.so").writeBytes(ByteArray(16))
+        assertFalse(
+            mobileGluesSpec(PerformanceTier.POTATO, mgEngine, tempFolder.newFolder("mg_instance"))
+                .environment.containsKey("LIBGL_MIPMAP")
+        )
+    }
 }
