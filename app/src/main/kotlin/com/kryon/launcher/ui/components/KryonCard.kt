@@ -40,7 +40,7 @@ fun KryonCard(
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = content
+            content = { content() }
         )
     }
 }
@@ -62,7 +62,7 @@ fun KryonHeroCard(
         Column(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = content
+            content = { content() }
         )
     }
 }

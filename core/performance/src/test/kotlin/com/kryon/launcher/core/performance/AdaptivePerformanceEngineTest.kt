@@ -61,7 +61,7 @@ class AdaptivePerformanceEngineTest {
         )
         assertEquals(55, profile.initialScalePercent)
         assertEquals(45, profile.fpsTarget)
-        assertEquals(30_000L, profile.startupGraceMs + 10_000L - 10_000L) // grace = HIGH base
+        assertEquals(10_000L, profile.startupGraceMs) // HIGH base grace, HEAVY is below SEVERE
     }
 
     @Test

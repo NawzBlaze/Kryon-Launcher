@@ -86,11 +86,13 @@ object GpuClassifier {
         // Hard GLES gates first: no amount of marketing beats a measured level.
         if (esVersion in 1..20) return legacy("GLES 2.0 GPU", vendor)
 
+        // WEAK before MID: "Adreno (TM) 610" also contains the mid-range
+        // token "adreno (tm) 6", so the specific weak tokens must win first.
         val cls = when {
             isFlagship(text) -> GpuClass.FLAGSHIP
             isStrong(text) -> GpuClass.STRONG
-            isMid(text) -> GpuClass.MID
             isWeak(text) -> GpuClass.WEAK
+            isMid(text) -> GpuClass.MID
             isLegacy(text) -> GpuClass.LEGACY
             else -> GpuClass.UNKNOWN
         }
