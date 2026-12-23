@@ -56,6 +56,20 @@ class WorldBackupManagerTest {
     }
 
     @Test
+    fun `backup zip entry names are relative to the saves folder`() {
+        val manager = WorldBackupManager(temp.root)
+        val id = instanceWithWorld()
+        val backup = manager.createBackup(id)!!
+        val names = java.util.zip.ZipFile(backup).use { zip ->
+            val result = mutableListOf<String>()
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) result += entries.nextElement().name
+            result
+        }
+        assertEquals(setOf("MyWorld/level.dat", "MyWorld/playerdata/p.dat"), names.toSet())
+    }
+
+    @Test
     fun `backup of missing world returns null and storage usage counts bytes`() {
         val manager = WorldBackupManager(temp.root)
         val id = instanceWithWorld()
