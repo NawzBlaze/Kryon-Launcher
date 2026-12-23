@@ -93,22 +93,28 @@ class WorldBackupManager(private val instancesRootDir: File) {
      * traversal attempt, IO error or corrupt archive.
      */
     fun restoreBackup(instanceId: String, backupFileName: String): Boolean {
+        val baseDir = File(instancesRootDir, instanceId)
         val archive = File(backupsDir(instanceId), backupFileName)
         if (!archive.isFile) return false
-        // Reject path escapes in the file name itself.
-        if (archive.canonicalFile.parentFile?.canonicalPath != backupsDir(instanceId).canonicalPath) {
-            return false
-        }
-        val staging = File(File(instancesRootDir, instanceId), ".restore-staging").apply { deleteRecursively() }
+        // Reject path escapes in the file name itself: the archive must sit
+        // directly inside the instance's backups folder (normalized paths,
+        // not canonical — tmp dirs on some hosts are symlinked).
+        val archiveParent = archive.absoluteFile.parentFile?.absolutePath
+        if (archiveParent != backupsDir(instanceId).absoluteFile.absolutePath) return false
+
+        val staging = File(baseDir, ".restore-staging")
+        val live = savesDir(instanceId)
+        val old = File(baseDir, ".worlds-old")
         return try {
+            staging.deleteRecursively()
             staging.mkdirs()
             ZipFile(archive).use { zip ->
-                for (entry in zip.entries()) {
-                    if (entry.isDirectory) continue
-                    val dest = File(staging, entry.name).canonicalFile
-                    if (!dest.path.startsWith(staging.canonicalPath + File.separator)) {
-                        staging.deleteRecursively()
-                        return false // path traversal attempt — abort everything
+                zip.stream().forEach { entry ->
+                    if (entry.isDirectory) return@forEach
+                    val dest = File(staging, entry.name).absoluteFile
+                    if (!dest.path.startsWith(staging.absolutePath + File.separator)) {
+                        // Path traversal attempt — abort before writing anything.
+                        throw SecurityException("Zip entry escapes target: ${entry.name}")
                     }
                     dest.parentFile?.mkdirs()
                     zip.getInputStream(entry).use { input ->
@@ -116,22 +122,42 @@ class WorldBackupManager(private val instancesRootDir: File) {
                     }
                 }
             }
-            val live = savesDir(instanceId)
-            val old = File(File(instancesRootDir, instanceId), ".worlds-old")
+            // Swap: move the live folder aside, move staging into place,
+            // then drop the old folder. Rename results are checked; if a
+            // rename fails (some filesystems), fall back to a copy so a
+            // valid backup still restores.
             if (live.exists()) {
                 old.deleteRecursively()
-                live.renameTo(old)
+                if (!live.renameTo(old)) {
+                    copyDirectory(live, old)
+                    live.deleteRecursively()
+                }
             }
-            staging.renameTo(live)
+            if (!staging.renameTo(live)) {
+                copyDirectory(staging, live)
+                staging.deleteRecursively()
+            }
             old.deleteRecursively()
             true
         } catch (e: Exception) {
             runCatching { staging.deleteRecursively() }
             // Roll back if the live world was moved aside but the swap failed.
-            val old = File(File(instancesRootDir, instanceId), ".worlds-old")
-            val live = savesDir(instanceId)
             if (old.exists() && !live.exists()) runCatching { old.renameTo(live) }
             false
+        }
+    }
+
+    private fun copyDirectory(source: File, target: File) {
+        target.mkdirs()
+        source.walkTopDown().forEach { file ->
+            val rel = source.toRelativeString(file)
+            val dest = File(target, rel)
+            if (file.isDirectory) {
+                dest.mkdirs()
+            } else {
+                dest.parentFile?.mkdirs()
+                file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
+            }
         }
     }
 
