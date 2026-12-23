@@ -80,6 +80,8 @@ fun SettingsScreen(
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
+    onTogglePotatoBoostAutoRun: (Boolean) -> Unit,
+    onToggleSfpewRelaxedContext: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
     onToggleDynamicResolution: (Boolean) -> Unit,
     onOpenControlsEditor: () -> Unit,
@@ -518,7 +520,7 @@ fun SettingsScreen(
                         steps = 9
                     )
                     // P1 DRS: the ceiling stays the slider above; in heavy
-                    // scenes the surface steps down5% at a time to hold the
+                    // scenes the surface steps down 5% at a time to hold the
                     // frame budget and climbs back when the scene calms.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -594,6 +596,51 @@ fun SettingsScreen(
                             checked = activeInstance?.settings?.potatoBoostAutoInstall ?: true,
                             enabled = activeInstance != null,
                             onCheckedChange = onTogglePotatoBoostAuto
+                        )
+                    }
+                    // P0-C 7.5: the launch-time catch-up for the boost above — one silent
+                    // background retry per profile on Potato/Low launches (marker-file
+                    // gated, metered networks skipped, never blocking world load).
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Background Potato Boost Retry", fontWeight = FontWeight.Bold)
+                            Text(
+                                "On weak tiers only: if the boost mods are missing when the game starts, quietly reinstall them in the background once per profile — never on metered data, never delaying the game.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = activeInstance?.settings?.potatoBoostAutoRun ?: true,
+                            enabled = activeInstance != null,
+                            onCheckedChange = onTogglePotatoBoostAutoRun
+                        )
+                    }
+                    // SFPEW relaxed context (MobileGlues launches only): emits
+                    // SFPEW_RELAXED_CONTEXT=1 so the SimpleFPEWrapper layer builds its
+                    // EGL context without the strict attribute checks some vendor
+                    // drivers reject outright.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("SFPEW Relaxed Context (MobileGlues)", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Lets the floating-point compatibility layer create its EGL context without strict attribute checks that some phone GPUs fail. Applies to MobileGlues launches only.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = activeInstance?.settings?.sfpewRelaxedContext ?: true,
+                            enabled = activeInstance != null,
+                            onCheckedChange = onToggleSfpewRelaxedContext
                         )
                     }
                     // Game-mode switcher support: pre-launch allowCommands patch
