@@ -66,7 +66,7 @@ class WorldBackupManager(private val instancesRootDir: File) {
         val target = File(backupsDir(instanceId), "${label}_$stamp.zip").apply { parentFile?.mkdirs() }
         ZipOutputStream(target.outputStream()).use { zip ->
             source.walkTopDown().filter { it.isFile }.forEach { file ->
-                val entryName = source.toRelativeString(file).replace(File.separatorChar, '/')
+                val entryName = file.toRelativeString(source).replace(File.separatorChar, '/')
                 zip.putNextEntry(ZipEntry(entryName))
                 file.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
@@ -162,7 +162,7 @@ class WorldBackupManager(private val instancesRootDir: File) {
     private fun copyDirectory(source: File, target: File) {
         target.mkdirs()
         source.walkTopDown().forEach { file ->
-            val rel = source.toRelativeString(file)
+            val rel = file.toRelativeString(source)
             val dest = File(target, rel)
             if (file.isDirectory) {
                 dest.mkdirs()
