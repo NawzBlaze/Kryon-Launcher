@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.modplatform
 
+import com.kryon.launcher.core.model.ChecksumVerifier
 import com.kryon.launcher.core.model.ModDependency
 import com.kryon.launcher.core.model.ModFileArtifact
 import com.kryon.launcher.core.model.ModLoader
@@ -195,7 +196,9 @@ class ModrinthClient(
                     error("Modrinth version lookup failed (${response.code}): ${body.take(200)}")
                 }
                 val dtos = json.decodeFromString<List<ModrinthVersionDto>>(body)
-                dtos.map { dto ->
+                // Defense in depth: re-check compatibility client-side so a
+                // stale/cached response can never install a wrong-version build.
+                val mapped = dtos.map { dto ->
                     ModVersion(
                         id = dto.id,
                         projectId = dto.projectId,
@@ -221,6 +224,7 @@ class ModrinthClient(
                         }
                     )
                 }
+                ModVersionSelector.filterCompatible(mapped, minecraftVersion, modLoader)
             }
         }
     }
@@ -271,11 +275,10 @@ class ModrinthClient(
                         }
                     }
                 }
-                if (!artifact.sha1.isNullOrBlank()) {
-                    val actualSha1 = sha1Hex(tempFile)
-                    if (!actualSha1.equals(artifact.sha1, ignoreCase = true)) {
-                        error("Checksum mismatch for $safeFileName")
-                    }
+                if (!artifact.sha1.isNullOrBlank() &&
+                    !ChecksumVerifier.verifyFile(tempFile, artifact.sha1, ChecksumVerifier.Algorithm.SHA1)
+                ) {
+                    error("Checksum mismatch for $safeFileName")
                 }
 
                 com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(tempFile, targetFile)

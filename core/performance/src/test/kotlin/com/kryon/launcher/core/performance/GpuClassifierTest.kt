@@ -62,7 +62,7 @@ class GpuClassifierTest {
     }
 
     @Test
-    fun `scores stay within 0..100`() {
+    fun `scores stay within 0 to 100`() {
         val c = GpuClassifier.classify(rendererName = "Mali-G720 MC16", esVersion = 32)
         assertTrue(c.fillRateScore in 0..100)
     }

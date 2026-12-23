@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.installer
 
+import com.kryon.launcher.core.model.ChecksumVerifier
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.NetworkRetry
 import kotlinx.coroutines.Dispatchers
@@ -232,7 +233,9 @@ class MojangInstaller(
         verifyExistingSha1: Boolean = true
     ) {
         if (target.exists() && target.length() > 0L) {
-            if (!verifyExistingSha1 || expectedSha1.isBlank() || sha1Hex(target).equals(expectedSha1, ignoreCase = true)) {
+            if (!verifyExistingSha1 || expectedSha1.isBlank() ||
+                ChecksumVerifier.verifyFile(target, expectedSha1, ChecksumVerifier.Algorithm.SHA1)
+            ) {
                 return
             }
         }
@@ -249,7 +252,9 @@ class MojangInstaller(
                     val body = response.body?.byteStream() ?: throw IOException("Empty body for $url")
                     temp.outputStream().use { out -> body.copyTo(out) }
                 }
-                if (expectedSha1.isNotBlank() && !sha1Hex(temp).equals(expectedSha1, ignoreCase = true)) {
+                if (expectedSha1.isNotBlank() &&
+                    !ChecksumVerifier.verifyFile(temp, expectedSha1, ChecksumVerifier.Algorithm.SHA1)
+                ) {
                     // Truncated/corrupted body from a flaky CDN: retryable.
                     throw IOException("SHA-1 mismatch for ${target.name} (attempt $attempt)")
                 }

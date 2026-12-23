@@ -18,6 +18,7 @@ import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.installer.PreparedGameFiles
 import com.kryon.launcher.core.instances.LevelDatCheats
 import com.kryon.launcher.core.instances.TrackedModRecord
+import com.kryon.launcher.core.instances.WorldBackupInfo
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
@@ -91,6 +92,8 @@ data class KryonUiState(
      * the user's explicit slider edits still win afterwards.
      */
     val adaptiveProfile: AdaptiveProfile? = null,
+    /** Wave 2: backups of the active instance, refreshed on demand (Settings → Worlds). */
+    val worldBackups: List<WorldBackupInfo> = emptyList(),
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
     /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
     val pendingShaderInstall: ModProject? = null,
@@ -1073,6 +1076,64 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 )
+            }
+        }
+    }
+
+    /** Wave 2: snapshot every world of the active instance into a timestamped zip. */
+    fun backupActiveWorld() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance
+                if (instance == null) {
+                    _uiState.update { it.copy(statusBanner = "Pick a profile on the Play screen first.") }
+                    return@withLock
+                }
+                val backup = runCatching { app.worldBackupManager.createBackup(instance.id) }.getOrNull()
+                _uiState.update {
+                    it.copy(
+                        worldBackups = app.worldBackupManager.listBackups(instance.id),
+                        statusBanner = if (backup != null) {
+                            "Backed up all worlds of '${instance.name}'."
+                        } else {
+                            "Nothing to back up yet — play this profile first."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /** Wave 2: restore a backup (staged + swapped, traversal-safe) and refresh the list. */
+    fun restoreWorldBackup(backupFileName: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance ?: return@withLock
+                val ok = runCatching {
+                    app.worldBackupManager.restoreBackup(instance.id, backupFileName)
+                }.getOrDefault(false)
+                _uiState.update {
+                    it.copy(
+                        worldBackups = app.worldBackupManager.listBackups(instance.id),
+                        statusBanner = if (ok) {
+                            "Worlds restored from backup."
+                        } else {
+                            "Restore failed — your current worlds were left untouched."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteWorldBackup(backupFileName: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance ?: return@withLock
+                app.worldBackupManager.deleteBackup(instance.id, backupFileName)
+                _uiState.update {
+                    it.copy(worldBackups = app.worldBackupManager.listBackups(instance.id))
+                }
             }
         }
     }

@@ -38,6 +38,7 @@ class BenchmarkRecorder(
         val avg = BenchmarkStats.average(recorded)
         val min = BenchmarkStats.minimum(recorded)
         val p1 = BenchmarkStats.p1Low(recorded)
+        val analysis = BenchmarkAnalyzer.analyze(recorded)
         val hash = BenchmarkStats.settingsHash(
             settings.entries.joinToString("|") { "${it.key}=${it.value}" }
         )
@@ -53,6 +54,10 @@ class BenchmarkRecorder(
             appendLine("    \"avgFps\": $avg,")
             appendLine("    \"minFps\": $min,")
             appendLine("    \"p1LowFps\": $p1,")
+            appendLine("    \"p5Fps\": ${analysis.p5Fps},")
+            appendLine("    \"p95Fps\": ${analysis.p95Fps},")
+            appendLine("    \"stutterSeconds\": ${analysis.stutterSeconds},")
+            appendLine("    \"verdict\": \"${analysis.verdict.name}\",")
             appendLine("    \"samplesPerSecond\": [${recorded.joinToString(", ")}]")
             appendLine("  }")
             append("}")

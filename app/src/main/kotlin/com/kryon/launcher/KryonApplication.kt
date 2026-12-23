@@ -13,6 +13,7 @@ import com.kryon.launcher.core.installer.AuthlibInjectorInstaller
 import com.kryon.launcher.core.installer.FabricInstaller
 import com.kryon.launcher.core.installer.MojangInstaller
 import com.kryon.launcher.core.instances.InstanceManager
+import com.kryon.launcher.core.instances.WorldBackupManager
 import com.kryon.launcher.core.modplatform.ModrinthClient
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.RendererPackManager
@@ -35,6 +36,9 @@ class KryonApplication : Application(), ImageLoaderFactory {
     }
     val instanceManager: InstanceManager by lazy {
         InstanceManager(File(filesDir, "instances"))
+    }
+    val worldBackupManager: WorldBackupManager by lazy {
+        WorldBackupManager(File(filesDir, "instances"))
     }
     val modrinthClient: ModrinthClient by lazy {
         ModrinthClient()
