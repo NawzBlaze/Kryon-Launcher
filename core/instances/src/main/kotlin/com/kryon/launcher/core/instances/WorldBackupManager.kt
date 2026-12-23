@@ -92,15 +92,22 @@ class WorldBackupManager(private val instancesRootDir: File) {
      * success. Returns false (leaving the live world untouched) on any
      * traversal attempt, IO error or corrupt archive.
      */
+    /** Last restore failure reason, for diagnostics (null after a success). */
+    var lastRestoreError: String? = null
+
     fun restoreBackup(instanceId: String, backupFileName: String): Boolean {
         val baseDir = File(instancesRootDir, instanceId)
         val archive = File(backupsDir(instanceId), backupFileName)
-        if (!archive.isFile) return false
+        if (!archive.isFile) {
+            lastRestoreError = "Backup file not found: $backupFileName"
+            return false
+        }
         // Reject path escapes in the file name itself: the archive must sit
-        // directly inside the instance's backups folder (normalized paths,
-        // not canonical — tmp dirs on some hosts are symlinked).
-        val archiveParent = archive.absoluteFile.parentFile?.absolutePath
-        if (archiveParent != backupsDir(instanceId).absoluteFile.absolutePath) return false
+        // directly inside the instance's backups folder.
+        if (archive.canonicalFile.parentFile?.canonicalPath != backupsDir(instanceId).canonicalPath) {
+            lastRestoreError = "Backup file is outside the backups folder"
+            return false
+        }
 
         val staging = File(baseDir, ".restore-staging")
         val live = savesDir(instanceId)
@@ -109,11 +116,14 @@ class WorldBackupManager(private val instancesRootDir: File) {
             staging.deleteRecursively()
             staging.mkdirs()
             ZipFile(archive).use { zip ->
-                zip.stream().forEach { entry ->
-                    if (entry.isDirectory) return@forEach
-                    val dest = File(staging, entry.name).absoluteFile
-                    if (!dest.path.startsWith(staging.absolutePath + File.separator)) {
-                        // Path traversal attempt — abort before writing anything.
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    // Canonical paths resolve ".." — an entry like
+                    // "../escape.txt" lands outside staging and is rejected.
+                    val dest = File(staging, entry.name).canonicalFile
+                    if (!dest.path.startsWith(staging.canonicalPath + File.separator)) {
                         throw SecurityException("Zip entry escapes target: ${entry.name}")
                     }
                     dest.parentFile?.mkdirs()
@@ -138,8 +148,10 @@ class WorldBackupManager(private val instancesRootDir: File) {
                 staging.deleteRecursively()
             }
             old.deleteRecursively()
+            lastRestoreError = null
             true
         } catch (e: Exception) {
+            lastRestoreError = "${e.javaClass.simpleName}: ${e.message}"
             runCatching { staging.deleteRecursively() }
             // Roll back if the live world was moved aside but the swap failed.
             if (old.exists() && !live.exists()) runCatching { old.renameTo(live) }

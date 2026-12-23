@@ -35,7 +35,7 @@ class WorldBackupManagerTest {
         // Mutate the live world, then restore.
         File(File(temp.root, "inst1/saves/MyWorld/level.dat"), "x").delete()
         File(temp.root, "inst1/saves/MyWorld/level.dat").writeText("corrupted")
-        assertTrue(manager.restoreBackup(id, backup.name))
+        assertTrue("lastError=${manager.lastRestoreError}", manager.restoreBackup(id, backup.name))
         assertEquals("v1", File(temp.root, "inst1/saves/MyWorld/level.dat").readText())
     }
 
