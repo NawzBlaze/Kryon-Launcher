@@ -259,7 +259,7 @@ class GameActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
     // P4 fail-safe clock: every boot mark and console line proves the session
-    // is alive; a pre-frame stretch with NO progress for20 s is a hang, not a
+    // is alive; a pre-frame stretch with NO progress for 20 s is a hang, not a
     // slow device (healthy boots stream JVM log lines the whole time).
     private var lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
     private var bootLogFile: File? = null
@@ -808,7 +808,7 @@ class GameActivity : ComponentActivity() {
                     appendLog("Benchmark: failed to write result: ${it.message}")
                 }
 
-                // P3 renderer A/B auto-pick: this60 s window IS the A-leg
+                // P3 renderer A/B auto-pick: this 60 s window IS the A-leg
                 // measurement. Below the DoD floor and with a safe alternative
                 // (GPU-probe-proven ES 3.2 for MobileGlues) the flip is written
                 // for the NEXT launch — a GL context cannot swap backends live.
@@ -861,11 +861,24 @@ class GameActivity : ComponentActivity() {
                             RendererBackend.valueOf(abState["rendererB"] ?: "")
                         }.getOrNull()
                         if (rendererA != null && rendererB != null) {
-                            val winner = if (avg >= avgA) rendererB else rendererA
+                            // P5 anti-noise margin: the 60 s window samples a 1 Hz FPS
+                            // counter, so a B leg that merely ties or narrowly beats A is
+                            // measurement noise, not a verdict — B must win by a full
+                            // 10% (RendererAutoPick.AB_WIN_MARGIN_FACTOR) to take over.
+                            // Under the margin renderer A stays and the A/B still closes
+                            // as done, so a noise tie can never re-test forever.
+                            val winner = RendererAutoPick.abWinner(
+                                avgA = avgA.toDouble(),
+                                avgB = avg,
+                                rendererA = rendererA,
+                                rendererB = rendererB
+                            )
+                            val bWon = winner == rendererB
                             RendererAutoPick.writeDone(abDir, abState, avg.toInt(), winner)
                             appendLog(
                                 "Renderer A/B done: A=${rendererA.name} ${avgA} FPS vs " +
-                                    "B=${rendererB.name} ${avg.toInt()} FPS → ${winner.name} (applies next launch)."
+                                    "B=${rendererB.name} ${avg.toInt()} FPS → ${winner.name} " +
+                                    "(10% margin${if (bWon) " cleared" else " not met — keeping A"}) (applies next launch)."
                             )
                         } else {
                             RendererAutoPick.cancel(abDir)
@@ -875,7 +888,7 @@ class GameActivity : ComponentActivity() {
                 }
             }
 
-            // P4 fail-safe, pre-frame leg: a session that goes SILENT for20 s
+            // P4 fail-safe, pre-frame leg: a session that goes SILENT for 20 s
             // before the first frame is hung, not loading — healthy boots keep
             // streaming boot marks and JVM log lines (both reset the clock),
             // and the minimum-age guard covers the quiet JLI stretch before
@@ -902,7 +915,7 @@ class GameActivity : ComponentActivity() {
             }
 
             // P4 fail-safe, post-frame leg: frames existed, then the counter
-            // sat at0 for20 s while the window had focus — the render loop is
+            // sat at 0 for 20 s while the window had focus — the render loop is
             // dead (the A14 black-screen class: surface gone, process alive).
             // Focus check excludes Home/backgrounding and the IME stealing
             // focus in chat; JVM exit is handled elsewhere.
@@ -951,7 +964,7 @@ class GameActivity : ComponentActivity() {
             val scalePercent = config.scalePercent.coerceIn(35, 100)
             // P1 DRS: the LIVE scale. Starts at the user's pinned value (the
             // hard quality ceiling) and only ever steps down toward the
-            // controller's50% floor. Every surface/touch path reads THIS so
+            // controller's 50% floor. Every surface/touch path reads THIS so
             // the buffer size, CallbackBridge.windowWidth and the input
             // mapping can never disagree after a step.
             var activeScalePercent by remember { mutableStateOf(scalePercent) }
@@ -964,15 +977,15 @@ class GameActivity : ComponentActivity() {
                 // CallbackBridge.getCurrentFps (the FPS chip and the
                 // auto-benchmark sample the same counter), so DRS reads it
                 // once a second — measured, zero native swap-hook changes.
-                // 30-sample EMA of frame time; down a5% step when > 17.5 ms
+                // 30-sample EMA of frame time; down a 5% step when > 17.5 ms
                 // twice running, up when < 13 ms four times running; range
                 // [50%, user's pinned scale]. The last stable scale persists
                 // per instance so the next session resumes where this one
                 // ended (bounded by the slider, which stays the ceiling).
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!config.dynamicResolution || !firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
-                    //10 s step cooldown: a phone whose steady state is below
-                    // the60 FPS budget (30 FPS =33 ms, permanently "slow")
+                    // 10 s step cooldown: a phone whose steady state is below
+                    // the 60 FPS budget (30 FPS = 33 ms, permanently "slow")
                     // would otherwise fire setFixedSize every ~2 s — a resize
                     // storm that killed the surface on the Galaxy A14 field
                     // unit (black screen, FPS chip still counting).
@@ -997,7 +1010,7 @@ class GameActivity : ComponentActivity() {
                             val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, startScale)
                             view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                         }
-                        appendLog("Dynamic resolution: resuming ${startScale}% (last stable scale)")
+                        appendLog("Dynamic resolution: resuming $startScale% (last stable scale)")
                     }
                     // Loading grace: the first half-minute is world-load,
                     // not rendering — sampling it (or resizing the surface
@@ -1040,10 +1053,23 @@ class GameActivity : ComponentActivity() {
                         view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                         runCatching { stateFile.writeText(newScale.toString()) }
                         appendLog(
-                            "Dynamic resolution: ${controller.ceilingPercent}% -> ${newScale}% " +
-                                "(${fps} FPS, ${frameTimeMs.toInt()} ms/frame)"
+                            "Dynamic resolution: ${controller.ceilingPercent}% -> $newScale% " +
+                                "($fps FPS, ${frameTimeMs.toInt()} ms/frame)"
                         )
-                        // Health check: give the resize1.5 s, then verify the
+                        // P6b freeze (documented Galaxy A14 failure mode): three applied
+                        // down-steps in a row while the EMA sat above 25 ms (~<40 FPS)
+                        // means the device is permanently slow, not merely over the 60 FPS
+                        // budget — every further resize is storm fuel, never resolution
+                        // it can afford. The controller stops stepping for the rest of
+                        // the session and this is the one-time log line for it.
+                        if (controller.isFrozen) {
+                            appendLog(
+                                "Dynamic resolution: frozen at $newScale% — the frame budget " +
+                                    "stays blown even after stepping down, so the scale holds for this " +
+                                    "session (caps the resize storm instead of firing setFixedSize forever)."
+                            )
+                        }
+                        // Health check: give the resize 1.5 s, then verify the
                         // surface still produces frames. If it died (the A14
                         // black-screen signature: resize -> dead surface),
                         // revert to the previous scale ONCE and switch DRS off
@@ -1066,8 +1092,8 @@ class GameActivity : ComponentActivity() {
                             }
                             drsDisabled = true
                             appendLog(
-                                "Dynamic resolution: step to ${newScale}% lost the surface " +
-                                    "(fps=$fpsAfter) — reverted to ${previousScale}%, DRS off for this session."
+                                "Dynamic resolution: step to $newScale% lost the surface " +
+                                    "(fps=$fpsAfter) — reverted to $previousScale%, DRS off for this session."
                             )
                         }
                     }
@@ -1811,6 +1837,24 @@ class GameActivity : ComponentActivity() {
 
             config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
                 MobileGluesConfig.write(File(mgPath), config.environment["KRYON_GPU_VENDOR"].orEmpty())
+            }
+
+            // SFPEW (SimpleFPEWrapper) layer state for MobileGlues launches. The env
+            // contract was already decided by LaunchArgsBuilder (Zalith enables the layer
+            // by default; an FPE-emulator mod auto-disables it, and a stale engine pack
+            // without libSimpleFPEWrapper.so skips it silently); this line only makes the
+            // decision visible in the session log, because "why is FPE on/off" is the
+            // first question when a MobileGlues session fails to reach the first frame.
+            if (config.environment["POJAV_RENDERER"] == "opengles3_mobileglues") {
+                log(
+                    if (config.environment.containsKey("SFPEW_LAYER")) {
+                        "SFPEW: SimpleFPEWrapper compat layer active " +
+                            "(relaxed context ${if (config.environment.containsKey("SFPEW_RELAXED_CONTEXT")) "on" else "off"})."
+                    } else {
+                        "SFPEW: skipped — libSimpleFPEWrapper.so is missing from the engine dir " +
+                            "or an FPE-emulator mod (Angelica/Actinium) is installed."
+                    }
+                )
             }
 
             launchStage = "Applying process environment"
