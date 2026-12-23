@@ -39,7 +39,7 @@ class PotatoOptimizerTest {
         // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
         assertEquals(260, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
-        // Fixed heap: Xms == Xmx — the old256 MB floor + shrink ratios caused
+        // Fixed heap: Xms == Xmx — the old 256 MB floor + shrink ratios caused
         // SerialGC shrink→grow thrash (the 1-2 s full-GC hitch while walking).
         assertTrue(plan.jvmArgs.contains("-Xms512M"))
         // 64-bit now always runs G1 — the 512 MB heap gets the tiny profile
@@ -70,7 +70,7 @@ class PotatoOptimizerTest {
 
     @Test
     fun `entry-level SoC with plenty of RAM plans LOW instead of Balanced`() {
-        // Vivo V2031 class:6 GB RAM +8 cores used to land on Balanced at ~26 FPS;
+        // Vivo V2031 class: 6 GB RAM + 8 cores used to land on Balanced at ~26 FPS;
         // the entry SoC (Adreno610-class) must route to the lighter Low preset.
         val entryPhone = DeviceProfile(
             deviceName = "Vivo V2031",
@@ -84,7 +84,7 @@ class PotatoOptimizerTest {
             gpuRendererName = "qcom atoll SM6115"
         )
 
-        // Version matters: without it the heap floor is0 and LOW stays at its
+        // Version matters: without it the heap floor is 0 and LOW stays at its
         // 1024 default (Serial). Real launches always pass the instance version,
         // which raises the heap past 1 GB → G1.
         val plan = PotatoOptimizer.buildPlan(entryPhone, instanceVersion = "1.21.1")
@@ -117,7 +117,7 @@ class PotatoOptimizerTest {
         assertTrue(PotatoOptimizer.isEntryLevelSoc("SM4250"))
         assertTrue(PotatoOptimizer.isEntryLevelSoc("trinket"))
         assertTrue(PotatoOptimizer.isEntryLevelSoc("mali-g52 MC2"))
-        // Unisoc T6xx-class (ums9230 board / model strings):4 GB T616 phones
+        // Unisoc T6xx-class (ums9230 board / model strings): 4 GB T616 phones
         // were stranded on Balanced at ~26 FPS without these tokens.
         assertTrue(PotatoOptimizer.isEntryLevelSoc("ums9230"))
         assertTrue(PotatoOptimizer.isEntryLevelSoc("UMS9630"))
@@ -256,6 +256,58 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `API below 29 devices get NG-GL4ES only when the probe proves GLES 3_1`() {
+        // The old blanket `apiLevel < 29 -> GL4ES` forced 64-bit ES 3.1 hardware onto
+        // the GL 2.1 gl4es_114 path — much slower on MC 1.13+ than NG-GL4ES (GL 3.1
+        // reported over the GPU's native GLES 3.1). The new selection table:
+        // - 32-bit or probed GLES < 3.1 → GL4ES (real compatibility need)
+        // - apiLevel < 29 WITH a proven 3.1 stack → NG-GL4ES
+        // - unprobed apiLevel < 29 → GL4ES (zero behavior change until probed)
+        // - PowerVR → GL4ES (driver safety)
+        val oldPhone = DeviceProfile(
+            deviceName = "Android 9 Phone",
+            totalRamMb = 4096,
+            availableRamMb = 2048,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 28,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "qcom sdm845"
+        )
+
+        // Unprobed (gpuGlEsVersion = 0): zero behavior change — the conservative wrapper.
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(oldPhone, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // 64-bit + API < 29 + probe proves GLES 3.1 → NG-GL4ES, and 3.2 proves it too
+        // (the rule is a compatibility correction, not a tier preference — every tier
+        // that reaches this arm is 64-bit with a working ES 3.1 stack).
+        assertEquals(RendererBackend.NG_GL4ES,
+            PotatoOptimizer.buildPlanForTier(oldPhone.copy(gpuGlEsVersion = 31), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+        assertEquals(RendererBackend.NG_GL4ES,
+            PotatoOptimizer.buildPlanForTier(oldPhone.copy(gpuGlEsVersion = 32), PerformanceTier.BALANCED, ModLoader.FABRIC).recommendedRenderer)
+
+        // Probed below 3.1 → the compatibility wrapper, exactly as before.
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(oldPhone.copy(gpuGlEsVersion = 30), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // 32-bit outranks the ES 3.1 proof (a real compatibility need, not a preference).
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(oldPhone.copy(is64Bit = false, gpuGlEsVersion = 31), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // PowerVR keeps the wrapper (driver safety) even with a proven 3.1 stack.
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(oldPhone.copy(gpuVendor = GpuVendor.POWERVR, gpuGlEsVersion = 31), PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+
+        // API 29+ with a proven 3.1 stack: unchanged — MobileGlues on modern devices
+        // (this one is Adreno; the Mali weak-tier NG rule is covered by its own test).
+        val modernPhone = oldPhone.copy(androidApiLevel = 29, gpuGlEsVersion = 31)
+        assertEquals(RendererBackend.MOBILE_GLUES,
+            PotatoOptimizer.buildPlanForTier(modernPhone, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
+    }
+
+    @Test
     fun `buildPlanForTier recomputes consistent heap, GC, renderer, scale, and FPS across tiers`() {
         val midPhone = DeviceProfile(
             deviceName = "Mid Phone",
@@ -280,7 +332,7 @@ class PotatoOptimizerTest {
         // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
         // emulation is what made Potato bench below expectations on mid-range SoCs.
         assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
-        // G4:75% internal replaces the blurry50% path.
+        // G4: 75% internal replaces the blurry 50% path.
         assertEquals(75, potatoPlan.resolutionScalePercent)
         assertEquals(260, potatoPlan.targetFpsCap)
 
@@ -330,6 +382,7 @@ class PotatoOptimizerTest {
     @Test
     fun `PotatoBoostCatalog handles 1_16_5, 1_20_1, 1_21_4, and year-based 26_3 correctly`() {
         val b1165 = PotatoBoostCatalog.forLoaderAndVersion(ModLoader.FABRIC, "1.16.5").map { it.modrinthSlug }
+        assertTrue("sodium" in b1165)
         assertTrue("phosphor" in b1165)
         assertFalse("starlight" in b1165)
         // Chunk-load trio must be offered on the oldest supported line too —
@@ -482,8 +535,8 @@ class PotatoOptimizerTest {
     }
 
     @Test
-    fun `Potato on a 6GB phone uses G1 — Serial young GCs on a big fixed heap were the1-2s freeze`() {
-        // Field report: V2031 (6 GB, heap1.4-2 GB fixed) froze40 →2 FPS for
+    fun `Potato on a 6GB phone uses G1 — Serial young GCs on a big fixed heap were the 1-2s freeze`() {
+        // Field report: V2031 (6 GB, heap 1.4-2 GB fixed) froze 40 → 2 FPS for
         // 1-2 s every few seconds while walking. SerialGC young collections
         // copy the WHOLE eden — hundreds of ms per burst — while G1 pauses
         // scale with the live young set (tiny). This is why Balanced (always
