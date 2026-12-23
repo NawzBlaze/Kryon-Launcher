@@ -103,7 +103,7 @@ class WorldBackupManager(private val instancesRootDir: File) {
         return try {
             staging.mkdirs()
             ZipFile(archive).use { zip ->
-                for (entry in zip.entries) {
+                for (entry in zip.entries()) {
                     if (entry.isDirectory) continue
                     val dest = File(staging, entry.name).canonicalFile
                     if (!dest.path.startsWith(staging.canonicalPath + File.separator)) {

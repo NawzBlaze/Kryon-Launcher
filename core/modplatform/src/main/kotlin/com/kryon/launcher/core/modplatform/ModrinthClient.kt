@@ -275,8 +275,9 @@ class ModrinthClient(
                         }
                     }
                 }
-                if (!artifact.sha1.isNullOrBlank() &&
-                    !ChecksumVerifier.verifyFile(tempFile, artifact.sha1, ChecksumVerifier.Algorithm.SHA1)
+                val expectedSha1 = artifact.sha1
+                if (!expectedSha1.isNullOrBlank() &&
+                    !ChecksumVerifier.verifyFile(tempFile, expectedSha1, ChecksumVerifier.Algorithm.SHA1)
                 ) {
                     error("Checksum mismatch for $safeFileName")
                 }
