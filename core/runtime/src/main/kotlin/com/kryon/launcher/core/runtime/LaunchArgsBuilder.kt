@@ -342,11 +342,16 @@ object LaunchArgsBuilder {
                 RendererBackend.GL4ES, RendererBackend.AUTO -> {
                     put("POJAV_RENDERER", "opengles2")
                     put("LIBGL_ES", "2")
-                    // LIBGL_MIPMAP is deliberately NOT set: forcing the largest
-                    // mip level (3) was a blur trick that traded image quality for
-                    // GPU bandwidth (G4 — quality preservation). gl4es auto mips
-                    // keep textures sharp; fill-rate wins come from render
-                    // scale and the renderer matrix instead.
+                    if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
+                        // Deliberate quality-for-FPS trade-off, restored from Zalith's
+                        // opengles2 path (its GameLauncher.setRendererEnv ships
+                        // LIBGL_MIPMAP=3): mip level 3 halves texture bandwidth on
+                        // distant surfaces, and potato GPUs are fill-rate/bandwidth
+                        // bound — a net FPS win exactly where a little blur is an
+                        // acceptable price. Balanced/High keep gl4es auto mips and
+                        // the sharp image those tiers exist for.
+                        put("LIBGL_MIPMAP", "3")
+                    }
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
                     put("LIBGL_NORMALIZE", "1")
@@ -361,13 +366,19 @@ object LaunchArgsBuilder {
                     // ("Krypton Wrapper"): GL 3.1 reported over the GPU's native GLES 3.1.
                     // libng_gl4es.so is dlopened via rendererLibPath and PojavRendererInit
                     // routes any libng_gl4es/libgl4es library through the gl4es internals.
-                    // No LIBGL_MIPMAP — same G4 quality rule as the GL4ES arm.
                     put("POJAV_RENDERER", "opengles3")
                     put("LIBGL_ES", "3")
                     put("LIBGL_GL", "31")
                     put("LIBGL_USE_MC_COLOR", "1")
                     put("LIBGL_NORMALIZE", "1")
                     put("LIBGL_NOERROR", "1")
+                    if (plan.tier == PerformanceTier.POTATO || plan.tier == PerformanceTier.LOW) {
+                        // Same tier-gated bandwidth trade-off as the GL4ES arm above:
+                        // NG-GL4ES is still the gl4es translator under the hood, so
+                        // LIBGL_MIPMAP=3 buys the same fill-rate headroom on potato
+                        // GPUs — and stays off on Balanced/High (G4 quality rule).
+                        put("LIBGL_MIPMAP", "3")
+                    }
                 }
                 RendererBackend.MOBILE_GLUES -> {
                     put("POJAV_RENDERER", "opengles3_mobileglues")
@@ -376,6 +387,22 @@ object LaunchArgsBuilder {
                     put("POJAVEXEC_EGL", "libmobileglues.so")
                     val mgDir = mobileGluesDirPath ?: File(instanceDir, "mobileglues").absolutePath
                     put("MG_DIR_PATH", mgDir)
+                    // SFPEW (SimpleFPEWrapper) floating-point-exception layer. Zalith
+                    // enables it by default for MobileGlues
+                    // (MobileGluesRenderer.supportsSfpewByDefault = true) and so do we:
+                    // without an FPE layer, Minecraft's float paths fault on GPUs/ES stacks
+                    // that do not raise the traps the desktop JVM expects, and SFPEW is
+                    // also what keeps pre-1.17 versions running on MobileGlues at all.
+                    // The full env contract (which EGL to chain into, where the wrapper
+                    // lives, and the FPE-mod auto-disable) is [sfpewEnvContract].
+                    putAll(
+                        sfpewEnvContract(
+                            engineDir = engineDir,
+                            rendererLibPath = rendererLibPath,
+                            instanceDir = instanceDir,
+                            relaxedContext = instance.settings.sfpewRelaxedContext
+                        )
+                    )
                 }
                 RendererBackend.ZINK -> {
                     // Kopper Zink contract (mirrors Zalith GameLauncher): GLX shim over
@@ -609,6 +636,74 @@ object LaunchArgsBuilder {
         return ldLibraryPath.split(File.pathSeparator)
             .filter { it.isNotBlank() }
             .filter { entry -> File(entry, "libjvm.so").isFile || File(entry, "server/libjvm.so").isFile }
+    }
+
+    /** File name of the SimpleFPEWrapper library inside the extracted Zalith engine dir. */
+    internal const val SFPEW_LIBRARY_NAME = "libSimpleFPEWrapper.so"
+
+    /**
+     * Zalith's FPE-emulator mod IDs (its SimpleFPEWrapper.kt `detectFpeEmulatorMods` matches
+     * `setOf("angelica", "actinium")` against the mod id, ENABLED mods only). Angelica and
+     * Actinium ship their own floating-point-exception emulation for MobileGlues, so running
+     * the SFPEW layer beside them double-handles the same traps — Zalith disables the layer
+     * when they are present and Kryon mirrors that. The file-name form mirrors how Kryon
+     * scans mods elsewhere (GameActivity's sodium/iris check): a `.disabled` suffix is the
+     * launcher's disabled-mod marker, matching Zalith's `isEnabled()` gate.
+     */
+    private val FPE_EMULATOR_MOD_IDS = listOf("angelica", "actinium")
+
+    /** True when an ENABLED FPE-emulator mod (Angelica / Actinium) sits in `<instance>/mods`. */
+    internal fun fpeEmulatorModDetected(instanceDir: File): Boolean {
+        val files = File(instanceDir, "mods").listFiles() ?: return false
+        return files.any { f ->
+            f.isFile && !f.name.endsWith(".disabled") &&
+                FPE_EMULATOR_MOD_IDS.any { id -> id in f.name.lowercase() }
+        }
+    }
+
+    /**
+     * The SFPEW (SimpleFPEWrapper) environment contract for MobileGlues, ported from Zalith's
+     * `GameLauncher.setRendererEnv` + `SimpleFPEWrapper`:
+     *
+     * - `SFPEW_LAYER=1` — the layer is on.
+     * - `SFPEW_EGL` — the EGL library the wrapper chains into. Zalith resolves
+     *   `SDL_EGL_LIBRARY ?: POJAVEXEC_EGL ?: "libEGL.so"`, which for MobileGlues lands on the
+     *   **full libmobileglues.so path** (its SDL_EGL_LIBRARY); Kryon's equivalent of that path
+     *   is [rendererLibPath] (the same library KRYON_EGL_LIBRARY dlopens), with the bare
+     *   POJAVEXEC_EGL name as the fallback.
+     * - `SFPEW_RELAXED_CONTEXT=1` when requested — user-facing toggle, default on: asks the
+     *   wrapper to create its context without the strict EGL attribute checks that some
+     *   vendor drivers reject outright (Zalith exposes the same per-version switch).
+     * - `SDL_OPENGL_LIBRARY` + `SDL_EGL_LIBRARY` — pointed at
+     *   `<engineDir>/libSimpleFPEWrapper.so` so the game's GL/EGL entry points route through
+     *   the wrapper first, which then forwards to MobileGlues.
+     *
+     * Safety gates, both Zalith's: the wrapper library must actually exist in the extracted
+     * Zalith 2.9.2 engine dir (it ships in every ABI APK — verified against the pinned
+     * release — and RendererPackManager extracts it via ALLOWED_ENGINE_LIBS; a stale pack
+     * without it must not get a dangling SDL path), and an enabled FPE-emulator mod
+     * auto-disables the layer. When either gate trips the result is empty — the launch
+     * continues exactly as before, nothing fatal.
+     */
+    internal fun sfpewEnvContract(
+        engineDir: String?,
+        rendererLibPath: String?,
+        instanceDir: File,
+        relaxedContext: Boolean
+    ): Map<String, String> {
+        val wrapper = engineDir
+            ?.takeIf { it.isNotBlank() }
+            ?.let { File(it, SFPEW_LIBRARY_NAME) }
+            ?.takeIf { it.isFile }
+            ?: return emptyMap()
+        if (fpeEmulatorModDetected(instanceDir)) return emptyMap()
+        return buildMap {
+            put("SFPEW_LAYER", "1")
+            put("SFPEW_EGL", rendererLibPath ?: "libmobileglues.so")
+            if (relaxedContext) put("SFPEW_RELAXED_CONTEXT", "1")
+            put("SDL_OPENGL_LIBRARY", wrapper.absolutePath)
+            put("SDL_EGL_LIBRARY", wrapper.absolutePath)
+        }
     }
 
     internal fun safeCustomJvmArgs(args: List<String>): List<String> = args.filterNot { arg ->
