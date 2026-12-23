@@ -69,7 +69,9 @@ object GpuClassifier {
         esVersion: Int = 0,
         vendor: GpuVendor = GpuVendor.UNKNOWN
     ): GpuClassification {
-        val text = "$rendererName $socHint".lowercase().trim()
+        // Normalize "Adreno (TM) 610" -> "adreno 610" so every token below
+        // matches one form ("adreno (tm) 610" does not contain "adreno 610").
+        val text = "$rendererName $socHint".lowercase().replace("(tm) ", "").trim()
         if (text.isBlank()) {
             // No string at all: trust the measured GLES level, if any.
             return when {
