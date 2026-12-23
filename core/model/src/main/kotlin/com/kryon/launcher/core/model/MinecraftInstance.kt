@@ -64,7 +64,25 @@ data class InstanceSettings(
      * tiers and while no shader pack is active (both enforced at launch).
      * Defaults on; instances saved before the field existed keep the default.
      */
-    val dynamicResolution: Boolean = true
+    val dynamicResolution: Boolean = true,
+    /**
+     * SFPEW relaxed context (MobileGlues launches): emits `SFPEW_RELAXED_CONTEXT=1` so
+     * the SimpleFPEWrapper layer creates its EGL context without the strict attribute
+     * checks that some vendor drivers reject outright. Zalith exposes the same switch;
+     * Kryon defaults it ON because the strict path fails on exactly the low-end driver
+     * pair Kryon targets, and the relaxed context only skips validation the desktop GL
+     * stack never guaranteed on mobile anyway. Only read on MobileGlues launches.
+     */
+    val sfpewRelaxedContext: Boolean = true,
+    /**
+     * Potato Boost auto-run at first launch (P0-C 7.5): on Potato/Low tiers the launcher
+     * silently retries the optimization-mod install in the background once per instance
+     * (marker file `potato_boost/latest.json`) — the install-time pipeline is the main
+     * path, this is the catch-up for profiles that slipped past it. Skipped on metered
+     * networks; failures are logged, never fatal. Opt-out toggle; default on, and
+     * instances saved before the field existed keep the default.
+     */
+    val potatoBoostAutoRun: Boolean = true
 )
 
 @Serializable

@@ -25,6 +25,19 @@ package com.kryon.launcher.core.runtime
  * asymmetric streaks make the scale stingy about giving quality back only
  * after real headroom proves stable.
  *
+ * Permanently-slow freeze (documented Galaxy A14 failure mode): when the EMA
+ * stays above [freezeFrameMs] (25 ms ≈ below 40 FPS — a device that is slow
+ * even at the floor, not one that is merely over the 60 FPS budget) for
+ * [freezeAfterSlowSteps] consecutive APPLIED down-steps, the controller
+ * freezes at the current scale for the rest of the session. A permanently-slow
+ * phone steps down to the floor in a handful of resizes and then keeps firing
+ * `setFixedSize` every cooldown interval forever — the resize storm that
+ * killed the A14 surface mid-session (black screen, FPS chip still counting).
+ * Freezing caps the storm at a few resizes and keeps the surface alive; the
+ * floor itself gains nothing on such devices anyway. The freeze is
+ * session-scoped on purpose: the next launch (or a resumed scene that really
+ * is calmer) starts fresh.
+ *
  * @param ceilingPercent the user's pinned resolution scale (never exceeded)
  * @param minPercent floor the brief fixed at 50%
  * @param stepPercent one decision step (5% per spec)
@@ -46,14 +59,21 @@ class DynamicScaleController(
     private val upEvalStreak: Int = 4,
     /**
      * Minimum wall-clock gap between two APPLIED steps (0 = no limit, which
-     * is what the unit tests use). Production runs with10 s: without it a
-     * device whose steady state sits below the60 FPS budget (a 30 FPS phone
-     * =33 ms/frame, permanently "slow") fires a down-step every ~2 s — a
-     * resize storm of ~13 setFixedSize calls in30 s. Field report: Galaxy
+     * is what the unit tests use). Production runs with 10 s: without it a
+     * device whose steady state sits below the 60 FPS budget (a 30 FPS phone
+     * = 33 ms/frame, permanently "slow") fires a down-step every ~2 s — a
+     * resize storm of ~13 setFixedSize calls in 30 s. Field report: Galaxy
      * A14 black screen with the FPS chip still counting (the surface died
      * mid-storm while swaps kept succeeding).
      */
     val minStepIntervalMs: Long = 0,
+    /**
+     * EMA above this for [freezeAfterSlowSteps] consecutive applied steps
+     * trips the session freeze (25 ms ≈ ~40 FPS — see the class KDoc).
+     */
+    val freezeFrameMs: Double = 25.0,
+    /** Applied slow steps (EMA above [freezeFrameMs]) that trip the freeze. */
+    val freezeAfterSlowSteps: Int = 3,
     emaAlpha: Float = 1f / 30f
 ) {
     private val alpha = emaAlpha.toDouble()
@@ -61,10 +81,17 @@ class DynamicScaleController(
     private var slowStreak = 0
     private var fastStreak = 0
     private var lastStepAtMs = Long.MIN_VALUE / 2
+    /** Slow steps actually APPLIED while the EMA sat above [freezeFrameMs]. */
+    private var appliedSlowSteps = 0
+    private var frozen = false
 
     /** Current scale step; starts at the ceiling (the pinned slider value). */
     var currentPercent = ceilingPercent.coerceAtLeast(minPercent)
         private set
+
+    /** True once the permanently-slow freeze tripped; the scale never moves again this session. */
+    val isFrozen: Boolean
+        get() = frozen
 
     /**
      * Feed one frame-time sample (ms) and get back a new scale percent, or
@@ -76,6 +103,7 @@ class DynamicScaleController(
      * perception of quality the moment the world appears.
      */
     fun onSample(frameTimeMs: Double, nowMs: Long = System.currentTimeMillis()): Int? {
+        if (frozen) return null
         if (frameTimeMs <= 0.0 || frameTimeMs > 500.0) return null
         val prev = emaFrameMs
         val ema = if (prev == null) frameTimeMs else prev + alpha * (frameTimeMs - prev)
@@ -91,7 +119,7 @@ class DynamicScaleController(
                     // the interval has passed, then applies exactly once.
                     if (nowMs - lastStepAtMs >= minStepIntervalMs) {
                         slowStreak = 0
-                        stepDown(nowMs)
+                        stepDown(nowMs, ema)
                     } else {
                         null
                     }
@@ -105,6 +133,9 @@ class DynamicScaleController(
                 if (fastStreak >= upEvalStreak) {
                     if (nowMs - lastStepAtMs >= minStepIntervalMs) {
                         fastStreak = 0
+                        // A real up-step means the scene calmed enough to render
+                        // under 13 ms — the permanently-slow streak is broken.
+                        appliedSlowSteps = 0
                         stepUp(nowMs)
                     } else {
                         null
@@ -129,10 +160,25 @@ class DynamicScaleController(
         return bounded
     }
 
-    private fun stepDown(nowMs: Long): Int? {
+    private fun stepDown(nowMs: Long, ema: Double): Int? {
         if (currentPercent <= minPercent) return null
         currentPercent = (currentPercent - stepPercent).coerceAtLeast(minPercent)
         lastStepAtMs = nowMs
+        // Only steps that actually APPLIED count towards the freeze (a held
+        // cooldown or a floor-pinned controller applies nothing), and only
+        // those applied while the EMA sat above the freeze threshold: a
+        // 20 ms device is over the 60 FPS budget but not "permanently slow".
+        if (ema > freezeFrameMs) {
+            appliedSlowSteps++
+            if (appliedSlowSteps >= freezeAfterSlowSteps) {
+                // Freeze AFTER the third resize lands: the storm is capped at
+                // exactly this many resizes and the scale stays put for the
+                // rest of the session (see the class KDoc for the field mode).
+                frozen = true
+            }
+        } else {
+            appliedSlowSteps = 0
+        }
         return currentPercent
     }
 

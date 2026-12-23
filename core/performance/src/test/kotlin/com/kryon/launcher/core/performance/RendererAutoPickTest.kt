@@ -83,4 +83,26 @@ class RendererAutoPickTest {
         assertFalse(RendererAutoPick.fileIn(dir).exists())
         assertEquals(RendererBackend.NG_GL4ES, RendererAutoPick.effectiveRenderer(dir, RendererBackend.NG_GL4ES))
     }
+
+    @Test
+    fun `B wins the A-B only when it beats A by the full 10 percent margin`() {
+        // P5 anti-noise margin: the benchmark averages a 1 Hz FPS counter, so a
+        // couple of percent is run-to-run noise. Only a real win may flip the file.
+        val a = RendererBackend.GL4ES
+        val b = RendererBackend.MOBILE_GLUES
+        // 50 > 45 * 1.10 = 49.5 → B.
+        assertEquals(b, RendererAutoPick.abWinner(45.0, 50.0, a, b))
+        // 49 <= 49.5 → noise, keep A.
+        assertEquals(a, RendererAutoPick.abWinner(45.0, 49.0, a, b))
+        // Exact 10% (44 vs 40) is NOT strictly more than the margin → keep A.
+        assertEquals(a, RendererAutoPick.abWinner(40.0, 44.0, a, b))
+        // Tie and loss keep A, obviously.
+        assertEquals(a, RendererAutoPick.abWinner(42.0, 42.0, a, b))
+        assertEquals(a, RendererAutoPick.abWinner(42.0, 30.0, a, b))
+    }
+
+    @Test
+    fun `the margin constant is exactly 1_10 so the rule is auditable in one place`() {
+        assertEquals(1.10, RendererAutoPick.AB_WIN_MARGIN_FACTOR, 0.0)
+    }
 }

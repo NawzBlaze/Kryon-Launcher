@@ -6,7 +6,7 @@ import java.io.File
 /**
  * P3 — renderer A/B auto-pick (field brief).
  *
- * The launcher's60-second auto-benchmark (GameActivity) is the measurement
+ * The launcher's 60-second auto-benchmark (GameActivity) is the measurement
  * window. When its average lands below [TARGET_FPS] and a SAFE alternative
  * backend exists, the `:game` process writes a flip request into the instance
  * dir (`renderer_ab.txt`); the launcher honors it on the next buildSpec
@@ -36,6 +36,24 @@ object RendererAutoPick {
     /** Field-brief DoD floor: below this average the A/B is worth running. */
     const val TARGET_FPS = 45
     const val FILE_NAME = "renderer_ab.txt"
+
+    /**
+     * P5 anti-noise margin: the B leg only wins when its average beats A by this
+     * factor (a full 10%). The 60 s benchmark samples a once-per-second FPS counter,
+     * so run-to-run noise of a few percent is normal — a 44→46 "win" is measurement
+     * noise, not a renderer verdict, and flipping the file for it trades a proven
+     * renderer for an unproven one. Under the margin the A leg stays and the A/B
+     * still closes as done, so the instance is never re-tested forever.
+     */
+    const val AB_WIN_MARGIN_FACTOR = 1.10
+
+    /**
+     * The A/B winner under the anti-noise margin: B must beat A by strictly more
+     * than [AB_WIN_MARGIN_FACTOR] (10%) to take over; anything else — including a
+     * tie, a small win, or a loss — keeps renderer A.
+     */
+    fun abWinner(avgA: Double, avgB: Double, rendererA: RendererBackend, rendererB: RendererBackend): RendererBackend =
+        if (avgB > avgA * AB_WIN_MARGIN_FACTOR) rendererB else rendererA
 
     fun fileIn(instanceDir: File): File = File(instanceDir, FILE_NAME)
 

@@ -20,7 +20,7 @@ object PotatoOptimizer {
             // potato-grade even when it reports 2-3 GB total.
             device.isLowRamDevice || !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
             // Entry-level silicon with plenty of RAM is still CPU/GPU-bound: field reports
-            // show6 GB Adreno610-class phones (Vivo V2031 etc.) stranded on Balanced at
+            // show 6 GB Adreno610-class phones (Vivo V2031 etc.) stranded on Balanced at
             // ~26 FPS while the same devices hit 60+ on lighter presets. RAM alone cannot
             // see the GPU — the curated SoC token list can.
             isEntryLevelSoc(device.gpuRendererName) -> PerformanceTier.LOW
@@ -110,18 +110,29 @@ object PotatoOptimizer {
         // (P0-C 7.3) — driver memory for Zink/MobileGlues/gl4es lives OUTSIDE the
         // JVM heap and can trigger LMKD kills if the heap eats all free RAM.
         val renderer = when {
-            // 32-bit processes and old GLES2-era stacks (pre-Android 10) can't run
-            // the core-profile backends reliably (32-bit packs also lack the modern
-            // libraries) — keep the compatibility wrapper there.
+            // 32-bit processes keep the compatibility wrapper: the core-profile
+            // backends (and the 32-bit engine packs' modern libraries) are not
+            // reliable there — a real compatibility need, not a perf choice.
             !device.is64Bit -> RendererBackend.GL4ES
-            device.androidApiLevel < 29 -> RendererBackend.GL4ES
-            // P2 GPU probe: a measured GLES < 3.1 stack cannot host the
-            // core-profile backends (MobileGlues' EGL contract needs 3.1+) —
-            // route to the GL4ES compatibility wrapper regardless of tier.
-            // 0 = probe not run yet → rule inactive, zero behavior change
-            // until the device has actually been probed.
+            // A PROBED GLES < 3.1 stack cannot host the core-profile backends
+            // (MobileGlues' EGL contract needs 3.1+) — route to the GL4ES
+            // compatibility wrapper regardless of tier. 0 = probe not run yet →
+            // rule inactive, zero behavior change until the device has actually
+            // been probed.
             device.gpuGlEsVersion in 1..30 -> RendererBackend.GL4ES
+            // PowerVR keeps the wrapper on every tier: driver-safety rule (P0-A
+            // renderer matrix — PowerVR quirks in the core-profile backends).
             device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
+            // API < 29 with a PROVEN GLES 3.1 stack: NG-GL4ES instead of GL4ES.
+            // The old blanket `apiLevel < 29 -> GL4ES` forced these devices onto
+            // the GL 2.1 gl4es_114 path, which makes MC 1.13+ take the slowest
+            // translation route; NG-GL4ES runs over the GPU's native GLES 3.1
+            // and reports GL 3.1. 32-bit and pre-3.1 stacks never reach this
+            // arm (matched above), so this is exactly the "proven 3.1" set.
+            device.androidApiLevel < 29 && device.gpuGlEsVersion >= 31 -> RendererBackend.NG_GL4ES
+            // API < 29 but the probe never ran: keep the old conservative wrapper.
+            // Zero behavior change until the device has actually been probed.
+            device.androidApiLevel < 29 -> RendererBackend.GL4ES
             // Mali on the weak tiers: GL4ES has well-known Mali quirks and MobileGlues
             // costs more than it wins below Balanced. NG-GL4ES reports GL 3.1 over the
             // GPU's native GLES 3.1 (P0-A renderer matrix: Mali potato/low → NG-GL4ES).
@@ -290,7 +301,7 @@ object PotatoOptimizer {
         is64Bit: Boolean = true,
         totalRamMb: Int? = null
     ): List<String> {
-        // Fixed heap: Xms == Xmx. The old256 MB floor + eager shrink ratios
+        // Fixed heap: Xms == Xmx. The old 256 MB floor + eager shrink ratios
         // (MinHeapFreeRatio=20/MaxHeapFreeRatio=40 on Potato/Low) created a
         // shrink→grow thrash: SerialGC shrank the heap after quiet moments,
         // then walking into new chunks forced an expansion, and heap expansion
@@ -318,7 +329,7 @@ object PotatoOptimizer {
         )
 
         // GC by HEAP SIZE, not by tier. SerialGC's young collection copies the
-        // whole eden — with the fixed1.4-2 GB heap that modern Minecraft needs
+        // whole eden — with the fixed 1.4-2 GB heap that modern Minecraft needs
         // (v0.7.15 Xms=Xmx), every allocation burst while walking becomes a
         // 300-800 ms stop-the-world copy: the field report's "40 → 2 FPS for
         // 1-2 s every few seconds". G1 pauses scale with the LIVE young set
@@ -375,7 +386,7 @@ object PotatoOptimizer {
                 // 1.4-2 GB heap that is a ~70 MB eden, which turns the first
                 // minutes of chunk generation into a young-GC storm until G1
                 // adapts to the pause target — the "start janky, settles later"
-                // curve.10% gives the warmup phase room; G1 still sizes within
+                // curve. 10% gives the warmup phase room; G1 still sizes within
                 // MaxGCPauseMillis afterwards.
                 //
                 // G1NewSizePercent is EXPERIMENTAL on HotSpot: without the
@@ -396,7 +407,7 @@ object PotatoOptimizer {
                 if (serialGc) add("-XX:+UseSerialGC")
                 else if (heapMb <= 1024) addAll(g1TinyArgs())
                 else addAll(g1LeanArgs())
-                // Full tiered C2 on EVERY device (was:32-bit / <=1.7 GB got
+                // Full tiered C2 on EVERY device (was: 32-bit / <=1.7 GB got
                 // TieredStopAtLevel=1). C1-only traded 20-40% steady-state FPS
                 // for startup speed (the P0-C handoff's own number) and its A/B
                 // never ran on device (BENCHMARK_LOG still pending) — Zalith and
