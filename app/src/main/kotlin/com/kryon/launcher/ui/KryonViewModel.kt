@@ -6,9 +6,11 @@ import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Process
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kryon.launcher.GameActivity
@@ -76,6 +78,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
+
+/** Logcat tag for background work that must never surface as UI noise (Potato Boost auto-run). */
+private const val TAG = "KryonViewModel"
 
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
@@ -772,6 +777,54 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstancePotatoBoostAutoRun(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                // P0-C 7.5: the launch-time catch-up toggle (potato_boost/latest.json
+                // marker). Deleting the marker while switching back on keeps the wording
+                // honest — an ON toggle really does get one fresh background attempt.
+                val updated = current.copy(settings = current.settings.copy(potatoBoostAutoRun = enabled))
+                app.instanceManager.saveInstance(updated)
+                if (!enabled) {
+                    runCatching {
+                        File(app.instanceManager.instanceDir(current.id), "potato_boost/latest.json").delete()
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "Background Potato Boost retry enabled — runs once per profile on Potato/Low launches."
+                        } else {
+                            "Background Potato Boost retry turned off for ${current.name}."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateInstanceSfpewRelaxedContext(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(sfpewRelaxedContext = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "SFPEW relaxed context on — MobileGlues EGL contexts skip strict attribute checks on next launch."
+                        } else {
+                            "SFPEW relaxed context off for ${current.name} — MobileGlues will use the strict context path."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceCheatsOnLaunch(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -940,7 +993,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // The instance's FPS cap must reach options.txt on every launch — without this
             // the profile's maxFps only applied on the first-ever tune and later preset
             // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
-            // legacy values: bump them to 260 so old instances stop re-imposing the old
+            legacy values: bump them to 260 so old instances stop re-imposing the old
             // launcher ceiling on every launch (260 = engine ceiling, not a real cap).
             val fpsCap = when (settings.targetFpsCap) {
                 60, 120 -> 260
@@ -1086,7 +1139,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val savesDir = File(app.instanceManager.instanceDir(instanceId), "saves").apply { mkdirs() }
         val imported = mutableListOf<String>()
         for ((docId, name) in sources) {
-            val safeName = name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").trim().ifEmpty { "World" }
+            val safeName = name.replace(Regex("[^A-Za-z0 _.-]"), "_").trim().ifEmpty { "World" }
             var dest = File(savesDir, safeName)
             var copyIndex = 2
             while (dest.exists()) {
@@ -2027,6 +2080,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     context.startActivity(intent)
                 }
                 kotlinx.coroutines.delay(1200)
+
+                // P0-C 7.5: Potato Boost auto-run catch-up — fired AFTER the game
+                // activity is on its way and in THIS (launcher) process, so the
+                // world load in :game can never wait on the download and the game
+                // process keeps its minimal footprint. Fire-and-forget by design.
+                maybeAutoRunPotatoBoost(active, spec)
             } catch (err: Throwable) {
                 _uiState.update {
                     it.copy(
@@ -2039,6 +2098,133 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /**
+     * P0-C 7.5 — Potato Boost auto-run at the FIRST launch of a Potato/Low instance.
+     *
+     * The install-time pipeline (applyFpsBoostMods) is the main path; this is the
+     * silent catch-up for profiles that slipped past it (a failed install, a
+     * restored backup, an instance created before the pipeline existed). Contract,
+     * per the field brief:
+     * - Non-blocking: fired after the game activity starts and run in the LAUNCHER
+     *   process — world load in :game never waits on it, and the game process keeps
+     *   the minimal footprint KRY-S9 demands (no Modrinth/OkHttp in :game).
+     * - Once per instance: marker file `potato_boost/latest.json`, the same
+     *   marker-file pattern as `benchmark/latest.json`. The marker is claimed
+     *   before downloading (race-proof against rapid relaunches) and rewritten
+     *   with the outcome, success or failure — a failure does NOT retry forever.
+     * - Metered networks are skipped WITHOUT writing the marker, so an unmetered
+     *   connection later still gets exactly one attempt.
+     * - Failures are logged and never fatal: the game is already running; a
+     *   background catch-up must never reach the user as an error, let alone a crash.
+     * - Gated on the instance toggle (default ON) and the Potato/Low tier only —
+     *   Balanced/High launches behave exactly as before.
+     */
+    private fun maybeAutoRunPotatoBoost(instance: MinecraftInstance, spec: LaunchSpec) {
+        // The tier the plan actually launched with travels in the env contract.
+        val tier = spec.environment["KRYON_TIER"]
+            ?.let { name -> runCatching { PerformanceTier.valueOf(name) }.getOrNull() }
+        if (tier != PerformanceTier.POTATO && tier != PerformanceTier.LOW) return
+        if (!instance.settings.potatoBoostAutoRun) return
+        val markerDir = File(spec.workingDir, "potato_boost")
+        val marker = File(markerDir, "latest.json")
+        if (marker.isFile) return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            runCatching {
+                // Metered gate BEFORE anything touches the disk: a boost batch is a
+                // multi-MB download on exactly the devices that watch their data.
+                val connectivity = app.getSystemService(ConnectivityManager::class.java)
+                if (connectivity?.isActiveNetworkMetered == true) {
+                    Log.i(
+                        TAG,
+                        "Potato Boost auto-run skipped: metered network (retries on an unmetered connection)."
+                    )
+                    return@runCatching
+                }
+                val recommended = PotatoBoostCatalog.forLoaderAndVersion(instance.modLoader, instance.minecraftVersion)
+                if (recommended.isEmpty()) return@runCatching // Vanilla/1.15-: nothing to install, no marker.
+                // Claim the run so a concurrent launch can never double-install.
+                markerDir.mkdirs()
+                marker.writeText(potatoBoostMarkerJson("running", 0, 0))
+                if (instance.settings.potatoBoostApplied) {
+                    // The main pipeline already covered this profile — close the
+                    // marker so later launches skip instantly.
+                    marker.writeText(potatoBoostMarkerJson("already_applied", 0, 0))
+                    return@runCatching
+                }
+                val destDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+                val existing = buildExistingMap(instance.id)
+                val outcome = modCoordinator.installBatch(
+                    targets = recommended.map { it.modrinthSlug to it.displayName },
+                    minecraftVersion = instance.minecraftVersion,
+                    modLoader = instance.modLoader,
+                    resourceKind = ResourceKind.MOD,
+                    destinationDir = destDir,
+                    existingByProjectOrSlug = existing
+                )
+                outcome.installed.forEach { item ->
+                    app.instanceManager.saveTrackedRecord(
+                        instance.id,
+                        TrackedModRecord(
+                            projectId = item.projectId,
+                            slug = item.slug,
+                            fileName = item.fileName,
+                            title = item.title,
+                            versionNumber = item.versionNumber,
+                            kind = ResourceKind.MOD
+                        )
+                    )
+                }
+                val installedSlugs = outcome.installed.map { it.slug }.toSet()
+                val alreadyInstalledLabels = outcome.skipped
+                    .filter { it.second.startsWith("Already") }
+                    .map { it.first }
+                    .toSet()
+                val allRecommendedReady = recommended.all { mod ->
+                    mod.modrinthSlug in installedSlugs || mod.displayName in alreadyInstalledLabels
+                }
+                app.instanceManager.saveInstance(
+                    instance.copy(settings = instance.settings.copy(potatoBoostApplied = allRecommendedReady))
+                )
+                // Video options are deliberately NOT tuned here: the install-time
+                // pipeline does that before the game ever starts, while rewriting
+                // options.txt under a LIVE session would clobber the player's
+                // in-game settings changes the moment Minecraft saves them.
+                marker.writeText(
+                    potatoBoostMarkerJson(
+                        status = if (outcome.failed.isEmpty()) "done" else "partial",
+                        installed = outcome.installed.size,
+                        failed = outcome.failed.size
+                    )
+                )
+                Log.i(
+                    TAG,
+                    "Potato Boost auto-run: ${outcome.installed.size} installed, " +
+                        "${outcome.failed.size} failed on '${instance.name}'."
+                )
+                // The mods list/instance card may be stale in the UI behind the game;
+                // refresh is cheap and keeps the return-to-launcher view honest.
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
+                        installedSlugs = app.instanceManager.loadTrackedRecords(instance.id)
+                            .map { r -> r.slug }.filter { s -> s.isNotBlank() }.toSet()
+                    )
+                }
+            }.onFailure { err ->
+                // "Failures logged but never fatal": close the marker as failed so the
+                // once-per-instance contract still holds, and log for the field report.
+                runCatching { marker.writeText(potatoBoostMarkerJson("failed", 0, 1)) }
+                Log.w(TAG, "Potato Boost auto-run failed (ignored, launch continues): ${err.message}")
+            }
+        }
+    }
+
+    /** Marker JSON for the auto-run, hand-built like BenchmarkRecorder's result file. */
+    private fun potatoBoostMarkerJson(status: String, installed: Int, failed: Int): String =
+        "{\"status\":\"$status\",\"installed\":$installed,\"failed\":$failed," +
+            "\"timestampMs\":${System.currentTimeMillis()}}"
 
     fun openTouchControlsEditor(context: Context) {
         context.startActivity(
@@ -3198,7 +3384,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         if (raw.length <= maxChars) return raw.trim()
         val head = raw.take(1800)
         val tail = raw.takeLast(3800)
-        return "$head\n\n... [middle ${raw.length - 5600} chars omitted] ...\n\n$tail"
+        return "$head\n\n... iddle ${raw.length - 5600} chars omitted] ...\n\n$tail"
     }
 
     fun dismissCrashReport(deleteLogs: Boolean = true) {
