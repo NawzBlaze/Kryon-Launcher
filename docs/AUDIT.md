@@ -25,7 +25,7 @@ versionCode. CI: GitHub Actions (build + unit tests on every PR).
   main-class + missing unlock); CDS/DynamicAgentDumpLocked path hardened.
 - **Performance tiers** with a per-device plan: renderer matrix (Mali weak →
   NG-GL4ES, PowerVR → GL4ES, else MobileGlues), fixed Xms=Xmx heap sized from
-  live free RAM, FSR1 resolution scaling (35–100 %, floor 480×270), uncapped
+  live free RAM, resolution scaling (35–100 %, floor 480×270; FSR1 off), uncapped
   260 FPS engine ceiling (never re-capped at 60).
 - **GC by heap size** (this branch): ≤1 GB / 32-bit → Serial; larger fixed
   heaps → G1 with 35 ms pause target — the root-cause fix for the reported

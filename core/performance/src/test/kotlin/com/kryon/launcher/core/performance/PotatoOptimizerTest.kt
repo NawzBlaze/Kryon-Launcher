@@ -34,7 +34,7 @@ class PotatoOptimizerTest {
         assertEquals(512, plan.recommendedMaxMemoryMb)
         assertTrue(plan.jvmArgs.contains("-Xmx512M"))
         assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
-        // G4: potato renders at 75% (was 50% raw downscale) — FSR1 sharpens.
+        // G4: potato renders at 75% (was 50% raw downscale).
         assertEquals(75, plan.resolutionScalePercent)
         // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
         assertEquals(260, plan.targetFpsCap)
@@ -173,7 +173,7 @@ class PotatoOptimizerTest {
         assertEquals(PerformanceTier.POTATO, plan.tier)
         // Go certification no longer forces GL4ES: Go hardware is 64-bit,
         // API 29+, GLES3-capable, while GL4ES reports GL 2.1 (Sodium refuses
-        // to start, FSR1 disabled). Mali potato still routes to NG-GL4ES.
+        // to start). Mali potato still routes to NG-GL4ES.
         assertEquals(RendererBackend.NG_GL4ES, plan.recommendedRenderer)
     }
 
@@ -204,7 +204,7 @@ class PotatoOptimizerTest {
             PotatoOptimizer.buildPlanForTier(maliPhone, PerformanceTier.HIGH, ModLoader.FABRIC).recommendedRenderer)
 
         // Android Go no longer forces GL4ES (Go = 64-bit/API29+/GLES3; GL4ES's
-        // GL 2.1 blocks Sodium + FSR1) — Mali potato keeps NG-GL4ES.
+        // GL 2.1 blocks Sodium) — Mali potato keeps NG-GL4ES.
         val goMali = maliPhone.copy(isLowRamDevice = true, totalRamMb = 3072, availableRamMb = 1500)
         assertEquals(RendererBackend.NG_GL4ES,
             PotatoOptimizer.buildPlanForTier(goMali, PerformanceTier.POTATO, ModLoader.FABRIC).recommendedRenderer)
@@ -280,7 +280,7 @@ class PotatoOptimizerTest {
         // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
         // emulation is what made Potato bench below expectations on mid-range SoCs.
         assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
-        // G4:75% internal + FSR1 sharp upscale replaces the blurry50% path.
+        // G4:75% internal replaces the blurry50% path.
         assertEquals(75, potatoPlan.resolutionScalePercent)
         assertEquals(260, potatoPlan.targetFpsCap)
 

@@ -130,10 +130,10 @@ object PotatoOptimizer {
                 RendererBackend.NG_GL4ES
             // NOTE: the old `isLowRamDevice -> GL4ES` rule is gone on purpose.
             // Android Go hardware is 64-bit, API 29+, GLES3-capable — but GL4ES
-            // reports GL 2.1, which makes Sodium refuse to start and disables
-            // FSR1, i.e. the rule cost the target class its two biggest FPS
-            // levers while buying only a compatibility wrapper those devices
-            // do not need (the API<29 rule still catches genuine old stacks).
+            // reports GL 2.1, which makes Sodium refuse to start, i.e. the rule
+            // cost the target class its biggest FPS lever while buying only a
+            // compatibility wrapper those devices do not need (the API<29 rule
+            // still catches genuine old stacks).
             // Everything modern gets MobileGlues: GL4ES emulates GL 1.2 on top of
             // GLES and costs 30-50% frame time on current Minecraft. Routing
             // non-Fabric tiers through GL4ES made Balanced bench BELOW High
@@ -194,8 +194,8 @@ object PotatoOptimizer {
         val resolutionScale = when (tier) {
             // G4 (quality first): the old 50% raw downscale + forced coarse mips
             // was visibly blurry ("fake clarity"). Potato now renders at 75% and
-            // MobileGlues sharp-upscales via FSR1 — native-quality textures, most
-            // of the fill-rate win kept.
+            // Android scales the surface up — textures stay readable and most of
+            // the fill-rate win is kept.
             PerformanceTier.POTATO -> 75
             PerformanceTier.LOW -> 55
             // 65% renders ~720p on 1080p phones, giving mid-end mobile GPUs much higher FPS

@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +60,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -217,7 +220,13 @@ fun BedrockControlsOverlay(
         val gameH = runCatching { CallbackBridge.windowHeight }.getOrDefault(720).coerceAtLeast(240)
         val guiScale = computeMinecraftGuiScale(gameW, gameH, configuredGuiScale)
         val hotbarFraction = ((182f * guiScale) / gameW.toFloat()).coerceIn(0.22f, 0.72f)
-        val hotbarWidthDp = overlayWidthDp * hotbarFraction
+        // This overlay sits inside the safe area, which a camera cutout makes narrower
+        // than the game surface and off-centre. Minecraft's hotbar follows the surface.
+        val layoutDirection = LocalLayoutDirection.current
+        val insetLeftPx = WindowInsets.safeDrawing.getLeft(density, layoutDirection)
+        val insetRightPx = WindowInsets.safeDrawing.getRight(density, layoutDirection)
+        val surfaceWidthDp = overlayWidthDp + with(density) { (insetLeftPx + insetRightPx).toDp() }
+        val hotbarWidthDp = surfaceWidthDp * hotbarFraction
         val hotbarHeightDp = (overlayHeightDp * ((24f * guiScale) / gameH.toFloat())).coerceIn(36.dp, 60.dp)
         val haptic = LocalHapticFeedback.current
 
@@ -235,7 +244,10 @@ fun BedrockControlsOverlay(
                     // Offset right by half of (button + spacing) so the hotbar strip stays dead-center!
                     .offset(x = (hotbarHeightDp + 6.dp) / 2f)
                     .offset {
-                        IntOffset(hotbarSlot.offsetX.roundToInt(), hotbarSlot.offsetY.roundToInt())
+                        IntOffset(
+                            (insetRightPx - insetLeftPx) / 2 + hotbarSlot.offsetX.roundToInt(),
+                            hotbarSlot.offsetY.roundToInt()
+                        )
                     }
                     .alpha(hotbarSlot.opacity.coerceIn(0.10f, 1.0f))
                     .then(if (editMode) hudDragModifier("hotbar") else Modifier)

@@ -1,0 +1,56 @@
+package com.kryon.launcher.core.runtime
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class MobileGluesConfigTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private fun values(vendor: String) =
+        Json.parseToJsonElement(MobileGluesConfig.json(vendor)).jsonObject
+            .mapValues { it.value.jsonPrimitive }
+
+    @Test
+    fun `every value is an integer because MobileGlues ignores anything else`() {
+        values("ADRENO").forEach { (key, value: JsonPrimitive) ->
+            assertNotNull("$key must be an integer, was $value", value.content.toIntOrNull())
+            assertTrue("$key must not be a string", !value.isString)
+        }
+    }
+
+    @Test
+    fun `FSR1 is off and the ANGLE and NoError keys use the names MobileGlues reads`() {
+        val config = values("ADRENO")
+        assertEquals(0, config.getValue("fsr1Setting").int)
+        assertEquals(0, config.getValue("enableANGLE").int)
+        assertEquals(0, config.getValue("enableNoError").int)
+    }
+
+    @Test
+    fun `timer query follows the GPU family`() {
+        for (vendor in listOf("ADRENO", "XCLIPSE", "MALI")) {
+            assertEquals(vendor, 1, values(vendor).getValue("enableExtTimerQuery").int)
+        }
+        assertEquals(0, values("POWERVR").getValue("enableExtTimerQuery").int)
+        assertEquals(0, values("").getValue("enableExtTimerQuery").int)
+    }
+
+    @Test
+    fun `write creates the directory and the config file`() {
+        val dir = File(tempFolder.root, "mobileglues")
+        MobileGluesConfig.write(dir, "MALI")
+        assertEquals(MobileGluesConfig.json("MALI"), File(dir, "config.json").readText())
+    }
+}

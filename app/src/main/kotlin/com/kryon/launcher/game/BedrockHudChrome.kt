@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -106,6 +108,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -473,105 +476,75 @@ fun BoxScope.BedrockQuickMenu(
     onExitGame: () -> Unit
 ) {
     var showGamemode by remember { mutableStateOf(false) }
+    // Scrim: a tap outside the panel closes it instead of reaching the game.
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .background(Color(0x66000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+    )
     Surface(
-        color = Color(0xF2111827),
+        color = Color(0xFF111827),
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 44.dp)
-            .width(300.dp)
+            .align(Alignment.Center)
+            .padding(8.dp)
+            .widthIn(max = 468.dp)
+            .fillMaxWidth()
             .border(1.dp, Color(0x3364748B), RoundedCornerShape(20.dp))
             .shadow(18.dp, RoundedCornerShape(20.dp), clip = false)
     ) {
+        // A landscape phone is only ~360 dp tall: three columns keep the whole menu
+        // on screen, and it scrolls if a smaller window still cannot hold it.
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (!showGamemode) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (showGamemode) {
+                    QuickHeaderButton(Icons.Default.KeyboardArrowLeft, "Back") { showGamemode = false }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
-                    text = "QUICK ACTIONS",
+                    text = if (showGamemode) "GAME MODE" else "QUICK ACTIONS",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFFF8FAFC),
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.4.sp,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)
+                    modifier = Modifier.weight(1f).padding(start = 2.dp)
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color(0x14FFFFFF))
-                )
+                QuickHeaderButton(Icons.Default.Close, "Close menu", onDismiss)
             }
             if (showGamemode) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Surface(
-                        onClick = { showGamemode = false },
-                        color = Color(0x12FFFFFF),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.KeyboardArrowLeft,
-                                contentDescription = "Back",
-                                tint = Color(0xFFCBD5E1),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "GAME MODE",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFF8FAFC),
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.4.sp
-                    )
-                }
                 Text(
                     text = "Runs through in-game chat — singleplayer worlds.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0x4D94A3B8),
+                    color = Color(0xFF94A3B8),
                     modifier = Modifier.padding(start = 2.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickGridTile(
-                        icon = Icons.Default.Favorite,
-                        label = "Survival",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onDismiss()
-                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode survival")
-                    }
-                    QuickGridTile(
-                        icon = Icons.Default.Star,
-                        label = "Creative",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onDismiss()
-                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode creative")
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickGridTile(
-                        icon = Icons.Default.Map,
-                        label = "Adventure",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onDismiss()
-                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode adventure")
-                    }
-                    QuickGridTile(
-                        icon = Icons.Default.Visibility,
-                        label = "Spectator",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onDismiss()
-                        runChatCommand(hostBridgeLoaded, commandScope, "gamemode spectator")
+                val modes = listOf(
+                    Triple(Icons.Default.Favorite, "Survival", "gamemode survival"),
+                    Triple(Icons.Default.Star, "Creative", "gamemode creative"),
+                    Triple(Icons.Default.Map, "Adventure", "gamemode adventure"),
+                    Triple(Icons.Default.Visibility, "Spectator", "gamemode spectator")
+                )
+                modes.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { (icon, label, command) ->
+                            QuickGridTile(icon = icon, label = label, modifier = Modifier.weight(1f)) {
+                                onDismiss()
+                                runChatCommand(hostBridgeLoaded, commandScope, command)
+                            }
+                        }
                     }
                 }
             } else {
@@ -595,8 +568,6 @@ fun BoxScope.BedrockQuickMenu(
                             CallbackBridge.sendKeyPress(GLFW_KEY_F5, false)
                         }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
                         icon = Icons.Default.SwapHoriz,
                         label = "Offhand (F)",
@@ -608,13 +579,6 @@ fun BoxScope.BedrockQuickMenu(
                             CallbackBridge.sendKeyPress(GLFW_KEY_F, false)
                         }
                     }
-                    QuickGridTile(
-                        icon = Icons.Default.Gamepad,
-                        label = if (layoutConfig.useJoystick) "Use D-Pad" else "Use Joystick",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onToggleMovementStyle()
-                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickGridTile(
@@ -624,6 +588,13 @@ fun BoxScope.BedrockQuickMenu(
                         modifier = Modifier.weight(1f)
                     ) {
                         onToggleControls()
+                    }
+                    QuickGridTile(
+                        icon = Icons.Default.Gamepad,
+                        label = if (layoutConfig.useJoystick) "Use D-Pad" else "Use Joystick",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onToggleMovementStyle()
                     }
                     QuickGridTile(
                         icon = Icons.Default.Tune,
@@ -652,38 +623,49 @@ fun BoxScope.BedrockQuickMenu(
                         onDismiss()
                         onToggleConsole()
                     }
+                    // Opens the game-mode page; the command itself runs after the
+                    // menu closes, on the caller's long-lived scope.
+                    QuickGridTile(
+                        icon = Icons.Default.Refresh,
+                        label = "Game mode",
+                        trailing = true,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        showGamemode = true
+                    }
                 }
                 // Live look-sensitivity ±0.1x (the full slider lives in the
                 // HUD editor; this is the mid-game kam/jyada control). Same
                 // 0.1–5.0 clamp the touch path enforces; rounded to 1 decimal
                 // so the stored value never drifts (0.30000000000000004).
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     QuickGridTile(
                         icon = Icons.Default.Remove,
-                        label = "Look − ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                        label = "Slower",
                         modifier = Modifier.weight(1f)
                     ) {
                         val next = (layoutConfig.lookSensitivity - 0.1f).coerceIn(0.1f, 5.0f)
                         onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
                     }
+                    Text(
+                        text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFF1F5F9),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
                     QuickGridTile(
                         icon = Icons.Default.Add,
-                        label = "Look + ${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                        label = "Faster",
                         modifier = Modifier.weight(1f)
                     ) {
                         val next = (layoutConfig.lookSensitivity + 0.1f).coerceIn(0.1f, 5.0f)
                         onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
                     }
-                }
-                // Opens the game-mode page; the command itself runs after the
-                // menu closes, on the caller's long-lived scope.
-                QuickGridTile(
-                    icon = Icons.Default.Refresh,
-                    label = "Game mode",
-                    trailing = true,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    showGamemode = true
                 }
                 QuickGridTile(
                     icon = Icons.AutoMirrored.Filled.ExitToApp,
@@ -696,6 +678,26 @@ fun BoxScope.BedrockQuickMenu(
                 }
             }
         }
+    }
+}
+
+/** Small round button for the menu's title row (back, close). */
+@Composable
+private fun QuickHeaderButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x12FFFFFF))
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = Color(0xFFCBD5E1),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 

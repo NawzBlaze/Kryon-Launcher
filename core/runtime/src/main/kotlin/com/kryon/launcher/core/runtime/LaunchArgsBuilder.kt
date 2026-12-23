@@ -345,7 +345,7 @@ object LaunchArgsBuilder {
                     // LIBGL_MIPMAP is deliberately NOT set: forcing the largest
                     // mip level (3) was a blur trick that traded image quality for
                     // GPU bandwidth (G4 — quality preservation). gl4es auto mips
-                    // keep textures sharp; fill-rate wins come from FSR1 render
+                    // keep textures sharp; fill-rate wins come from render
                     // scale and the renderer matrix instead.
                     put("LIBGL_NOERROR", "1")
                     put("LIBGL_NOINTOVLHACK", "1")
