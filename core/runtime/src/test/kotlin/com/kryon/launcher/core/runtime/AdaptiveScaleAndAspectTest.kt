@@ -17,7 +17,8 @@ class AdaptiveScaleAndAspectTest {
     @Test
     fun `thermal cap is a no-op when already at or below it`() {
         val controller = DynamicScaleController(ceilingPercent = 60)
-        assertNull(controller.applyThermalCap(55))
+        // Cap above the user's own ceiling clamps down to the ceiling: no step.
+        assertNull(controller.applyThermalCap(65))
         assertEquals(60, controller.currentPercent)
     }
 
@@ -30,7 +31,7 @@ class AdaptiveScaleAndAspectTest {
         assertEquals(60, controller.currentPercent) // stopped at thermal cap
         controller.clearThermalCap()
         repeat(8) { controller.onSample(10.0) }
-        assertEquals(75, controller.currentPercent) // recovers once cooling (two up-steps)
+        assertEquals(70, controller.currentPercent) // recovers once cooling (60 -> 65 -> 70)
     }
 
     @Test

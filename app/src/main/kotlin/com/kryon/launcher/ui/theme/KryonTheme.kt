@@ -177,7 +177,9 @@ data class KryonMotion(val reduced: Boolean = false) {
     val easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
     val pressSpring = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
     fun <T> tween(durationMillis: Int = if (reduced) 0 else 300): TweenSpec<T> =
-        tween(durationMillis = durationMillis, easing = easing)
+        // Fully qualified: the unqualified name would resolve to this member
+        // and recurse forever.
+        androidx.compose.animation.core.tween(durationMillis = durationMillis, easing = easing)
 }
 
 val LocalKryonMotion = staticCompositionLocalOf { KryonMotion() }
