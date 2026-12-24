@@ -192,70 +192,39 @@ private val BOOT_TIPS = listOf(
 )
 
 @Composable
-private fun BootAurora() {
-    // Drifting emerald/teal light over the dark backdrop — depth without a
-    // flat gradient blob. The phase loops slowly so the light never jolts.
-    val transition = rememberInfiniteTransition(label = "bootAurora")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing)
-        ),
-        label = "auroraPhase"
-    )
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        // Two soft radial glows, orbiting slowly around the upper half.
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF10B981).copy(alpha = 0.14f), Color.Transparent),
-                radius = w * 0.55f
-            ),
-            radius = w * 0.55f,
-            center = Offset((w * (0.25f + 0.15f * kotlin.math.cos(phase * 2f * Math.PI).toFloat())), h * 0.18f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF2DD4BF).copy(alpha = 0.10f), Color.Transparent),
-                radius = w * 0.45f
-            ),
-            radius = w * 0.45f,
-            center = Offset((w * (0.75f + 0.12f * kotlin.math.sin(phase * 2f * Math.PI).toFloat())), h * 0.32f)
-        )
-        // Faint pixel grid — the Minecraft touch, kept very low contrast.
-        val cell = 40.dp.toPx()
-        val line = Color(0xFFFFFFFF).copy(alpha = 0.022f)
-        var x = 0f
-        while (x <= w) {
-            drawLine(line, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
-            x += cell
-        }
-        var y = 0f
-        while (y <= h) {
-            drawLine(line, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1f)
-            y += cell
-        }
-        // Rising dust: deterministic pseudo-random motes drifting upward.
-        // The phase wraps them from bottom to top so the field never empties.
-        repeat(26) { i ->
-            var state = (i + 1) * 2654435761L
-            state = state * 6364136223846793005L + 1442695040888963407L
-            val px = ((state ushr 33) % 1000L).toFloat() / 1000f
-            state = state * 6364136223846793005L + 1442695040888963407L
-            val speed = 0.35f + ((state ushr 33) % 100L).toFloat() / 140f
-            state = state * 6364136223846793005L + 1442695040888963407L
-            val wobblePhase = ((state ushr 33) % 628L).toFloat() / 100f
-            val alpha = 0.05f + ((i * 37) % 10).toFloat() / 100f
-            val py = 1f - ((phase * speed + px * 0.37f) % 1.0f)
-            val dotX = ((px + 0.012f * kotlin.math.sin(phase * 6f + wobblePhase).toFloat()) * w)
-            val dotY = py * h
-            drawRect(
-                color = if (i % 3 == 0) Color(0xFF6EE7B7).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
-                topLeft = Offset(dotX, dotY),
-                size = androidx.compose.ui.geometry.Size(2.5f, 2.5f)
+private fun BootBackdrop() {
+    // Static backdrop: one vertical light wash over the dark base plus the
+    // faint pixel grid. Deliberately NOT animated — the boot screen draws
+    // under a long JVM load and a per-frame recomposing Canvas was the
+    // crash source on the field unit (main-thread draw exception).
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF143824).copy(alpha = 0.45f),
+                        Color.Transparent,
+                        Color(0xFF0B1220).copy(alpha = 0.35f)
+                    ),
+                    startY = 0f,
+                    endY = 1200f
+                )
             )
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cell = 40.dp.toPx()
+            val line = Color(0xFFFFFFFF).copy(alpha = 0.022f)
+            var x = 0f
+            while (x <= size.width) {
+                drawLine(line, start = Offset(x, 0f), end = Offset(x, size.height), strokeWidth = 1f)
+                x += cell
+            }
+            var y = 0f
+            while (y <= size.height) {
+                drawLine(line, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
+                y += cell
+            }
         }
     }
 }
@@ -336,7 +305,7 @@ fun GameBootOverlay(
             .background(HudPalette.InkVoid)
             .alpha(alpha)
     ) {
-        BootAurora()
+        BootBackdrop()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -560,7 +529,7 @@ fun GameBootOverlay(
                                 val sweep = (shimmer * 0.5f + 0.5f) * segment
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(completedFraction + sweep)
+                                        .fillMaxWidth((completedFraction + sweep).coerceIn(0f, 1f))
                                         .fillMaxHeight()
                                         .alpha(0.35f)
                                         .background(HudPalette.Mint)
