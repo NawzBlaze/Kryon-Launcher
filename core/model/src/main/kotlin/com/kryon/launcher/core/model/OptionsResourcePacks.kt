@@ -21,7 +21,7 @@ object OptionsResourcePacks {
     }
 
     private fun format(entries: List<String>): String =
-        entries.joinToString(separator = ",", prefix = "resourcePacks:[\"", postfix = "\"]") { "\"$it\"" }
+        entries.joinToString(separator = "\",\"", prefix = "resourcePacks:[\"", postfix = "\"]")
 
     /**
      * Enable [packFileName] (a zip in `resourcepacks/`, or a bare folder
