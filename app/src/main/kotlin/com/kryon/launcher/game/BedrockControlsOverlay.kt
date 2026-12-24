@@ -28,13 +28,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.ControlCamera
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -482,7 +482,7 @@ fun BedrockControlsOverlay(
                     .then(hudDragModifier("attack"))
             ) {
                 BedrockHoldAction(
-                    icon = Icons.Default.SportsEsports,
+                    icon = Icons.Default.Build,
                     label = "Attack / Mine",
                     size = btnSize * attackSlot.scale,
                     enabled = !editMode,
@@ -509,7 +509,7 @@ fun BedrockControlsOverlay(
                     .then(hudDragModifier("use"))
             ) {
                 BedrockHoldAction(
-                    icon = Icons.Default.ControlCamera,
+                    icon = Icons.Default.PanTool,
                     label = "Use / Place",
                     size = secondaryBtnSize * useSlot.scale,
                     enabled = !editMode,
@@ -1048,16 +1048,13 @@ private fun BedrockCrouchAction(
     }
 }
 
-private fun shortHudLabel(label: String): String = when {
-    label.startsWith("Attack", ignoreCase = true) -> "ATK"
-    label.startsWith("Use", ignoreCase = true) -> "USE"
-    label.startsWith("Jump", ignoreCase = true) -> "JMP"
-    label.startsWith("Sneak", ignoreCase = true) -> "SNK"
-    label.startsWith("Sprint", ignoreCase = true) -> "RUN"
-    label.startsWith("Offhand", ignoreCase = true) -> "SWAP"
-    label.startsWith("Voice", ignoreCase = true) -> "MIC"
-    else -> label.take(4).uppercase()
-}
+/**
+ * The button's word, not an abbreviation. Players scanning the HUD at a
+ * glance should read "Attack" and "Use", not guess what ATK/USE mean.
+ * Multi-word labels ("Attack / Mine") show their first word.
+ */
+private fun shortHudLabel(label: String): String =
+    label.substringBefore('/').substringBefore('(').trim().ifBlank { label }
 
 @Composable
 private fun BedrockHoldAction(

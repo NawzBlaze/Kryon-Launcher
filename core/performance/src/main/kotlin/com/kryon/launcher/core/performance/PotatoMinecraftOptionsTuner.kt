@@ -60,6 +60,15 @@ object PotatoMinecraftOptionsTuner {
         /** Wins over the tier default so callers (e.g. instance FPS settings) can override it. */
         maxFpsOverride: Int? = null,
         /**
+         * Panel refresh rate (Hz) the game should be paced to. Uncapped
+         * (260) rendering swings FPS with scene complexity — bursts then
+         * drops every second. Pacing `maxFps` to the refresh rate makes
+         * the frame stream steady at the display's own cadence, which is
+         * also the peak FPS the panel can show. Null = unknown panel,
+         * keep the 260 engine ceiling.
+         */
+        refreshRateHz: Int? = null,
+        /**
          * When true, writes `autoJump:true` to options.txt (MCPE-style auto-jump on 1-block
          * obstacles). When false, the key is left untouched so the user's existing setting is
          * preserved. The `autoJump` key exists in MC 1.11+.
@@ -105,6 +114,9 @@ object PotatoMinecraftOptionsTuner {
         // spare get the vanilla default (4). Small-RAM devices keep the lean
         // value (VRAM headroom matters more there).
         val mipmapLevels = if ((deviceTotalRamMb ?: 0) >= 4000) "4" else "2"
+        // Pace to the panel, never above the user override; 260 only when
+        // the refresh rate is unknown (pre-probe devices).
+        val pacedMaxFps = minOf(refreshRateHz?.coerceIn(30, 240) ?: 260, maxFpsOverride ?: 260)
         val renderDistance = renderDistanceFor(tier, deviceTotalRamMb)
 
         val tuned = when (tier) {
@@ -125,9 +137,9 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", mipmapLevels)
                 if (modern) put("entityDistanceScaling", "0.5")
                 put("enableVsync", "false")
-                // Uncapped (260 = engine ceiling, was 60): MC renders whatever the GPU
-                // can do; weak GPUs run below it anyway, mid-end SoCs no longer starve.
-                put("maxFps", (maxFpsOverride ?: 260).toString())
+                // Paced to the panel refresh rate (see pacedMaxFps): steady frames,
+                // no burst/drop swings. Weak GPUs simply run below the cap.
+                put("maxFps", pacedMaxFps.toString())
                 // 0 = Threaded (wiki: chunk sections build in parallel, non-blocking —
                 // the smoothest frame pacing;2 = Fully Blocking would pre-empt frames).
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
@@ -161,7 +173,7 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", mipmapLevels)
                 if (modern) put("entityDistanceScaling", "0.75")
                 put("enableVsync", "false")
-                put("maxFps", (maxFpsOverride ?: 260).toString())
+                put("maxFps", pacedMaxFps.toString())
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")
                 put("bobView", "false")
                 if (modern) {
@@ -193,7 +205,7 @@ object PotatoMinecraftOptionsTuner {
                 put("mipmapLevels", mipmapLevels)
                 if (modern) put("entityDistanceScaling", "0.6")
                 put("enableVsync", "false")
-                put("maxFps", (maxFpsOverride ?: 260).toString())
+                put("maxFps", pacedMaxFps.toString())
                 // Chunk rebuilds pre-empting frames is the #1 stutter source on 3-4 core CPUs
                 // during exploration. Previously only Potato/Low had this; Balanced on a 4 GB
                 // phone targeting 60 FPS needs it just as much — the CPU is the bottleneck,
@@ -225,7 +237,7 @@ object PotatoMinecraftOptionsTuner {
                 put("entityShadows", "true")
                 put("mipmapLevels", if (midRange) "3" else "4")
                 put("enableVsync", "false")
-                put("maxFps", (maxFpsOverride ?: 260).toString())
+                put("maxFps", pacedMaxFps.toString())
                 put("narrator", "0")
                 put("tutorialStep", "none")
                 put("pauseOnLostFocus", "true")

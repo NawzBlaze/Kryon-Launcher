@@ -89,7 +89,14 @@ data class DeviceProfile(
      * probe yet. Renderer routing uses it to keep MobileGlues (needs GLES
      * 3.1+) off stacks that cannot host it.
      */
-    val gpuGlEsVersion: Int = 0
+    val gpuGlEsVersion: Int = 0,
+    /**
+     * Fastest refresh rate the panel offers at its current resolution
+     * (60/90/120/144 Hz). The video-options tuner paces `maxFps` to this
+     * so the game renders a steady stream of frames instead of
+     * unthrottled bursts that read as drops every second.
+     */
+    val refreshRateHz: Int = 60
 )
 
 @Serializable

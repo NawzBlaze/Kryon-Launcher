@@ -184,7 +184,7 @@ fun SettingsScreen(
 
         // Kryon 1.0: adaptive engine summary (GPU class, score, scale, thermal).
         item {
-            AdaptivePerformanceCard(state.adaptiveProfile)
+            AdaptivePerformanceCard(state.adaptiveProfile, refreshRateHz = state.deviceProfile?.refreshRateHz)
         }
 
         // Accounts Section

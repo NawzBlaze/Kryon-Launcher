@@ -31,8 +31,10 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -356,7 +358,7 @@ fun BoxScope.GameKeyboardBar(
                 ) { submitInput() }
                 // Always reachable: if the system IME never shows (immersive mode, broken
                 // keyboards), one tap switches to the built-in soft keyboard in every state.
-                SmallHudPill("Mini") { useSystemIme = false }
+                CompactBarIconBtn(Icons.Default.Keyboard, "Built-in keyboard") { useSystemIme = false }
                 CompactBarIconBtn(Icons.Default.MoreHoriz, "More Keys") {
                     showExtraKeys = !showExtraKeys
                 }
@@ -426,173 +428,190 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
     val widthFraction = (0.76f * keyboardScale).coerceIn(0.56f, 0.96f)
     val keyHeight = (33f * keyboardScale).coerceIn(25f, 44f)
     CompositionLocalProvider(LocalKeyboardKeyHeightDp provides keyHeight) {
-    Surface(
-        color = HudPalette.InkEC,
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-            .padding(bottom = 8.dp)
-            .fillMaxWidth(widthFraction)
-            .widthIn(min = 310.dp, max = 660.dp)
-            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(18.dp))
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+        Surface(
+            color = HudPalette.InkEC,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .padding(bottom = 8.dp)
+                .fillMaxWidth(widthFraction)
+                .widthIn(min = 310.dp, max = 660.dp)
+                .border(1.dp, HudPalette.Sky66, RoundedCornerShape(18.dp))
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        detectDragGestures { _, dragAmount ->
-                            onDragOffset(dragAmount.x, dragAmount.y)
-                        }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = "⠿ Keyboard",
-                    color = HudPalette.Slate400,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                SmallHudPill("A-", bgColor = HudPalette.Slate70055) {
-                    onResizeKeyboard((keyboardScale - 0.10f).coerceIn(0.70f, 1.35f))
+                // Header: drag handle + quick actions. Keyboard size is a
+                // line control on its own row, not +/- pills.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            detectDragGestures { _, dragAmount ->
+                                onDragOffset(dragAmount.x, dragAmount.y)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "\u283F",
+                        color = HudPalette.Slate400,
+                        fontSize = 16.sp,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
+                    Text(
+                        text = "Keyboard",
+                        color = HudPalette.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SmallHudPill("Clear", bgColor = HudPalette.Danger66, textColor = HudPalette.RoseTint, onClick = onClearAll)
+                    SmallHudPill("Paste", bgColor = HudPalette.SlateBlue80066, onClick = onPaste)
+                    SmallHudPill("System", bgColor = HudPalette.Slate70055, onClick = onSwitchToSystemIme)
+                    SmallHudPill("Done", bgColor = HudPalette.EmeraldCC, textColor = Color.Black, onClick = onClose)
                 }
-                Text(
-                    text = "${(keyboardScale * 100).roundToInt()}%",
-                    color = HudPalette.Slate400,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                SmallHudPill("A+", bgColor = HudPalette.Slate70055) {
-                    onResizeKeyboard((keyboardScale + 0.10f).coerceIn(0.70f, 1.35f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Size",
+                        color = HudPalette.Slate400,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Slider(
+                        value = keyboardScale.coerceIn(0.70f, 1.35f),
+                        onValueChange = { onResizeKeyboard(it.coerceIn(0.70f, 1.35f)) },
+                        valueRange = 0.70f..1.35f,
+                        steps = 6,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${(keyboardScale * 100).roundToInt()}%",
+                        color = HudPalette.Slate400,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.widthIn(min = 40.dp)
+                    )
                 }
-                SmallHudPill("Clear", bgColor = HudPalette.Danger66, textColor = HudPalette.RoseTint, onClick = onClearAll)
-                SmallHudPill("Paste", bgColor = HudPalette.SlateBlue80066, onClick = onPaste)
-                SmallHudPill("Sys", bgColor = HudPalette.Slate70055, onClick = onSwitchToSystemIme)
-                SmallHudPill("Done", bgColor = HudPalette.EmeraldCC, textColor = Color.Black, onClick = onClose)
-            }
 
-            if (layer == KeyboardLayer.ALPHA) {
-                val row1 = if (upper) {
-                    listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", ":")
+                if (layer == KeyboardLayer.ALPHA) {
+                    // Standard QWERTY: 10 / 10+backspace / 9 / shift+9 / function row.
+                    val row1 = if (upper) {
+                        listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")")
+                    } else {
+                        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+                    }
+                    KeyRow(row1, onChar)
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p").forEach { key ->
+                            val ch = if (upper) key.uppercase()[0] else key[0]
+                            MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                        }
+                        RepeatableKeyButton(
+                            label = "\u232B",
+                            bgColor = HudPalette.Danger88,
+                            modifier = Modifier.weight(1.45f),
+                            onRepeat = { onTapKey(KEY_BACKSPACE) }
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("a", "s", "d", "f", "g", "h", "j", "k", "l").forEach { key ->
+                            val ch = if (upper) key.uppercase()[0] else key[0]
+                            MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val shiftLabel = when (shiftState) {
+                            KeyboardShiftState.OFF -> "\u21E7"
+                            KeyboardShiftState.ONCE -> "\u21E7 1"
+                            KeyboardShiftState.CAPS_LOCK -> "CAPS"
+                        }
+                        MiniKeyButton(
+                            label = shiftLabel,
+                            bgColor = if (upper) HudPalette.SkyCC else HudPalette.Slate70066,
+                            textColor = if (upper) Color.Black else HudPalette.TextPrimary,
+                            modifier = Modifier.weight(1.45f),
+                            onClick = onCycleShift
+                        )
+                        listOf("z", "x", "c", "v", "b", "n", "m", ",", ".").forEach { key ->
+                            val ch = if (upper && key[0].isLetter()) key.uppercase()[0] else key[0]
+                            MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                        }
+                    }
                 } else {
-                    listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ",", "-")
-                }
-                KeyRow(row1, onChar)
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p").forEach { key ->
-                        val ch = if (upper) key.uppercase()[0] else key[0]
-                        MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                    // Symbol layer: punctuation, brackets, digits — same
+                    // geometry as the letter layer so thumbs stay put.
+                    KeyRow(listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "0"), onChar)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("-", "/", ":", ";", ".", ",", "?", "!", "+").forEach { key ->
+                            MiniKeyButton(key, Modifier.weight(1f)) { onChar(key[0]) }
+                        }
+                        RepeatableKeyButton(
+                            label = "\u232B",
+                            bgColor = HudPalette.Danger88,
+                            modifier = Modifier.weight(1.45f),
+                            onRepeat = { onTapKey(KEY_BACKSPACE) }
+                        )
                     }
-                    RepeatableKeyButton(
-                        label = "⌫",
-                        bgColor = HudPalette.Danger88,
-                        modifier = Modifier.weight(1.45f),
-                        onRepeat = { onTapKey(KEY_BACKSPACE) }
-                    )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "/").forEach { key ->
-                        val ch = if (upper && key[0].isLetter()) key.uppercase()[0] else key[0]
-                        MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
-                    }
+                    KeyRow(listOf("[", "]", "{", "}", "<", ">", "=", "+", "_", "|", "`", "~"), onChar)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val shiftLabel = when (shiftState) {
-                        KeyboardShiftState.OFF -> "⇧"
-                        KeyboardShiftState.ONCE -> "⇧ 1"
-                        KeyboardShiftState.CAPS_LOCK -> "⇪ CAPS"
-                    }
                     MiniKeyButton(
-                        label = shiftLabel,
-                        bgColor = if (upper) HudPalette.SkyCC else HudPalette.Slate70066,
-                        textColor = if (upper) Color.Black else HudPalette.TextPrimary,
-                        modifier = Modifier.weight(1.45f),
-                        onClick = onCycleShift
-                    )
-                    listOf("z", "x", "c", "v", "b", "n", "m", "_").forEach { key ->
-                        val ch = if (upper && key[0].isLetter()) key.uppercase()[0] else key[0]
-                        MiniKeyButton(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
-                    }
-                    MiniKeyButton(
-                        label = "Tab",
+                        label = if (layer == KeyboardLayer.ALPHA) "?123" else "ABC",
                         bgColor = HudPalette.SlateBlue80066,
-                        modifier = Modifier.weight(1.3f),
-                        onClick = { onTapKey(KEY_TAB) }
+                        modifier = Modifier.weight(1.35f),
+                        onClick = onToggleLayer
                     )
-                }
-            } else {
-                KeyRow(listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_"), onChar)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("-", "+", "=", "/", "\\", "|", "~", "`", "?", "!").forEach { key ->
-                        MiniKeyButton(key, Modifier.weight(1f)) { onChar(key[0]) }
-                    }
+                    MiniKeyButton(
+                        label = "Esc",
+                        bgColor = HudPalette.Slate70066,
+                        modifier = Modifier.weight(1.1f),
+                        onClick = {
+                            onTapKey(KEY_ESCAPE)
+                            onClose()
+                        }
+                    )
                     RepeatableKeyButton(
-                        label = "⌫",
-                        bgColor = HudPalette.Danger88,
-                        modifier = Modifier.weight(1.45f),
-                        onRepeat = { onTapKey(KEY_BACKSPACE) }
+                        label = "\u2190",
+                        bgColor = HudPalette.Slate70066,
+                        modifier = Modifier.weight(1f),
+                        onRepeat = { onTapKey(KEY_LEFT) }
+                    )
+                    MiniKeyButton(
+                        label = "Space",
+                        modifier = Modifier.weight(3.2f),
+                        onClick = { onChar(' ') }
+                    )
+                    RepeatableKeyButton(
+                        label = "\u2192",
+                        bgColor = HudPalette.Slate70066,
+                        modifier = Modifier.weight(1f),
+                        onRepeat = { onTapKey(KEY_RIGHT) }
+                    )
+                    MiniKeyButton(
+                        label = "Send",
+                        bgColor = HudPalette.EmeraldCC,
+                        textColor = Color.Black,
+                        icon = Icons.AutoMirrored.Filled.Send,
+                        modifier = Modifier.weight(1.55f),
+                        onClick = {
+                            onTapKey(KEY_ENTER)
+                            onClose()
+                        }
                     )
                 }
-                KeyRow(listOf("[", "]", "{", "}", "<", ">", ";", ":", "'", "\""), onChar)
-                KeyRow(listOf(",", ".", "/", ":", "-", "_", "@", "#", "*", "+"), onChar)
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                MiniKeyButton(
-                    label = if (layer == KeyboardLayer.ALPHA) "?123" else "ABC",
-                    bgColor = HudPalette.SlateBlue80066,
-                    modifier = Modifier.weight(1.35f),
-                    onClick = onToggleLayer
-                )
-                MiniKeyButton(
-                    label = "Esc",
-                    bgColor = HudPalette.Slate70066,
-                    modifier = Modifier.weight(1.1f),
-                    onClick = {
-                        onTapKey(KEY_ESCAPE)
-                        onClose()
-                    }
-                )
-                RepeatableKeyButton(
-                    label = "←",
-                    bgColor = HudPalette.Slate70066,
-                    modifier = Modifier.weight(1f),
-                    onRepeat = { onTapKey(KEY_LEFT) }
-                )
-                MiniKeyButton(
-                    label = "Space",
-                    modifier = Modifier.weight(3.2f),
-                    onClick = { onChar(' ') }
-                )
-                RepeatableKeyButton(
-                    label = "→",
-                    bgColor = HudPalette.Slate70066,
-                    modifier = Modifier.weight(1f),
-                    onRepeat = { onTapKey(KEY_RIGHT) }
-                )
-                MiniKeyButton(
-                    label = "Send",
-                    bgColor = HudPalette.EmeraldCC,
-                    textColor = Color.Black,
-                    icon = Icons.AutoMirrored.Filled.Send,
-                    modifier = Modifier.weight(1.55f),
-                    onClick = {
-                        onTapKey(KEY_ENTER)
-                        onClose()
-                    }
-                )
             }
         }
-    }
     }
 }
 
@@ -618,14 +637,27 @@ private fun MiniKeyButton(
     onClick: () -> Unit
 ) {
     val keyHeight = LocalKeyboardKeyHeightDp.current
+    var pressed by remember { mutableStateOf(false) }
+    val onClickStable by rememberUpdatedState(onClick)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(keyHeight.dp)
             .clip(RoundedCornerShape(7.dp))
-            .background(bgColor)
+            .background(if (pressed) HudPalette.Slate600 else bgColor)
             .border(0.6.dp, HudPalette.Slate4004D, RoundedCornerShape(7.dp))
-            .clickable(onClick = onClick)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        pressed = false
+                    }
+                    onClickStable()
+                }
+            }
     ) {
         if (icon != null) {
             // Icon + label keys (e.g. the green Send key): a paper-plane glyph reads

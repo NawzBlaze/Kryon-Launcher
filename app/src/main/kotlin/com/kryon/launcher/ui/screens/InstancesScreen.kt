@@ -439,20 +439,26 @@ fun InstancesScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
+                                    text = tierChipPlans[tier]?.let { "${it.resolutionScalePercent}%" } ?: "—",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                Text(
                                     text = tierChipPlans[tier]?.let { t ->
-                                        if (t.targetFpsCap >= 260) {
-                                            "${t.resolutionScalePercent}% • No FPS cap"
-                                        } else {
-                                            "${t.resolutionScalePercent}% • ≤${t.targetFpsCap} FPS"
-                                        }
+                                        if (t.targetFpsCap >= 260) "Uncapped" else "≤${t.targetFpsCap} FPS"
                                     } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                     color = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     }
                                 )
                             }
