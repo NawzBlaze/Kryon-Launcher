@@ -50,6 +50,36 @@ class DynamicScaleControllerTest {
     }
 
     @Test
+    fun `60 Hz panel gives resolution back when frames beat the panel rate`() {
+        // Regression: fixed 13 ms fast threshold was unreachable on a 60 Hz
+        // panel (16.7 ms floor), so DRS never climbed after a dip. With
+        // targetFrameMs = 1000/60 the fast band is 13.7 ms and headroom
+        // (e.g. 10 ms frames on a light scene) restores the scale.
+        val c = DynamicScaleController(ceilingPercent = 75, targetFrameMs = 1000.0 / 60)
+        c.resumeAt(60)
+        repeat(3) { assertNull(c.onSample(10.0)) }
+        assertEquals(65, c.onSample(10.0))
+    }
+
+    @Test
+    fun `60 Hz panel does not step down at a steady panel rate`() {
+        // 16.7 ms is exactly the 60 Hz budget: slow threshold is 19.2 ms.
+        val c = DynamicScaleController(ceilingPercent = 75, targetFrameMs = 1000.0 / 60)
+        repeat(30) { assertNull(c.onSample(1000.0 / 60)) }
+        assertEquals(75, c.currentPercent)
+    }
+
+    @Test
+    fun `120 Hz panel steps down below its own budget`() {
+        // 12 ms on a 120 Hz panel (8.3 ms budget) is over the slow
+        // threshold (9.6 ms) even though a fixed 17.5 ms rule would
+        // have called it comfortable.
+        val c = DynamicScaleController(ceilingPercent = 100, targetFrameMs = 1000.0 / 120)
+        assertNull(c.onSample(12.0))
+        assertEquals(95, c.onSample(12.0))
+    }
+
+    @Test
     fun `never steps below the50 percent floor`() {
         val c = DynamicScaleController(ceilingPercent = 75, minPercent = 50)
         c.resumeAt(50)

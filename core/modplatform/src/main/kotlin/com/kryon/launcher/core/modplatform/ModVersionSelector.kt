@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.modplatform
 
+import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.ModVersion
 
@@ -51,4 +52,34 @@ object ModVersionSelector {
         gameVersion: String?,
         loader: ModLoader?
     ): ModVersion? = filterCompatible(versions, gameVersion, loader).firstOrNull()
+
+    /**
+     * Fallback for broadly-compatible kinds (shaders, resource packs) when
+     * no release lists [gameVersion] exactly: only versions whose declared
+     * game versions are all at or below the target are safe — a pack built
+     * for a NEWER Minecraft carries a higher `pack_format` and the game
+     * rejects it outright ("installed but doesn't work in game"). Prefer an
+     * exact match, then the version whose newest supported game version is
+     * closest below the target. Returns an empty list when nothing is safe,
+     * so the caller reports "no release" instead of installing a broken one.
+     */
+    fun pickFallback(
+        versions: List<ModVersion>,
+        gameVersion: String
+    ): List<ModVersion> {
+        val target = MinecraftVersion.parseOrNull(gameVersion) ?: return emptyList()
+        val safe = versions.filter { version ->
+            val parsed = version.gameVersions.mapNotNull { MinecraftVersion.parseOrNull(it) }
+            parsed.isNotEmpty() && parsed.all { it <= target }
+        }
+        if (safe.isEmpty()) return emptyList()
+        // Exact matches first (newest-first order preserved), then the
+        // closest-supported-below group, still newest-first.
+        val exact = safe.filter { v -> v.gameVersions.any { it.equals(gameVersion, ignoreCase = true) } }
+        val below = safe.filterNot { it in exact }
+            .sortedByDescending { v ->
+                v.gameVersions.mapNotNull { MinecraftVersion.parseOrNull(it) }.maxOrNull()
+            }
+        return exact + below
+    }
 }

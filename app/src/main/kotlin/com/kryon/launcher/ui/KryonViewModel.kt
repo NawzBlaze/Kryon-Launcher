@@ -35,6 +35,7 @@ import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.OptionsResourcePacks
 import com.kryon.launcher.core.model.ResourcePackFormats
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.core.model.SkinModel
@@ -1816,18 +1817,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val instanceDir = app.instanceManager.instanceDir(instance.id)
             val packDir = File(instanceDir, "resourcepacks/KryonSkinPack")
             val optionsFile = File(instanceDir, "options.txt")
-            val packEntry = "\"file/KryonSkinPack\""
 
             val skinFile = activeSkin?.localFilePath?.let(::File)?.takeIf { it.isFile }
             if (account.authType != AuthType.OFFLINE || skinFile == null) {
                 if (packDir.exists()) packDir.deleteRecursively()
                 if (optionsFile.isFile) {
-                    val lines = optionsFile.readLines().map { line ->
-                        if (line.startsWith("resourcePacks:[")) {
-                            line.replace(",$packEntry", "").replace("$packEntry,", "").replace(packEntry, "")
-                        } else line
+                    val lines = optionsFile.readLines().toMutableList()
+                    val rpIdx = lines.indexOfFirst { it.startsWith("resourcePacks:") }
+                    if (rpIdx >= 0) {
+                        val updated = OptionsResourcePacks.removeSkinPack(lines[rpIdx])
+                        if (updated == null) lines.removeAt(rpIdx) else lines[rpIdx] = updated
+                        AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
                     }
-                    AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
                 }
                 return
             }
@@ -1859,20 +1860,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             val instanceDir = app.instanceManager.instanceDir(instanceId)
             val optionsFile = File(instanceDir, "options.txt")
-            val packEntry = "\"file/$packFileName\""
             instanceDir.mkdirs()
             val lines = if (optionsFile.isFile) optionsFile.readLines().toMutableList() else mutableListOf()
             val rpIdx = lines.indexOfFirst { it.startsWith("resourcePacks:") }
-            if (rpIdx >= 0) {
-                val cur = lines[rpIdx]
-                if (packEntry !in cur && cur.endsWith("]")) {
-                    val inner = cur.removePrefix("resourcePacks:[").removeSuffix("]").trim()
-                    val updatedInner = if (inner.isEmpty()) packEntry else "$inner,$packEntry"
-                    lines[rpIdx] = "resourcePacks:[$updatedInner]"
-                }
-            } else {
-                lines.add("resourcePacks:[\"vanilla\",$packEntry]")
-            }
+            val updated = OptionsResourcePacks.enablePack(
+                rpIdx.takeIf { it >= 0 }?.let { lines[it] },
+                packFileName
+            )
+            if (rpIdx >= 0) lines[rpIdx] = updated else lines.add(updated)
             AtomicFileWriter.writeText(optionsFile, lines.joinToString("\n") + "\n")
         }
     }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -190,24 +191,87 @@ private val BOOT_TIPS = listOf(
     "Two-finger drag scrolls menus. Long-press a hotbar slot to drop one item, Bedrock-style."
 )
 
-/** Faint pixel grid over the dark backdrop — depth without a gradient blob. */
 @Composable
-private fun BootPixelGrid() {
+private fun BootAurora() {
+    // Drifting emerald/teal light over the dark backdrop — depth without a
+    // flat gradient blob. The phase loops slowly so the light never jolts.
+    val transition = rememberInfiniteTransition(label = "bootAurora")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = LinearEasing)
+        ),
+        label = "auroraPhase"
+    )
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        // Two soft radial glows, orbiting slowly around the upper half.
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF10B981).copy(alpha = 0.14f), Color.Transparent),
+                radius = w * 0.55f
+            ),
+            radius = w * 0.55f,
+            center = Offset((w * (0.25f + 0.15f * kotlin.math.cos(phase * 2f * Math.PI).toFloat())), h * 0.18f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF2DD4BF).copy(alpha = 0.10f), Color.Transparent),
+                radius = w * 0.45f
+            ),
+            radius = w * 0.45f,
+            center = Offset((w * (0.75f + 0.12f * kotlin.math.sin(phase * 2f * Math.PI).toFloat())), h * 0.32f)
+        )
+        // Faint pixel grid — the Minecraft touch, kept very low contrast.
         val cell = 40.dp.toPx()
         val line = Color(0xFFFFFFFF).copy(alpha = 0.022f)
         var x = 0f
-        while (x <= size.width) {
-            drawLine(line, start = Offset(x, 0f), end = Offset(x, size.height), strokeWidth = 1f)
+        while (x <= w) {
+            drawLine(line, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
             x += cell
         }
         var y = 0f
-        while (y <= size.height) {
-            drawLine(line, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
+        while (y <= h) {
+            drawLine(line, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1f)
             y += cell
+        }
+        // Rising dust: deterministic pseudo-random motes drifting upward.
+        // The phase wraps them from bottom to top so the field never empties.
+        repeat(26) { i ->
+            var state = (i + 1) * 2654435761L
+            state = state * 6364136223846793005L + 1442695040888963407L
+            val px = ((state ushr 33) % 1000L).toFloat() / 1000f
+            state = state * 6364136223846793005L + 1442695040888963407L
+            val speed = 0.35f + ((state ushr 33) % 100L).toFloat() / 140f
+            state = state * 6364136223846793005L + 1442695040888963407L
+            val wobblePhase = ((state ushr 33) % 628L).toFloat() / 100f
+            val alpha = 0.05f + ((i * 37) % 10).toFloat() / 100f
+            val py = 1f - ((phase * speed + px * 0.37f) % 1.0f)
+            val dotX = ((px + 0.012f * kotlin.math.sin(phase * 6f + wobblePhase).toFloat()) * w)
+            val dotY = py * h
+            drawRect(
+                color = if (i % 3 == 0) Color(0xFF6EE7B7).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
+                topLeft = Offset(dotX, dotY),
+                size = androidx.compose.ui.geometry.Size(2.5f, 2.5f)
+            )
         }
     }
 }
+
+private data class BootStageDef(
+    val title: String,
+    val icon: ImageVector,
+    val descriptor: String
+)
+
+private val BOOT_STAGE_DEFS = listOf(
+    BootStageDef("Preparing runtime", Icons.Default.Speed, "Instance, renderer and environment"),
+    BootStageDef("Starting Java", Icons.Default.Terminal, "JRE libraries and JVM boot"),
+    BootStageDef("Launching Minecraft", Icons.Default.Gamepad, "Game client and mods"),
+    BootStageDef("First frame", Icons.Default.Visibility, "Renderer producing frames")
+)
 
 @Composable
 fun GameBootOverlay(
@@ -215,13 +279,14 @@ fun GameBootOverlay(
     minecraftVersion: String,
     rendererName: String,
     bootStage: String = "",
+    logTail: List<String> = emptyList(),
     onShowLogs: () -> Unit,
     onExit: () -> Unit
 ) {
     var elapsedSec by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(1000L)
+            delay(1000L)
             elapsedSec++
         }
     }
@@ -237,35 +302,30 @@ fun GameBootOverlay(
 
     val stageIndex = remember(bootStage) { bootStageIndex(bootStage) }
 
-    // Honest progress: the bar advances only when a real stage completes;
-    // inside the active stage it drifts forward and back, suggesting work
-    // is in progress without claiming a total time we cannot know.
-    val infiniteTransition = rememberInfiniteTransition(label = "bootProgress")
-    val activePhase by infiniteTransition.animateFloat(
-        initialValue = 0.12f,
-        targetValue = 0.88f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "activeStagePhase"
-    )
-    val progress = ((stageIndex + activePhase) / BOOT_STAGES.size).coerceIn(0f, 1f)
-
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
+    // The active stage's shimmer: a light band sweeping the active segment
+    // of the bar. It signals "working" without claiming how far along.
+    val transition = rememberInfiniteTransition(label = "bootShimmer")
+    val shimmer by transition.animateFloat(
+        initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 1600, easing = LinearEasing)
         ),
-        label = "activeDotPulse"
+        label = "activeStageShimmer"
+    )
+    val spin by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing)
+        ),
+        label = "activeStageSpin"
     )
 
     var tipIndex by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(8000L)
+            delay(8000L)
             tipIndex = (tipIndex + 1) % BOOT_TIPS.size
         }
     }
@@ -276,21 +336,7 @@ fun GameBootOverlay(
             .background(HudPalette.InkVoid)
             .alpha(alpha)
     ) {
-        BootPixelGrid()
-        // Subtle top light so the brand block sits on a surface, not void.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF143824).copy(alpha = 0.35f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
+        BootAurora()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -299,26 +345,31 @@ fun GameBootOverlay(
         ) {
             Spacer(Modifier.weight(1f))
             Column(
-                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.kryon_brand_logo),
-                    contentDescription = "Kryon",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(1.dp, HudPalette.Mint66, RoundedCornerShape(18.dp))
-                )
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Brand hero: logo with a soft glow ring, wordmark, instance.
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.kryon_brand_logo),
+                        contentDescription = "Kryon",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
+                            .clip(RoundedCornerShape(20.dp))
+                            .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
+                    )
                     Text(
                         text = "K R Y O N",
                         color = HudPalette.TextMuted,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 4.sp
+                        letterSpacing = 5.sp
                     )
                     Text(
                         text = instanceName.ifBlank { "Minecraft: Java Edition" },
@@ -329,14 +380,39 @@ fun GameBootOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "Minecraft $minecraftVersion  •  $rendererName",
-                        color = HudPalette.Slate400,
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = HudPalette.InkPanelAlt99,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.border(1.dp, HudPalette.Slate800, RoundedCornerShape(999.dp))
+                        ) {
+                            Text(
+                                text = "Minecraft $minecraftVersion",
+                                color = HudPalette.TextSoft,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            color = Color(0xFF10B981).copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+                        ) {
+                            Text(
+                                text = rendererName,
+                                color = HudPalette.Mint,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
 
-                // Stage checklist — the only progress we show is real.
+                // Stage timeline — the only progress shown is real.
                 Surface(
                     color = HudPalette.InkSurface,
                     shape = RoundedCornerShape(20.dp),
@@ -346,66 +422,77 @@ fun GameBootOverlay(
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        BOOT_STAGES.forEachIndexed { index, label ->
+                        BOOT_STAGE_DEFS.forEachIndexed { index, def ->
                             val state = when {
                                 index < stageIndex -> BootStageState.DONE
                                 index == stageIndex -> BootStageState.ACTIVE
                                 else -> BootStageState.PENDING
                             }
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .then(
-                                            when (state) {
-                                                BootStageState.DONE ->
-                                                    Modifier.background(HudPalette.Emerald)
-                                                BootStageState.ACTIVE ->
-                                                    Modifier
-                                                        .background(HudPalette.InkPanelAlt99)
-                                                        .border(1.5.dp, HudPalette.Mint, CircleShape)
-                                                BootStageState.PENDING ->
-                                                    Modifier
-                                                        .background(HudPalette.InkPanelAlt99)
-                                                        .border(1.dp, HudPalette.Slate800, CircleShape)
-                                            }
-                                        ),
+                                    modifier = Modifier.size(36.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    when (state) {
-                                        BootStageState.DONE ->
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        BootStageState.ACTIVE ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .alpha(pulse)
-                                                    .clip(CircleShape)
-                                                    .background(HudPalette.Mint)
-                                            )
-                                        BootStageState.PENDING ->
-                                            Text(
-                                                text = "${index + 1}",
-                                                color = HudPalette.Slate500,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .then(
+                                                when (state) {
+                                                    BootStageState.DONE ->
+                                                        Modifier.background(HudPalette.Emerald)
+                                                    BootStageState.ACTIVE ->
+                                                        Modifier
+                                                            .background(HudPalette.InkPanelAlt99)
+                                                            .border(1.5.dp, HudPalette.Mint, CircleShape)
+                                                    BootStageState.PENDING ->
+                                                        Modifier
+                                                            .background(HudPalette.InkPanelAlt99)
+                                                            .border(1.dp, HudPalette.Slate800, CircleShape)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        when (state) {
+                                            BootStageState.DONE ->
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            BootStageState.ACTIVE -> {
+                                                Canvas(modifier = Modifier.size(20.dp)) {
+                                                    drawArc(
+                                                        color = HudPalette.Mint,
+                                                        startAngle = spin,
+                                                        sweepAngle = 200f,
+                                                        useCenter = false,
+                                                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f)
+                                                    )
+                                                }
+                                            }
+                                            BootStageState.PENDING ->
+                                                Text(
+                                                    text = "${index + 1}",
+                                                    color = HudPalette.Slate500,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                        }
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = label,
+                                        text = def.title,
                                         color = when (state) {
                                             BootStageState.DONE -> HudPalette.TextMuted
                                             BootStageState.ACTIVE -> HudPalette.TextPrimary
@@ -414,30 +501,78 @@ fun GameBootOverlay(
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (state == BootStageState.ACTIVE) FontWeight.SemiBold else FontWeight.Normal
                                     )
-                                    if (state == BootStageState.ACTIVE && bootStage.isNotBlank()) {
-                                        Text(
-                                            text = bootStage,
-                                            color = HudPalette.Slate400,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    Text(
+                                        text = if (state == BootStageState.ACTIVE && bootStage.isNotBlank()) {
+                                            bootStage
+                                        } else if (state == BootStageState.DONE) {
+                                            "Done"
+                                        } else {
+                                            def.descriptor
+                                        },
+                                        color = HudPalette.Slate400,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (state == BootStageState.ACTIVE) {
+                                    Text(
+                                        text = "Working…",
+                                        color = HudPalette.Mint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
+                            if (index < BOOT_STAGE_DEFS.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = 17.dp)
+                                        .width(2.dp)
+                                        .height(8.dp)
+                                        .background(
+                                            if (index < stageIndex) HudPalette.Emerald else HudPalette.Slate800
+                                        )
+                                )
+                            }
                         }
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            color = HudPalette.Mint,
-                            trackColor = HudPalette.Slate800,
+                        Spacer(Modifier.height(6.dp))
+                        // Honest progress: completed stages fill the bar; the
+                        // active stage shows only a sweeping shimmer.
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape)
-                        )
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(HudPalette.Slate800)
+                        ) {
+                            val completedFraction = stageIndex.toFloat() / BOOT_STAGE_DEFS.size
+                            if (completedFraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(completedFraction)
+                                        .fillMaxHeight()
+                                        .background(HudPalette.Emerald)
+                                )
+                            }
+                            if (stageIndex < BOOT_STAGE_DEFS.size) {
+                                val segment = 1f / BOOT_STAGE_DEFS.size
+                                val sweep = (shimmer * 0.5f + 0.5f) * segment
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(completedFraction + sweep)
+                                        .fillMaxHeight()
+                                        .alpha(0.35f)
+                                        .background(HudPalette.Mint)
+                                )
+                            }
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Elapsed  $elapsedFormatted",
@@ -446,10 +581,55 @@ fun GameBootOverlay(
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = BOOT_STAGES[stageIndex],
+                                text = "Stage ${stageIndex + 1} of ${BOOT_STAGE_DEFS.size}",
                                 color = HudPalette.Slate400,
                                 style = MaterialTheme.typography.labelSmall
                             )
+                        }
+                    }
+                }
+
+                // Live output: the last real log lines, so the wait shows work.
+                if (logTail.isNotEmpty()) {
+                    Surface(
+                        color = HudPalette.InkPanelAlt99,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.Terminal,
+                                    contentDescription = null,
+                                    tint = HudPalette.Mint,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "LIVE OUTPUT",
+                                    color = HudPalette.Mint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp
+                                )
+                            }
+                            logTail.takeLast(3).forEach { line ->
+                                Text(
+                                    text = line,
+                                    color = HudPalette.TextSoft,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -473,7 +653,7 @@ fun GameBootOverlay(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = "WHILE YOU WAIT",
+                                text = "DID YOU KNOW",
                                 color = HudPalette.Amber,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -501,7 +681,7 @@ fun GameBootOverlay(
             }
             Spacer(Modifier.weight(1f))
             Row(
-                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
@@ -517,18 +697,21 @@ fun GameBootOverlay(
                     Spacer(Modifier.width(8.dp))
                     Text("View logs")
                 }
-                OutlinedButton(
-                    onClick = onExit,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = HudPalette.Danger66,
-                        contentColor = HudPalette.RoseTint
-                    ),
-                    modifier = Modifier.weight(1f)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .minecraftBevel(radius = 12.dp)
+                        .clickable(onClick = onExit)
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Cancel")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, tint = HudPalette.RoseTint, modifier = Modifier.size(18.dp))
+                        Text("Cancel", color = HudPalette.RoseTint, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -536,6 +719,125 @@ fun GameBootOverlay(
 }
 
 private enum class BootStageState { DONE, ACTIVE, PENDING }
+
+/**
+ * Minecraft-styled confirmation dialog for leaving a running game: a
+ * beveled stone panel, a clear warning, and two chunky Minecraft buttons
+ * (Keep Playing / Exit Game). Replaces the generic Material AlertDialog
+ * that read as an AI template. Purely presentational; the caller owns
+ * the exit action.
+ */
+@Composable
+fun MinecraftConfirmDialog(
+    title: String,
+    message: String,
+    detail: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var fadeIn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { fadeIn = true }
+    val alpha by animateFloatAsState(
+        targetValue = if (fadeIn) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "exitDialogFade"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f * alpha))
+            .alpha(alpha)
+            .clickable(onClick = onDismiss)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth()
+                    .minecraftBevel(radius = 12.dp)
+                    .clickable(enabled = false) {}
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .minecraftBevel(radius = 9.dp, accent = true),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Pause,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = title,
+                        color = HudPalette.TextPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = message,
+                    color = HudPalette.TextSoft,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = detail,
+                    color = HudPalette.Slate400,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .minecraftBevel(radius = 10.dp)
+                            .clickable(onClick = onDismiss)
+                    ) {
+                        Text(
+                            text = "Keep Playing",
+                            color = HudPalette.TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .minecraftBevel(radius = 10.dp, accent = true)
+                            .clickable(onClick = onConfirm)
+                    ) {
+                        Text(
+                            text = confirmText,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun BoxScope.BedrockTopBar(
