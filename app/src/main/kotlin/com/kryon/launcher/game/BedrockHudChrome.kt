@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.runtime.InputMath
 import com.kryon.launcher.core.model.HudButtonSlot
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
@@ -647,8 +648,7 @@ fun BoxScope.BedrockQuickMenu(
                         label = "Slower",
                         modifier = Modifier.weight(1f)
                     ) {
-                        val next = (layoutConfig.lookSensitivity - 0.1f).coerceIn(0.1f, 5.0f)
-                        onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
+                        onAdjustLookSensitivity(InputMath.stepSensitivity(layoutConfig.lookSensitivity, -0.1f))
                     }
                     Text(
                         text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
@@ -663,8 +663,7 @@ fun BoxScope.BedrockQuickMenu(
                         label = "Faster",
                         modifier = Modifier.weight(1f)
                     ) {
-                        val next = (layoutConfig.lookSensitivity + 0.1f).coerceIn(0.1f, 5.0f)
-                        onAdjustLookSensitivity((Math.round(next * 10f)) / 10f)
+                        onAdjustLookSensitivity(InputMath.stepSensitivity(layoutConfig.lookSensitivity, 0.1f))
                     }
                 }
                 QuickGridTile(

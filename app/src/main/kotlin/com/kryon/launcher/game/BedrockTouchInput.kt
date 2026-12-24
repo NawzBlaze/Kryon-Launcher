@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import com.kryon.launcher.core.runtime.InputMath
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import org.lwjgl.glfw.CallbackBridge
 import kotlin.math.abs
@@ -107,7 +108,7 @@ fun Modifier.bedrockGameTouchInput(
                         }
                     }
                     if (!movedSignificantly && !rightClickSent &&
-                        System.currentTimeMillis() - downTimeMs >= 380L
+                        System.currentTimeMillis() - downTimeMs >= InputMath.MENU_LONG_PRESS_MS
                     ) {
                         rightClickSent = true
                         CallbackBridge.sendCursorPos(cx, cy)
@@ -126,7 +127,6 @@ fun Modifier.bedrockGameTouchInput(
             }
         } else {
             // In-world grabbed camera mode: look + Bedrock touch-to-interact (tap = use/place, hold = mine/attack).
-            val sensitivity = lookSensitivity.coerceIn(0.1f, 5.0f)
             val downTimeMs = System.currentTimeMillis()
             var prevPos = down.position
             var movedSignificantly = false
@@ -146,7 +146,9 @@ fun Modifier.bedrockGameTouchInput(
 
                     if (!change.pressed) {
                         val elapsed = System.currentTimeMillis() - downTimeMs
-                        if (touchToInteract && !movedSignificantly && !miningHoldActive && elapsed < 260L) {
+                        if (InputMath.tapDecision(elapsed, movedSignificantly, miningHoldActive, touchToInteract) ==
+                            InputMath.TapDecision.Use
+                        ) {
                             // Bedrock tap: Use / Place / Interact
                             PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true)
                             PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false)
@@ -154,8 +156,10 @@ fun Modifier.bedrockGameTouchInput(
                         break
                     }
 
-                    if (touchToInteract && !movedSignificantly && !miningHoldActive &&
-                        System.currentTimeMillis() - downTimeMs >= 300L
+                    if (InputMath.shouldStartMineHold(
+                            System.currentTimeMillis() - downTimeMs,
+                            movedSignificantly, miningHoldActive, touchToInteract
+                        )
                     ) {
                         // Bedrock hold: Mine / Attack continuously until finger lifts
                         miningHoldActive = true
@@ -163,10 +167,11 @@ fun Modifier.bedrockGameTouchInput(
                     }
 
                     if (event.type == PointerEventType.Move) {
-                        val rawDx = (change.position.x - prevPos.x) * (gameW / viewW)
-                        val rawDy = (change.position.y - prevPos.y) * (gameH / viewH)
-                        val dx = rawDx * sensitivity
-                        val dy = if (invertY) -rawDy * sensitivity else rawDy * sensitivity
+                        val (dx, dy) = InputMath.lookDelta(
+                            change.position.x - prevPos.x,
+                            change.position.y - prevPos.y,
+                            gameW, viewW, gameH, viewH, lookSensitivity, invertY
+                        )
                         if (dx != 0f || dy != 0f) {
                             CallbackBridge.sendCursorDelta(dx, dy)
                         }

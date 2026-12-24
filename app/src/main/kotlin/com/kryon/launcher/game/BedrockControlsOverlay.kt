@@ -1,5 +1,6 @@
 package com.kryon.launcher.game
 
+import com.kryon.launcher.core.runtime.InputMath
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,16 +75,11 @@ import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val GLFW_KEY_1 = 49
 private const val GLFW_KEY_E = 69
 private const val GLFW_KEY_Q = 81
-private const val GLFW_KEY_W = 87
-private const val GLFW_KEY_A = 65
-private const val GLFW_KEY_S = 83
-private const val GLFW_KEY_D = 68
 private const val GLFW_KEY_F = 70
 private const val GLFW_KEY_SPACE = 32
 private const val GLFW_KEY_LEFT_SHIFT = 340
@@ -273,7 +269,7 @@ fun BedrockControlsOverlay(
                                     if (!didSwipe && !didDrop && System.currentTimeMillis() - downTime >= 450L) {
                                         // Long-press on a hotbar slot selects it and drops 1 item (Q), Bedrock-style
                                         didDrop = true
-                                        val slot = ((down.position.x / stripWidth) * 9f).toInt().coerceIn(0, 8)
+                                        val slot = InputMath.hotbarSlotAt(down.position.x, stripWidth)
                                         onSelectedSlotChanged(slot)
                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, true)
                                         CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, false)
@@ -283,9 +279,7 @@ fun BedrockControlsOverlay(
                                     }
                                     if (!change.pressed) {
                                         if (!didSwipe && !didDrop) {
-                                            val slot = ((down.position.x / stripWidth) * 9f)
-                                                .toInt()
-                                                .coerceIn(0, 8)
+                                            val slot = InputMath.hotbarSlotAt(down.position.x, stripWidth)
                                             onSelectedSlotChanged(slot)
                                             CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, true)
                                             CallbackBridge.sendKeyPress(GLFW_KEY_1 + slot, false)
@@ -616,23 +610,10 @@ private fun BedrockDPad(
 
     fun applyMask(newMask: Int) {
         if (newMask == activeMask) return
-        val diff = newMask xor activeMask
         if (hostBridgeLoaded) {
-            if ((diff and 1) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_W, (newMask and 1) != 0)
-                if ((newMask and 1) != 0) heldGlfwKeys.add(GLFW_KEY_W) else heldGlfwKeys.remove(GLFW_KEY_W)
-            }
-            if ((diff and 2) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_A, (newMask and 2) != 0)
-                if ((newMask and 2) != 0) heldGlfwKeys.add(GLFW_KEY_A) else heldGlfwKeys.remove(GLFW_KEY_A)
-            }
-            if ((diff and 4) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_S, (newMask and 4) != 0)
-                if ((newMask and 4) != 0) heldGlfwKeys.add(GLFW_KEY_S) else heldGlfwKeys.remove(GLFW_KEY_S)
-            }
-            if ((diff and 8) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_D, (newMask and 8) != 0)
-                if ((newMask and 8) != 0) heldGlfwKeys.add(GLFW_KEY_D) else heldGlfwKeys.remove(GLFW_KEY_D)
+            for ((key, pressed) in InputMath.maskChanges(activeMask, newMask)) {
+                CallbackBridge.sendKeyPress(key, pressed)
+                if (pressed) heldGlfwKeys.add(key) else heldGlfwKeys.remove(key)
             }
         }
         activeMask = newMask
@@ -647,10 +628,10 @@ private fun BedrockDPad(
         val row = (pos.y / tileSizePx).toInt().coerceIn(0, 2)
         if (col == 1 && row == 1) return 0
         var mask = 0
-        if (row == 0) mask = mask or 1
-        if (col == 0) mask = mask or 2
-        if (row == 2) mask = mask or 4
-        if (col == 2) mask = mask or 8
+        if (row == 0) mask = mask or InputMath.MASK_FORWARD
+        if (col == 0) mask = mask or InputMath.MASK_LEFT
+        if (row == 2) mask = mask or InputMath.MASK_BACK
+        if (col == 2) mask = mask or InputMath.MASK_RIGHT
         return mask
     }
 
@@ -781,27 +762,10 @@ private fun BedrockJoystickPad(
 
     fun applyMask(newMask: Int) {
         if (newMask == activeMask) return
-        val diff = newMask xor activeMask
         if (hostBridgeLoaded) {
-            if ((diff and 1) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_W, (newMask and 1) != 0)
-                if ((newMask and 1) != 0) heldGlfwKeys.add(GLFW_KEY_W) else heldGlfwKeys.remove(GLFW_KEY_W)
-            }
-            if ((diff and 2) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_A, (newMask and 2) != 0)
-                if ((newMask and 2) != 0) heldGlfwKeys.add(GLFW_KEY_A) else heldGlfwKeys.remove(GLFW_KEY_A)
-            }
-            if ((diff and 4) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_S, (newMask and 4) != 0)
-                if ((newMask and 4) != 0) heldGlfwKeys.add(GLFW_KEY_S) else heldGlfwKeys.remove(GLFW_KEY_S)
-            }
-            if ((diff and 8) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_D, (newMask and 8) != 0)
-                if ((newMask and 8) != 0) heldGlfwKeys.add(GLFW_KEY_D) else heldGlfwKeys.remove(GLFW_KEY_D)
-            }
-            if ((diff and 16) != 0) {
-                CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, (newMask and 16) != 0)
-                if ((newMask and 16) != 0) heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL) else heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
+            for ((key, pressed) in InputMath.maskChanges(activeMask, newMask)) {
+                CallbackBridge.sendKeyPress(key, pressed)
+                if (pressed) heldGlfwKeys.add(key) else heldGlfwKeys.remove(key)
             }
         }
         activeMask = newMask
@@ -814,19 +778,10 @@ private fun BedrockJoystickPad(
     fun updateFromPos(pos: Offset) {
         val center = Offset(radiusPx, radiusPx)
         val delta = pos - center
-        val dist = hypot(delta.x, delta.y)
         val maxMove = (radiusPx - knobRadiusPx).coerceAtLeast(1f)
-        val clamped = if (dist > maxMove && dist > 0f) delta * (maxMove / dist) else delta
-        knobOffset = clamped
-
-        val nx = clamped.x / maxMove
-        val ny = clamped.y / maxMove
-        val dz = deadzone.coerceIn(0.05f, 0.5f)
-        var mask = 0
-        if (ny < -dz) mask = mask or 1
-        if (nx < -dz) mask = mask or 2
-        if (ny > dz) mask = mask or 4
-        if (nx > dz) mask = mask or 8
+        val reading = InputMath.stickReading(delta.x, delta.y, maxMove, deadzone)
+        knobOffset = Offset(reading.deltaX, reading.deltaY)
+        val mask = reading.mask
 
         val isForward = (mask and 1) != 0
         if (sprintMode == ToggleMode.DOUBLE_TAP_FORWARD && isForward && (activeMask and 1) == 0) {
@@ -848,12 +803,39 @@ private fun BedrockJoystickPad(
             }
         }
 
-        // Walk at normal speed by default; only sprint on double-tap forward (when enabled)
-        // or via the explicit Sprint button so player movement never feels uncontrollably fast.
+        // Rim sprint-lock: hold the stick past 88% forward for 380 ms and
+        // Sprint stays on until the stick returns to center.
+        if (isForward && reading.magnitude >= 0.88f) {
+            if (rimHoldStartMs == 0L) {
+                rimHoldStartMs = System.currentTimeMillis()
+            } else if (!sprintLockedByRim &&
+                System.currentTimeMillis() - rimHoldStartMs >= 380L
+            ) {
+                sprintLockedByRim = true
+                if (hostBridgeLoaded) {
+                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
+                    heldGlfwKeys.add(GLFW_KEY_LEFT_CONTROL)
+                }
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        } else {
+            rimHoldStartMs = 0L
+            if (sprintLockedByRim && mask == 0) {
+                sprintLockedByRim = false
+                if (hostBridgeLoaded) {
+                    CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
+                    heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
+                }
+            }
+        }
+
+        // Walk at normal speed by default; only sprint on double-tap forward (when enabled),
+        // via the rim lock, or via the explicit Sprint button so player movement never
+        // feels uncontrollably fast.
         applyMask(mask)
     }
 
-    val sprintActive = sprintFromDoubleTap || (activeMask and 16) != 0
+    val sprintActive = sprintFromDoubleTap || sprintLockedByRim || (activeMask and 16) != 0
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -883,7 +865,13 @@ private fun BedrockJoystickPad(
                             } finally {
                                 knobOffset = Offset.Zero
                                 rimHoldStartMs = 0L
-                                sprintLockedByRim = false
+                                if (sprintLockedByRim) {
+                                    sprintLockedByRim = false
+                                    if (hostBridgeLoaded) {
+                                        CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, false)
+                                        heldGlfwKeys.remove(GLFW_KEY_LEFT_CONTROL)
+                                    }
+                                }
                                 applyMask(0)
                                 if (sprintFromDoubleTap) {
                                     sprintFromDoubleTap = false

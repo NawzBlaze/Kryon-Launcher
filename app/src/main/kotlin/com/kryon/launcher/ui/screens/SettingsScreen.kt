@@ -598,8 +598,10 @@ fun SettingsScreen(
                     Slider(
                         value = scalePercent,
                         onValueChange = { scalePercent = it },
-                        valueRange = 50f..100f,
-                        steps = 9
+                        // Matches the storage clamp (35–100%): weak devices can
+                        // deliberately run below the old 50% floor.
+                        valueRange = 35f..100f,
+                        steps = 13
                     )
                     // P1 DRS: the ceiling stays the slider above; in heavy
                     // scenes the surface steps down5% at a time to hold the

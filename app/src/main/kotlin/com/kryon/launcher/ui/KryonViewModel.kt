@@ -2558,9 +2558,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Debounced live search: typing updates the field instantly, the network
+     *  search runs only after 350 ms of quiet so a query doesn't fire per keystroke. */
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        modrinthSearchDebounceJob?.cancel()
+        modrinthSearchDebounceJob = viewModelScope.launch {
+            delay(350)
+            searchModrinth()
+        }
     }
+
+    private var modrinthSearchDebounceJob: Job? = null
 
     fun selectSearchResourceKind(kind: ResourceKind) {
         _uiState.update { it.copy(searchResourceKind = kind) }
@@ -2573,6 +2582,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun searchModrinth() {
         val state = _uiState.value
         val active = state.activeInstance
+        modrinthSearchDebounceJob?.cancel()
         modrinthSearchJob?.cancel()
         modrinthSearchJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isSearchingMods = true) }

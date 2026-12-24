@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -480,7 +481,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                 val row1 = if (upper) {
                     listOf("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+", ":")
                 } else {
-                    listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":", "-")
+                    listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ",", "-")
                 }
                 KeyRow(row1, onChar)
 
@@ -664,6 +665,7 @@ private fun RepeatableKeyButton(
 ) {
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
+    val onRepeatStable by rememberUpdatedState(onRepeat)
 
     val keyHeight = LocalKeyboardKeyHeightDp.current
     Box(
@@ -677,11 +679,11 @@ private fun RepeatableKeyButton(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     pressed = true
-                    onRepeat()
+                    onRepeatStable()
                     val job = scope.launch {
                         delay(340L)
                         while (true) {
-                            onRepeat()
+                            onRepeatStable()
                             delay(55L)
                         }
                     }
