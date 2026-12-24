@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -135,6 +137,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val installProgress by viewModel.installProgress.collectAsState()
     val crashReport by viewModel.crashReportText.collectAsState()
+    val crashSendState by viewModel.crashSendState.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
 
     val lifecycleOwner = findLifecycleOwner(context)
@@ -357,6 +360,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
         }
 
         crashReport?.let { report ->
+            var crashNote by remember(report) { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { viewModel.dismissCrashReport(deleteLogs = false) },
                 title = { Text(stringResource(R.string.crash_dialog_title), fontWeight = FontWeight.Bold) },
@@ -364,7 +368,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
-                                .heightIn(max = 260.dp)
+                                .heightIn(max = 220.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
                             Text(
@@ -373,7 +377,21 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = crashNote,
+                            onValueChange = { crashNote = it },
+                            label = { Text("What happened? (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (crashSendState is KryonViewModel.CrashSendState.Error) {
+                            Text(
+                                text = (crashSendState as KryonViewModel.CrashSendState.Error).message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextButton(onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("KryonCrashLog", report))
@@ -385,6 +403,19 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 }
                                 context.startActivity(Intent.createChooser(shareIntent, "Share Crash Log"))
                             }) { Text(stringResource(R.string.crash_dialog_share)) }
+                            TextButton(
+                                enabled = crashSendState !is KryonViewModel.CrashSendState.Sending &&
+                                    crashSendState !is KryonViewModel.CrashSendState.Sent,
+                                onClick = { viewModel.sendCrashReport(crashNote) }
+                            ) {
+                                Text(
+                                    when (crashSendState) {
+                                        is KryonViewModel.CrashSendState.Sending -> "Sending…"
+                                        is KryonViewModel.CrashSendState.Sent -> "Sent ✓"
+                                        else -> "Send Report"
+                                    }
+                                )
+                            }
                         }
                     }
                 },

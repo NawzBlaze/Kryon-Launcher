@@ -193,6 +193,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _crashReportText = MutableStateFlow<String?>(null)
     val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
+    private val _crashSendState = MutableStateFlow<CrashSendState>(CrashSendState.Idle)
+    val crashSendState: StateFlow<CrashSendState> = _crashSendState.asStateFlow()
     private var displayedCrashFiles: List<File> = emptyList()
 
     private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -3311,7 +3313,73 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val formatted = formatCrashTextPreservingRootCause(
                 LaunchArgsBuilder.redactCrashReport(latestText)
             )
+            _crashSendState.value = CrashSendState.Idle
             _crashReportText.value = formatted
+        }
+    }
+
+    sealed interface CrashSendState {
+        data object Idle : CrashSendState
+        data object Sending : CrashSendState
+        data object Sent : CrashSendState
+        data class Error(val message: String) : CrashSendState
+    }
+
+    fun sendCrashReport(userNote: String = "") {
+        val report = _crashReportText.value ?: return
+        if (_crashSendState.value == CrashSendState.Sending || _crashSendState.value == CrashSendState.Sent) return
+        _crashSendState.value = CrashSendState.Sending
+
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val state = _uiState.value
+            val active = state.instances.firstOrNull { it.id == state.selectedInstanceId }
+            val firstLine = report.lineSequence().firstOrNull { it.isNotBlank() }?.take(200) ?: "Minecraft Java Crash"
+            val appVer = runCatching {
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
+            }.getOrDefault("unknown")
+
+            val payload = org.json.JSONObject().apply {
+                put("type", "crash")
+                put("appVersion", appVer)
+                put("message", firstLine)
+                put("stackTrace", report.take(20_000))
+                put("userNote", userNote.trim().take(2000))
+                put("device", org.json.JSONObject().apply {
+                    put("model", android.os.Build.MODEL ?: "")
+                    put("android", android.os.Build.VERSION.RELEASE ?: "")
+                    put("ramMb", state.deviceProfile?.totalRamMb ?: (Runtime.getRuntime().maxMemory() / 1024 / 1024))
+                    put("abi", android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "")
+                })
+                put("instance", org.json.JSONObject().apply {
+                    put("minecraftVersion", active?.minecraftVersion ?: "")
+                    put("loader", active?.modLoader?.name ?: "")
+                })
+            }
+
+            val result = runCatching {
+                val conn = (java.net.URL("https://kryonlauncher.pages.dev/api/crash-reports")
+                    .openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("X-Report-Token", "kryon-reports-2026")
+                    doOutput = true
+                }
+                java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                    it.write(payload.toString())
+                }
+                val code = conn.responseCode
+                conn.disconnect()
+                code in 200..299
+            }
+
+            if (result.getOrDefault(false)) {
+                _crashSendState.value = CrashSendState.Sent
+                _uiState.update { it.copy(statusBanner = "Crash report sent to Kryon team.") }
+            } else {
+                _crashSendState.value = CrashSendState.Error("Failed to send report. Check your internet connection.")
+            }
         }
     }
 
@@ -3327,6 +3395,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val toClear = displayedCrashFiles
         displayedCrashFiles = emptyList()
         _crashReportText.value = null
+        _crashSendState.value = CrashSendState.Idle
         if (!deleteLogs) return
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             toClear.forEach { runCatching { it.delete() } }
