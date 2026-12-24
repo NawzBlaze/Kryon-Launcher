@@ -47,7 +47,7 @@ object HudPalette {
     // Light/highlight stops for the frosted-glass control buttons; the
     // helper draws a radial sheen from the top-left over a dark glass base
     // so the controls read as physical buttons, not flat translucent squares.
-    val SkyLight = Color(0xFF7DD3FC)
+    // SkyLight already lives with the Sky family below (same value).
     val SkyDeep = Color(0xFF0369A1)
     val EmeraldLight = Color(0xFF6EE7B7)
     val EmeraldDeep = Color(0xFF047857)
