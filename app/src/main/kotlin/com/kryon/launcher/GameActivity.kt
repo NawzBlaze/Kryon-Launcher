@@ -1311,7 +1311,6 @@ class GameActivity : ComponentActivity() {
                         instanceName = config.instanceName,
                         minecraftVersion = config.minecraftVersion.ifBlank { "Java" },
                         rendererName = config.rendererId.uppercase(),
-                        jvmStatus = jvmStatus,
                         bootStage = liveBootStage,
                         onShowLogs = { showConsole = true },
                         onExit = { exitToLauncher(config) }
