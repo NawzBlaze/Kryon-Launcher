@@ -358,7 +358,7 @@ class ModrinthClient(
             val declaredSize = knownTotal ?: artifact.sizeBytes
             val sizeLimit = if (declaredSize > 0L) declaredSize + (1L shl 20) else 0L
             body.byteStream().use { stream ->
-                tempFile.outputStream(append).use { out ->
+                java.io.FileOutputStream(tempFile, append).use { out ->
                     val buffer = ByteArray(64 * 1024)
                     var total = if (append) existing else 0L
                     while (true) {
