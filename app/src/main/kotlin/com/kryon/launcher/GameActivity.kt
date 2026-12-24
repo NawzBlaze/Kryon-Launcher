@@ -1,5 +1,7 @@
 package com.kryon.launcher
 
+import com.kryon.launcher.game.HudPalette
+
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1318,12 +1320,12 @@ class GameActivity : ComponentActivity() {
                         ) {
                             if (!firstFrameRendered) {
                                 Surface(
-                                    color = Color(0x990B0D14),
+                                    color = HudPalette.InkPanelAlt99,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text(
                                         text = jvmStatus,
-                                        color = Color(0xFFE2E8F0),
+                                        color = HudPalette.TextSoft,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -1331,7 +1333,7 @@ class GameActivity : ComponentActivity() {
                             }
                             audioIssue?.let { hint ->
                                 Surface(
-                                    color = Color(0xCC7C2D12),
+                                    color = HudPalette.RustCC,
                                     shape = RoundedCornerShape(10.dp),
                                     onClick = { audioIssue = null }
                                 ) {
@@ -1342,13 +1344,13 @@ class GameActivity : ComponentActivity() {
                                     ) {
                                         Text(
                                             text = "Audio: $hint",
-                                            color = Color(0xFFFED7AA),
+                                            color = HudPalette.Peach,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         Icon(
                                             Icons.Default.Close,
                                             contentDescription = "Dismiss audio warning",
-                                            tint = Color(0xFFFED7AA),
+                                            tint = HudPalette.Peach,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }

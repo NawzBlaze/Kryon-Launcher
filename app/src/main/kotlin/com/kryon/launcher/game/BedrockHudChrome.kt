@@ -189,9 +189,9 @@ fun GameBootOverlay(
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF13222E),
-                        Color(0xFF0A0E14),
-                        Color(0xFF06080C)
+                        HudPalette.InkTeal,
+                        HudPalette.InkBlack,
+                        HudPalette.InkVoid
                     )
                 )
             )
@@ -210,23 +210,23 @@ fun GameBootOverlay(
                     .size(72.dp)
                     .scale(pulse)
                     .clip(RoundedCornerShape(20.dp))
-                    .border(1.5.dp, Color(0x664ADE80), RoundedCornerShape(20.dp))
+                    .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
             )
             Text(
                 text = instanceName.ifBlank { "Minecraft: Java Edition" },
-                color = Color(0xFFF1F5F9),
+                color = HudPalette.TextPrimary,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = "Minecraft $minecraftVersion  •  $rendererName",
-                color = Color(0xFF94A3B8),
+                color = HudPalette.Slate400,
                 style = MaterialTheme.typography.labelMedium
             )
             Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
-                color = Color(0xFF4ADE80),
-                trackColor = Color(0xFF1E293B),
+                color = HudPalette.Mint,
+                trackColor = HudPalette.Slate800,
                 modifier = Modifier
                     .width(240.dp)
                     .height(6.dp)
@@ -234,7 +234,7 @@ fun GameBootOverlay(
             )
             Text(
                 text = jvmStatus,
-                color = Color(0xFFCBD5E1),
+                color = HudPalette.TextMuted,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -242,16 +242,16 @@ fun GameBootOverlay(
             if (bootStage.isNotBlank()) {
                 Text(
                     text = "⚙ $bootStage",
-                    color = Color(0xFF64748B),
+                    color = HudPalette.Slate500,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(
-                color = Color(0x66151E2E),
+                color = HudPalette.InkSurfaceAlt66,
                 shape = CircleShape,
-                modifier = Modifier.border(0.8.dp, Color(0x4438BDF8), CircleShape)
+                modifier = Modifier.border(0.8.dp, HudPalette.Sky44, CircleShape)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -262,11 +262,11 @@ fun GameBootOverlay(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF4ADE80))
+                            .background(HudPalette.Mint)
                     )
                     Text(
                         text = etaLabel,
-                        color = Color(0xFFBAE6FD),
+                        color = HudPalette.Ice,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium
                     )
@@ -280,8 +280,8 @@ fun GameBootOverlay(
                 .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SmallHudPill("View Logs", bgColor = Color(0x661E293B), onClick = onShowLogs)
-            SmallHudPill("Cancel", bgColor = Color(0x667F1D1D), textColor = Color(0xFFFECACA), onClick = onExit)
+            SmallHudPill("View Logs", bgColor = HudPalette.Slate80066, onClick = onShowLogs)
+            SmallHudPill("Cancel", bgColor = HudPalette.Danger66, textColor = HudPalette.RoseTint, onClick = onExit)
         }
     }
 }
@@ -307,7 +307,7 @@ fun BoxScope.BedrockTopBar(
     val currentLayoutConfig by rememberUpdatedState(layoutConfig)
     val currentOnUpdateLayout by rememberUpdatedState(onUpdateLayout)
     Surface(
-        color = Color(0xA60B0F17),
+        color = HudPalette.InkA6,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .align(Alignment.TopCenter)
@@ -316,7 +316,7 @@ fun BoxScope.BedrockTopBar(
             .alpha(topBarSlot.opacity.coerceIn(0.10f, 1.0f))
             .border(
                 width = if (editMode) 1.5.dp else 0.8.dp,
-                color = if (editMode) Color(0xFF38BDF8) else Color(0x4D94A3B8),
+                color = if (editMode) HudPalette.Sky else HudPalette.Slate4004D,
                 shape = RoundedCornerShape(16.dp)
             )
             .then(
@@ -346,7 +346,7 @@ fun BoxScope.BedrockTopBar(
             if (editMode) {
                 SmallHudPill(
                     label = "Done",
-                    bgColor = Color(0xCC34D399),
+                    bgColor = HudPalette.EmeraldCC,
                     textColor = Color.Black,
                     onClick = onDoneEditing
                 )
@@ -375,12 +375,12 @@ fun BoxScope.BedrockTopBar(
 
     if (layoutConfig.showFps) {
         val fpsColor = when {
-            currentFps >= 45 -> Color(0xFF4ADE80)
-            currentFps >= 25 -> Color(0xFFFBBF24)
-            else -> Color(0xFFFB7185)
+            currentFps >= 45 -> HudPalette.Mint
+            currentFps >= 25 -> HudPalette.Amber
+            else -> HudPalette.Rose
         }
         Surface(
-            color = Color(0xA60B0F17),
+            color = HudPalette.InkA6,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -481,7 +481,7 @@ fun BoxScope.BedrockQuickMenu(
     Box(
         modifier = Modifier
             .matchParentSize()
-            .background(Color(0x66000000))
+            .background(HudPalette.Black66)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -489,14 +489,14 @@ fun BoxScope.BedrockQuickMenu(
             )
     )
     Surface(
-        color = Color(0xFF111827),
+        color = HudPalette.InkDeep,
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .align(Alignment.Center)
             .padding(8.dp)
             .widthIn(max = 468.dp)
             .fillMaxWidth()
-            .border(1.dp, Color(0x3364748B), RoundedCornerShape(20.dp))
+            .border(1.dp, HudPalette.Slate50033, RoundedCornerShape(20.dp))
             .shadow(18.dp, RoundedCornerShape(20.dp), clip = false)
     ) {
         // A landscape phone is only ~360 dp tall: three columns keep the whole menu
@@ -518,7 +518,7 @@ fun BoxScope.BedrockQuickMenu(
                 Text(
                     text = if (showGamemode) "GAME MODE" else "QUICK ACTIONS",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFF8FAFC),
+                    color = HudPalette.TextBright,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.4.sp,
                     modifier = Modifier.weight(1f).padding(start = 2.dp)
@@ -529,7 +529,7 @@ fun BoxScope.BedrockQuickMenu(
                 Text(
                     text = "Runs through in-game chat — singleplayer worlds.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF94A3B8),
+                    color = HudPalette.Slate400,
                     modifier = Modifier.padding(start = 2.dp)
                 )
                 val modes = listOf(
@@ -653,7 +653,7 @@ fun BoxScope.BedrockQuickMenu(
                     Text(
                         text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFF1F5F9),
+                        color = HudPalette.TextPrimary,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         modifier = Modifier.weight(1f)
@@ -688,13 +688,13 @@ private fun QuickHeaderButton(icon: ImageVector, description: String, onClick: (
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x12FFFFFF))
+            .background(HudPalette.White12)
             .clickable(onClick = onClick)
     ) {
         Icon(
             icon,
             contentDescription = description,
-            tint = Color(0xFFCBD5E1),
+            tint = HudPalette.TextMuted,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -716,23 +716,23 @@ private fun QuickGridTile(
     onClick: () -> Unit
 ) {
     val contentColor = when {
-        danger -> Color(0xFFFCA5A5)
-        active -> Color(0xFFBAE6FD)
-        else -> Color(0xFFF1F5F9)
+        danger -> HudPalette.Salmon
+        active -> HudPalette.Ice
+        else -> HudPalette.TextPrimary
     }
     val borderColor = when {
-        danger -> Color(0x52FECACA)
-        active -> Color(0x7338BDF8)
-        else -> Color(0x1FFFFFFF)
+        danger -> HudPalette.RoseTint52
+        active -> HudPalette.Sky73
+        else -> HudPalette.White1F
     }
     Surface(
         onClick = onClick,
         color = when {
-            danger -> Color(0x2FFECACA)
-            active -> Color(0x3338BDF8)
+            danger -> HudPalette.RoseTint2F
+            active -> HudPalette.Sky33
             // Light-on-dark: white 10% keeps tiles readable in daylight —
             // the old near-black-on-near-black buttons vanished outdoors.
-            else -> Color(0x1AFFFFFF)
+            else -> HudPalette.White1A
         },
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.border(1.dp, borderColor, RoundedCornerShape(14.dp))
@@ -761,7 +761,7 @@ private fun QuickGridTile(
                 Icon(
                     Icons.Default.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = Color(0x6494A3B8),
+                    tint = HudPalette.Slate40064,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -800,14 +800,14 @@ fun BoxScope.BedrockHudEditorPanel(
     }
 
     Surface(
-        color = Color(0xEB0B0D14),
+        color = HudPalette.InkPanelAltEB,
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = 44.dp)
             .fillMaxWidth(0.88f)
             .heightIn(max = 330.dp)
-            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(18.dp))
+            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(18.dp))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Premium accent strip along the top edge.
@@ -817,7 +817,7 @@ fun BoxScope.BedrockHudEditorPanel(
                     .height(3.dp)
                     .background(
                         Brush.horizontalGradient(
-                            listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFF34D399))
+                            listOf(HudPalette.Sky, HudPalette.Indigo, HudPalette.Emerald)
                         )
                     )
             )
@@ -836,13 +836,13 @@ fun BoxScope.BedrockHudEditorPanel(
                     Column {
                         Text(
                             text = "Customize HUD",
-                            color = Color(0xFFF1F5F9),
+                            color = HudPalette.TextPrimary,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Editing: ${hudLabelMap[selectedHudId] ?: selectedHudId}",
-                            color = Color(0xFF38BDF8),
+                            color = HudPalette.Sky,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -865,8 +865,8 @@ fun BoxScope.BedrockHudEditorPanel(
                     hudLabelMap.forEach { (id, label) ->
                         SmallHudPill(
                             label = label,
-                            bgColor = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x5533475F),
-                            textColor = if (selectedHudId == id) Color.Black else Color(0xFFE2E8F0)
+                            bgColor = if (selectedHudId == id) HudPalette.Sky else HudPalette.SlateBlue70055,
+                            textColor = if (selectedHudId == id) Color.Black else HudPalette.TextSoft
                         ) { onSelectHudId(id) }
                     }
                 }
@@ -900,7 +900,7 @@ fun BoxScope.BedrockHudEditorPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Size ${(selectedSlotCfg.scale * 100).roundToInt()}%",
-                            color = Color(0xFFA8B3CF),
+                            color = HudPalette.TextDim,
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -914,7 +914,7 @@ fun BoxScope.BedrockHudEditorPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Opacity ${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                            color = Color(0xFF38BDF8),
+                            color = HudPalette.Sky,
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -930,7 +930,7 @@ fun BoxScope.BedrockHudEditorPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "All Buttons ${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                            color = Color(0xFFA8B3CF),
+                            color = HudPalette.TextDim,
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -964,7 +964,7 @@ fun BoxScope.BedrockHudEditorPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Look ${( "%.1f" ).format(layoutConfig.lookSensitivity)}x",
-                            color = Color(0xFFA8B3CF),
+                            color = HudPalette.TextDim,
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -976,7 +976,7 @@ fun BoxScope.BedrockHudEditorPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Joystick Deadzone ${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
-                            color = Color(0xFFA8B3CF),
+                            color = HudPalette.TextDim,
                             style = MaterialTheme.typography.labelSmall
                         )
                         Slider(
@@ -1046,13 +1046,13 @@ fun BoxScope.BedrockHudEditorPanel(
                 ) {
                     Text(
                         text = "Tip: drag buttons directly to reposition",
-                        color = Color(0xFF64748B),
+                        color = HudPalette.Slate500,
                         style = MaterialTheme.typography.labelSmall
                     )
                     Button(
                         onClick = onSaveAndClose,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF34D399),
+                            containerColor = HudPalette.Emerald,
                             contentColor = Color.Black
                         ),
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 4.dp)
@@ -1073,7 +1073,7 @@ private fun HudSectionLabel(text: String) {
     ) {
         Text(
             text = text,
-            color = Color(0xFF7DD3FC),
+            color = HudPalette.SkyLight,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold
         )
@@ -1082,7 +1082,7 @@ private fun HudSectionLabel(text: String) {
             modifier = Modifier
                 .weight(1f)
                 .height(1.dp)
-                .background(Color(0x3338BDF8))
+                .background(HudPalette.Sky33)
         )
     }
 }
@@ -1095,7 +1095,7 @@ private fun NudgeButton(
 ) {
     Surface(
         onClick = onClick,
-        color = Color(0x6633475F),
+        color = HudPalette.SlateBlue70066,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.size(28.dp)
     ) {
@@ -1103,7 +1103,7 @@ private fun NudgeButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = Color(0xFFE2E8F0),
+                tint = HudPalette.TextSoft,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1119,26 +1119,26 @@ fun BoxScope.ConsoleLogsDrawer(
 ) {
     val ctx = LocalContext.current
     Surface(
-        color = Color(0xF20B0D14),
+        color = HudPalette.InkPanelAltF2,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .align(Alignment.Center)
             .fillMaxWidth(0.88f)
             .height(260.dp)
-            .border(1.dp, Color(0x66B794F6), RoundedCornerShape(14.dp))
+            .border(1.dp, HudPalette.Violet66, RoundedCornerShape(14.dp))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF151926))
+                    .background(HudPalette.InkNight)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = "Console Logs (${consoleLines.size})",
-                    color = Color(0xFFF1F5F9),
+                    color = HudPalette.TextPrimary,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1152,7 +1152,7 @@ fun BoxScope.ConsoleLogsDrawer(
                     }
                     Surface(
                         onClick = onClose,
-                        color = Color(0xCCFB7185),
+                        color = HudPalette.RoseCC,
                         shape = CircleShape,
                         modifier = Modifier.size(28.dp)
                     ) {
@@ -1176,7 +1176,7 @@ fun BoxScope.ConsoleLogsDrawer(
                     item {
                         Text(
                             text = "Waiting for JVM / Minecraft logs...",
-                            color = Color(0xFFA8B3CF),
+                            color = HudPalette.TextDim,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -1185,7 +1185,7 @@ fun BoxScope.ConsoleLogsDrawer(
                     items(consoleLines) { line ->
                         Text(
                             text = line,
-                            color = Color(0xFFF1F5F9),
+                            color = HudPalette.TextPrimary,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -1207,13 +1207,13 @@ private fun TopBarIconBtn(
         modifier = Modifier
             .size(34.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x44334155))
+            .background(HudPalette.Slate70044)
             .clickable(onClick = onClick)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color(0xFFF1F5F9),
+            tint = HudPalette.TextPrimary,
             modifier = Modifier.size(18.dp)
         )
     }
@@ -1222,8 +1222,8 @@ private fun TopBarIconBtn(
 @Composable
 internal fun SmallHudPill(
     label: String,
-    bgColor: Color = Color(0x7733475F),
-    textColor: Color = Color(0xFFF1F5F9),
+    bgColor: Color = HudPalette.SlateBlue70077,
+    textColor: Color = HudPalette.TextPrimary,
     onClick: () -> Unit
 ) {
     Surface(

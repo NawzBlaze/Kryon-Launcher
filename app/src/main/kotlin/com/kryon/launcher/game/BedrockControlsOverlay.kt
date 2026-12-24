@@ -142,7 +142,7 @@ fun BedrockControlsOverlay(
         Modifier
             .border(
                 width = if (selectedHudId == id) 2.dp else 1.dp,
-                color = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x6694A3B8),
+                color = if (selectedHudId == id) HudPalette.Sky else HudPalette.Slate40066,
                 shape = RoundedCornerShape(14.dp)
             )
             .pointerInput("drag_$id") {
@@ -318,8 +318,8 @@ fun BedrockControlsOverlay(
                     modifier = Modifier
                         .size(hotbarHeightDp * 0.88f)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x88121722))
-                        .border(1.dp, Color(0x88CBD5E1), RoundedCornerShape(8.dp))
+                        .background(HudPalette.InkPanel88)
+                        .border(1.dp, HudPalette.TextMuted88, RoundedCornerShape(8.dp))
                         .semantics {
                             contentDescription = "Open Inventory"
                             role = Role.Button
@@ -332,7 +332,7 @@ fun BedrockControlsOverlay(
                     Icon(
                         imageVector = Icons.Default.MoreHoriz,
                         contentDescription = null,
-                        tint = Color(0xFFF1F5F9),
+                        tint = HudPalette.TextPrimary,
                         modifier = Modifier.size(hotbarHeightDp * 0.55f)
                     )
                 }
@@ -698,7 +698,7 @@ private fun DPadCornerTile(size: Dp, active: Boolean) {
             .size(size)
             .padding(3.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) Color(0x7738BDF8) else Color(0x22121722))
+            .background(if (active) HudPalette.Sky77 else HudPalette.InkPanel22)
     )
 }
 
@@ -711,9 +711,9 @@ private fun DPadTile(
     isAccent: Boolean = false
 ) {
     val bg = when {
-        active && isAccent -> Color(0xBB34D399)
-        active -> Color(0xAA38BDF8)
-        else -> Color(0x66121722)
+        active && isAccent -> HudPalette.EmeraldBB
+        active -> HudPalette.SkyAA
+        else -> HudPalette.InkPanel66
     }
     Box(
         contentAlignment = Alignment.Center,
@@ -722,13 +722,13 @@ private fun DPadTile(
             .padding(1.5.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
-            .border(1.dp, Color(0x66CBD5E1), RoundedCornerShape(8.dp))
+            .border(1.dp, HudPalette.TextMuted66, RoundedCornerShape(8.dp))
             .semantics { contentDescription = label }
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (active) Color.Black else Color(0xFFE2E8F0),
+            tint = if (active) Color.Black else HudPalette.TextSoft,
             modifier = Modifier.size(size * 0.55f)
         )
     }
@@ -841,10 +841,10 @@ private fun BedrockJoystickPad(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color(0x440B0D14))
+            .background(HudPalette.InkPanelAlt44)
             .border(
                 width = if (sprintActive) 2.dp else 1.5.dp,
-                color = if (sprintActive) Color(0xEE34D399) else Color(0x6694A3B8),
+                color = if (sprintActive) HudPalette.EmeraldEE else HudPalette.Slate40066,
                 shape = CircleShape
             )
             .semantics { contentDescription = "Movement Joystick" }
@@ -889,7 +889,7 @@ private fun BedrockJoystickPad(
         if (sprintActive) {
             Text(
                 text = "SPRINT",
-                color = Color(0xFF34D399),
+                color = HudPalette.Emerald,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier
@@ -907,12 +907,12 @@ private fun BedrockJoystickPad(
                 .clip(CircleShape)
                 .background(
                     when {
-                        sprintActive -> Color(0xCC34D399)
-                        activeMask != 0 -> Color(0xCC38BDF8)
-                        else -> Color(0x88334155)
+                        sprintActive -> HudPalette.EmeraldCC
+                        activeMask != 0 -> HudPalette.SkyCC
+                        else -> HudPalette.Slate70088
                     }
                 )
-                .border(1.5.dp, Color(0xCCE2E8F0), CircleShape)
+                .border(1.5.dp, HudPalette.TextSoftCC, CircleShape)
         )
     }
 }
@@ -965,14 +965,14 @@ private fun BedrockCrouchAction(
             .clip(CircleShape)
             .background(
                 when {
-                    locked -> Color(0xCC34D399)
-                    pressed -> Color(0xCC38BDF8)
-                    else -> Color(0x66121722)
+                    locked -> HudPalette.EmeraldCC
+                    pressed -> HudPalette.SkyCC
+                    else -> HudPalette.InkPanel66
                 }
             )
             .border(
                 width = 1.5.dp,
-                color = if (active) Color(0xFFE2E8F0) else Color(0x6694A3B8),
+                color = if (active) HudPalette.TextSoft else HudPalette.Slate40066,
                 shape = CircleShape
             )
             .semantics {
@@ -1013,7 +1013,7 @@ private fun BedrockCrouchAction(
         Icon(
             imageVector = Icons.Default.ArrowDownward,
             contentDescription = null,
-            tint = if (active) Color.Black else Color(0xFFF1F5F9),
+            tint = if (active) Color.Black else HudPalette.TextPrimary,
             modifier = Modifier.size(size * 0.48f)
         )
     }
@@ -1071,10 +1071,10 @@ private fun BedrockHoldAction(
                 scaleY = pressScale
             }
             .clip(CircleShape)
-            .background(if (pressed) Color(0xD938BDF8) else Color(0x8A0E1420))
+            .background(if (pressed) HudPalette.SkyD9 else HudPalette.InkGlacier8A)
             .border(
                 width = if (pressed) 2.dp else 1.2.dp,
-                color = if (pressed) Color(0xFFF8FAFC) else Color(0x77CBD5E1),
+                color = if (pressed) HudPalette.TextBright else HudPalette.TextMuted77,
                 shape = CircleShape
             )
             .semantics {
@@ -1107,13 +1107,13 @@ private fun BedrockHoldAction(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (pressed) Color.Black else Color(0xFFF8FAFC),
+                tint = if (pressed) Color.Black else HudPalette.TextBright,
                 modifier = Modifier.size(size * if (showLabel) 0.40f else 0.48f)
             )
             if (showLabel) {
                 Text(
                     text = shortHudLabel(label),
-                    color = if (pressed) Color.Black else Color(0xFFCBD5E1),
+                    color = if (pressed) Color.Black else HudPalette.TextMuted,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
                     lineHeight = 9.sp
@@ -1152,10 +1152,10 @@ private fun BedrockSquareAction(
                 scaleY = toggleScale
             }
             .clip(CircleShape)
-            .background(if (active) Color(0xD934D399) else Color(0x8A0E1420))
+            .background(if (active) HudPalette.EmeraldD9 else HudPalette.InkGlacier8A)
             .border(
                 width = if (active) 2.dp else 1.2.dp,
-                color = if (active) Color(0xFFF8FAFC) else Color(0x77CBD5E1),
+                color = if (active) HudPalette.TextBright else HudPalette.TextMuted77,
                 shape = CircleShape
             )
             .semantics {
@@ -1178,13 +1178,13 @@ private fun BedrockSquareAction(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (active) Color.Black else Color(0xFFF8FAFC),
+                tint = if (active) Color.Black else HudPalette.TextBright,
                 modifier = Modifier.size(size * if (showLabel) 0.38f else 0.46f)
             )
             if (showLabel) {
                 Text(
                     text = shortHudLabel(label),
-                    color = if (active) Color.Black else Color(0xFFCBD5E1),
+                    color = if (active) Color.Black else HudPalette.TextMuted,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
                     lineHeight = 9.sp

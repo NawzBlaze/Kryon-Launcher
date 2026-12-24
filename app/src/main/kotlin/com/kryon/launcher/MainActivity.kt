@@ -21,6 +21,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -75,6 +82,7 @@ import com.kryon.launcher.ui.screens.InstancesScreen
 import com.kryon.launcher.ui.screens.OnboardingScreen
 import com.kryon.launcher.ui.screens.SettingsScreen
 import com.kryon.launcher.ui.screens.SkinsScreen
+import com.kryon.launcher.ui.theme.KryonMotion
 import com.kryon.launcher.ui.theme.KryonTheme
 import kotlinx.coroutines.delay
 
@@ -102,6 +110,15 @@ private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when
     is ContextWrapper -> findLifecycleOwner(context.baseContext)
     else -> null
 }
+
+/** Heuristic for banner tinting/dwell time: anything that reads like a failure
+ *  stays on screen longer (6.5s) and uses the error container. */
+private fun isErrorBanner(banner: String): Boolean =
+    banner.contains("fail", ignoreCase = true) ||
+        banner.contains("error", ignoreCase = true) ||
+        banner.contains("reject", ignoreCase = true) ||
+        banner.contains("missing", ignoreCase = true) ||
+        banner.contains("unsupported", ignoreCase = true)
 
 private enum class KryonTab(val labelRes: Int, val icon: ImageVector) {
     PLAY(R.string.tab_play, Icons.Default.PlayArrow),
@@ -131,11 +148,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     LaunchedEffect(state.statusBanner) {
         val banner = state.statusBanner
         if (!banner.isNullOrBlank()) {
-            val isError = banner.contains("fail", ignoreCase = true) ||
-                banner.contains("error", ignoreCase = true) ||
-                banner.contains("reject", ignoreCase = true) ||
-                banner.contains("missing", ignoreCase = true) ||
-                banner.contains("unsupported", ignoreCase = true)
+            val isError = isErrorBanner(banner)
             delay(if (isError) 6500L else 3500L)
             viewModel.clearStatusBanner()
         }
@@ -180,11 +193,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal }
                     )
                     state.statusBanner?.let { banner ->
-                        val isError = banner.contains("fail", ignoreCase = true) ||
-                            banner.contains("error", ignoreCase = true) ||
-                            banner.contains("reject", ignoreCase = true) ||
-                            banner.contains("missing", ignoreCase = true) ||
-                            banner.contains("unsupported", ignoreCase = true)
+                        val isError = isErrorBanner(banner)
                         Surface(
                             color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(12.dp),
@@ -256,8 +265,21 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                 }
             }
         ) { innerPadding ->
+            // Subtle directional slide+fade between tabs (disabled when the
+            // user turned on reduced animations — KryonMotion zeroes the
+            // durations in that case, so this degrades to an instant swap).
+            val motion = remember(state.reducedAnimations) { KryonMotion(reduced = state.reducedAnimations) }
             Box(modifier = Modifier.padding(innerPadding)) {
-                when (KryonTab.entries[selectedTabIndex]) {
+                AnimatedContent(
+                    targetState = selectedTabIndex,
+                    transitionSpec = {
+                        val direction = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(motion.standardMillis)) { direction * it / 4 } + fadeIn(tween(motion.standardMillis)))
+                            .togetherWith(slideOutHorizontally(tween(motion.standardMillis)) { -direction * it / 4 } + fadeOut(tween(motion.standardMillis)))
+                    },
+                    label = "tabTransition"
+                ) { targetIndex ->
+                    when (KryonTab.entries[targetIndex]) {
                     KryonTab.PLAY -> InstancesScreen(
                         state = state,
                         installProgress = installProgress,
@@ -327,6 +349,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onRestoreBackup = viewModel::restoreWorldBackup,
                         onDeleteBackup = viewModel::deleteWorldBackup
                     )
+                    }
                 }
             }
         }
