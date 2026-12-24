@@ -1188,13 +1188,13 @@ fun BoxScope.BedrockHudEditorPanel(
                     valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
                     value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
                     range = 0.5f..1.6f
-                ) { updateSelectedSlot { it.copy(scale = it.coerceIn(0.5f, 1.6f)) } }
+                ) { newScale -> updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) } }
                 HudSliderRow(
                     label = "Opacity",
                     valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
                     value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
                     range = 0.10f..1.0f
-                ) { updateSelectedSlot { it.copy(opacity = it.coerceIn(0.10f, 1.0f)) } }
+                ) { newAlpha -> updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) } }
                 HudSliderRow(
                     label = "All buttons",
                     valueText = "${(layoutConfig.buttonScale * 100).roundToInt()}%",

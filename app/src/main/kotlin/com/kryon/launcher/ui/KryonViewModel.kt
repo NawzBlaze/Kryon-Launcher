@@ -286,7 +286,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     app.instanceManager.instanceDir(starter.id),
                     basePlan.tier,
                     starter.minecraftVersion,
-                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
                     refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
                 )
                 listOf(starter)
@@ -452,7 +452,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     app.instanceManager.instanceDir(created.id),
                     tier,
                     created.minecraftVersion,
-                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
                     refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
                 )
 
@@ -606,7 +606,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     app.instanceManager.instanceDir(created.id),
                     plan?.tier ?: PerformanceTier.POTATO,
                     created.minecraftVersion,
-                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
                     refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
                 )
                 val updated = app.instanceManager.listInstances()
@@ -713,7 +713,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         app.instanceManager.instanceDir(updated.id),
                         tier,
                         updated.minecraftVersion,
-                        deviceTotalRamMb = device.totalRamMb
+                        deviceTotalRamMb = device.totalRamMb,
                         refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
                     )
                 }
@@ -1583,7 +1583,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             app.instanceManager.instanceDir(target.id),
             plan.tier,
             target.minecraftVersion,
-            deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+            deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
             refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
         )
         // Carried into the post-install banner (launchNotes): the install runs
@@ -3146,7 +3146,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         app.instanceManager.instanceDir(instance.id),
                         _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO,
                         instance.minecraftVersion,
-                        deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+                        deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
                         refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
                     )
 
