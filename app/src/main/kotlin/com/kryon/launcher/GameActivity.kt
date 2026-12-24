@@ -1455,19 +1455,6 @@ class GameActivity : ComponentActivity() {
                         )
                     }
 
-                    if (editMode) {
-                        BedrockHudEditorPanel(
-                            layoutConfig = layoutConfig,
-                            selectedHudId = selectedHudId,
-                            onSelectHudId = { selectedHudId = it },
-                            onUpdateLayout = { layoutConfig = it },
-                            onSaveAndClose = {
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                                editMode = false
-                            }
-                        )
-                    }
-
                     if (showControls && (isGrabbed || editMode)) {
                         BedrockControlsOverlay(
                             layoutConfig = layoutConfig,
@@ -1485,6 +1472,23 @@ class GameActivity : ComponentActivity() {
                             onSneakLockChanged = { sneakLocked = it },
                             onSprintLockChanged = { sprintLocked = it },
                             onSelectedSlotChanged = { selectedSlot = it }
+                        )
+                    }
+
+                    // The editor panel is composed AFTER the controls overlay
+                    // so it stacks naturally above them (no zIndex hack), and
+                    // it docks at the top — the controls below stay visible
+                    // and draggable in edit mode.
+                    if (editMode) {
+                        BedrockHudEditorPanel(
+                            layoutConfig = layoutConfig,
+                            selectedHudId = selectedHudId,
+                            onSelectHudId = { selectedHudId = it },
+                            onUpdateLayout = { layoutConfig = it },
+                            onSaveAndClose = {
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                                editMode = false
+                            }
                         )
                     }
 
