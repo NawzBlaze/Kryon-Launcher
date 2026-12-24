@@ -162,51 +162,54 @@ internal fun Modifier.minecraftBevel(
     accent: Boolean = false
 ): Modifier {
     val density = LocalDensity.current
-    return this.drawWithCache {
-        val r = with(density) { radius.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
-        val base = when {
-            accent -> Color(0xFF1E5C3A)
-            pressed -> Color(0xFF242424)
-            else -> Color(0xFF383838)
-        }
-        val hi = if (pressed) Color(0xFF141414) else Color(0xFFBDBDBD)
-        val lo = if (pressed) Color(0xFF8A8A8A) else Color(0xFF101010)
-        val speckleSeed = (size.width.toInt() * 31 + size.height.toInt() * 17) and 0xFFFF
-        onDrawBehind {
-            val full = Path().apply {
-                addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(r)))
+    // Clip to the rounded outline first so the square bevel strips can
+    // never poke past the corners — no raw canvas clipPath/save/restore
+    // inside the draw phase.
+    return this
+        .clip(RoundedCornerShape(radius))
+        .drawWithCache {
+            val w = size.width
+            val h = size.height
+            val r = with(density) { radius.toPx() }.coerceAtMost(minOf(w, h) / 2f)
+            val base = when {
+                accent -> Color(0xFF1E5C3A)
+                pressed -> Color(0xFF242424)
+                else -> Color(0xFF383838)
             }
-            drawPath(full, base)
-            // Deterministic stone speckle: cheap pseudo-random noise from a
-            // size-derived seed so the texture is stable across recomposes.
-            var state = speckleSeed.toLong().let { if (it == 0L) 1L else it }
-            repeat(42) {
-                state = state * 6364136223846793005L + 1442695040888963407L
-                val x = ((state ushr 33) % size.width.toLong()).toFloat()
-                state = state * 6364136223846793005L + 1442695040888963407L
-                val y = ((state ushr 33) % size.height.toLong()).toFloat()
-                val light = ((state ushr 21) and 1L) == 0L
-                drawRect(
-                    color = if (light) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.12f),
-                    topLeft = Offset(x, y),
-                    size = androidx.compose.ui.geometry.Size(3f, 3f)
-                )
+            val hi = if (pressed) Color(0xFF141414) else Color(0xFFBDBDBD)
+            val lo = if (pressed) Color(0xFF8A8A8A) else Color(0xFF101010)
+            val speckleSeed = (w.toInt() * 31 + h.toInt() * 17) and 0xFFFF
+            onDrawBehind {
+                if (w <= 0f || h <= 0f) return@onDrawBehind
+                val full = Path().apply {
+                    addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(r)))
+                }
+                drawPath(full, base)
+                // Deterministic stone speckle: cheap pseudo-random noise from a
+                // size-derived seed so the texture is stable across recomposes.
+                var state = speckleSeed.toLong().let { if (it == 0L) 1L else it }
+                repeat(42) {
+                    state = state * 6364136223846793005L + 1442695040888963407L
+                    val x = ((state ushr 33) % w.toLong().coerceAtLeast(1L)).toFloat()
+                    state = state * 6364136223846793005L + 1442695040888963407L
+                    val y = ((state ushr 33) % h.toLong().coerceAtLeast(1L)).toFloat()
+                    val light = ((state ushr 21) and 1L) == 0L
+                    drawRect(
+                        color = if (light) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.12f),
+                        topLeft = Offset(x, y),
+                        size = androidx.compose.ui.geometry.Size(3f, 3f)
+                    )
+                }
+                // Top + left light bevel, bottom + right dark bevel.
+                val bevel = 2.dp.toPx()
+                drawRect(hi, topLeft = Offset.Zero, size = Size(w, bevel))
+                drawRect(hi, topLeft = Offset.Zero, size = Size(bevel, h))
+                drawRect(lo, topLeft = Offset(0f, h - bevel), size = Size(w, bevel))
+                drawRect(lo, topLeft = Offset(w - bevel, 0f), size = Size(bevel, h))
+                // 1 px inner rim so the face reads as inset, like a real button.
+                drawPath(full, Color.White.copy(alpha = if (pressed) 0.04f else 0.10f), style = Stroke(1.dp.toPx()))
             }
-            // Top + left light bevel, bottom + right dark bevel. Drawn as
-            // plain strips inside a clip of the rounded outline so the
-            // bevel never pokes past the corners.
-            val bevel = 2.dp.toPx()
-            drawContext.canvas.save()
-            drawContext.canvas.clipPath(full)
-            drawRect(hi, topLeft = Offset.Zero, size = Size(size.width, bevel))
-            drawRect(hi, topLeft = Offset.Zero, size = Size(bevel, size.height))
-            drawRect(lo, topLeft = Offset(0f, size.height - bevel), size = Size(size.width, bevel))
-            drawRect(lo, topLeft = Offset(size.width - bevel, 0f), size = Size(bevel, size.height))
-            drawContext.canvas.restore()
-            // 1 px inner rim so the face reads as inset, like a real button.
-            drawPath(full, Color.White.copy(alpha = if (pressed) 0.04f else 0.10f), style = Stroke(1.dp.toPx()))
         }
-    }
 }
 
 /**
