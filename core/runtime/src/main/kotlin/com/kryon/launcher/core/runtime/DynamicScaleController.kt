@@ -25,11 +25,14 @@ package com.kryon.launcher.core.runtime
  * after real headroom proves stable.
  *
  * Thresholds are relative to the panel's target frame time, not fixed
- * magic numbers: with `maxFps` paced to the refresh rate, a 60 Hz panel
- * floors at 16.7 ms/frame, so a fixed 13 ms "fast" threshold could never
- * trigger and DRS never gave resolution back on 60 Hz devices (the
- * "FPS not on peak" field report). Slow = 1.15x target, fast = 0.82x
- * target — a steady panel-rate frame time sits comfortably in the band.
+ * magic numbers — and the "fast" band MUST sit ABOVE the panel rate.
+ * With `maxFps` paced to the refresh rate, frame time floors at the
+ * panel rate (16.7 ms on 60 Hz, 8.3 ms on 120 Hz): a fast threshold
+ * below the floor can never trigger, so DRS steps down and never gives
+ * resolution back (the "FPS not on peak" field report). Fast = 1.05x
+ * target (EMA just above panel rate still counts as recoverable), slow =
+ * 1.25x target (only clearly-below-panel-rate scenes borrow resolution).
+ * The 1.05–1.25 band is neutral, so a steady panel rate holds scale.
  *
  * @param ceilingPercent the user's pinned resolution scale (never exceeded)
  * @param minPercent floor the brief fixed at 50%
@@ -51,8 +54,8 @@ class DynamicScaleController(
     val stepPercent: Int = 5,
     /** Panel target frame time (ms). Null keeps the historical fixed thresholds. */
     targetFrameMs: Double? = null,
-    val slowFrameMs: Double = targetFrameMs?.let { it * 1.15 } ?: 17.5,
-    val fastFrameMs: Double = targetFrameMs?.let { it * 0.82 } ?: 13.0,
+    val slowFrameMs: Double = targetFrameMs?.let { it * 1.25 } ?: 17.5,
+    val fastFrameMs: Double = targetFrameMs?.let { it * 1.05 } ?: 13.0,
     private val downEvalStreak: Int = 2,
     private val upEvalStreak: Int = 4,
     /**

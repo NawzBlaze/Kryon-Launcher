@@ -1089,13 +1089,11 @@ class GameActivity : ComponentActivity() {
                         // to 1-3 for seconds. Feeding those into the EMA
                         // looks like catastrophic load and fires resize
                         // steps mid-compile — the freeze that only a
-                        // display off/on fixed. Hold the scale until FPS
-                        // recovers; a stall is not a performance signal.
-                        if (fps < 4) {
-                            stallTicks++
-                            continue
-                        }
-                        stallTicks = 0
+                        // display off/on fixed. A stall is not a
+                        // performance signal: thermal caps still apply
+                        // below, but the EMA is not fed.
+                        val isStall = fps < 4
+                        if (!isStall) stallTicks = 0 else stallTicks++
                         val frameTimeMs = 1000.0 / fps
                         // P6b: hand the real frame time to the scheduler hint
                         // session (API 31+, lazily created once the render
@@ -1133,6 +1131,9 @@ class GameActivity : ComponentActivity() {
                         // Thermal caps are NOT suppressed — heat acts now.
                         val nowMs = System.currentTimeMillis()
                         if (thermalNewScale == null && nowMs - lastAppliedStepAtMs < 2_000L) continue
+                        // Thermal caps act immediately (above); only the
+                        // frame-time EMA feed is suppressed during stalls.
+                        if (isStall && thermalNewScale == null) continue
                         val newScale = thermalNewScale ?: (controller.onSample(frameTimeMs) ?: continue)
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
@@ -1454,19 +1455,6 @@ class GameActivity : ComponentActivity() {
                         )
                     }
 
-                    if (editMode) {
-                        BedrockHudEditorPanel(
-                            layoutConfig = layoutConfig,
-                            selectedHudId = selectedHudId,
-                            onSelectHudId = { selectedHudId = it },
-                            onUpdateLayout = { layoutConfig = it },
-                            onSaveAndClose = {
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                                editMode = false
-                            }
-                        )
-                    }
-
                     if (showControls && (isGrabbed || editMode)) {
                         BedrockControlsOverlay(
                             layoutConfig = layoutConfig,
@@ -1484,6 +1472,23 @@ class GameActivity : ComponentActivity() {
                             onSneakLockChanged = { sneakLocked = it },
                             onSprintLockChanged = { sprintLocked = it },
                             onSelectedSlotChanged = { selectedSlot = it }
+                        )
+                    }
+
+                    // The editor panel is composed AFTER the controls overlay
+                    // so it stacks naturally above them (no zIndex hack), and
+                    // it docks at the top — the controls below stay visible
+                    // and draggable in edit mode.
+                    if (editMode) {
+                        BedrockHudEditorPanel(
+                            layoutConfig = layoutConfig,
+                            selectedHudId = selectedHudId,
+                            onSelectHudId = { selectedHudId = it },
+                            onUpdateLayout = { layoutConfig = it },
+                            onSaveAndClose = {
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                                editMode = false
+                            }
                         )
                     }
 

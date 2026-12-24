@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -55,9 +56,11 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Keyboard
@@ -68,6 +71,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -86,6 +91,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -290,6 +297,15 @@ fun GameBootOverlay(
         ),
         label = "activeStageSpin"
     )
+    val spinAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "activeDotPulse"
+    )
 
     var tipIndex by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
@@ -323,16 +339,46 @@ fun GameBootOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.kryon_brand_logo),
-                        contentDescription = "Kryon",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(72.dp)
-                            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
+                    // Breathing halo: a soft emerald ring behind the logo
+                    // that pulses gently, so the wait never reads as frozen.
+                    val halo by transition.animateFloat(
+                        initialValue = 0.25f,
+                        targetValue = 0.7f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "bootLogoHalo"
                     )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(92.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(88.dp)
+                                .alpha(halo)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF10B981).copy(alpha = 0.35f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.kryon_brand_logo),
+                            contentDescription = "Kryon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
+                                .clip(RoundedCornerShape(20.dp))
+                                .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
+                        )
+                    }
                     Text(
                         text = "K R Y O N",
                         color = HudPalette.TextMuted,
@@ -382,23 +428,45 @@ fun GameBootOverlay(
                 }
 
                 // Stage timeline — the only progress shown is real.
-                Surface(
-                    color = HudPalette.InkSurface,
-                    shape = RoundedCornerShape(20.dp),
+                // Light sweep: a soft diagonal band gliding across the
+                // card once every few seconds — pure Brush animation.
+                val sweepX by transition.animateFloat(
+                    initialValue = -1.2f,
+                    targetValue = 1.2f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 4200, easing = LinearEasing)
+                    ),
+                    label = "bootCardSweep"
+                )
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, HudPalette.Slate800, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Surface(
+                        color = HudPalette.InkSurface,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(20.dp))
                     ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                         BOOT_STAGE_DEFS.forEachIndexed { index, def ->
                             val state = when {
                                 index < stageIndex -> BootStageState.DONE
                                 index == stageIndex -> BootStageState.ACTIVE
                                 else -> BootStageState.PENDING
                             }
+                            // Staggered entrance: rows cascade in once, so the
+                            // checklist feels alive instead of static.
+                            AnimatedVisibility(
+                                visible = true,
+                                enter = (fadeIn(tween(350, delayMillis = index * 120)) +
+                                    slideInVertically(tween(350, delayMillis = index * 120)) { it / 3 })
+                            ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -485,12 +553,24 @@ fun GameBootOverlay(
                                     )
                                 }
                                 if (state == BootStageState.ACTIVE) {
-                                    Text(
-                                        text = "Working…",
-                                        color = HudPalette.Mint,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .alpha(spinAlpha)
+                                                .clip(CircleShape)
+                                                .background(HudPalette.Mint)
+                                        )
+                                        Text(
+                                            text = "Working…",
+                                            color = HudPalette.Mint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                             if (index < BOOT_STAGE_DEFS.lastIndex) {
@@ -503,6 +583,7 @@ fun GameBootOverlay(
                                             if (index < stageIndex) HudPalette.Emerald else HudPalette.Slate800
                                         )
                                 )
+                            }
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -555,6 +636,23 @@ fun GameBootOverlay(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.10f)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color(0xFF6EE7B7),
+                                        Color.Transparent
+                                    ),
+                                    startX = sweepX * 460f,
+                                    endX = sweepX * 460f + 220f
+                                )
+                            )
+                    )
                     }
                 }
 
@@ -1295,6 +1393,16 @@ private fun QuickGridTile(
     }
 }
 
+/**
+ * HUD editor — a collapsible top sheet.
+ *
+ * Layering rule (the old "layers sucking" bug): this panel is composed
+ * AFTER the controls overlay in GameActivity, so it stacks naturally on
+ * top with no zIndex hack, and it is docked at the top with a capped
+ * height. The joystick, action cluster and hotbar stay visible below it
+ * and remain draggable in edit mode — the panel never covers them.
+ * Collapsing leaves only the header bar, so dragging is unobstructed.
+ */
 @Composable
 fun BoxScope.BedrockHudEditorPanel(
     layoutConfig: ControlLayoutConfig,
@@ -1303,64 +1411,61 @@ fun BoxScope.BedrockHudEditorPanel(
     onUpdateLayout: (ControlLayoutConfig) -> Unit,
     onSaveAndClose: () -> Unit
 ) {
-    val hudLabelMap = remember {
-        mapOf(
-            "joystick" to "Move Pad",
-            "jump" to "Jump",
-            "crouch" to "Sneak",
-            "attack" to "Attack",
-            "use" to "Use",
-            "offhand" to "Offhand",
-            "sprint" to "Sprint",
-            "voice" to "Voice",
-            "hotbar" to "Hotbar",
-            "topbar" to "Top Bar"
+    var expanded by remember { mutableStateOf(true) }
+    val hudElements = remember {
+        listOf(
+            HudElementDef("joystick", "Move Pad", Icons.Default.Gamepad),
+            HudElementDef("jump", "Jump", Icons.Default.KeyboardArrowUp),
+            HudElementDef("crouch", "Sneak", Icons.Default.KeyboardArrowDown),
+            HudElementDef("attack", "Attack", Icons.Default.Build),
+            HudElementDef("use", "Use", Icons.Default.PanTool),
+            HudElementDef("offhand", "Offhand", Icons.Default.SwapHoriz),
+            HudElementDef("sprint", "Sprint", Icons.Default.DoubleArrow),
+            HudElementDef("voice", "Voice", Icons.Default.Mic),
+            HudElementDef("hotbar", "Hotbar", Icons.Default.MoreHoriz),
+            HudElementDef("topbar", "Top Bar", Icons.Default.Tune)
         )
     }
+    val selectedDef = hudElements.firstOrNull { it.id == selectedHudId }
     val selectedSlotCfg = layoutConfig.slotFor(selectedHudId)
 
-    /** Writes a transform of the currently-selected element back into the config. */
     fun updateSelectedSlot(transform: (HudButtonSlot) -> HudButtonSlot) {
         val updated = transform(selectedSlotCfg)
         onUpdateLayout(layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)))
     }
 
-    // Opaque + zIndex 10: the panel must never show game buttons bleeding
-    // through it, and it must draw above the controls overlay (which is
-    // composed after this panel in GameActivity).
-    Surface(
-        color = HudPalette.InkPanelAltF2,
-        shape = RoundedCornerShape(20.dp),
-        shadowElevation = 10.dp,
+    Column(
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .zIndex(10f)
-            .padding(top = 48.dp)
+            .padding(top = 48.dp, start = 12.dp, end = 12.dp)
             .fillMaxWidth(0.92f)
-            .widthIn(max = 520.dp)
-            .heightIn(max = 480.dp)
-            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(20.dp))
+            .widthIn(max = 560.dp)
+            .heightIn(max = 440.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(HudPalette.Sky, HudPalette.Indigo, HudPalette.Emerald)
+        Surface(
+            color = HudPalette.InkPanelAltF2,
+            shape = RoundedCornerShape(20.dp),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, HudPalette.Sky66, RoundedCornerShape(20.dp))
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(HudPalette.Sky, HudPalette.Indigo, HudPalette.Emerald)
+                            )
                         )
-                    )
-            )
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // ── Header ──
+                )
+                // ── Header (always visible) ──
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1372,200 +1477,336 @@ fun BoxScope.BedrockHudEditorPanel(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Editing: ${hudLabelMap[selectedHudId] ?: selectedHudId}",
+                            text = "Editing: ${selectedDef?.label ?: selectedHudId}",
                             color = HudPalette.Sky,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SmallHudPill(if (layoutConfig.useJoystick) "Joystick" else "D-Pad") {
+                        SmallHudPill(if (expanded) "Hide" else "Show") { expanded = !expanded }
+                        Button(
+                            onClick = onSaveAndClose,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HudPalette.Emerald,
+                                contentColor = Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp)
+                        ) {
+                            Text("Save", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = expanded) {
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .padding(bottom = 14.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // ── Element picker: tappable grid cards ──
+                        HudSectionLabel("ELEMENT")
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            hudElements.chunked(5).forEach { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    row.forEach { def ->
+                                        HudElementCard(
+                                            icon = def.icon,
+                                            label = def.label,
+                                            selected = def.id == selectedHudId,
+                                            modifier = Modifier.weight(1f)
+                                        ) { onSelectHudId(def.id) }
+                                    }
+                                    // Pad a short last row so cards stay equal width.
+                                    repeat(5 - row.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Selected element ──
+                        HudSectionLabel("SELECTED: ${selectedDef?.label?.uppercase() ?: selectedHudId}")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") {
+                                    updateSelectedSlot { it.copy(offsetY = it.offsetY - 8f) }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") {
+                                        updateSelectedSlot { it.copy(offsetX = it.offsetX - 8f) }
+                                    }
+                                    NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") {
+                                        updateSelectedSlot { it.copy(offsetX = it.offsetX + 8f) }
+                                    }
+                                }
+                                NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") {
+                                    updateSelectedSlot { it.copy(offsetY = it.offsetY + 8f) }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Drag the button directly, or nudge by 8 px.",
+                                    color = HudPalette.TextSoft,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Offset ${selectedSlotCfg.offsetX.roundToInt()}, ${selectedSlotCfg.offsetY.roundToInt()}",
+                                    color = HudPalette.Mint,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1
+                                )
+                                Row(
+                                    modifier = Modifier.padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SmallHudPill("Center") {
+                                        updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
+                                    }
+                                    if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
+                                        SmallHudPill(
+                                            if (selectedSlotCfg.visible) "Hide" else "Show"
+                                        ) {
+                                            updateSelectedSlot { it.copy(visible = !it.visible) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HudSliderRow(
+                            label = "Size",
+                            valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                            range = 0.5f..1.6f
+                        ) { newScale -> updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) } }
+                        HudSliderRow(
+                            label = "Opacity",
+                            valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                            range = 0.10f..1.0f
+                        ) { newAlpha -> updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) } }
+
+                        // ── Global ──
+                        HudSectionLabel("GLOBAL")
+                        HudSliderRow(
+                            label = "All buttons",
+                            valueText = "${(layoutConfig.buttonScale * 100).roundToInt()}%",
+                            value = layoutConfig.buttonScale,
+                            range = 0.6f..1.35f
+                        ) { onUpdateLayout(layoutConfig.copy(buttonScale = it)) }
+                        HudSliderRow(
+                            label = "Look sensitivity",
+                            valueText = "${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                            value = layoutConfig.lookSensitivity,
+                            range = 0.1f..5.0f,
+                            steps = 48
+                        ) {
+                            onUpdateLayout(
+                                layoutConfig.copy(
+                                    lookSensitivity = InputMath.clampSensitivity((it * 10f).roundToInt() / 10f)
+                                )
+                            )
+                        }
+                        HudSliderRow(
+                            label = "Joystick deadzone",
+                            valueText = "${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
+                            value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
+                            range = 0.05f..0.45f
+                        ) { onUpdateLayout(layoutConfig.copy(joystickDeadzone = it.coerceIn(0.05f, 0.45f))) }
+
+                        // ── Movement & camera ──
+                        HudSectionLabel("MOVEMENT & CAMERA")
+                        HudToggleRow("Joystick movement", layoutConfig.useJoystick) {
                             onUpdateLayout(layoutConfig.copy(useJoystick = !layoutConfig.useJoystick))
                         }
-                        SmallHudPill(if (layoutConfig.leftHanded) "Lefty: On" else "Lefty") {
+                        HudToggleRow("Left-handed layout", layoutConfig.leftHanded) {
                             onUpdateLayout(layoutConfig.copy(leftHanded = !layoutConfig.leftHanded))
                         }
-                    }
-                }
-
-                // ── Element selector ──
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    hudLabelMap.forEach { (id, label) ->
-                        SmallHudPill(
-                            label = label,
-                            bgColor = if (selectedHudId == id) HudPalette.Sky else HudPalette.SlateBlue70055,
-                            textColor = if (selectedHudId == id) Color.Black else HudPalette.TextSoft
-                        ) { onSelectHudId(id) }
-                    }
-                }
-
-                // ── Position & size: nudge pad + one slider per row ──
-                HudSectionLabel("POSITION & SIZE")
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Nudge pad: precise 8 px steps for the selected element.
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") {
-                            updateSelectedSlot { it.copy(offsetY = it.offsetY - 8f) }
+                        HudToggleRow("Invert look Y", layoutConfig.invertY) {
+                            onUpdateLayout(layoutConfig.copy(invertY = !layoutConfig.invertY))
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") {
-                                updateSelectedSlot { it.copy(offsetX = it.offsetX - 8f) }
-                            }
-                            NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") {
-                                updateSelectedSlot { it.copy(offsetX = it.offsetX + 8f) }
-                            }
+                        HudToggleRow("Auto-Jump", layoutConfig.autoJump) {
+                            onUpdateLayout(layoutConfig.copy(autoJump = !layoutConfig.autoJump))
                         }
-                        NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") {
-                            updateSelectedSlot { it.copy(offsetY = it.offsetY + 8f) }
+                        HudToggleRow("Snap to 8 px grid", layoutConfig.snapToGrid) {
+                            onUpdateLayout(layoutConfig.copy(snapToGrid = !layoutConfig.snapToGrid))
                         }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Drag the button directly, or nudge by 8 px. " +
-                                "Offset ${selectedSlotCfg.offsetX.roundToInt()}, ${selectedSlotCfg.offsetY.roundToInt()}",
-                            color = HudPalette.Slate400,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 2
-                        )
-                        Row(
-                            modifier = Modifier.padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SmallHudPill("Center element") {
-                                updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
-                            }
-                            if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
-                                SmallHudPill(
-                                    if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId]}"
-                                    else "Show ${hudLabelMap[selectedHudId]}"
-                                ) {
-                                    updateSelectedSlot { it.copy(visible = !it.visible) }
-                                }
-                            }
-                        }
-                    }
-                }
-                HudSliderRow(
-                    label = "Size",
-                    valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
-                    value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
-                    range = 0.5f..1.6f
-                ) { newScale -> updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) } }
-                HudSliderRow(
-                    label = "Opacity",
-                    valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                    value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
-                    range = 0.10f..1.0f
-                ) { newAlpha -> updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) } }
-                HudSliderRow(
-                    label = "All buttons",
-                    valueText = "${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                    value = layoutConfig.buttonScale,
-                    range = 0.6f..1.35f
-                ) { onUpdateLayout(layoutConfig.copy(buttonScale = it)) }
-
-                // ── Camera & movement feel ──
-                HudSectionLabel("CAMERA & MOVEMENT")
-                HudSliderRow(
-                    label = "Look sensitivity",
-                    valueText = "${"%.1f".format(layoutConfig.lookSensitivity)}x",
-                    value = layoutConfig.lookSensitivity,
-                    range = 0.1f..5.0f,
-                    steps = 48
-                ) {
-                    onUpdateLayout(
-                        layoutConfig.copy(
-                            lookSensitivity = InputMath.clampSensitivity((it * 10f).roundToInt() / 10f)
-                        )
-                    )
-                }
-                HudSliderRow(
-                    label = "Joystick deadzone",
-                    valueText = "${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
-                    value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
-                    range = 0.05f..0.45f
-                ) { onUpdateLayout(layoutConfig.copy(joystickDeadzone = it.coerceIn(0.05f, 0.45f))) }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SmallHudPill(if (layoutConfig.invertY) "Invert Y: On" else "Invert Y: Off") {
-                        onUpdateLayout(layoutConfig.copy(invertY = !layoutConfig.invertY))
-                    }
-                    SmallHudPill("Sprint: ${layoutConfig.sprintMode.name.take(6)}") {
-                        val next = when (layoutConfig.sprintMode) {
-                            ToggleMode.HOLD -> ToggleMode.TOGGLE
-                            ToggleMode.TOGGLE -> ToggleMode.DOUBLE_TAP_FORWARD
-                            ToggleMode.DOUBLE_TAP_FORWARD -> ToggleMode.HOLD
-                        }
-                        onUpdateLayout(layoutConfig.copy(sprintMode = next))
-                    }
-                    SmallHudPill(if (layoutConfig.autoJump) "Auto-Jump: On" else "Auto-Jump: Off") {
-                        onUpdateLayout(layoutConfig.copy(autoJump = !layoutConfig.autoJump))
-                    }
-                    SmallHudPill(if (layoutConfig.snapToGrid) "Snap: On" else "Snap: Off") {
-                        onUpdateLayout(layoutConfig.copy(snapToGrid = !layoutConfig.snapToGrid))
-                    }
-                }
-
-                // ── Overlay widgets & presets ──
-                HudSectionLabel("OVERLAY")
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SmallHudPill(if (layoutConfig.showFps) "FPS: On" else "FPS: Off") {
-                        onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
-                    }
-                    SmallHudPill(if (layoutConfig.showButtonLabels) "Labels: On" else "Labels: Off") {
-                        onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
-                    }
-                    SmallHudPill("Minimal") {
-                        val hidden = setOf("attack", "use", "offhand", "sprint", "voice")
-                        onUpdateLayout(
-                            layoutConfig.copy(
-                                buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
-                                    layoutConfig.slotFor(id).copy(visible = id !in hidden)
-                                }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Sprint",
+                                color = HudPalette.TextPrimary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
+                            HudSegmentedControl(
+                                options = listOf(
+                                    "Hold" to ToggleMode.HOLD,
+                                    "Toggle" to ToggleMode.TOGGLE,
+                                    "Double-tap" to ToggleMode.DOUBLE_TAP_FORWARD
+                                ),
+                                selected = layoutConfig.sprintMode
+                            ) { onUpdateLayout(layoutConfig.copy(sprintMode = it)) }
+                        }
+
+                        // ── Overlay & presets ──
+                        HudSectionLabel("OVERLAY")
+                        HudToggleRow("Show FPS chip", layoutConfig.showFps) {
+                            onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
+                        }
+                        HudToggleRow("Show button labels", layoutConfig.showButtonLabels) {
+                            onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallHudPill("Minimal") {
+                                val hidden = setOf("attack", "use", "offhand", "sprint", "voice")
+                                onUpdateLayout(
+                                    layoutConfig.copy(
+                                        buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
+                                            layoutConfig.slotFor(id).copy(visible = id !in hidden)
+                                        }
+                                    )
+                                )
+                            }
+                            SmallHudPill("Reset all") {
+                                onUpdateLayout(ControlLayoutConfig())
+                            }
+                        }
+                        Text(
+                            text = "Drag any button on screen to move it. Changes apply live.",
+                            color = HudPalette.Slate500,
+                            style = MaterialTheme.typography.labelSmall
                         )
                     }
-                    SmallHudPill("Reset all") {
-                        onUpdateLayout(ControlLayoutConfig())
-                    }
                 }
+            }
+        }
+    }
+}
 
-                // ── Footer ──
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Drag buttons directly to reposition",
-                        color = HudPalette.Slate500,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Button(
-                        onClick = onSaveAndClose,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HudPalette.Emerald,
-                            contentColor = Color.Black
-                        ),
-                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 4.dp)
-                    ) {
-                        Text("Save", fontWeight = FontWeight.Bold)
-                    }
-                }
+private data class HudElementDef(val id: String, val label: String, val icon: ImageVector)
+
+@Composable
+private fun HudElementCard(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) HudPalette.Sky else HudPalette.SlateBlue70055)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) HudPalette.SkyLight else HudPalette.Slate800,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (selected) Color.Black else HudPalette.TextSoft,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                color = if (selected) Color.Black else HudPalette.TextSoft,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(HudPalette.SlateBlue70055)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = HudPalette.TextPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = { onCheckedChange() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = HudPalette.Emerald,
+                uncheckedThumbColor = HudPalette.TextSoft,
+                uncheckedTrackColor = HudPalette.Slate800
+            )
+        )
+    }
+}
+
+@Composable
+private fun <T> HudSegmentedControl(
+    options: List<Pair<String, T>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(HudPalette.SlateBlue70055)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { (label, value) ->
+            val isSelected = value == selected
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isSelected) HudPalette.Sky else Color.Transparent)
+                    .clickable(onClick = { onSelect(value) })
+                    .padding(vertical = 7.dp)
+            ) {
+                Text(
+                    text = label,
+                    color = if (isSelected) Color.Black else HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -1645,15 +1886,15 @@ private fun NudgeButton(
     Surface(
         onClick = onClick,
         color = HudPalette.SlateBlue70066,
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.size(28.dp)
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.size(36.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = HudPalette.TextSoft,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
