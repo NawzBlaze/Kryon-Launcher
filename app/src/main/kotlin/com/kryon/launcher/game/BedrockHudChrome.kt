@@ -461,7 +461,7 @@ fun GameBootOverlay(
                             // checklist feels alive instead of static.
                             AnimatedVisibility(
                                 visible = true,
-                                enterTransition = (fadeIn(tween(350, delayMillis = index * 120)) +
+                                enter = (fadeIn(tween(350, delayMillis = index * 120)) +
                                     slideInVertically(tween(350, delayMillis = index * 120)) { it / 3 })
                             ) {
                             Row(
