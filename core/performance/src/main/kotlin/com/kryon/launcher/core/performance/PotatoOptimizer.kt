@@ -317,6 +317,12 @@ object PotatoOptimizer {
             "-XX:-UsePerfData",
             "-XX:+ReduceSignalUsage",
             "-XX:+ExitOnOutOfMemoryError",
+            // Zalith parity: pin UTF-8 for the JVM and both streams so log
+            // lines (and the boot screen's live output) never mojibake on
+            // devices whose default charset is not UTF-8.
+            "-Dfile.encoding=UTF-8",
+            "-Dsun.stdout.encoding=UTF-8",
+            "-Dsun.stderr.encoding=UTF-8",
             "-XX:+UseFastUnorderedAccesses",
             // Minecraft and several mods call System.gc() expecting a best-effort hint, but on
             // Android's compact G1/SerialGC this triggers a full stop-the-world collection that

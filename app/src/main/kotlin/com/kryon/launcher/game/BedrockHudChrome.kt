@@ -91,6 +91,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Surface
@@ -109,6 +110,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
@@ -120,6 +122,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -306,6 +309,11 @@ fun GameBootOverlay(
         ),
         label = "activeDotPulse"
     )
+
+    // Time spent in the current stage, so a long JVM wait reads as honest
+    // progress ("Starting Java · 0:14") instead of a static spinner.
+    var stageEnteredAtSec by remember { mutableStateOf(0) }
+    LaunchedEffect(stageIndex) { stageEnteredAtSec = elapsedSec }
 
     var tipIndex by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
@@ -507,15 +515,20 @@ fun GameBootOverlay(
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             BootStageState.ACTIVE -> {
-                                                Canvas(modifier = Modifier.size(20.dp)) {
-                                                    drawArc(
-                                                        color = HudPalette.Mint,
-                                                        startAngle = spin,
-                                                        sweepAngle = 200f,
-                                                        useCenter = false,
-                                                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f)
-                                                    )
-                                                }
+                                                // Rotating icon, not a Canvas: the boot
+                                                // screen draws under a long JVM load and
+                                                // a per-frame Canvas redraw was a crash
+                                                // suspect on the field unit. The
+                                                // infinite transition already drives
+                                                // `spin` — the modifier just rotates.
+                                                Icon(
+                                                    Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                    tint = HudPalette.Mint,
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .rotate(spin)
+                                                )
                                             }
                                             BootStageState.PENDING ->
                                                 Text(
@@ -565,7 +578,7 @@ fun GameBootOverlay(
                                                 .background(HudPalette.Mint)
                                         )
                                         Text(
-                                            text = "Working…",
+                                            text = "Working… ${elapsedSec - stageEnteredAtSec}s",
                                             color = HudPalette.Mint,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold
@@ -912,6 +925,8 @@ fun BoxScope.BedrockTopBar(
     editMode: Boolean,
     showHudMenu: Boolean,
     currentFps: Int,
+    /** Live DRS render scale, shown next to the FPS so a dip explains itself. */
+    currentScalePercent: Int = 100,
     hostBridgeLoaded: Boolean,
     isGrabbed: Boolean,
     onOpenChat: () -> Unit,
@@ -1019,7 +1034,7 @@ fun BoxScope.BedrockTopBar(
                         .background(fpsColor)
                 )
                 Text(
-                    text = "$currentFps FPS",
+                    text = if (currentScalePercent < 100) "$currentFps FPS · ${currentScalePercent}%" else "$currentFps FPS",
                     color = fpsColor,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
@@ -1440,7 +1455,7 @@ fun BoxScope.BedrockHudEditorPanel(
             .padding(top = 48.dp, start = 12.dp, end = 12.dp)
             .fillMaxWidth(0.92f)
             .widthIn(max = 560.dp)
-            .heightIn(max = 440.dp)
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55).dp)
     ) {
         Surface(
             color = HudPalette.InkPanelAltF2,
@@ -1451,6 +1466,20 @@ fun BoxScope.BedrockHudEditorPanel(
                 .border(1.dp, HudPalette.Sky66, RoundedCornerShape(20.dp))
         ) {
             Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(HudPalette.Slate500)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1709,7 +1738,7 @@ private fun HudElementCard(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(52.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) HudPalette.Sky else HudPalette.SlateBlue70055)
             .border(
@@ -1850,6 +1879,13 @@ private fun HudSliderRow(
             onValueChange = onValueChange,
             valueRange = range,
             steps = steps,
+            colors = SliderDefaults.colors(
+                thumbColor = HudPalette.Mint,
+                activeTrackColor = HudPalette.Emerald,
+                inactiveTrackColor = HudPalette.Slate800,
+                activeTickColor = HudPalette.Mint,
+                inactiveTickColor = HudPalette.Slate500
+            ),
             modifier = Modifier.fillMaxWidth()
         )
     }

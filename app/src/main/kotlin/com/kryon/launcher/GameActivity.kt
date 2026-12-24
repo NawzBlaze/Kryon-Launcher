@@ -1033,13 +1033,13 @@ class GameActivity : ComponentActivity() {
                         activeScalePercent = 50
                         gameSurfaceView?.let { applySurfaceScale(it, 50) }
                     }
-                    // 4 s step cooldown: a phone whose steady state is below
+                    // 2.5 s step cooldown: a phone whose steady state is below
                     // the 60 FPS budget (30 FPS = 33 ms, permanently "slow")
                     // would otherwise fire setFixedSize every ~2 s — a resize
                     // storm that killed the surface on the Galaxy A14 field
-                    // unit (black screen, FPS chip still counting). 4 s is
-                    // fast enough to recover FPS in seconds, slow enough
-                    // that a step's own resize hitch never cascades.
+                    // unit (black screen, FPS chip still counting). 2.5 s is
+                    // still fast enough to react in about a second, slow
+                    // enough that a step's own resize hitch never cascades.
                     // Thresholds track the panel's own frame budget: with
                     // maxFps paced to the refresh rate, a 60 Hz panel floors
                     // at 16.7 ms/frame, so fixed 13 ms "fast" thresholds
@@ -1054,12 +1054,14 @@ class GameActivity : ComponentActivity() {
                         // keeps the full ceiling.
                         ceilingPercent = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent,
                         targetFrameMs = 1000.0 / panelHz,
-                        minStepIntervalMs = 4_000L
+                        minStepIntervalMs = 2_500L
                     )
                     // Start at the pinned ceiling every session: the previous
                     // resume-from-persisted behaviour started low and climbed
-                    // at most 5% per 10 s, so good FPS took a minute.
-                    // DRS now pulls down within ~4 s of real load instead.
+                    // slowly, so good FPS took a minute. DRS now pulls down
+                    // within ~1.5 s of real load instead (adaptive down-steps:
+                    // heavy scenes double-step, catastrophic scenes drop to
+                    // the floor in one step).
                     // Old persisted scales are stale (they were saved while
                     // menu/idle FPS caps counted as load) and are dropped.
                     File(config.workingDir, "dynamic_scale.txt").delete()
@@ -1067,9 +1069,10 @@ class GameActivity : ComponentActivity() {
                     val stateFile = File(config.workingDir, "dynamic_scale_v3.txt")
                     // Short loading grace only: the idle/menu gates below
                     // (isGrabbed, 45 s idle, sample cap) already keep
-                    // non-gameplay frames out of the EMA, so a 5 s wait is
-                    // enough for the world to appear — not 30 s.
-                    delay(5_000)
+                    // non-gameplay frames out of the EMA, so 1.5 s is enough
+                    // for the world to appear — the old 5 s delay was pure
+                    // lost FPS on the first seconds of gameplay.
+                    delay(1_500)
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
                     // Kryon 1.0 thermal governor: the DRS loop polls the
@@ -1082,7 +1085,7 @@ class GameActivity : ComponentActivity() {
                     var stallTicks = 0
                     var lastAppliedStepAtMs = Long.MIN_VALUE / 2
                     while (!drsDisabled) {
-                        delay(1000)
+                        delay(500)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                         if (fps <= 0) continue
                         // Compile stalls (shader apply, world load) drop FPS
@@ -1104,10 +1107,11 @@ class GameActivity : ComponentActivity() {
                         // input; the first seconds in a world are terrain generation.
                         val idleMs = android.os.SystemClock.elapsedRealtime() - lastInputAtMs
                         if (!isGrabbed || idleMs > 45_000L) continue
-                        // Only the first few gameplay samples are terrain-gen
-                        // churn; after that the EMA is trustworthy. (Was 20 —
-                        // another ~20 s before DRS could react at all.)
-                        if (++gameplaySamples <= 4) continue
+                        // Only the first couple of gameplay samples are
+                        // terrain-gen churn; after that the EMA is trustworthy.
+                        // (Was 4, then 20 — every extra sample is a second of
+                        // 15 FPS DRS should already be fixing.)
+                        if (++gameplaySamples <= 2) continue
                         val thermalNewScale = runCatching {
                             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                 (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
@@ -1124,13 +1128,13 @@ class GameActivity : ComponentActivity() {
                                     null
                                 }
                         }.getOrNull()
-                        // Suppress frame-time samples for 2 s after an applied
+                        // Suppress frame-time samples for 1 s after an applied
                         // step: the resize itself hitches the next frames, and
                         // feeding that hitch into the EMA caused cascade
                         // down-steps (the "FPS keeps dropping" spiral).
                         // Thermal caps are NOT suppressed — heat acts now.
                         val nowMs = System.currentTimeMillis()
-                        if (thermalNewScale == null && nowMs - lastAppliedStepAtMs < 2_000L) continue
+                        if (thermalNewScale == null && nowMs - lastAppliedStepAtMs < 1_000L) continue
                         // Thermal caps act immediately (above); only the
                         // frame-time EMA feed is suppressed during stalls.
                         if (isStall && thermalNewScale == null) continue
@@ -1362,6 +1366,7 @@ class GameActivity : ComponentActivity() {
                         editMode = editMode,
                         showHudMenu = showHudMenu,
                         currentFps = currentFps,
+                        currentScalePercent = activeScalePercent,
                         hostBridgeLoaded = hostBridgeLoaded,
                         isGrabbed = isGrabbed,
                         onOpenChat = {

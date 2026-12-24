@@ -24,6 +24,14 @@ package com.kryon.launcher.core.runtime
  * asymmetric streaks make the scale stingy about giving quality back only
  * after real headroom proves stable.
  *
+ * Remaster (adaptive down-steps): a *normal* step-down is 5%, but a scene
+ * at half the panel budget (EMA > 2x slow) double-steps (10%) and a
+ * catastrophic scene (EMA > 3x slow — e.g. 15 FPS on a 60 Hz panel) drops
+ * straight to one step above the floor. The field report had DRS inching
+ * 5% every 4 s from 65% to 50% — ~18 s of 15 FPS before the floor was even
+ * reached. The streak + cooldown gates still apply, so a resize storm
+ * stays impossible; only the *size* of a proven down-step grows.
+ *
  * Thresholds are relative to the panel's target frame time, not fixed
  * magic numbers — and the "fast" band MUST sit ABOVE the panel rate.
  * With `maxFps` paced to the refresh rate, frame time floors at the
@@ -119,7 +127,7 @@ class DynamicScaleController(
                     // the interval has passed, then applies exactly once.
                     if (nowMs - lastStepAtMs >= minStepIntervalMs) {
                         slowStreak = 0
-                        stepDown(nowMs)
+                        stepDown(dropSizeFor(ema), nowMs)
                     } else {
                         null
                     }
@@ -183,9 +191,25 @@ class DynamicScaleController(
         return bounded
     }
 
-    private fun stepDown(nowMs: Long): Int? {
-        if (currentPercent <= minPercent) return null
-        currentPercent = (currentPercent - stepPercent).coerceAtLeast(minPercent)
+    /**
+     * How far a proven down-step travels, from how bad the EMA really is:
+     * a catastrophic scene (> 3x slow) drops to one step above the floor,
+     * a heavy scene (> 2x slow) double-steps, anything else steps once.
+     * Returns 0 when already at/below the target — no resize is issued.
+     */
+    private fun dropSizeFor(ema: Double): Int = when {
+        // Panic only while there is room above floor+step; at floor+step the
+        // double-step band below still lets a catastrophic scene reach the
+        // floor itself instead of stalling one step above it.
+        ema > slowFrameMs * 3.0 && currentPercent > minPercent + stepPercent ->
+            currentPercent - (minPercent + stepPercent)
+        ema > slowFrameMs * 2.0 -> stepPercent * 2
+        else -> stepPercent
+    }.coerceAtLeast(0)
+
+    private fun stepDown(size: Int, nowMs: Long): Int? {
+        if (size <= 0 || currentPercent <= minPercent) return null
+        currentPercent = (currentPercent - size).coerceAtLeast(minPercent)
         lastStepAtMs = nowMs
         return currentPercent
     }
