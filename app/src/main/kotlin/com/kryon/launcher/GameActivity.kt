@@ -1129,7 +1129,7 @@ class GameActivity : ComponentActivity() {
                                 val physW = v.width
                                 val physH = v.height
                                 if (physW > 0 && physH > 0) {
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, activeScalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, activeScalePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -1144,7 +1144,7 @@ class GameActivity : ComponentActivity() {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
                                     val physW = width.coerceAtLeast(1)
                                     val physH = height.coerceAtLeast(1)
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, activeScalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, activeScalePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
