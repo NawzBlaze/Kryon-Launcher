@@ -38,8 +38,29 @@ class SocTuningDatabaseTest {
     }
 
     @Test
+    fun `unisoc T606 matches MobileGlues with a deep DRS floor`() {
+        // Vivo V2031 class: Mali-G52 MC2 on a 1.6 GHz octa-core. The floor
+        // is what lets DRS dig out of terrain spikes below the classic 50%.
+        val tuning = SocTuningDatabase.lookup("Unisoc Tiger T606", "")
+        assertNotNull(tuning)
+        assertEquals(RendererBackend.MOBILE_GLUES, tuning!!.recommendedRenderer)
+        assertEquals(55, tuning.startingScaleCap)
+        assertEquals(35, tuning.drsFloorPercent)
+        // The ums9230 chip code and the board codename match too.
+        assertEquals(35, SocTuningDatabase.lookup("ums9230", "")!!.drsFloorPercent)
+        assertEquals(35, SocTuningDatabase.lookup("sm-t606", "")!!.drsFloorPercent)
+    }
+
+    @Test
+    fun `mali-g52 mc2 class carries a 40 percent DRS floor`() {
+        val tuning = SocTuningDatabase.lookup("", "Mali-G52 MC2")
+        assertEquals(RendererBackend.MOBILE_GLUES, tuning!!.recommendedRenderer)
+        assertEquals(40, tuning.drsFloorPercent)
+    }
+
+    @Test
     fun `unknown soc returns null so callers keep their defaults`() {
-        assertNull(SocTuningDatabase.lookup("Unisoc Tiger T606", ""))
+        assertNull(SocTuningDatabase.lookup("Generic Unknown Chip", ""))
         assertNull(SocTuningDatabase.lookup("", ""))
     }
 

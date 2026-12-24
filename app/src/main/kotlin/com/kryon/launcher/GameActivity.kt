@@ -202,7 +202,12 @@ data class PendingLaunchConfig(
      * shaders included). GameActivity runs the dynamic-resolution controller
      * against [scalePercent] as the hard ceiling.
      */
-    val dynamicResolution: Boolean = false
+    val dynamicResolution: Boolean = false,
+    /**
+     * Lowest DRS floor for this device (SoC prior, e.g. 35% on Unisoc
+     * T606/Mali-G52). Null keeps the legacy floor min(50, ceiling-10).
+     */
+    val drsFloorPercent: Int? = null
 )
 
 class GameActivity : ComponentActivity() {
@@ -1047,12 +1052,19 @@ class GameActivity : ComponentActivity() {
                     // 120 Hz panel gets proportionally tighter bands.
                     val panelHz = fastestDisplayMode()?.refreshRate
                         ?.coerceIn(30f, 240f)?.toInt() ?: 60
+                    val drsCeiling = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent
                     val controller = DynamicScaleController(
                         // System Battery Game Mode caps the DRS ceiling at 50%
                         // so heat and battery drain stay in check; the user's
                         // pinned slider is untouched and PERFORMANCE mode
                         // keeps the full ceiling.
-                        ceilingPercent = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent,
+                        ceilingPercent = drsCeiling,
+                        // SoC prior floor (T606/Mali-G52 → 35%) so DRS has room
+                        // below the classic 50% when terrain blows the budget;
+                        // null keeps the legacy min(50, ceiling-10) rule.
+                        minPercent = config.drsFloorPercent
+                            ?.coerceIn(30, drsCeiling)
+                            ?: minOf(50, (drsCeiling - 10).coerceAtLeast(30)),
                         targetFrameMs = 1000.0 / panelHz,
                         minStepIntervalMs = 2_500L
                     )

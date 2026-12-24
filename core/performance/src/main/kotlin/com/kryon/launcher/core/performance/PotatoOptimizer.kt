@@ -109,6 +109,14 @@ object PotatoOptimizer {
         // Renderer first: the live budget below needs the native-memory reserve
         // (P0-C 7.3) — driver memory for Zink/MobileGlues/gl4es lives OUTSIDE the
         // JVM heap and can trigger LMKD kills if the heap eats all free RAM.
+        // SoC prior (last resort only): specific silicon with field-proven
+        // renderer behaviour — e.g. Adreno 610/612/615/618 run GL4ES far
+        // better than MobileGlues, and Unisoc T606/Mali-G52 MC2 runs
+        // MobileGlues far better than the NG-GL4ES wrapper. The hard safety
+        // rules below always win, and RendererAutoPick still A/B-flips on
+        // device. Computed once so the Mali weak-tier rule and the default
+        // arm share one lookup.
+        val socTuning = SocTuningDatabase.lookup(device.gpuRendererName, device.gpuGlRendererName)
         val renderer = when {
             // 32-bit processes and old GLES2-era stacks (pre-Android 10) can't run
             // the core-profile backends reliably (32-bit packs also lack the modern
@@ -125,9 +133,11 @@ object PotatoOptimizer {
             // Mali on the weak tiers: GL4ES has well-known Mali quirks and MobileGlues
             // costs more than it wins below Balanced. NG-GL4ES reports GL 3.1 over the
             // GPU's native GLES 3.1 (P0-A renderer matrix: Mali potato/low → NG-GL4ES).
+            // Exception: a curated SoC rule (T606, Mali-G52 MC2/MC4) has measured
+            // MobileGlues winning on this silicon, so it overrides the wrapper.
             device.gpuVendor == GpuVendor.MALI &&
                 (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) ->
-                RendererBackend.NG_GL4ES
+                socTuning?.recommendedRenderer ?: RendererBackend.NG_GL4ES
             // NOTE: the old `isLowRamDevice -> GL4ES` rule is gone on purpose.
             // Android Go hardware is 64-bit, API 29+, GLES3-capable — but GL4ES
             // reports GL 2.1, which makes Sodium refuse to start, i.e. the rule
@@ -139,13 +149,7 @@ object PotatoOptimizer {
             // non-Fabric tiers through GL4ES made Balanced bench BELOW High
             // (High forced MobileGlues while Balanced fell into GL4ES).
             //
-            // SoC prior (last resort only): specific silicon with field-proven
-            // renderer behaviour — e.g. Adreno 610/612/615/618 run GL4ES far
-            // better than MobileGlues. The hard safety rules above always win,
-            // and RendererAutoPick still A/B-flips on device.
-            else -> SocTuningDatabase.lookup(
-                device.gpuRendererName, device.gpuGlRendererName
-            )?.recommendedRenderer ?: RendererBackend.MOBILE_GLUES
+            else -> socTuning?.recommendedRenderer ?: RendererBackend.MOBILE_GLUES
         }
 
         // P0-C 7.3: per-renderer native reserve, subtracted from the live budget
@@ -277,7 +281,8 @@ object PotatoOptimizer {
             targetFpsCap = fpsCap,
             enableReducedLauncherAnimations = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW,
             jvmArgs = jvmArgs,
-            tips = tips
+            tips = tips,
+            drsFloorPercent = socTuning?.drsFloorPercent
         )
     }
 

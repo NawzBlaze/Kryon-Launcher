@@ -109,7 +109,13 @@ data class OptimizationPlan(
     val targetFpsCap: Int,
     val enableReducedLauncherAnimations: Boolean,
     val jvmArgs: List<String>,
-    val tips: List<String>
+    val tips: List<String>,
+    /**
+     * Lowest DRS floor for this device, from [SocTuningDatabase]; null keeps
+     * the legacy rule (min(50, ceiling-10)). Weak GPUs get a deeper floor so
+     * DRS has room below the classic 50% when terrain blows the budget.
+     */
+    val drsFloorPercent: Int? = null
 )
 
 /**
