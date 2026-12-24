@@ -208,8 +208,7 @@ class AccountRepository(
     suspend fun validateSession(account: Account): Boolean = withContext(Dispatchers.IO) {
         if (account.authType == AuthType.MICROSOFT) {
             if (account.accessToken.isBlank()) return@withContext false
-            val expiringSoon = account.expiresAtEpochMs <= 0L ||
-                System.currentTimeMillis() >= account.expiresAtEpochMs - 60_000L
+            val expiringSoon = TokenExpiry.isExpiringSoon(account.expiresAtEpochMs)
             if (!expiringSoon) return@withContext true
             if (account.refreshToken.isBlank()) return@withContext false
             val refreshed = microsoftAuthClient.refreshAndAuthenticate(account.refreshToken)

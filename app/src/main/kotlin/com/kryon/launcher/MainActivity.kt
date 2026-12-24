@@ -322,7 +322,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onImportRendererZipUri = viewModel::importRendererZipUri,
                         onImportLwjglZipUri = viewModel::importLwjglZipUri,
                         onImportWorld = viewModel::importWorldFromTree,
-                        onExportWorld = viewModel::exportWorldToTree
+                        onExportWorld = viewModel::exportWorldToTree,
+                        onBackupWorld = viewModel::backupActiveWorld,
+                        onRestoreBackup = viewModel::restoreWorldBackup,
+                        onDeleteBackup = viewModel::deleteWorldBackup
                     )
                 }
             }

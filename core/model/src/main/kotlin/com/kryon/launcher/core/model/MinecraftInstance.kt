@@ -65,7 +65,22 @@ data class InstanceSettings(
      * Defaults on; instances saved before the field existed keep the default.
      */
     val dynamicResolution: Boolean = true
-)
+) {
+    /**
+     * Kryon 1.0 wave 2 — clamp every range-bound setting to the values the
+     * engine actually accepts, so a hand-edited `kryon.json` (or a future
+     * UI bug) cannot persist a 400% render scale, a 0-chunk render distance
+     * or a heap that would LMK-kill the device. Applied on every save;
+     * idempotent for already-valid settings.
+     */
+    fun sanitized(): InstanceSettings = copy(
+        maxMemoryMb = maxMemoryMb.coerceIn(384, 3584),
+        resolutionScalePercent = resolutionScalePercent.coerceIn(35, 100),
+        targetFpsCap = targetFpsCap.coerceIn(30, 260),
+        renderDistance = renderDistance.coerceIn(2, 32),
+        guiScale = guiScale.coerceIn(0, 4)
+    )
+}
 
 @Serializable
 data class MinecraftInstance(

@@ -346,6 +346,14 @@ fun InstancesScreen(
                         )
                     }
 
+                    state.adaptiveProfile?.let { adaptive ->
+                        Text(
+                            text = "Adaptive: ${adaptive.gpuSummary} · start ${adaptive.initialScalePercent}% · DRS floor ${adaptive.minScalePercent}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(9.dp)

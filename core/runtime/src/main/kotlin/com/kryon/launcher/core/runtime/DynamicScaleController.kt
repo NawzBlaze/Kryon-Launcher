@@ -67,6 +67,19 @@ class DynamicScaleController(
         private set
 
     /**
+     * Kryon 1.0 — thermal ceiling layered under the user's pinned ceiling.
+     * The effective ceiling is `min(ceilingPercent, thermalCeilingPercent)`;
+     * DRS never steps up past it. Thermal caps only ever *borrow* resolution
+     * away while the SoC is hot and hand it back (gradually, via the normal
+     * up-step logic) once [ThermalTracker] reports cooling — the pinned
+     * slider itself is never mutated.
+     */
+    private var thermalCeilingPercent: Int = ceilingPercent
+
+    /** The ceiling DRS currently respects: user ceiling, lowered by heat. */
+    val effectiveCeilingPercent: Int get() = minOf(ceilingPercent, thermalCeilingPercent)
+
+    /**
      * Feed one frame-time sample (ms) and get back a new scale percent, or
      * null when nothing should change this evaluation.
      *
@@ -122,6 +135,32 @@ class DynamicScaleController(
         }
     }
 
+    /**
+     * Lower the effective ceiling to [capPercent] (already translated from a
+     * thermal budget). Returns a new scale to apply immediately when the
+     * current step sits above the cap, or null when no resize is needed.
+     * The step cooldown does not apply here — heat is not a frame-time
+     * signal and must act on the next tick, not the next 10 s.
+     */
+    fun applyThermalCap(capPercent: Int): Int? {
+        thermalCeilingPercent = capPercent.coerceIn(minPercent, ceilingPercent)
+        if (currentPercent > thermalCeilingPercent) {
+            currentPercent = thermalCeilingPercent
+            lastStepAtMs = System.currentTimeMillis()
+            return currentPercent
+        }
+        return null
+    }
+
+    /**
+     * Release the thermal cap. DRS steps back up gradually through the
+     * normal hysteresis path — never a jump — so a cooling device regains
+     * quality only after real headroom proves stable.
+     */
+    fun clearThermalCap() {
+        thermalCeilingPercent = ceilingPercent
+    }
+
     /** Resume a persisted scale (still bounded by the current ceiling). */
     fun resumeAt(percent: Int): Int {
         val bounded = percent.coerceIn(minPercent, ceilingPercent)
@@ -137,8 +176,8 @@ class DynamicScaleController(
     }
 
     private fun stepUp(nowMs: Long): Int? {
-        if (currentPercent >= ceilingPercent) return null
-        currentPercent = (currentPercent + stepPercent).coerceAtMost(ceilingPercent)
+        if (currentPercent >= effectiveCeilingPercent) return null
+        currentPercent = (currentPercent + stepPercent).coerceAtMost(effectiveCeilingPercent)
         lastStepAtMs = nowMs
         return currentPercent
     }

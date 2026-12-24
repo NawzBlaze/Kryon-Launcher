@@ -18,6 +18,7 @@ import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.installer.PreparedGameFiles
 import com.kryon.launcher.core.instances.LevelDatCheats
 import com.kryon.launcher.core.instances.TrackedModRecord
+import com.kryon.launcher.core.instances.WorldBackupInfo
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
@@ -40,6 +41,8 @@ import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.modplatform.ModInstallCoordinator
 import com.kryon.launcher.core.modplatform.MrpackIndex
 import com.kryon.launcher.core.modplatform.MrpackInstaller
+import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
+import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
@@ -82,6 +85,15 @@ data class KryonUiState(
     val reducedAnimations: Boolean = false,
     val deviceProfile: DeviceProfile? = null,
     val optimizationPlan: OptimizationPlan? = null,
+    /**
+     * Kryon 1.0 adaptive layer: GPU-class + thermal profile computed from
+     * [deviceProfile] and [optimizationPlan]. Displayed in Settings and
+     * used to cap the *initial* render scale when a preset is applied —
+     * the user's explicit slider edits still win afterwards.
+     */
+    val adaptiveProfile: AdaptiveProfile? = null,
+    /** Wave 2: backups of the active instance, refreshed on demand (Settings → Worlds). */
+    val worldBackups: List<WorldBackupInfo> = emptyList(),
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
     /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
     val pendingShaderInstall: ModProject? = null,
@@ -289,6 +301,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = effectivePlan,
+                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, effectivePlan),
                     performanceTier = effectivePlan.tier,
                     installedJres = jres,
                     rendererStatuses = renderers,
@@ -333,6 +346,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = basePlan,
+                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, basePlan),
                     performanceTier = basePlan.tier,
                     accounts = accounts,
                     needsOnboarding = true
@@ -646,6 +660,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.edit().putString("perf_tier", tier.name).apply()
                 setReducedAnimations(newPlan.enableReducedLauncherAnimations)
 
+                // Kryon 1.0 adaptive layer: a GPU-class cap (e.g. Adreno 610
+                // cannot fill 65%) lowers the *initial* scale only. The user
+                // can still raise the slider afterwards; dynamic resolution
+                // borrows it back down under real load.
+                val adaptive = AdaptivePerformanceEngine.profile(device, newPlan)
+
                 if (current != null) {
                     // Render distance travels WITH the preset — the options.txt
                     // tuner already picks these values (field report: a V2031-class
@@ -659,7 +679,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         settings = current.settings.copy(
                             maxMemoryMb = newPlan.recommendedMaxMemoryMb,
                             renderer = newPlan.recommendedRenderer,
-                            resolutionScalePercent = newPlan.resolutionScalePercent,
+                            resolutionScalePercent = adaptive.initialScalePercent,
                             targetFpsCap = newPlan.targetFpsCap,
                             renderDistance = tierRenderDistance
                         )
@@ -677,8 +697,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         instances = app.instanceManager.listInstances(),
                         optimizationPlan = newPlan,
+                        adaptiveProfile = adaptive,
                         performanceTier = tier,
-                        statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${newPlan.resolutionScalePercent}% scale"
+                        statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${adaptive.initialScalePercent}% scale"
                     )
                 }
             }
@@ -1055,6 +1076,64 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 )
+            }
+        }
+    }
+
+    /** Wave 2: snapshot every world of the active instance into a timestamped zip. */
+    fun backupActiveWorld() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance
+                if (instance == null) {
+                    _uiState.update { it.copy(statusBanner = "Pick a profile on the Play screen first.") }
+                    return@withLock
+                }
+                val backup = runCatching { app.worldBackupManager.createBackup(instance.id) }.getOrNull()
+                _uiState.update {
+                    it.copy(
+                        worldBackups = app.worldBackupManager.listBackups(instance.id),
+                        statusBanner = if (backup != null) {
+                            "Backed up all worlds of '${instance.name}'."
+                        } else {
+                            "Nothing to back up yet — play this profile first."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /** Wave 2: restore a backup (staged + swapped, traversal-safe) and refresh the list. */
+    fun restoreWorldBackup(backupFileName: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance ?: return@withLock
+                val ok = runCatching {
+                    app.worldBackupManager.restoreBackup(instance.id, backupFileName)
+                }.getOrDefault(false)
+                _uiState.update {
+                    it.copy(
+                        worldBackups = app.worldBackupManager.listBackups(instance.id),
+                        statusBanner = if (ok) {
+                            "Worlds restored from backup."
+                        } else {
+                            "Restore failed — your current worlds were left untouched."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteWorldBackup(backupFileName: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance ?: return@withLock
+                app.worldBackupManager.deleteBackup(instance.id, backupFileName)
+                _uiState.update {
+                    it.copy(worldBackups = app.worldBackupManager.listBackups(instance.id))
+                }
             }
         }
     }
@@ -2479,9 +2558,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Debounced live search: typing updates the field instantly, the network
+     *  search runs only after 350 ms of quiet so a query doesn't fire per keystroke. */
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        modrinthSearchDebounceJob?.cancel()
+        modrinthSearchDebounceJob = viewModelScope.launch {
+            delay(350)
+            searchModrinth()
+        }
     }
+
+    private var modrinthSearchDebounceJob: Job? = null
 
     fun selectSearchResourceKind(kind: ResourceKind) {
         _uiState.update { it.copy(searchResourceKind = kind) }
@@ -2494,6 +2582,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun searchModrinth() {
         val state = _uiState.value
         val active = state.activeInstance
+        modrinthSearchDebounceJob?.cancel()
         modrinthSearchJob?.cancel()
         modrinthSearchJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isSearchingMods = true) }

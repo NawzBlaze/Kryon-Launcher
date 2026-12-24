@@ -25,8 +25,9 @@ object NetworkRetry {
     private const val DEFAULT_BASE_DELAY_MS = 800L
 
     /**
-     * Runs [block] up to [attempts] times, sleeping `base * 2^(n-1)` between tries
-     * (800 ms, 1600 ms, 3200 ms...). Non-retryable throwables abort immediately.
+     * Runs [block] up to [attempts] times, sleeping per [RetryPolicy] between
+     * tries (800 ms, 1600 ms, 3200 ms …, capped at 8 s with jitter).
+     * Non-retryable throwables abort immediately.
      *
      * Must be called from a worker thread (all call sites run on Dispatchers.IO);
      * the sleeps are deliberate so a flaky network can recover between attempts.
@@ -34,6 +35,10 @@ object NetworkRetry {
     fun <T> retrying(
         attempts: Int = DEFAULT_ATTEMPTS,
         baseDelayMs: Long = DEFAULT_BASE_DELAY_MS,
+        policy: RetryPolicy = RetryPolicy(
+            maxAttempts = attempts.coerceAtLeast(1),
+            baseDelayMs = baseDelayMs
+        ),
         shouldRetry: (Throwable) -> Boolean = ::isRetryable,
         block: (attempt: Int) -> T
     ): T {
@@ -45,8 +50,7 @@ object NetworkRetry {
             } catch (err: Throwable) {
                 lastError = err
                 if (attempt >= maxAttempts || !shouldRetry(err)) throw err
-                val delay = baseDelayMs * (1L shl (attempt - 1))
-                runCatching { Thread.sleep(delay) }
+                runCatching { Thread.sleep(policy.delayFor(attempt)) }
             }
         }
         throw lastError ?: IOException("Operation failed after $maxAttempts attempts")

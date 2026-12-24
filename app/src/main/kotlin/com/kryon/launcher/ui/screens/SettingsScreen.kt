@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -62,6 +63,7 @@ import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.AdaptivePerformanceCard
 import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
@@ -88,7 +90,10 @@ fun SettingsScreen(
     onImportRendererZipUri: (RendererBackend, Uri) -> Unit,
     onImportLwjglZipUri: (Uri) -> Unit,
     onImportWorld: (Uri, String) -> Unit,
-    onExportWorld: (Uri, String) -> Unit
+    onExportWorld: (Uri, String) -> Unit,
+    onBackupWorld: () -> Unit = {},
+    onRestoreBackup: (String) -> Unit = {},
+    onDeleteBackup: (String) -> Unit = {}
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -174,6 +179,11 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        // Kryon 1.0: adaptive engine summary (GPU class, score, scale, thermal).
+        item {
+            AdaptivePerformanceCard(state.adaptiveProfile)
         }
 
         // Accounts Section
@@ -494,6 +504,80 @@ fun SettingsScreen(
             }
         }
 
+        // Wave 2: one-tap world backup + restore list for the active profile.
+        item {
+            val activeWorld = state.activeInstance
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(enabled = activeWorld != null) { onBackupWorld() }
+                    .animateItem()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Backup,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Back up worlds", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (activeWorld != null) {
+                                "Snapshot all of ${activeWorld.name}'s worlds (keeps the last 10)"
+                            } else {
+                                "Pick a profile on the Play screen first"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (state.worldBackups.isNotEmpty()) {
+            items(state.worldBackups, key = { it.fileName }) { backup ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().animateItem()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(backup.displayName, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "${backup.sizeBytes / 1024} KB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { onRestoreBackup(backup.fileName) }) {
+                            Text("Restore")
+                        }
+                        TextButton(onClick = { onDeleteBackup(backup.fileName) }) {
+                            Text("Delete")
+                        }
+                    }
+                }
+            }
+        }
+
         // Smooth UI, Memory & Resolution
         item {
             Surface(
@@ -514,8 +598,10 @@ fun SettingsScreen(
                     Slider(
                         value = scalePercent,
                         onValueChange = { scalePercent = it },
-                        valueRange = 50f..100f,
-                        steps = 9
+                        // Matches the storage clamp (35–100%): weak devices can
+                        // deliberately run below the old 50% floor.
+                        valueRange = 35f..100f,
+                        steps = 13
                     )
                     // P1 DRS: the ceiling stays the slider above; in heavy
                     // scenes the surface steps down5% at a time to hold the

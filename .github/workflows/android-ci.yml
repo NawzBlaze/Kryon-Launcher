@@ -93,6 +93,11 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
+      # Kryon 1.0: also prove the release pipeline (R8 + resource shrinking)
+      # compiles on every PR, so a minify break never reaches a release tag.
+      - name: Build Release APK (unsigned check)
+        run: ./gradlew assembleRelease --no-daemon
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:

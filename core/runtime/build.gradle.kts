@@ -15,7 +15,9 @@ android {
         }
         externalNativeBuild {
             cmake {
-                cFlags += "-O2"
+                // Kryon 1.0: -O3 for the JNI bridge hot paths (RAM probes,
+                // bridge version checks) — same ABI surface, no new symbols.
+                cFlags += "-O3"
             }
         }
     }

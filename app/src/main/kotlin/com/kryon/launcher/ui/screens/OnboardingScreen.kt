@@ -62,6 +62,7 @@ import com.kryon.launcher.R
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.ui.theme.LocalReducedAnimations
 
 /**
@@ -273,7 +274,11 @@ private fun WelcomeStep(deviceProfile: DeviceProfile?, optimizationPlan: Optimiz
                     DeviceInfoRow("RAM", "${deviceProfile.totalRamMb} MB total")
                     DeviceInfoRow("CPU", "${deviceProfile.cpuCores} cores")
                     DeviceInfoRow("ABI", if (deviceProfile.is64Bit) "64-bit (${deviceProfile.primaryAbi})" else "32-bit (${deviceProfile.primaryAbi})")
-                    DeviceInfoRow("GPU", deviceProfile.gpuVendor.displayName)
+                    DeviceInfoRow(
+                        "GPU",
+                        AdaptivePerformanceEngine.classify(deviceProfile).summary +
+                            " · score ${AdaptivePerformanceEngine.deviceScore(deviceProfile)}/100"
+                    )
                     optimizationPlan?.let { plan ->
                         Spacer(Modifier.height(8.dp))
                         Surface(

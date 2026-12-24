@@ -314,6 +314,9 @@ object LaunchArgsBuilder {
             }
             add(mainClass)
         }, requiredJava)
+        // Wave 2: collapse duplicate keyed options (last wins, matching JVM
+        // semantics) so the effective configuration is exactly what the log shows.
+        val dedupedJvmArgs = JvmArgMerger.dedupe(jvmArgs)
 
         val needsSession = account.authType == AuthType.MICROSOFT ||
             account.authType == AuthType.ELY_BY ||
@@ -444,7 +447,7 @@ object LaunchArgsBuilder {
             mainClass = mainClass,
             requiredJavaMajor = requiredJava,
             lwjglVersion = lwjglVersion,
-            jvmArgs = jvmArgs,
+            jvmArgs = dedupedJvmArgs,
             gameArgs = gameArgs,
             environment = env,
             activeRenderer = effectiveRenderer,

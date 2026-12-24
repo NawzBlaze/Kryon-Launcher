@@ -76,7 +76,29 @@ class InstanceManager(private val instancesRootDir: File) {
         val dir = instanceDir(instance.id)
         dir.mkdirs()
         val target = File(dir, META_FILE)
-        AtomicFileWriter.writeText(target, json.encodeToString(instance), fsync = true)
+        AtomicFileWriter.writeText(
+            target,
+            json.encodeToString(instance.copy(settings = instance.settings.sanitized())),
+            fsync = true
+        )
+    }
+
+    /** Recursive on-disk size of an instance directory in bytes (0 if missing). */
+    fun storageUsage(instanceId: String): Long {
+        val dir = runCatching { instanceDir(instanceId) }.getOrNull() ?: return 0L
+        return directorySize(dir)
+    }
+
+    /** (instanceId, bytes) for every instance, largest first — for storage UI. */
+    fun allStorageUsage(): List<Pair<String, Long>> =
+        listInstances()
+            .map { it.id to storageUsage(it.id) }
+            .sortedByDescending { it.second }
+
+    private fun directorySize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        return dir.listFiles()?.sumOf { directorySize(it) } ?: 0L
     }
 
     fun deleteInstance(instanceId: String): Boolean {
