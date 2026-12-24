@@ -1,5 +1,7 @@
 package com.kryon.launcher.core.runtime
 
+import com.kryon.launcher.core.model.KryonVersion
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -383,7 +385,7 @@ class RuntimePackManager(
         internal const val ZALITH_RUNTIMES_BASE =
             "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/$ZALITH_RUNTIMES_COMMIT/ZalithLauncher/src/main/assets/runtimes"
 
-        private const val USER_AGENT = "KryonLauncher/0.6.11"
+        private const val USER_AGENT = KryonVersion.USER_AGENT
 
         /**
          * KRY-S2: SHA-256 of every Zalith 2.9.2 runtime archive, computed from the immutable

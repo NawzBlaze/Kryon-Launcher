@@ -8,6 +8,7 @@ import com.kryon.launcher.core.model.ModProject
 import com.kryon.launcher.core.model.ModSearchQuery
 import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.ResourceKind
+import com.kryon.launcher.core.model.KryonVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -336,7 +337,7 @@ class ModrinthClient(
 
     companion object {
         private const val BASE_URL = "https://api.modrinth.com/v2"
-        private const val USER_AGENT = "KryonLauncher/0.6.8 (https://github.com/KryonLauncher)"
+        private const val USER_AGENT = KryonVersion.USER_AGENT
 
         fun sanitizeFileName(rawName: String): String {
             val clean = rawName.substringAfterLast('/').substringAfterLast('\\').trim()

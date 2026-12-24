@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.runtime
 
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.KryonVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -600,7 +601,7 @@ class RendererPackManager(
 
     companion object {
         const val ZALITH_VERSION = "2.9.2"
-        private const val USER_AGENT = "KryonLauncher/0.6.8"
+        private const val USER_AGENT = KryonVersion.USER_AGENT
 
         /**
          * SHA-256 of the upstream ZalithLauncher 2.9.2 ABI APKs, taken from the GitHub

@@ -3,6 +3,7 @@ package com.kryon.launcher.core.skins
 import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
+import com.kryon.launcher.core.model.KryonVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -209,7 +210,7 @@ class SkinRepository(
     }
 
     companion object {
-        private const val USER_AGENT = "KryonLauncher/0.6.8"
+        private const val USER_AGENT = KryonVersion.USER_AGENT
 
         /**
          * Sanitises [raw] into a filesystem-safe filename stem (no path separators, no parent

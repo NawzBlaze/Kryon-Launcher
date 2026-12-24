@@ -34,6 +34,7 @@ import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.ResourcePackFormats
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
@@ -78,7 +79,14 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
+// Offline/curated fallback picker list. Kept current with Mojang's release
+// line (latest release 26.4.1, Deep Freeze, Dec 2026; 26.x needs Java 25).
+// The live manifest fetch supersedes this when online.
+private val DEFAULT_MC_VERSIONS = listOf(
+    "26.4.1", "26.4", "26.3", "26.2", "26.1",
+    "1.21.11", "1.21.4", "1.21.1", "1.20.4", "1.20.1",
+    "1.19.4", "1.18.2", "1.16.5"
+)
 
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
@@ -1779,28 +1787,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
-            val packFormat = when {
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "26.1") -> 64
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21.4") -> 46
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21.2") -> 42
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21") -> 34
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.5") -> 32
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.3") -> 22
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.2") -> 18
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20") -> 15
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19.4") -> 13
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19.3") -> 12
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19") -> 9
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.18") -> 8
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.17") -> 7
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.16.2") -> 6
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.15") -> 5
-                else -> 4
-            }
-
             packDir.mkdirs()
             File(packDir, "pack.mcmeta").writeText(
-                """{"pack":{"pack_format":$packFormat,"supported_formats":[4,99],"description":"Kryon Active Skin"}}"""
+                ResourcePackFormats.packMcmetaJson(instance.minecraftVersion, "Kryon Active Skin")
             )
             // MC 1.19.3+ hashes offline UUIDs across 9 default skins; cover all wide + slim + legacy paths.
             val defaultSkinNames = listOf("alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri")

@@ -1,5 +1,7 @@
 package com.kryon.launcher.core.installer
 
+import com.kryon.launcher.core.model.KryonVersion
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -119,7 +121,7 @@ class FabricInstaller(
     }
 
     private fun fetchText(url: String): String = com.kryon.launcher.core.model.NetworkRetry.retrying {
-        val request = Request.Builder().url(url).header("User-Agent", "KryonLauncher/0.6.8").build()
+        val request = Request.Builder().url(url).header("User-Agent", KryonVersion.USER_AGENT).build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 // 429/5xx are transient and retried; 404 (unknown MC version) fails fast.

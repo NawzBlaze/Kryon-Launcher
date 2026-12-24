@@ -3,6 +3,7 @@ package com.kryon.launcher.core.auth
 import com.kryon.launcher.core.model.Account
 import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
+import com.kryon.launcher.core.model.KryonVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -239,7 +240,7 @@ class AccountRepository(
             val request = Request.Builder()
                 .url("$base/auth/validate")
                 .post(payload)
-                .header("User-Agent", "KryonLauncher/0.6.10")
+                .header("User-Agent", KryonVersion.USER_AGENT)
                 .build()
             httpClient.newCall(request).execute().use { response ->
                 response.code != 403
@@ -331,7 +332,7 @@ class AccountRepository(
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body)
-                .header("User-Agent", "KryonLauncher/0.7.11")
+                .header("User-Agent", KryonVersion.USER_AGENT)
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
