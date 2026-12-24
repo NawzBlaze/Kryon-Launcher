@@ -334,6 +334,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onSelectAccount = viewModel::selectAccount,
                         onRemoveAccount = viewModel::removeAccount,
                         onUpdateRenderer = viewModel::updateInstanceRenderer,
+                        onUpdateSfpew = viewModel::updateInstanceSfpew,
                         onUpdateGuiScale = viewModel::updateInstanceGuiScale,
                         onUpdateRenderDistance = viewModel::updateInstanceRenderDistance,
                         onTogglePotatoBoostAuto = viewModel::updateInstancePotatoBoostAuto,

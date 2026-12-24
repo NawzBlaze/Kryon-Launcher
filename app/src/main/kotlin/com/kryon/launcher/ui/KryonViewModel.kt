@@ -916,6 +916,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstanceSfpew(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(useSfpew = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "SFPEW on: MobileGlues will run through the FPE wrapper (best for <= 1.16.5)."
+                        } else {
+                            "SFPEW off: MobileGlues runs directly."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceGuiScale(guiScale: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {

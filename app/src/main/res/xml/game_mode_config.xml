@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Declares that Kryon respects the system Game Mode (Android 12+).
+     The app only READS the mode (GameManager.getGameMode) and adapts:
+     PERFORMANCE keeps DRS ceilings as pinned; BATTERY caps the DRS
+     starting scale at 50% so the SoC stays cool and the battery lasts.
+     Apps cannot set the mode themselves (system permission only). -->
+<game-mode-config
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsBatteryGameMode="true"
+    android:supportsPerformanceGameMode="true" />

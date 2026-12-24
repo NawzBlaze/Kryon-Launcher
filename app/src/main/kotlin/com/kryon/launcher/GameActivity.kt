@@ -242,6 +242,7 @@ class GameActivity : ComponentActivity() {
     private var audioFailureHint: String? = null
     @Volatile
     private var exitListenerHandled = false
+    private var gameModeBattery = false
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Wall-clock origin for startup stage measurements (Activity construction). */
@@ -417,6 +418,18 @@ class GameActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // System Game Mode (Android 12+, read-only for apps): BATTERY mode
+        // caps the DRS ceiling at 50% so the SoC stays cool; PERFORMANCE
+        // keeps the pinned scale. Declared in game_mode_config.xml.
+        gameModeBattery = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val gm = getSystemService(Context.GAME_SERVICE) as? android.app.GameManager
+                gm?.gameMode == android.app.GameManager.GAME_MODE_BATTERY
+            } else {
+                false
+            }
+        }.getOrDefault(false)
 
         boostMainThreadPriority()
         requestHighestRefreshRate()
@@ -996,13 +1009,29 @@ class GameActivity : ComponentActivity() {
                 // ended (bounded by the slider, which stays the ceiling).
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!config.dynamicResolution || !firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                    // System Battery Game Mode: start the session at 50% too,
+                    // so the first frames are already cool (not just the DRS
+                    // ceiling after the first tick).
+                    if (gameModeBattery && activeScalePercent > 50) {
+                        activeScalePercent = 50
+                        val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(
+                            CallbackBridge.physicalWidth.coerceAtLeast(1),
+                            CallbackBridge.physicalHeight.coerceAtLeast(1),
+                            50
+                        )
+                        gameSurfaceView?.holder?.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                    }
                     //10 s step cooldown: a phone whose steady state is below
                     // the60 FPS budget (30 FPS =33 ms, permanently "slow")
                     // would otherwise fire setFixedSize every ~2 s — a resize
                     // storm that killed the surface on the Galaxy A14 field
                     // unit (black screen, FPS chip still counting).
                     val controller = DynamicScaleController(
-                        ceilingPercent = activeScalePercent,
+                        // System Battery Game Mode caps the DRS ceiling at 50%
+                        // so heat and battery drain stay in check; the user's
+                        // pinned slider is untouched and PERFORMANCE mode
+                        // keeps the full ceiling.
+                        ceilingPercent = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent,
                         minStepIntervalMs = 10_000L
                     )
                     // v2: scales saved while menu and idle FPS caps were being

@@ -375,8 +375,17 @@ object LaunchArgsBuilder {
                 RendererBackend.MOBILE_GLUES -> {
                     put("POJAV_RENDERER", "opengles3_mobileglues")
                     put("LIBGL_ES", "3")
-                    put("LIBGL_EGL", "libmobileglues.so")
-                    put("POJAVEXEC_EGL", "libmobileglues.so")
+                    // SFPEW (SimpleFPEWrapper) sits in front of MobileGlues and
+                    // traps the floating-point exceptions that crash <= 1.16.5
+                    // on some GPUs. The wrapper loads libmobileglues.so itself;
+                    // opt-in via the per-instance setting, off by default.
+                    val eglLib = if (instance.settings.useSfpew) {
+                        "libSimpleFPEWrapper.so"
+                    } else {
+                        "libmobileglues.so"
+                    }
+                    put("LIBGL_EGL", eglLib)
+                    put("POJAVEXEC_EGL", eglLib)
                     val mgDir = mobileGluesDirPath ?: File(instanceDir, "mobileglues").absolutePath
                     put("MG_DIR_PATH", mgDir)
                 }

@@ -79,6 +79,7 @@ fun SettingsScreen(
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
+    onUpdateSfpew: (Boolean) -> Unit = {},
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
@@ -818,6 +819,35 @@ fun SettingsScreen(
                                     Icon(Icons.Default.CheckCircle, contentDescription = "Selected Renderer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 }
                             }
+                        }
+
+                        // SFPEW: traps FPE crashes on <= 1.16.5 with MobileGlues.
+                        val sfpewOn = activeInstance?.settings?.useSfpew ?: false
+                        // <= 1.16.5: MobileGlues can crash on some GPUs without SFPEW.
+                        val sfpewLegacy = activeInstance?.let { inst ->
+                            !com.kryon.launcher.core.model.MinecraftVersion.isAtLeast(inst.minecraftVersion, "1.16.6")
+                        } == true
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("SFPEW compatibility layer", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (sfpewLegacy && !sfpewOn) {
+                                        "This profile runs <= 1.16.5: MobileGlues can crash on some GPUs without SFPEW — turn it on."
+                                    } else {
+                                        "Wraps MobileGlues to trap floating-point exceptions (older MC, some GPUs). Off by default."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = sfpewOn,
+                                enabled = activeInstance != null,
+                                onCheckedChange = onUpdateSfpew
+                            )
                         }
                     }
                 }
