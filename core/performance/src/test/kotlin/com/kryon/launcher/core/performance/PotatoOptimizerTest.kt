@@ -216,6 +216,33 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `Unisoc T606 Vivo class gets LOW, MobileGlues and a 35 percent DRS floor`() {
+        // Vivo V2031 class: entry Unisoc T606 + Mali-G52 MC2, 3-4 GB RAM.
+        // The SoC prior overrides the generic Mali weak-tier NG-GL4ES route:
+        // MobileGlues translates GL cheaper on this silicon, and the deep
+        // DRS floor gives dynamic resolution room below the classic 50%.
+        val vivo = DeviceProfile(
+            deviceName = "Vivo V2031",
+            totalRamMb = 3072,
+            availableRamMb = 1500,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.MALI,
+            gpuRendererName = "ums9230 t606",
+            gpuGlRendererName = "Mali-G52 MC2"
+        )
+        val plan = PotatoOptimizer.buildPlan(vivo, ModLoader.FABRIC)
+        assertEquals(PerformanceTier.LOW, plan.tier)
+        assertEquals(RendererBackend.MOBILE_GLUES, plan.recommendedRenderer)
+        assertEquals(35, plan.drsFloorPercent)
+        // The floor is a DRS property, not a resolution change: the pinned
+        // starting scale stays the tier default.
+        assertEquals(55, plan.resolutionScalePercent)
+    }
+
+    @Test
     fun `P2 GPU probe gates MobileGlues on the measured GLES level`() {
         val adrenoPhone = DeviceProfile(
             deviceName = "Probed Adreno",

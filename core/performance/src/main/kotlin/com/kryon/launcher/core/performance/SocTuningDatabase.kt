@@ -24,7 +24,16 @@ data class SocTuning(
     val recommendedRenderer: RendererBackend,
     /** Highest sensible starting render scale (35..100). */
     val startingScaleCap: Int,
-    val note: String
+    val note: String,
+    /**
+     * Lowest DRS floor for this silicon, or null to keep the legacy rule
+     * (min(50, ceiling-10)). Weak GPUs get a deeper floor: on a Mali-G52
+     * the surface at 50% still blows the frame budget in dense terrain,
+     * and DRS needs room below the classic floor to recover any FPS at
+     * all. The floor only ever binds under proven load — the pinned
+     * ceiling is untouched.
+     */
+    val drsFloorPercent: Int? = null
 )
 
 object SocTuningDatabase {
@@ -102,6 +111,20 @@ object SocTuningDatabase {
                 "GL4ES for this Adreno generation; MobileGlues is unreliable on 615/618."
             )
         ),
+        // ---- Unisoc T6xx (Vivo V2031 class) ----
+        // Mali-G52 MC2 on a 1.6 GHz octa-core: CPU-bound chunk meshing, not
+        // fill-rate. MobileGlues translates GL far cheaper here than the
+        // NG-GL4ES compatibility wrapper, and DRS needs the deep 35% floor
+        // to dig out of terrain spikes. Sodium (FPS Boost) is what moves
+        // the needle most; this keeps the rest of the stack honest.
+        Rule(
+            listOf("t606", "ums9230", "ums9320", "ums9330", "unisoc tiger t606"),
+            SocTuning(
+                "Unisoc T606", "Mali-G52 MC2", RendererBackend.MOBILE_GLUES, 55,
+                "T606/Mali-G52 MC2: MobileGlues + deep DRS floor; Sodium is the biggest FPS lever.",
+                drsFloorPercent = 35
+            )
+        ),
         // ---- Arm Mali ----
         Rule(
             listOf("mali-g710", "mali-g720", "tensor"),
@@ -135,14 +158,16 @@ object SocTuningDatabase {
             listOf("mali-g52 mc2", "mali-g52 mc4"),
             SocTuning(
                 "Helio G85 / Dimensity 810", "Mali-G52 MC2/MC4", RendererBackend.MOBILE_GLUES, 60,
-                "MobileGlues at a moderate starting scale; thermal headroom matters here."
+                "MobileGlues at a moderate starting scale; thermal headroom matters here.",
+                drsFloorPercent = 40
             )
         ),
         Rule(
             listOf("mali-g52 mc1", "mali-g71", "mali-g72"),
             SocTuning(
                 "Helio A22 / Exynos 9611", "Mali-G52 MC1/G71/G72", RendererBackend.GL4ES, 50,
-                "GL4ES is the stable renderer on these early Mali GPUs."
+                "GL4ES is the stable renderer on these early Mali GPUs.",
+                drsFloorPercent = 35
             )
         ),
         // ---- Samsung Xclipse (RDNA) ----
