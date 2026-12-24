@@ -17,17 +17,26 @@ package com.kryon.launcher.core.runtime
  * FPS chip and the auto-benchmark sample), so no native swap hook is needed —
  * one sample per evaluation, measured, zero bridge changes.
  *
- * Hysteresis: down one step when the EMA sits above 17.5 ms (below ~57 FPS,
- * so a steady 60 does not cost resolution) for 2 consecutive evaluations; up
- * one step when it sits below 13 ms for 4 consecutive evaluations. The EMA
- * spans ~30 samples
+ * Hysteresis: down one step when the EMA sits above the slow threshold for
+ * 2 consecutive evaluations; up one step when it sits below the fast
+ * threshold for 4 consecutive evaluations. The EMA spans ~30 samples
  * (alpha = 1/30) so a single hitch cannot move the decision, and the
  * asymmetric streaks make the scale stingy about giving quality back only
  * after real headroom proves stable.
  *
+ * Thresholds are relative to the panel's target frame time, not fixed
+ * magic numbers: with `maxFps` paced to the refresh rate, a 60 Hz panel
+ * floors at 16.7 ms/frame, so a fixed 13 ms "fast" threshold could never
+ * trigger and DRS never gave resolution back on 60 Hz devices (the
+ * "FPS not on peak" field report). Slow = 1.15x target, fast = 0.82x
+ * target — a steady panel-rate frame time sits comfortably in the band.
+ *
  * @param ceilingPercent the user's pinned resolution scale (never exceeded)
  * @param minPercent floor the brief fixed at 50%
  * @param stepPercent one decision step (5% per spec)
+ * @param targetFrameMs the panel's target frame time (1000 / refresh rate).
+ *   When supplied, the slow/fast thresholds are derived from it; when null,
+ *   the historical fixed 17.5 / 13.0 ms defaults apply.
  */
 class DynamicScaleController(
     val ceilingPercent: Int,
@@ -40,8 +49,10 @@ class DynamicScaleController(
      */
     val minPercent: Int = minOf(50, (ceilingPercent - 10).coerceAtLeast(30)),
     val stepPercent: Int = 5,
-    val slowFrameMs: Double = 17.5,
-    val fastFrameMs: Double = 13.0,
+    /** Panel target frame time (ms). Null keeps the historical fixed thresholds. */
+    targetFrameMs: Double? = null,
+    val slowFrameMs: Double = targetFrameMs?.let { it * 1.15 } ?: 17.5,
+    val fastFrameMs: Double = targetFrameMs?.let { it * 0.82 } ?: 13.0,
     private val downEvalStreak: Int = 2,
     private val upEvalStreak: Int = 4,
     /**

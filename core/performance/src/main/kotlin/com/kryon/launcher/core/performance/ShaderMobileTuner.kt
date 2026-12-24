@@ -273,55 +273,83 @@ object ShaderMobileTuner {
             // stronger low-end profile replaces a previously written default one.
             if (PROFILE_MARKER !in existing) return
         }
-        // Shadow-map texels / shadow-pass geometry per device class:128px/8-block
-        // ultra-low, 256px/16-block low-end, 384px/24-block mid-range (peak shader
-        // FPS on4.2-6 GB phones without the full low-end quality cut), default
-        // 512px/48-block above that.
-        val shadowRes = when {
-            ultraLow -> 128
-            lowEnd -> 256
-            midRange -> 384
-            else -> 512
+        val zip = File(shaderpacksDir, packName).takeIf { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
+        val folder = File(shaderpacksDir, packName).takeIf { it.isDirectory }
+        if (zip == null && folder == null) return
+        val options = if (zip != null) ShaderOptionScanner.scanZip(zip) else ShaderOptionScanner.scanFolder(folder!!)
+        if (options.isEmpty()) return // No discoverable options: leave the pack at its own defaults.
+        val profiles = if (zip != null) ShaderOptionScanner.profilesInZip(zip) else ShaderOptionScanner.profilesInFolder(folder!!)
+
+        // Only keys this pack actually defines, matched case-insensitively
+        // against the heavy-feature catalogue. A value is written ONLY when it
+        // comes from the pack's own declared allowed set — the blind profile
+        // this replaced broke most packs with undeclared/invalid values.
+        fun defFor(vararg names: String): ShaderOptionScanner.OptionDef? =
+            names.firstNotNullOfOrNull { wanted ->
+                options[wanted] ?: options.entries.firstOrNull { it.key.equals(wanted, ignoreCase = true) }?.value
+            }
+        fun cheapest(vararg names: String): Pair<String, String>? =
+            defFor(*names)?.let { def -> ShaderOptionScanner.cheapestValue(def)?.let { def.name to it } }
+
+        val lines = mutableListOf(PROFILE_MARKER)
+        // Shadow-pass geometry is the dominant mobile cost: cap it on
+        // low/mid devices, leave the pack default on high-end ones.
+        if (lowEnd || midRange) {
+            val resCap = when {
+                ultraLow -> 128.0
+                lowEnd -> 256.0
+                else -> 384.0
+            }
+            val distCap = when {
+                ultraLow -> 8.0
+                lowEnd -> 16.0
+                else -> 24.0
+            }
+            defFor("shadowMapResolution", "SHADOW_RES", "shadowResolution", "shadow_map_resolution")
+                ?.let { capValue(it, resCap) }?.let { lines += "$it" }
+            defFor("shadowDistance", "SHADOW_DIST", "shadow_dist", "SHADOW_DISTANCE")
+                ?.let { capValue(it, distCap) }?.let { lines += "$it" }
+            cheapest("SHADOW_QUALITY")?.let { lines += "${it.first}=${it.second}" }
+            cheapest("SHADOW_FILTER")?.let { lines += "${it.first}=${it.second}" }
         }
-        val shadowDist = when {
-            ultraLow -> 8.0
-            lowEnd -> 16.0
-            midRange -> 24.0
-            else -> 48.0
+        // Expensive post-processing and weather effects: off everywhere on
+        // mobile when the pack exposes a switch for them.
+        listOf(
+            "CLOUDS" to arrayOf("CLOUDS", "cloudQuality", "CLOUD_QUALITY"),
+            "CLOUD_SHADOW" to arrayOf("CLOUD_SHADOW"),
+            "VOLUMETRIC_LIGHT" to arrayOf("VOLUMETRIC_LIGHT", "VOLUMETRIC"),
+            "LIGHT_SHAFT" to arrayOf("LIGHT_SHAFT", "LIGHT_SHAFT_QUALITY"),
+            "BLOOM" to arrayOf("BLOOM", "BLOOM_QUALITY"),
+            "DOF" to arrayOf("DOF"),
+            "MOTION_BLUR" to arrayOf("MOTION_BLUR"),
+            "SSAO" to arrayOf("SSAO"),
+            "AO" to arrayOf("AO"),
+            "PARALLAX" to arrayOf("PARALLAX"),
+            "POM" to arrayOf("POM"),
+            "WATER_QUALITY" to arrayOf("WATER_QUALITY"),
+            "WATER_PARALLAX" to arrayOf("WATER_PARALLAX"),
+            "WATER_REFRACTION" to arrayOf("WATER_REFRACTION"),
+            "REFLECTION" to arrayOf("REFLECTION"),
+            "TAA" to arrayOf("TAA", "TAA_ENABLED"),
+            "FXAA" to arrayOf("FXAA", "FXAA_ENABLED"),
+            "OUTLINE" to arrayOf("OUTLINE")
+        ).forEach { (_, names) ->
+            cheapest(*names)?.let { lines += "${it.first}=${it.second}" }
         }
-        val fastMobileOverrides = """
-            $PROFILE_MARKER
-            profile=LOW
-            SHADOW_QUALITY=0
-            SHADOW_FILTER=false
-            shadowMapResolution=$shadowRes
-            SHADOW_RES=$shadowRes
-            shadowDistance=$shadowDist
-            SHADOW_DIST=$shadowDist
-            CLOUDS=0
-            CLOUD_QUALITY=0
-            CLOUD_SHADOW=false
-            VOLUMETRIC_LIGHT=false
-            LIGHT_SHAFT=false
-            LIGHT_SHAFT_QUALITY=0
-            BLOOM=false
-            BLOOM_QUALITY=0
-            DOF=false
-            MOTION_BLUR=false
-            AO=false
-            SSAO=false
-            PARALLAX=false
-            POM=false
-            WATER_QUALITY=0
-            WATER_PARALLAX=false
-            WATER_REFRACTION=false
-            REFLECTION=0
-            TAA=false
-            TAA_ENABLED=false
-            FXAA=false
-            FXAA_ENABLED=false
-            OUTLINE=0
-        """.trimIndent() + "\n"
-        runCatching { settingsFile.writeText(fastMobileOverrides) }
+        // A LOW profile only when the pack actually declares one — writing
+        // `profile=LOW` for packs without a LOW profile invalidated their .txt.
+        val profileName = listOf("LOW", "Low", "low").firstOrNull { it in profiles }
+        if (profileName != null) lines += "profile=$profileName"
+        runCatching { settingsFile.writeText(lines.joinToString("\n") + "\n") }
+    }
+
+    /** Largest allowed numeric value at or below [cap]; smallest allowed when all exceed it. */
+    private fun capValue(def: ShaderOptionScanner.OptionDef, cap: Double): String? {
+        if (def.isBoolean || def.allowedValues.isEmpty()) return null
+        val numeric = def.allowedValues.filter { it.toDoubleOrNull() != null }
+        if (numeric.isEmpty()) return ShaderOptionScanner.cheapestValue(def)?.let { "${def.name}=$it" }
+        val within = numeric.filter { it.toDouble() <= cap }
+        val chosen = if (within.isNotEmpty()) within.maxByOrNull { it.toDouble() } else numeric.minByOrNull { it.toDouble() }
+        return chosen?.let { "${def.name}=$it" }
     }
 }

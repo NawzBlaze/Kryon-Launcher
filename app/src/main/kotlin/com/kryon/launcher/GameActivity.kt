@@ -150,6 +150,7 @@ import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
 import com.kryon.launcher.game.ConsoleLogsDrawer
 import com.kryon.launcher.game.GameBootOverlay
+import com.kryon.launcher.game.MinecraftConfirmDialog
 import com.kryon.launcher.game.GameKeyboardBar
 import com.kryon.launcher.game.bedrockGameTouchInput
 import kotlinx.coroutines.launch
@@ -1039,12 +1040,20 @@ class GameActivity : ComponentActivity() {
                     // unit (black screen, FPS chip still counting). 4 s is
                     // fast enough to recover FPS in seconds, slow enough
                     // that a step's own resize hitch never cascades.
+                    // Thresholds track the panel's own frame budget: with
+                    // maxFps paced to the refresh rate, a 60 Hz panel floors
+                    // at 16.7 ms/frame, so fixed 13 ms "fast" thresholds
+                    // never fired and DRS never gave resolution back. A
+                    // 120 Hz panel gets proportionally tighter bands.
+                    val panelHz = fastestDisplayMode()?.refreshRate
+                        ?.coerceIn(30f, 240f)?.toInt() ?: 60
                     val controller = DynamicScaleController(
                         // System Battery Game Mode caps the DRS ceiling at 50%
                         // so heat and battery drain stay in check; the user's
                         // pinned slider is untouched and PERFORMANCE mode
                         // keeps the full ceiling.
                         ceilingPercent = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent,
+                        targetFrameMs = 1000.0 / panelHz,
                         minStepIntervalMs = 4_000L
                     )
                     // Start at the pinned ceiling every session: the previous
@@ -1070,11 +1079,23 @@ class GameActivity : ComponentActivity() {
                     val thermalTracker = com.kryon.launcher.core.performance.ThermalTracker()
                     var drsDisabled = false
                     var gameplaySamples = 0
+                    var stallTicks = 0
                     var lastAppliedStepAtMs = Long.MIN_VALUE / 2
                     while (!drsDisabled) {
                         delay(1000)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                         if (fps <= 0) continue
+                        // Compile stalls (shader apply, world load) drop FPS
+                        // to 1-3 for seconds. Feeding those into the EMA
+                        // looks like catastrophic load and fires resize
+                        // steps mid-compile — the freeze that only a
+                        // display off/on fixed. Hold the scale until FPS
+                        // recovers; a stall is not a performance signal.
+                        if (fps < 4) {
+                            stallTicks++
+                            continue
+                        }
+                        stallTicks = 0
                         val frameTimeMs = 1000.0 / fps
                         // P6b: hand the real frame time to the scheduler hint
                         // session (API 31+, lazily created once the render
@@ -1132,15 +1153,21 @@ class GameActivity : ComponentActivity() {
                             "Dynamic resolution: ${controller.ceilingPercent}% -> ${newScale}% " +
                                 "(${fps} FPS, ${frameTimeMs.toInt()} ms/frame)"
                         )
-                        // Health check: give the resize1.5 s, then verify the
-                        // surface still produces frames. If it died (the A14
-                        // black-screen signature: resize -> dead surface),
-                        // revert to the previous scale ONCE and switch DRS off
-                        // for the rest of the session — a broken screen is
-                        // never an acceptable trade for FPS.
+                        // Health check: give the resize 1.5 s, then verify the
+                        // surface still produces frames. A momentary fps==0
+                        // is a hitch, not a dead surface — re-check once
+                        // after a second grace before giving up. Only a
+                        // genuinely invalid surface (the A14 black-screen
+                        // signature) or frames still absent after both
+                        // checks reverts the step and switches DRS off.
                         delay(1500)
-                        val surfaceAlive = runCatching { view.holder.surface.isValid }.getOrDefault(false)
-                        val fpsAfter = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                        var surfaceAlive = runCatching { view.holder.surface.isValid }.getOrDefault(false)
+                        var fpsAfter = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                        if (surfaceAlive && fpsAfter <= 0) {
+                            delay(1500)
+                            surfaceAlive = runCatching { view.holder.surface.isValid }.getOrDefault(false)
+                            fpsAfter = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                        }
                         if (!surfaceAlive || fpsAfter <= 0) {
                             activeScalePercent = previousScale
                             controller.resumeAt(previousScale)
@@ -1317,6 +1344,7 @@ class GameActivity : ComponentActivity() {
                         minecraftVersion = config.minecraftVersion.ifBlank { "Java" },
                         rendererName = config.rendererId.uppercase(),
                         bootStage = liveBootStage,
+                        logTail = consoleLines.takeLast(3),
                         onShowLogs = { showConsole = true },
                         onExit = { exitToLauncher(config) }
                     )
@@ -1518,33 +1546,16 @@ class GameActivity : ComponentActivity() {
                     }
 
                     if (showExitConfirm) {
-                        AlertDialog(
-                            onDismissRequest = { showExitConfirm = false },
-                            title = { Text("Exit to launcher?", fontWeight = FontWeight.Bold) },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "Best safety first: pause menu → Save & Quit, then exit here."
-                                    )
-                                    Text(
-                                        "Exiting stops the game completely — your profile, mods and worlds stay exactly as they are, and Play starts it again any time.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                        MinecraftConfirmDialog(
+                            title = "Exit to launcher?",
+                            message = "Best safety first: pause menu, then Save & Quit, then exit here.",
+                            detail = "Exiting stops the game completely. Your profile, mods and worlds stay exactly as they are, and Play starts it again any time.",
+                            confirmText = "Exit Game",
+                            onConfirm = {
+                                showExitConfirm = false
+                                exitToLauncher(config)
                             },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        showExitConfirm = false
-                                        exitToLauncher(config)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                ) { Text("Exit Game") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showExitConfirm = false }) { Text("Keep Playing") }
-                            }
+                            onDismiss = { showExitConfirm = false }
                         )
                     }
                 }

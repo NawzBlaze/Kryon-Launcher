@@ -12,6 +12,32 @@ class ShaderMobileTunerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    /**
+     * A minimal but real shaderpack: declares the options the tuner may
+     * touch, with allowed sets the scanner must respect. Before the
+     * scanner-based tuner, tests used a nonexistent fast.zip and asserted
+     * values the pack never declared.
+     */
+    private fun writeFastZip(instanceDir: File) {
+        val dir = File(instanceDir, "shaderpacks").apply { mkdirs() }
+        java.util.zip.ZipOutputStream(File(dir, "fast.zip").outputStream()).use { out ->
+            out.putNextEntry(java.util.zip.ZipEntry("shaders/shaders.properties"))
+            out.write("profile.LOW = !BLOOM !DOF\nscreen = <profile>\n".toByteArray())
+            out.closeEntry()
+            out.putNextEntry(java.util.zip.ZipEntry("shaders/world0/pass1.fsh"))
+            out.write(
+                (
+                    "#define shadowMapResolution 1024 // [128 256 384 512 1024] Shadow map size\n" +
+                    "#define shadowDistance 64.0 // [8.0 16.0 24.0 48.0 64.0] Shadow distance\n" +
+                    "#define CLOUDS 1 // [0 1] Clouds\n" +
+                    "// #define BLOOM\n" +
+                    "#define DOF\n"
+                    ).toByteArray()
+            )
+            out.closeEntry()
+        }
+    }
+
     @Test
     fun `hasActiveShaderPack requires enableShaders and a real pack name`() {
         val dir = tempFolder.newFolder("no-config")
@@ -106,6 +132,7 @@ class ShaderMobileTunerTest {
         File(File(dir, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
         File(dir, "options.txt").writeText("renderDistance:16\nsimulationDistance:8\n")
+        writeFastZip(dir)
 
         ShaderMobileTuner.tuneForExtremePerformance(
             dir, cpuCores = 6, minecraftVersion = "1.21.1", totalRamMb = 5000
@@ -130,6 +157,7 @@ class ShaderMobileTunerTest {
         File(File(dir, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
         File(dir, "options.txt").writeText("renderDistance:16\nsimulationDistance:8\n")
+        writeFastZip(dir)
 
         ShaderMobileTuner.tuneForExtremePerformance(
             dir, cpuCores = 4, minecraftVersion = "1.21.1", totalRamMb = 3000
@@ -156,6 +184,7 @@ class ShaderMobileTunerTest {
         File(File(upgraded, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
         File(upgraded, "options.txt").writeText("renderDistance:4\n")
+        writeFastZip(upgraded)
         File(File(upgraded, "shaderpacks").apply { mkdirs() }, "fast.zip.txt")
             .writeText(
                 "# Kryon Mobile Extreme-FPS Shader Profile\nshadowMapResolution=512\n" +
@@ -173,6 +202,7 @@ class ShaderMobileTunerTest {
         File(File(highEnd, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
         File(highEnd, "options.txt").writeText("renderDistance:16\n")
+        writeFastZip(highEnd)
         ShaderMobileTuner.tuneForExtremePerformance(
             highEnd, cpuCores = 8, minecraftVersion = "1.21.1", totalRamMb = 8000
         )
@@ -182,8 +212,9 @@ class ShaderMobileTunerTest {
                 .contains("maxShadowRenderDistance=4")
         )
         val highPack = File(highEnd, "shaderpacks/fast.zip.txt").readText()
-        assertTrue(highPack.contains("shadowMapResolution=512"))
-        assertTrue(highPack.contains("shadowDistance=48.0"))
+        assertFalse("high-end leaves shadow caps at the pack default",
+            highPack.contains("shadowMapResolution="))
+        assertTrue("expensive extras still disabled on high-end", highPack.contains("BLOOM=false"))
     }
 
     @Test
@@ -194,6 +225,7 @@ class ShaderMobileTunerTest {
         File(File(dir, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
         File(dir, "options.txt").writeText("renderDistance:16\nsimulationDistance:8\n")
+        writeFastZip(dir)
 
         ShaderMobileTuner.tuneForExtremePerformance(
             dir, cpuCores = 4, minecraftVersion = "1.21.1", totalRamMb = 2000
@@ -216,6 +248,7 @@ class ShaderMobileTunerTest {
         File(File(upgraded, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
         File(upgraded, "options.txt").writeText("renderDistance:3\n")
+        writeFastZip(upgraded)
         File(File(upgraded, "shaderpacks").apply { mkdirs() }, "fast.zip.txt")
             .writeText(
                 "# Kryon Mobile Extreme-FPS Shader Profile\nshadowMapResolution=256\n" +

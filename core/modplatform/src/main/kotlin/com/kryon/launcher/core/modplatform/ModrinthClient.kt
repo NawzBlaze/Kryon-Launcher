@@ -10,6 +10,9 @@ import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.core.model.KryonVersion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -246,43 +249,20 @@ class ModrinthClient(
 
             val tempFile = File(canonicalDest, "$safeFileName.tmp")
             try {
-                val request = Request.Builder()
-                    .url(artifact.url)
-                    .header("User-Agent", USER_AGENT)
-                    .build()
-
-                // The API reports the artifact size; enforce it so a broken or hostile response
-                // cannot stream an unbounded body onto the device. Allow some slack for a CDN
-                // that reports a slightly different length, but never an unlimited copy.
-                val declaredSize = artifact.sizeBytes
-                val sizeLimit = if (declaredSize > 0L) declaredSize + (1L shl 20) else 0L
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        error("Download failed (${response.code}) for $safeFileName")
-                    }
-                    val body = response.body ?: error("Empty download body")
-                    val stream = body.byteStream()
-                    tempFile.outputStream().use { out ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val read = stream.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (sizeLimit > 0L && total > sizeLimit) {
-                                error("Download for $safeFileName exceeded the expected size of $declaredSize bytes")
-                            }
-                            out.write(buffer, 0, read)
-                        }
-                    }
-                }
+                downloadToTemp(artifact, tempFile)
                 val expectedSha1 = artifact.sha1
                 if (!expectedSha1.isNullOrBlank() &&
                     !ChecksumVerifier.verifyFile(tempFile, expectedSha1, ChecksumVerifier.Algorithm.SHA1)
                 ) {
                     error("Checksum mismatch for $safeFileName")
                 }
-
+                // A corrupt zip must fail HERE, with a readable reason — not
+                // inside the game after the pack is enabled and rejected.
+                if (safeFileName.endsWith(".zip", ignoreCase = true) ||
+                    safeFileName.endsWith(".mrpack", ignoreCase = true)
+                ) {
+                    validateZip(tempFile)
+                }
                 com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(tempFile, targetFile)
                 targetFile
             } finally {
@@ -290,6 +270,123 @@ class ModrinthClient(
             }
         }
     }
+
+    /**
+     * Downloads [artifact] into [tempFile]: parallel byte-range chunks when
+     * the CDN supports `Range` (the 1–5 minute single-stream downloads were
+     * the field report), resuming a partial `.tmp` when one exists, and
+     * falling back to one stream when ranges are refused. Large Modrinth
+     * artifacts (shaderpacks, resource packs, modpacks) are exactly the
+     * files single-streaming makes painful on mobile data.
+     */
+    private fun downloadToTemp(artifact: ModFileArtifact, tempFile: File) {
+        val probeTotal = probeRangeSupport(artifact.url)
+        if (probeTotal != null && probeTotal >= PARALLEL_MIN_BYTES) {
+            downloadInParallel(artifact.url, tempFile, probeTotal)
+        } else {
+            downloadSingleStream(artifact, tempFile, knownTotal = probeTotal)
+        }
+    }
+
+    /** Returns the total size when the server honours byte ranges, else null. */
+    private fun probeRangeSupport(url: String): Long? = runCatching {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+            .header("Range", "bytes=0-0").build()
+        httpClient.newCall(request).execute().use { response ->
+            if (response.code != 206) return null
+            if (!response.header("Accept-Ranges").equals("bytes", ignoreCase = true)) return null
+            // Content-Range: bytes 0/0/<total>
+            response.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+        }
+    }.getOrNull()
+
+    private fun downloadInParallel(url: String, tempFile: File, totalBytes: Long) {
+        val ranges = DownloadChunks.plan(totalBytes, PARALLEL_CHUNKS)
+        java.io.RandomAccessFile(tempFile, "rw").use { it.setLength(totalBytes) }
+        runBlocking {
+            ranges.map { (start, end) ->
+                async(Dispatchers.IO) { downloadChunk(url, tempFile, start, end) }
+            }.awaitAll()
+        }
+    }
+
+    private fun downloadChunk(url: String, tempFile: File, start: Long, end: Long) {
+        var lastError: Exception? = null
+        repeat(3) {
+            try {
+                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+                    .header("Range", "bytes=$start-$end").build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.code != 206) error("Range request refused (${response.code})")
+                    val body = response.body ?: error("Empty chunk body")
+                    java.io.RandomAccessFile(tempFile, "rw").use { raf ->
+                        raf.seek(start)
+                        body.byteStream().use { stream ->
+                            val buffer = ByteArray(64 * 1024)
+                            var written = 0L
+                            while (true) {
+                                val read = stream.read(buffer)
+                                if (read < 0) break
+                                raf.write(buffer, 0, read)
+                                written += read
+                            }
+                            check(written == end - start + 1) {
+                                "Chunk $start-$end truncated: $written of ${end - start + 1} bytes"
+                            }
+                        }
+                    }
+                }
+                return
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("Chunk $start-$end failed")
+    }
+
+    private fun downloadSingleStream(artifact: ModFileArtifact, tempFile: File, knownTotal: Long?) {
+        val existing = if (tempFile.isFile) tempFile.length() else 0L
+        val requestBuilder = Request.Builder().url(artifact.url).header("User-Agent", USER_AGENT)
+        if (existing > 0L && knownTotal != null) {
+            requestBuilder.header("Range", "bytes=$existing-")
+        }
+        httpClient.newCall(requestBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) error("Download failed (${response.code}) for ${artifact.fileName}")
+            val body = response.body ?: error("Empty download body")
+            // 206 = resume accepted, append; 200 = range ignored, restart clean.
+            val append = response.code == 206 && existing > 0L
+            val declaredSize = knownTotal ?: artifact.sizeBytes
+            val sizeLimit = if (declaredSize > 0L) declaredSize + (1L shl 20) else 0L
+            body.byteStream().use { stream ->
+                tempFile.outputStream(append).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = if (append) existing else 0L
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (sizeLimit > 0L && total > sizeLimit) {
+                            error("Download for ${artifact.fileName} exceeded the expected size of $declaredSize bytes")
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun validateZip(file: File) {
+        java.util.zip.ZipFile(file).use { zip ->
+            val entries = zip.entries()
+            var count = 0
+            while (entries.hasMoreElements()) {
+                entries.nextElement()
+                count++
+            }
+            check(count > 0) { "Downloaded zip is empty: ${file.name}" }
+        }
+    }
+
 
     internal fun buildFacetsJson(query: ModSearchQuery): String {
         val facets = mutableListOf<List<String>>()
@@ -338,6 +435,8 @@ class ModrinthClient(
     companion object {
         private const val BASE_URL = "https://api.modrinth.com/v2"
         private const val USER_AGENT = KryonVersion.USER_AGENT
+        private const val PARALLEL_MIN_BYTES = 8L * 1024 * 1024
+        private const val PARALLEL_CHUNKS = 4
 
         fun sanitizeFileName(rawName: String): String {
             val clean = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
@@ -349,7 +448,7 @@ class ModrinthClient(
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .build()
     }
 }
@@ -399,14 +498,18 @@ class ModInstallCoordinator(
                         v.loaders.isEmpty() || modLoader.modrinthSlug in v.loaders)
             }
             // Shaders and resource packs are broadly compatible across minor MC versions; if strict
-            // version filtering returned nothing (e.g. for 1.21.4 or 26.x), fall back to all releases.
+            // version filtering returned nothing (e.g. for 1.21.4 or 26.x), fall back to all releases
+            // — but ONLY to releases that support this or an older game version. Picking the
+            // newest unfiltered release installed packs built for newer Minecraft, whose
+            // pack_format the game then rejects ("installed but doesn't work in game").
             if (compatible.isEmpty() && resourceKind != ResourceKind.MOD && selectedVersionIds[projectKey] == null) {
-                compatible = api.getCompatibleVersions(
+                val all = api.getCompatibleVersions(
                     projectIdOrSlug = projectKey,
                     minecraftVersion = null,
                     modLoader = null,
                     resourceKind = resourceKind
                 ).getOrDefault(emptyList())
+                compatible = ModVersionSelector.pickFallback(all, minecraftVersion)
             }
             val requestedVersionId = selectedVersionIds[projectKey]
             val chosen = if (requestedVersionId != null) {

@@ -67,7 +67,9 @@ data class MrpackInstallSummary(
 }
 
 class MrpackInstaller(
-    private val downloader: (String) -> ByteArray = { url -> httpDownload(url) }
+    // File-based seam: production streams straight to disk, tests write
+    // canned bytes. (The old ByteArray seam loaded every pack file into RAM.)
+    private val downloader: (String, File) -> Unit = { url, file -> httpDownloadToFile(url, file) }
 ) {
 
     private val json = Json {
@@ -85,12 +87,10 @@ class MrpackInstaller(
         canonicalTarget.mkdirs()
 
         val index: MrpackIndex
-        val packEntries: List<Pair<String, ByteArray>> // (relativePath, bytes) from overrides
         ZipFile(mrpackFile).use { zip ->
             val indexEntry = zip.getEntry(INDEX_PATH)
                 ?: error("Not a Modrinth pack: missing $INDEX_PATH")
             index = json.decodeFromString(MrpackIndex.serializer(), zip.getInputStream(indexEntry).readBytes().decodeToString())
-            packEntries = readOverrides(zip)
         }
 
         if (!index.game.equals("minecraft", ignoreCase = true)) {
@@ -117,19 +117,27 @@ class MrpackInstaller(
         onProgress(done, clientFiles)
 
         // Overrides land AFTER the downloaded files (pack wins over CDN files
-        // on conflict — that is how packs ship tuned configs).
+        // on conflict — that is how packs ship tuned configs). Streamed
+        // straight out of the pack zip, never held in memory.
         var overridesInstalled = 0
-        for ((relPath, bytes) in packEntries) {
-            val target = resolveInside(canonicalTarget, relPath)
-            if (target == null) {
-                failed += relPath to "Blocked path outside the instance (zip-slip)"
-                continue
+        ZipFile(mrpackFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory || !entry.name.startsWith(OVERRIDES_PREFIX)) continue
+                val relPath = entry.name.removePrefix(OVERRIDES_PREFIX)
+                if (relPath.isBlank()) continue
+                val target = resolveInside(canonicalTarget, relPath)
+                if (target == null) {
+                    failed += relPath to "Blocked path outside the instance (zip-slip)"
+                    continue
+                }
+                runCatching {
+                    target.parentFile?.mkdirs()
+                    zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                }.onFailure { failed += relPath to ("Could not write: ${it.message ?: "I/O error"}") }
+                    .onSuccess { overridesInstalled++ }
             }
-            runCatching {
-                target.parentFile?.mkdirs()
-                target.writeBytes(bytes)
-            }.onFailure { failed += relPath to ("Could not write: ${it.message ?: "I/O error"}") }
-                .onSuccess { overridesInstalled++ }
         }
 
         return MrpackInstallSummary(
@@ -147,33 +155,47 @@ class MrpackInstaller(
         val target = resolveInside(canonicalTarget, file.path)
             ?: return "Blocked path outside the instance (zip-slip)"
         if (file.downloads.isEmpty()) return "No download URL in the pack index"
+        target.parentFile?.mkdirs()
+        val tempFile = File(target.parentFile, "${target.name}.tmp")
 
+        // Stream to a temp file, never through a ByteArray: large modpack
+        // files (shaderpacks, data packs, big jars) used to allocate the
+        // whole payload in the heap and crawl or OOM on low-RAM phones.
         var lastError = "Download failed"
-        var bytes: ByteArray? = null
+        var downloaded = false
         for (url in file.downloads) {
-            val result = runCatching { downloader(url) }
+            val result = runCatching { downloader(url, tempFile) }
             if (result.isSuccess) {
-                bytes = result.getOrNull()
+                downloaded = true
                 break
             }
             lastError = result.exceptionOrNull()?.message ?: lastError
+            runCatching { tempFile.delete() }
         }
-        val payload = bytes ?: return lastError
+        if (!downloaded) {
+            runCatching { tempFile.delete() }
+            return lastError
+        }
 
-        val hashMismatch = verifyHashes(payload, file.hashes)
-        if (hashMismatch != null) return hashMismatch
-
+        val hashMismatch = verifyHashesFile(tempFile, file.hashes)
+        if (hashMismatch != null) {
+            runCatching { tempFile.delete() }
+            return hashMismatch
+        }
         return runCatching {
-            target.parentFile?.mkdirs()
-            target.writeBytes(payload)
-        }.exceptionOrNull()?.let { "Could not write: ${it.message ?: "I/O error"}" }
+            com.kryon.launcher.core.model.AtomicFileWriter.moveReplacing(tempFile, target)
+        }.exceptionOrNull()?.let {
+            runCatching { tempFile.delete() }
+            "Could not write: ${it.message ?: "I/O error"}"
+        }
     }
 
+
     /** null = ok (or no hashes supplied), otherwise a failure reason. */
-    internal fun verifyHashes(payload: ByteArray, hashes: Map<String, String>): String? {
+    internal fun verifyHashesFile(file: File, hashes: Map<String, String>): String? {
         for (algo in listOf("sha512", "sha1")) {
             val expected = hashes[algo]?.lowercase()?.takeIf { it.isNotBlank() } ?: continue
-            val actual = digestHex(algo, payload)
+            val actual = digestHexFile(algo, file)
             if (!actual.equals(expected, ignoreCase = true)) {
                 return "$algo mismatch (pack index says $expected, got $actual)"
             }
@@ -182,18 +204,17 @@ class MrpackInstaller(
         return null // spec requires hashes; a pack without them installs unverified
     }
 
-    private fun readOverrides(zip: ZipFile): List<Pair<String, ByteArray>> {
-        val out = mutableListOf<Pair<String, ByteArray>>()
-        val entries = zip.entries()
-        while (entries.hasMoreElements()) {
-            val entry = entries.nextElement()
-            if (entry.isDirectory) continue
-            if (!entry.name.startsWith(OVERRIDES_PREFIX)) continue
-            val relPath = entry.name.removePrefix(OVERRIDES_PREFIX)
-            if (relPath.isBlank()) continue
-            out += relPath to zip.getInputStream(entry).readBytes()
+    /** Backwards-compatible in-memory check used by unit tests. */
+    internal fun verifyHashes(payload: ByteArray, hashes: Map<String, String>): String? {
+        for (algo in listOf("sha512", "sha1")) {
+            val expected = hashes[algo]?.lowercase()?.takeIf { it.isNotBlank() } ?: continue
+            val actual = digestHex(algo, payload)
+            if (!actual.equals(expected, ignoreCase = true)) {
+                return "$algo mismatch (pack index says $expected, got $actual)"
+            }
+            return null
         }
-        return out
+        return null
     }
 
     companion object {
@@ -228,20 +249,37 @@ class MrpackInstaller(
                 .digest(payload)
                 .joinToString("") { "%02x".format(it) }
 
+        internal fun digestHexFile(algorithm: String, file: File): String {
+            val digest = MessageDigest.getInstance(algorithm)
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
         private val httpClient: okhttp3.OkHttpClient by lazy {
             okhttp3.OkHttpClient.Builder().build()
         }
 
-        private fun httpDownload(url: String): ByteArray {
+        /** Streams [url] into [tempFile] (replacing any partial content). */
+        private fun httpDownloadToFile(url: String, tempFile: File) {
             // Same retry policy as the rest of the network layer; transports
             // are restricted to https (pack indexes must not downgrade us).
             require(url.startsWith("https://")) { "Refusing non-https download: $url" }
-            return NetworkRetry.retrying { _ ->
+            NetworkRetry.retrying { _ ->
                 httpClient.newCall(
                     okhttp3.Request.Builder().url(url).build()
                 ).execute().use { response ->
                     if (!response.isSuccessful) error("HTTP ${response.code}")
-                    response.body?.bytes() ?: error("Empty response")
+                    val body = response.body ?: error("Empty response")
+                    body.byteStream().use { input ->
+                        tempFile.outputStream().use { input.copyTo(it) }
+                    }
                 }
             }
         }

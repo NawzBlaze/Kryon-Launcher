@@ -55,7 +55,7 @@ class MrpackInstallerTest {
         """.trimIndent()
         val pack = writePack(root, index)
 
-        val installer = MrpackInstaller(downloader = { jarBytes })
+        val installer = MrpackInstaller(downloader = { _, file -> file.writeBytes(jarBytes) })
         val summary = installer.install(pack, instance)
 
         assertTrue(summary.isSuccess)
@@ -79,7 +79,7 @@ class MrpackInstallerTest {
         """.trimIndent()
         val pack = writePack(root, index)
 
-        val installer = MrpackInstaller(downloader = { "tampered bytes".encodeToByteArray() })
+        val installer = MrpackInstaller(downloader = { _, file -> file.writeBytes("tampered bytes".encodeToByteArray()) })
         val summary = installer.install(pack, instance)
 
         assertFalse(summary.isSuccess)
@@ -102,7 +102,7 @@ class MrpackInstallerTest {
         """.trimIndent()
         val pack = writePack(root, index)
 
-        val installer = MrpackInstaller(downloader = { "x".encodeToByteArray() })
+        val installer = MrpackInstaller(downloader = { _, file -> file.writeBytes("x".encodeToByteArray()) })
         val summary = installer.install(pack, instance)
 
         assertTrue(summary.isSuccess)
@@ -126,7 +126,7 @@ class MrpackInstallerTest {
             overrides = mapOf("../../escaped.txt" to "pwn".encodeToByteArray())
         )
 
-        val installer = MrpackInstaller(downloader = { "payload".encodeToByteArray() })
+        val installer = MrpackInstaller(downloader = { _, file -> file.writeBytes("payload".encodeToByteArray()) })
         val summary = installer.install(pack, instance)
 
         assertFalse(summary.isSuccess)
@@ -144,7 +144,7 @@ class MrpackInstallerTest {
             root,
             """{"formatVersion":1,"game":"terraria","name":"Wrong Game","files":[]}"""
         )
-        val installer = MrpackInstaller(downloader = { ByteArray(0) })
+        val installer = MrpackInstaller(downloader = { _, file -> file.writeBytes(ByteArray(0)) })
         val err = runCatching { installer.install(pack, instance) }.exceptionOrNull()
         assertNotNull(err)
         assertTrue(err!!.message!!.contains("terraria"))
