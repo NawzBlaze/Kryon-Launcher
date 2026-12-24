@@ -45,6 +45,21 @@ object DeviceProfiler {
             socHint
         }
 
+        // Fastest refresh the panel offers at its current resolution: the
+        // FPS pacing target. Fall back to the current mode, then 60.
+        val refreshRateHz = runCatching {
+            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                context.display
+            } else {
+                @Suppress("DEPRECATION") context.windowManager.defaultDisplay
+            }
+            val current = display?.mode
+            val best = display?.supportedModes
+                ?.filter { it.physicalWidth == current?.physicalWidth && it.physicalHeight == current?.physicalHeight }
+                ?.maxByOrNull { it.refreshRate }
+            (best?.refreshRate ?: current?.refreshRate ?: 60f).toInt().coerceIn(30, 240)
+        }.getOrDefault(60)
+
         val gpuVendor = detectGpuVendor(combinedHint)
         val deviceName = listOfNotNull(
             Build.MANUFACTURER?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() },
@@ -63,7 +78,8 @@ object DeviceProfiler {
             gpuRendererName = socHint.ifBlank { primaryAbi },
             gpuGlRendererName = probe?.renderer.orEmpty(),
             gpuGlEsVersion = probe?.let { it.esMajor * 10 + it.esMinor } ?: 0,
-            isLowRamDevice = isLowRamDevice
+            isLowRamDevice = isLowRamDevice,
+            refreshRateHz = refreshRateHz
         )
     }
 
