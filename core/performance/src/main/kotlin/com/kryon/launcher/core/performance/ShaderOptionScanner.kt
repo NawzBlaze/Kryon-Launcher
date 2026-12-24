@@ -119,6 +119,8 @@ object ShaderOptionScanner {
         val rest = line.removePrefix("#define").trim()
         if (rest.isEmpty() || rest.startsWith("(")) return null
         val name = rest.substringBefore(' ').substringBefore('\t')
+        // Function-like macros (#define MAX(x) ...) are not options.
+        if ('(' in name) return null
         if (name.isEmpty() || !name.first().isLetter() && name.first() != '_') return null
         // Value token: the first whitespace-separated token after the name,
         // but a leading "//" means there is no value (boolean).

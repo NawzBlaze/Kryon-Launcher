@@ -214,7 +214,7 @@ private fun BootAurora() {
                 radius = w * 0.55f
             ),
             radius = w * 0.55f,
-            center = Offset(w * (0.25f + 0.15f * kotlin.math.cos(phase * 2f * Math.PI)), h * 0.18f)
+            center = Offset((w * (0.25f + 0.15f * kotlin.math.cos(phase * 2f * Math.PI).toFloat())), h * 0.18f)
         )
         drawCircle(
             brush = Brush.radialGradient(
@@ -222,7 +222,7 @@ private fun BootAurora() {
                 radius = w * 0.45f
             ),
             radius = w * 0.45f,
-            center = Offset(w * (0.75f + 0.12f * kotlin.math.sin(phase * 2f * Math.PI)), h * 0.32f)
+            center = Offset((w * (0.75f + 0.12f * kotlin.math.sin(phase * 2f * Math.PI).toFloat())), h * 0.32f)
         )
         // Faint pixel grid — the Minecraft touch, kept very low contrast.
         val cell = 40.dp.toPx()

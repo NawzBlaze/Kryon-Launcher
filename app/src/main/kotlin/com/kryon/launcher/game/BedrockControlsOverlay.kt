@@ -155,6 +155,7 @@ private fun Modifier.hudGlass(
  * This is what makes the controls read as Minecraft instead of generic
  * frosted glass. Purely visual — gesture handling lives in the callers.
  */
+@Composable
 internal fun Modifier.minecraftBevel(
     radius: Dp = 10.dp,
     pressed: Boolean = false,
@@ -191,44 +192,17 @@ internal fun Modifier.minecraftBevel(
                     size = androidx.compose.ui.geometry.Size(3f, 3f)
                 )
             }
-            // Top + left light bevel, bottom + right dark bevel.
+            // Top + left light bevel, bottom + right dark bevel. Drawn as
+            // plain strips inside a clip of the rounded outline so the
+            // bevel never pokes past the corners.
             val bevel = 2.dp.toPx()
-            val topStrip = Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        Rect(Offset.Zero, Offset(size.width, bevel)),
-                        CornerRadius(topLeft = r, topRight = r, bottomLeft = 0f, bottomRight = 0f)
-                    )
-                )
-            }
-            val leftStrip = Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        Rect(Offset.Zero, Offset(bevel, size.height)),
-                        CornerRadius(topLeft = r, bottomLeft = r, topRight = 0f, bottomRight = 0f)
-                    )
-                )
-            }
-            val bottomStrip = Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        Rect(Offset(0f, size.height - bevel), size),
-                        CornerRadius(bottomLeft = r, bottomRight = r, topLeft = 0f, topRight = 0f)
-                    )
-                )
-            }
-            val rightStrip = Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        Rect(Offset(size.width - bevel, 0f), size),
-                        CornerRadius(bottomRight = r, topRight = r, topLeft = 0f, bottomLeft = 0f)
-                    )
-                )
-            }
-            drawPath(topStrip, hi)
-            drawPath(leftStrip, hi)
-            drawPath(bottomStrip, lo)
-            drawPath(rightStrip, lo)
+            drawContext.canvas.save()
+            drawContext.canvas.clipPath(full)
+            drawRect(hi, topLeft = Offset.Zero, size = Size(size.width, bevel))
+            drawRect(hi, topLeft = Offset.Zero, size = Size(bevel, size.height))
+            drawRect(lo, topLeft = Offset(0f, size.height - bevel), size = Size(size.width, bevel))
+            drawRect(lo, topLeft = Offset(size.width - bevel, 0f), size = Size(bevel, size.height))
+            drawContext.canvas.restore()
             // 1 px inner rim so the face reads as inset, like a real button.
             drawPath(full, Color.White.copy(alpha = if (pressed) 0.04f else 0.10f), style = Stroke(1.dp.toPx()))
         }
