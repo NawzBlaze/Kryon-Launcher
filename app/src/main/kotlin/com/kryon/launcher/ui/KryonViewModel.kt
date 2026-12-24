@@ -2111,7 +2111,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // quality guard is unchanged: the slider (or the shader
                     // render-scale cap, whichever is lower) stays the ceiling.
                     dynamicResolution = active.settings.dynamicResolution,
-                    drsFloorPercent = plan.drsFloorPercent
+                    drsFloorPercent = state.optimizationPlan?.drsFloorPercent
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {
