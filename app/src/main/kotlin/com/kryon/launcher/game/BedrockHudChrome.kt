@@ -248,7 +248,7 @@ private fun BootAurora() {
             state = state * 6364136223846793005L + 1442695040888963407L
             val wobblePhase = ((state ushr 33) % 628L).toFloat() / 100f
             val alpha = 0.05f + ((i * 37) % 10).toFloat() / 100f
-            val py = 1f - ((phase * speed + px * 0.37f) % 1.0)
+            val py = 1f - ((phase * speed + px * 0.37f) % 1.0f)
             val dotX = ((px + 0.012f * kotlin.math.sin(phase * 6f + wobblePhase).toFloat()) * w)
             val dotY = py * h
             drawRect(
