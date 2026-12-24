@@ -35,6 +35,7 @@ import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.OptionsResourcePacks
 import com.kryon.launcher.core.model.ResourcePackFormats
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.core.model.SkinModel

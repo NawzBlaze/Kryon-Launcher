@@ -249,7 +249,7 @@ private fun BootAurora() {
             val wobblePhase = ((state ushr 33) % 628L).toFloat() / 100f
             val alpha = 0.05f + ((i * 37) % 10).toFloat() / 100f
             val py = 1f - ((phase * speed + px * 0.37f) % 1.0)
-            val dotX = (px + 0.012f * kotlin.math.sin(phase * 6f + wobblePhase)) * w
+            val dotX = ((px + 0.012f * kotlin.math.sin(phase * 6f + wobblePhase).toFloat()) * w)
             val dotY = py * h
             drawRect(
                 color = if (i % 3 == 0) Color(0xFF6EE7B7).copy(alpha = alpha) else Color.White.copy(alpha = alpha),
