@@ -125,17 +125,18 @@ object PotatoMinecraftOptionsTuner {
                 if (simDist) put("simulationDistance", simulationDistanceFor(renderDistance).toString())
                 if (modern) put("graphicsMode", "0") else put("fancyGraphics", "false")
                 put("ao", if (modern) "false" else "0")
-                // Quality-first Potato: mipmaps (kills texture shimmer), fast clouds,
-                // fuller particles and a hint of biome blending are the most visible
-                // quality cuts when missing and cost almost no GPU. The real FPS
-                // levers stay aggressive: fast graphics, no AO, no entity shadows,
-                // render distance 4, 0.5x entities.
+                // FPS-first Potato (remaster): clouds off and minimal particles
+                // are real fill/state-change cost on entry GPUs, and the field
+                // report is 15 FPS in a tree field — quality trims that cost
+                // nothing are kept (mipmaps, biome blend), the ones that cost
+                // frames are cut. The real levers stay aggressive: fast
+                // graphics, no AO, no entity shadows, render distance 4.
                 if (modern) put("biomeBlendRadius", "1")
-                put("renderClouds", "fast")
-                put("particles", "1")
+                put("renderClouds", "false")
+                put("particles", "2")
                 put("entityShadows", "false")
                 put("mipmapLevels", mipmapLevels)
-                if (modern) put("entityDistanceScaling", "0.5")
+                if (modern) put("entityDistanceScaling", "0.4")
                 put("enableVsync", "false")
                 // Paced to the panel refresh rate (see pacedMaxFps): steady frames,
                 // no burst/drop swings. Weak GPUs simply run below the cap.
@@ -171,7 +172,7 @@ object PotatoMinecraftOptionsTuner {
                 put("particles", "2")
                 put("entityShadows", "false")
                 put("mipmapLevels", mipmapLevels)
-                if (modern) put("entityDistanceScaling", "0.75")
+                if (modern) put("entityDistanceScaling", "0.6")
                 put("enableVsync", "false")
                 put("maxFps", pacedMaxFps.toString())
                 if (chunkPriority) put("prioritizeChunkUpdates", "0")

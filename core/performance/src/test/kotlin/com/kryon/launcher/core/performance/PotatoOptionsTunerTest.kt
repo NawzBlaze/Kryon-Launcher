@@ -323,9 +323,11 @@ class PotatoOptionsTunerTest {
         // Quality lifts...
         assertTrue("Potato keeps mipmaps (no texture shimmer)",
             content.contains("mipmapLevels:2"))
-        // Unquoted: up to 1.18 the game compares the raw text.
-        assertTrue("Potato keeps fast clouds", content.contains("renderClouds:fast\n"))
-        assertTrue("Potato keeps fuller particles", content.contains("particles:1"))
+        // FPS-first remaster: clouds off, minimal particles — the field
+        // report was 15 FPS in daylight terrain, so the trims that cost
+        // frames are cut, not kept.
+        assertTrue("Potato disables clouds", content.contains("renderClouds:false\n"))
+        assertTrue("Potato uses minimal particles", content.contains("particles:2"))
         assertTrue("Potato keeps a hint of biome blend",
             content.contains("biomeBlendRadius:1"))
         // ...while the FPS levers stay aggressive.
@@ -333,7 +335,7 @@ class PotatoOptionsTunerTest {
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("entityShadows:false"))
-        assertTrue(content.contains("entityDistanceScaling:0.5"))
+        assertTrue(content.contains("entityDistanceScaling:0.4"))
     }
 
     @Test

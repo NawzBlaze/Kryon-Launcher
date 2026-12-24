@@ -96,6 +96,15 @@ class DynamicScaleControllerTest {
         c.resumeAt(50)
         repeat(10) { assertNull(c.onSample(60.0)) }
         assertEquals(50, c.currentPercent)
+        // From the ceiling, a catastrophic scene lands at floor+step first,
+        // then a double-step finishes to the floor — never past it.
+        val hot = DynamicScaleController(ceilingPercent = 75, minPercent = 50)
+        assertNull(hot.onSample(60.0))
+        assertEquals(55, hot.onSample(60.0))
+        assertNull(hot.onSample(60.0))
+        assertEquals(50, hot.onSample(60.0))
+        repeat(6) { assertNull(hot.onSample(60.0)) }
+        assertEquals(50, hot.currentPercent)
     }
 
     @Test
@@ -159,6 +168,33 @@ class DynamicScaleControllerTest {
         // two-evaluation streak from a clean slate.
         assertNull(c.onSample(30.0))
         assertEquals(70, c.onSample(30.0))
+    }
+
+    @Test
+    fun `heavy frames double-step instead of inching down`() {
+        // 50 ms on a 60 Hz panel is > 2x the slow threshold (20.8 ms) but
+        // below the catastrophic band: one proven down-step travels 10%.
+        val c = DynamicScaleController(ceilingPercent = 75, targetFrameMs = 1000.0 / 60)
+        assertNull(c.onSample(50.0))
+        assertEquals(65, c.onSample(50.0))
+    }
+
+    @Test
+    fun `catastrophic frames drop straight to one step above the floor`() {
+        // 15 FPS on a 60 Hz panel (66 ms) is > 3x slow: the scale must
+        // reach the floor's neighbourhood in one step, not inch there.
+        val c = DynamicScaleController(ceilingPercent = 75, targetFrameMs = 1000.0 / 60)
+        assertNull(c.onSample(100.0))
+        assertEquals(55, c.onSample(100.0))
+        assertEquals(55, c.currentPercent)
+    }
+
+    @Test
+    fun `normal slow frames still step one at a time`() {
+        // 25 ms is over the slow threshold but under the 2x band: single step.
+        val c = DynamicScaleController(ceilingPercent = 75, targetFrameMs = 1000.0 / 60)
+        assertNull(c.onSample(25.0))
+        assertEquals(70, c.onSample(25.0))
     }
 
     @Test
