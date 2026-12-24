@@ -8,7 +8,7 @@ import org.junit.Test
 class ResourcePackFormatsTest {
 
     @Test
-    fun `26.x formats match the wiki table`() {
+    fun `year-based 26 formats match the wiki table`() {
         assertEquals(PackFormat(84), ResourcePackFormats.forVersion("26.1"))
         assertEquals(PackFormat(84), ResourcePackFormats.forVersion("26.1.2"))
         assertEquals(PackFormat(88), ResourcePackFormats.forVersion("26.2"))
