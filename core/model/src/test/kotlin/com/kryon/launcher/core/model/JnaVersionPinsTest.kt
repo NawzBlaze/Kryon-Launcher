@@ -6,7 +6,7 @@ import org.junit.Test
 
 class JnaVersionPinsTest {
     @Test
-    fun `26.3 pairs with JNA 5.17 and 26.4 with 5.19`() {
+    fun `year releases pin their JNA natives`() {
         assertEquals("5.17.0", JnaVersionPins.forVersion("26.3"))
         assertEquals("5.17.0", JnaVersionPins.forVersion("26.3.1"))
         assertEquals("5.19.1", JnaVersionPins.forVersion("26.4"))
