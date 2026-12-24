@@ -24,6 +24,7 @@ import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
+import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
@@ -1728,19 +1729,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
         val lwjglJars = app.rendererPackManager.findLwjglOverrideJars(lwjglVer, includeLwjglx = false)
         val lwjglNatives = app.rendererPackManager.lwjglNativesDir(lwjglVer).takeIf { it.isDirectory }?.absolutePath
-        val jnaDir = app.rendererPackManager.findJnaNativesDir(preparedFiles?.jnaVersion)?.absolutePath
+        // Authoritative JNA version comes from the version JSON; fall back
+        // to the per-release pin (26.3 -> 5.17.0, 26.4 -> 5.19.1) so cached
+        // relaunches never load the highest-installed JNA for the wrong MC.
+        val effectiveJnaVersion =
+            preparedFiles?.jnaVersion ?: JnaVersionPins.forVersion(instance.minecraftVersion)
+        val jnaDir = app.rendererPackManager.findJnaNativesDir(effectiveJnaVersion)?.absolutePath
         val processLibraryPath = app.rendererPackManager.buildProcessLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
             backend = effectiveRenderer,
             lwjglVersion = lwjglVer,
-            jnaVersion = preparedFiles?.jnaVersion
+            jnaVersion = effectiveJnaVersion
         )
         val runtimeLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
             backend = effectiveRenderer,
             jreRootDir = matchingJre?.rootDir,
             lwjglVersion = lwjglVer,
-            jnaVersion = preparedFiles?.jnaVersion
+            jnaVersion = effectiveJnaVersion
         )
         val javaHome = matchingJre?.rootDir?.let { root ->
             val jreSub = File(root, "jre")
