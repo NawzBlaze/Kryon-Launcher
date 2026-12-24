@@ -148,6 +148,10 @@ class MinecraftVersionTest {
         assertEquals("3.3.3", snapshot23w45a.lwjglComponentVersion)
         assertTrue(snapshot23w45a.usesModernVideoOptions)
         assertTrue(snapshot23w45a.supportsSimulationDistance)
+        // Snapshots before the 1.16.2 / 1.18 eras must not receive modern keys.
+        val snapshot18w32a = MinecraftVersion.parse("18w32a")
+        assertFalse(snapshot18w32a.usesModernVideoOptions)
+        assertFalse(snapshot18w32a.supportsSimulationDistance)
     }
 
     @Test
