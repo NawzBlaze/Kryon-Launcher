@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -290,6 +291,15 @@ fun GameBootOverlay(
         ),
         label = "activeStageSpin"
     )
+    val spinAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "activeDotPulse"
+    )
 
     var tipIndex by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
@@ -323,16 +333,46 @@ fun GameBootOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.kryon_brand_logo),
-                        contentDescription = "Kryon",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(72.dp)
-                            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
+                    // Breathing halo: a soft emerald ring behind the logo
+                    // that pulses gently, so the wait never reads as frozen.
+                    val halo by transition.animateFloat(
+                        initialValue = 0.25f,
+                        targetValue = 0.7f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "bootLogoHalo"
                     )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(92.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(88.dp)
+                                .alpha(halo)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF10B981).copy(alpha = 0.35f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.kryon_brand_logo),
+                            contentDescription = "Kryon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
+                                .clip(RoundedCornerShape(20.dp))
+                                .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
+                        )
+                    }
                     Text(
                         text = "K R Y O N",
                         color = HudPalette.TextMuted,
@@ -382,23 +422,45 @@ fun GameBootOverlay(
                 }
 
                 // Stage timeline — the only progress shown is real.
-                Surface(
-                    color = HudPalette.InkSurface,
-                    shape = RoundedCornerShape(20.dp),
+                // Light sweep: a soft diagonal band gliding across the
+                // card once every few seconds — pure Brush animation.
+                val sweepX by transition.animateFloat(
+                    initialValue = -1.2f,
+                    targetValue = 1.2f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 4200, easing = LinearEasing)
+                    ),
+                    label = "bootCardSweep"
+                )
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, HudPalette.Slate800, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(20.dp))
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Surface(
+                        color = HudPalette.InkSurface,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(20.dp))
                     ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                         BOOT_STAGE_DEFS.forEachIndexed { index, def ->
                             val state = when {
                                 index < stageIndex -> BootStageState.DONE
                                 index == stageIndex -> BootStageState.ACTIVE
                                 else -> BootStageState.PENDING
                             }
+                            // Staggered entrance: rows cascade in once, so the
+                            // checklist feels alive instead of static.
+                            AnimatedVisibility(
+                                visible = true,
+                                enterTransition = (fadeIn(tween(350, delayMillis = index * 120)) +
+                                    slideInVertically(tween(350, delayMillis = index * 120)) { it / 3 })
+                            ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -485,12 +547,24 @@ fun GameBootOverlay(
                                     )
                                 }
                                 if (state == BootStageState.ACTIVE) {
-                                    Text(
-                                        text = "Working…",
-                                        color = HudPalette.Mint,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .alpha(spinAlpha)
+                                                .clip(CircleShape)
+                                                .background(HudPalette.Mint)
+                                        )
+                                        Text(
+                                            text = "Working…",
+                                            color = HudPalette.Mint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                             if (index < BOOT_STAGE_DEFS.lastIndex) {
@@ -503,6 +577,7 @@ fun GameBootOverlay(
                                             if (index < stageIndex) HudPalette.Emerald else HudPalette.Slate800
                                         )
                                 )
+                            }
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -555,6 +630,23 @@ fun GameBootOverlay(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.10f)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color(0xFF6EE7B7),
+                                        Color.Transparent
+                                    ),
+                                    startX = sweepX * 460f,
+                                    endX = sweepX * 460f + 220f
+                                )
+                            )
+                    )
                     }
                 }
 

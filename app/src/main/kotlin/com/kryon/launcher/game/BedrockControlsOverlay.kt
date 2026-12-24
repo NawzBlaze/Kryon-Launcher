@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PanTool
@@ -54,18 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -437,16 +436,17 @@ fun BedrockControlsOverlay(
                         }
                 )
 
-                // Inventory button, docked right beside the hotbar: a proper
-                // Minecraft bevel button with a chest icon, a real word and
-                // the key hint — not a cryptic "..." glass tile.
+                // Real Bedrock-style Inventory ("...") button docked right next to the hotbar
+                // Inventory ("...") button: a touch larger than the hotbar
+                // strip so it reads clearly under the thumb — 1.05x strip
+                // height with a 48dp floor, not a big oversized target.
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(maxOf(hotbarHeightDp * 1.35f, 56.dp))
-                        .minecraftBevel(radius = 10.dp)
+                        .size(maxOf(hotbarHeightDp * 1.05f, 48.dp))
+                        .hudGlass(RoundedCornerShape(12.dp))
                         .semantics {
-                            contentDescription = "Open Inventory (E)"
+                            contentDescription = "Open Inventory"
                             role = Role.Button
                         }
                         .clickable(enabled = !editMode) {
@@ -454,39 +454,12 @@ fun BedrockControlsOverlay(
                             CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
                         }
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Inventory2,
-                            contentDescription = null,
-                            tint = HudPalette.TextBright,
-                            modifier = Modifier.size(hotbarHeightDp * 0.52f)
-                        )
-                        Text(
-                            text = "INVENTORY",
-                            color = HudPalette.TextMuted,
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
-                        // Key hint chip: the same "E" the keyboard sends.
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF1C1C1C))
-                                .border(1.dp, Color(0xFF555555), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "E",
-                                color = Color.White,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Default.MoreHoriz,
+                        contentDescription = null,
+                        tint = HudPalette.TextPrimary,
+                        modifier = Modifier.size(hotbarHeightDp * 0.58f)
+                    )
                 }
             }
         }
@@ -849,7 +822,7 @@ private fun DPadCornerTile(size: Dp, active: Boolean) {
         modifier = Modifier
             .size(size)
             .padding(3.dp)
-            .minecraftBevel(radius = 10.dp, pressed = active)
+            .hudGlass(RoundedCornerShape(10.dp), pressed = active)
     )
 }
 
@@ -866,7 +839,7 @@ private fun DPadTile(
         modifier = Modifier
             .size(size)
             .padding(1.5.dp)
-            .minecraftBevel(radius = 10.dp, pressed = active && !isAccent, accent = active && isAccent)
+            .hudGlass(RoundedCornerShape(10.dp), pressed = active && !isAccent, accent = active && isAccent)
             .semantics { contentDescription = label }
     ) {
         Icon(
@@ -984,10 +957,7 @@ private fun BedrockJoystickPad(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .minecraftBevel(radius = size / 2, accent = sprintActive)
-            .then(
-                if (sprintActive) Modifier.border(2.dp, HudPalette.Emerald, CircleShape) else Modifier
-            )
+            .hudGlass(CircleShape, accent = sprintActive)
             .semantics { contentDescription = "Movement Joystick" }
             .then(
                 if (!editMode) {
@@ -1027,65 +997,28 @@ private fun BedrockJoystickPad(
                 } else Modifier
             )
     ) {
-        // The well: a recessed dark disc with engraved direction arrows,
-        // so the stick reads as a physical control, not a flat disc.
+        // Inner track ring: gives the well depth the flat fill never had.
         Box(
             modifier = Modifier
                 .size(size * 0.78f)
-                .clip(CircleShape)
-                .background(Color(0xFF1C1C1C))
-                .border(1.dp, Color(0xFF000000), CircleShape)
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = null,
-                tint = HudPalette.Slate500,
-                modifier = Modifier.align(Alignment.TopCenter).size(size * 0.16f)
-            )
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                tint = HudPalette.Slate500,
-                modifier = Modifier.align(Alignment.BottomCenter).size(size * 0.16f)
-            )
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = null,
-                tint = HudPalette.Slate500,
-                modifier = Modifier.align(Alignment.CenterStart).size(size * 0.16f)
-            )
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = HudPalette.Slate500,
-                modifier = Modifier.align(Alignment.CenterEnd).size(size * 0.16f)
-            )
-            // Deadzone marker: the small ring the stick must clear to move.
-            Box(
-                modifier = Modifier
-                    .size(size * 0.34f)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-            )
-        }
+                .border(1.dp, HudPalette.Slate40066, CircleShape)
+        )
         if (sprintActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 4.dp)
-                    .minecraftBevel(radius = 6.dp, accent = true)
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                    .padding(top = 5.dp)
+                    .hudGlass(RoundedCornerShape(10.dp), accent = true)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = "SPRINT",
-                    color = Color.White,
+                    color = Color.Black,
                     fontSize = 8.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }
-        // The knob: a beveled stone disc that sinks in while held, with a
-        // center pip so its rest position is obvious at a glance.
         Box(
             modifier = Modifier
                 .size(knobSize)
@@ -1093,16 +1026,8 @@ private fun BedrockJoystickPad(
                     translationX = knobOffset.x
                     translationY = knobOffset.y
                 }
-                .minecraftBevel(radius = knobSize / 2, pressed = activeMask != 0, accent = sprintActive),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(knobSize * 0.22f)
-                    .clip(CircleShape)
-                    .background(if (activeMask != 0) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.35f))
-            )
-        }
+                .hudGlass(CircleShape, pressed = activeMask != 0, accent = sprintActive)
+        )
     }
 }
 
@@ -1151,7 +1076,7 @@ private fun BedrockCrouchAction(
                 scaleX = crouchScale
                 scaleY = crouchScale
             }
-            .minecraftBevel(radius = 10.dp, pressed = pressed, accent = locked)
+            .hudGlass(CircleShape, pressed = pressed, accent = locked)
             .semantics {
                 contentDescription = "Crouch / Descend"
                 role = Role.Button
@@ -1244,7 +1169,7 @@ private fun BedrockHoldAction(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .minecraftBevel(radius = 10.dp, pressed = pressed)
+            .hudGlass(CircleShape, pressed = pressed)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -1285,14 +1210,7 @@ private fun BedrockHoldAction(
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
-                    lineHeight = 10.sp,
-                    style = androidx.compose.ui.text.TextStyle(
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black.copy(alpha = 0.7f),
-                            offset = Offset(1f, 1f),
-                            blurRadius = 0f
-                        )
-                    )
+                    lineHeight = 10.sp
                 )
             }
         }
@@ -1327,7 +1245,7 @@ private fun BedrockSquareAction(
                 scaleX = toggleScale
                 scaleY = toggleScale
             }
-            .minecraftBevel(radius = 10.dp, accent = active)
+            .hudGlass(CircleShape, accent = active)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -1358,14 +1276,7 @@ private fun BedrockSquareAction(
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
-                    lineHeight = 10.sp,
-                    style = androidx.compose.ui.text.TextStyle(
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black.copy(alpha = 0.7f),
-                            offset = Offset(1f, 1f),
-                            blurRadius = 0f
-                        )
-                    )
+                    lineHeight = 10.sp
                 )
             }
         }
