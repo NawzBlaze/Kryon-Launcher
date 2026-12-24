@@ -43,6 +43,19 @@ object HudPalette {
     val Mint66 = Color(0x664ADE80)
     val Peach = Color(0xFFFED7AA)
     val Rose = Color(0xFFFB7185)
+    // --- Glass button gradients (P2 HUD restyle) ---
+    // Light/highlight stops for the frosted-glass control buttons; the
+    // helper draws a radial sheen from the top-left over a dark glass base
+    // so the controls read as physical buttons, not flat translucent squares.
+    val SkyLight = Color(0xFF7DD3FC)
+    val SkyDeep = Color(0xFF0369A1)
+    val EmeraldLight = Color(0xFF6EE7B7)
+    val EmeraldDeep = Color(0xFF047857)
+    val GlassHi = Color(0xB32A3648)
+    val GlassMid = Color(0x8A121722)
+    val GlassLo = Color(0x660B0F17)
+    val RimLight = Color(0xB3FFFFFF)
+    val RimDark = Color(0x33000000)
     val RoseCC = Color(0xCCFB7185)
     val RoseTint = Color(0xFFFECACA)
     val RoseTint2F = Color(0x2FFECACA)
