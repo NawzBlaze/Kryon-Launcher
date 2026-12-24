@@ -9,6 +9,6 @@ package com.kryon.launcher.core.model
  * the release workflow only fires for a marker matching versionName.
  */
 object KryonVersion {
-    const val VERSION_NAME = "1.0.5"
+    const val VERSION_NAME = "1.0.6"
     const val USER_AGENT = "KryonLauncher/$VERSION_NAME"
 }
