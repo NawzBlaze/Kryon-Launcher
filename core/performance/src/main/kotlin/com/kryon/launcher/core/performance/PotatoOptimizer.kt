@@ -199,11 +199,12 @@ object PotatoOptimizer {
         }
 
         val resolutionScale = when (tier) {
-            // G4 (quality first): the old 50% raw downscale + forced coarse mips
-            // was visibly blurry ("fake clarity"). Potato now renders at 75% and
-            // Android scales the surface up — textures stay readable and most of
-            // the fill-rate win is kept.
-            PerformanceTier.POTATO -> 75
+            // Tiers must be monotonic: Potato is the weakest-device preset and
+            // needs the most fill-rate headroom, so it pins 50% (DRS floor for
+            // this ceiling is 40%). The earlier 75% Potato sat ABOVE Low's 55%,
+            // so picking "Low" made games slower than "Potato" — field report.
+            // Texture readability comes from mipmaps, not from the raw scale.
+            PerformanceTier.POTATO -> 50
             PerformanceTier.LOW -> 55
             // 65% renders ~720p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.

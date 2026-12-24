@@ -20,7 +20,11 @@ import com.kryon.launcher.core.performance.AdaptiveProfile
  * [profile] is null until the first bootstrap, in which case nothing renders.
  */
 @Composable
-fun AdaptivePerformanceCard(profile: AdaptiveProfile?, modifier: Modifier = Modifier) {
+fun AdaptivePerformanceCard(
+    profile: AdaptiveProfile?,
+    refreshRateHz: Int? = null,
+    modifier: Modifier = Modifier
+) {
     if (profile == null) return
     KryonCard(modifier = modifier) {
         SectionHeader("Adaptive Engine")
@@ -40,7 +44,16 @@ fun AdaptivePerformanceCard(profile: AdaptiveProfile?, modifier: Modifier = Modi
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KryonStatChip(label = "Render distance", value = profile.renderDistance.toString())
-            KryonStatChip(label = "FPS target", value = if (profile.fpsTarget >= 260) "Uncapped" else profile.fpsTarget.toString())
+            // The plan ceiling is 260, but options.txt paces maxFps to the
+            // panel's refresh rate — report what the game actually runs at.
+            KryonStatChip(
+                label = "FPS target",
+                value = when {
+                    profile.fpsTarget < 260 -> "≤${profile.fpsTarget}"
+                    refreshRateHz != null -> "≤$refreshRateHz Hz"
+                    else -> "Uncapped"
+                }
+            )
         }
         Text(
             text = "Thermal: ${profile.thermalBudget.description}",

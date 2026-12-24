@@ -434,8 +434,13 @@ class GameActivity : ComponentActivity() {
         boostMainThreadPriority()
         requestHighestRefreshRate()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // Draw beside the camera cutout instead of leaving a black strip there; the
-        // HUD keeps clear of it through safeDrawingPadding.
+        // True edge-to-edge: without this the window stops at the status-bar
+        // inset, which in landscape is a grey strip down the left edge (the
+        // game surface and HUD never reached the panel edge). Drawing
+        // behind the cutout keeps the game full-bleed; the HUD keeps clear
+        // of it through safeDrawingPadding.
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.decorView.setBackgroundResource(android.R.color.black)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode =

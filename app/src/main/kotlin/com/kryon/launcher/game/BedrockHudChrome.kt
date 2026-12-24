@@ -124,6 +124,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.runtime.InputMath
@@ -885,36 +886,40 @@ fun BoxScope.BedrockQuickMenu(
                         showGamemode = true
                     }
                 }
-                // Live look-sensitivity ±0.1x (the full slider lives in the
-                // HUD editor; this is the mid-game kam/jyada control). Same
-                // 0.1–5.0 clamp the touch path enforces; rounded to 1 decimal
-                // so the stored value never drifts (0.30000000000000004).
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    QuickGridTile(
-                        icon = Icons.Default.Remove,
-                        label = "Slower",
-                        modifier = Modifier.weight(1f)
+                // Live look-sensitivity as a line control. Continuous
+                // 0.1-5.0x range with the same clamp the touch path
+                // enforces; snapped to 0.1 steps so the stored value
+                // never drifts (0.30000000000000004).
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        onAdjustLookSensitivity(InputMath.stepSensitivity(layoutConfig.lookSensitivity, -0.1f))
+                        Text(
+                            text = "Look sensitivity",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HudPalette.TextPrimary
+                        )
+                        Text(
+                            text = "${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = HudPalette.Mint
+                        )
                     }
-                    Text(
-                        text = "Look ${"%.1f".format(layoutConfig.lookSensitivity)}x",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = HudPalette.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
+                    Slider(
+                        value = layoutConfig.lookSensitivity,
+                        onValueChange = { raw ->
+                            onAdjustLookSensitivity(
+                                InputMath.clampSensitivity((raw * 10f).roundToInt() / 10f)
+                            )
+                        },
+                        valueRange = 0.1f..5.0f,
+                        steps = 48,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    QuickGridTile(
-                        icon = Icons.Default.Add,
-                        label = "Faster",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onAdjustLookSensitivity(InputMath.stepSensitivity(layoutConfig.lookSensitivity, 0.1f))
-                    }
                 }
                 QuickGridTile(
                     icon = Icons.AutoMirrored.Filled.ExitToApp,
@@ -1049,18 +1054,23 @@ fun BoxScope.BedrockHudEditorPanel(
         onUpdateLayout(layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)))
     }
 
+    // Opaque + zIndex 10: the panel must never show game buttons bleeding
+    // through it, and it must draw above the controls overlay (which is
+    // composed after this panel in GameActivity).
     Surface(
-        color = HudPalette.InkPanelAltEB,
-        shape = RoundedCornerShape(18.dp),
+        color = HudPalette.InkPanelAltF2,
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = 10.dp,
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .padding(top = 44.dp)
-            .fillMaxWidth(0.88f)
-            .heightIn(max = 330.dp)
-            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(18.dp))
+            .zIndex(10f)
+            .padding(top = 48.dp)
+            .fillMaxWidth(0.92f)
+            .widthIn(max = 520.dp)
+            .heightIn(max = 480.dp)
+            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(20.dp))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Premium accent strip along the top edge.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1073,11 +1083,11 @@ fun BoxScope.BedrockHudEditorPanel(
             )
             Column(
                 modifier = Modifier
-                    .padding(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // ── Header: title + layout-level toggles ──
+                // ── Header ──
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1110,7 +1120,7 @@ fun BoxScope.BedrockHudEditorPanel(
                 // ── Element selector ──
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     hudLabelMap.forEach { (id, label) ->
                         SmallHudPill(
@@ -1121,21 +1131,21 @@ fun BoxScope.BedrockHudEditorPanel(
                     }
                 }
 
-                // ── Position & size ──
+                // ── Position & size: nudge pad + one slider per row ──
                 HudSectionLabel("POSITION & SIZE")
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Nudge pad: precise 8 px steps for the selected element.
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") {
                             updateSelectedSlot { it.copy(offsetY = it.offsetY - 8f) }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") {
                                 updateSelectedSlot { it.copy(offsetX = it.offsetX - 8f) }
                             }
@@ -1149,95 +1159,70 @@ fun BoxScope.BedrockHudEditorPanel(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Size ${(selectedSlotCfg.scale * 100).roundToInt()}%",
-                            color = HudPalette.TextDim,
-                            style = MaterialTheme.typography.labelSmall
+                            text = "Drag the button directly, or nudge by 8 px. " +
+                                "Offset ${selectedSlotCfg.offsetX.roundToInt()}, ${selectedSlotCfg.offsetY.roundToInt()}",
+                            color = HudPalette.Slate400,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2
                         )
-                        Slider(
-                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
-                            onValueChange = { newScale ->
-                                updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) }
-                            },
-                            valueRange = 0.5f..1.6f
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Opacity ${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                            color = HudPalette.Sky,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                        Slider(
-                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
-                            onValueChange = { newAlpha ->
-                                updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) }
-                            },
-                            valueRange = 0.10f..1.0f
-                        )
-                    }
-                }
-                Row {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "All Buttons ${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                            color = HudPalette.TextDim,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                        Slider(
-                            value = layoutConfig.buttonScale,
-                            onValueChange = { onUpdateLayout(layoutConfig.copy(buttonScale = it)) },
-                            valueRange = 0.6f..1.35f
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SmallHudPill("Center element") {
-                        updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
-                    }
-                    if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
-                        SmallHudPill(
-                            if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId]}"
-                            else "Show ${hudLabelMap[selectedHudId]}"
+                        Row(
+                            modifier = Modifier.padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            updateSelectedSlot { it.copy(visible = !it.visible) }
+                            SmallHudPill("Center element") {
+                                updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
+                            }
+                            if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
+                                SmallHudPill(
+                                    if (selectedSlotCfg.visible) "Hide ${hudLabelMap[selectedHudId]}"
+                                    else "Show ${hudLabelMap[selectedHudId]}"
+                                ) {
+                                    updateSelectedSlot { it.copy(visible = !it.visible) }
+                                }
+                            }
                         }
                     }
                 }
+                HudSliderRow(
+                    label = "Size",
+                    valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                    value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                    range = 0.5f..1.6f
+                ) { updateSelectedSlot { it.copy(scale = it.coerceIn(0.5f, 1.6f)) } }
+                HudSliderRow(
+                    label = "Opacity",
+                    valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                    value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                    range = 0.10f..1.0f
+                ) { updateSelectedSlot { it.copy(opacity = it.coerceIn(0.10f, 1.0f)) } }
+                HudSliderRow(
+                    label = "All buttons",
+                    valueText = "${(layoutConfig.buttonScale * 100).roundToInt()}%",
+                    value = layoutConfig.buttonScale,
+                    range = 0.6f..1.35f
+                ) { onUpdateLayout(layoutConfig.copy(buttonScale = it)) }
 
                 // ── Camera & movement feel ──
                 HudSectionLabel("CAMERA & MOVEMENT")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Look ${( "%.1f" ).format(layoutConfig.lookSensitivity)}x",
-                            color = HudPalette.TextDim,
-                            style = MaterialTheme.typography.labelSmall
+                HudSliderRow(
+                    label = "Look sensitivity",
+                    valueText = "${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                    value = layoutConfig.lookSensitivity,
+                    range = 0.1f..5.0f,
+                    steps = 48
+                ) {
+                    onUpdateLayout(
+                        layoutConfig.copy(
+                            lookSensitivity = InputMath.clampSensitivity((it * 10f).roundToInt() / 10f)
                         )
-                        Slider(
-                            value = layoutConfig.lookSensitivity,
-                            onValueChange = { onUpdateLayout(layoutConfig.copy(lookSensitivity = it)) },
-                            valueRange = 0.3f..3.0f
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Joystick Deadzone ${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
-                            color = HudPalette.TextDim,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                        Slider(
-                            value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
-                            onValueChange = { value ->
-                                onUpdateLayout(layoutConfig.copy(joystickDeadzone = value.coerceIn(0.05f, 0.45f)))
-                            },
-                            valueRange = 0.05f..0.45f
-                        )
-                    }
+                    )
                 }
+                HudSliderRow(
+                    label = "Joystick deadzone",
+                    valueText = "${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
+                    value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
+                    range = 0.05f..0.45f
+                ) { onUpdateLayout(layoutConfig.copy(joystickDeadzone = it.coerceIn(0.05f, 0.45f))) }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1288,14 +1273,14 @@ fun BoxScope.BedrockHudEditorPanel(
                     }
                 }
 
-                // ── Footer: hint + Save ──
+                // ── Footer ──
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Tip: drag buttons directly to reposition",
+                        text = "Drag buttons directly to reposition",
                         color = HudPalette.Slate500,
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -1312,6 +1297,49 @@ fun BoxScope.BedrockHudEditorPanel(
                 }
             }
         }
+    }
+}
+
+/**
+ * One labelled slider row: label + live value on one line, full-width
+ * track below. The old side-by-side sliders squeezed the nudge pad and
+ * ran past the panel edge; one per row keeps every control tappable.
+ */
+@Composable
+private fun HudSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = HudPalette.TextPrimary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = valueText,
+                color = HudPalette.Mint,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            steps = steps,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
