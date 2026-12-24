@@ -364,10 +364,13 @@ fun BedrockControlsOverlay(
                 )
 
                 // Real Bedrock-style Inventory ("...") button docked right next to the hotbar
+                // Inventory ("...") button: a touch larger than the hotbar
+                // strip so it reads clearly under the thumb — 1.05x strip
+                // height with a 48dp floor, not a big oversized target.
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(hotbarHeightDp * 0.88f)
+                        .size(maxOf(hotbarHeightDp * 1.05f, 48.dp))
                         .hudGlass(RoundedCornerShape(12.dp))
                         .semantics {
                             contentDescription = "Open Inventory"
@@ -382,7 +385,7 @@ fun BedrockControlsOverlay(
                         imageVector = Icons.Default.MoreHoriz,
                         contentDescription = null,
                         tint = HudPalette.TextPrimary,
-                        modifier = Modifier.size(hotbarHeightDp * 0.55f)
+                        modifier = Modifier.size(hotbarHeightDp * 0.58f)
                     )
                 }
             }
