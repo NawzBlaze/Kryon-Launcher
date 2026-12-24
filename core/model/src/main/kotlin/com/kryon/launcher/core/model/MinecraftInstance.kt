@@ -64,7 +64,15 @@ data class InstanceSettings(
      * tiers and while no shader pack is active (both enforced at launch).
      * Defaults on; instances saved before the field existed keep the default.
      */
-    val dynamicResolution: Boolean = true
+    val dynamicResolution: Boolean = true,
+    /**
+     * SimpleFPEWrapper (SFPEW) for the MobileGlues renderer: wraps
+     * libmobileglues.so and traps floating-point exceptions that crash
+     * older game versions (<= 1.16.5) on some GPUs. Opt-in, off by default
+     * (it costs a little performance on modern versions, as Zalith warns).
+     * Only affects launches whose effective renderer is MobileGlues.
+     */
+    val useSfpew: Boolean = false
 ) {
     /**
      * Kryon 1.0 wave 2 — clamp every range-bound setting to the values the

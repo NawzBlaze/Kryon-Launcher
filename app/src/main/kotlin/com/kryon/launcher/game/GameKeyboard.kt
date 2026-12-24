@@ -250,7 +250,7 @@ fun BoxScope.GameKeyboardBar(
     }
 
     Surface(
-        color = Color(0xEC0B0F17),
+        color = HudPalette.InkEC,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .align(Alignment.TopStart)
@@ -258,7 +258,7 @@ fun BoxScope.GameKeyboardBar(
             .padding(top = 8.dp, start = 10.dp)
             .fillMaxWidth(0.54f)
             .widthIn(min = 300.dp, max = 480.dp)
-            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(16.dp))
+            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(16.dp))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -270,7 +270,7 @@ fun BoxScope.GameKeyboardBar(
             ) {
                 Text(
                     text = "⠿",
-                    color = Color(0xFF94A3B8),
+                    color = HudPalette.Slate400,
                     fontSize = 16.sp,
                     modifier = Modifier
                         .pointerInput(Unit) {
@@ -282,7 +282,7 @@ fun BoxScope.GameKeyboardBar(
                 )
 
                 if (isGrabbed) {
-                    SmallHudPill("/", bgColor = Color(0x661E3A5F)) {
+                    SmallHudPill("/", bgColor = HudPalette.SlateBlue80066) {
                         if (!chatDraft.startsWith("/")) {
                             onDraftChange("/$chatDraft")
                         }
@@ -295,14 +295,14 @@ fun BoxScope.GameKeyboardBar(
                         .weight(1f)
                         .height(36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF151E2C))
-                        .border(1.dp, Color(0x4494A3B8), RoundedCornerShape(10.dp))
+                        .background(HudPalette.InkSurface)
+                        .border(1.dp, HudPalette.Slate40044, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp)
                 ) {
                     if (chatDraft.isEmpty()) {
                         Text(
                             text = if (isGrabbed) "Chat or /command..." else "Type text...",
-                            color = Color(0xFF64748B),
+                            color = HudPalette.Slate500,
                             fontSize = 12.sp,
                             maxLines = 1
                         )
@@ -329,8 +329,8 @@ fun BoxScope.GameKeyboardBar(
                             onDraftChange(newText)
                         },
                         singleLine = true,
-                        textStyle = TextStyle(color = Color(0xFFF1F5F9), fontSize = 13.sp),
-                        cursorBrush = SolidColor(Color(0xFF38BDF8)),
+                        textStyle = TextStyle(color = HudPalette.TextPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(HudPalette.Sky),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { submitInput() }),
                         modifier = Modifier
@@ -351,7 +351,7 @@ fun BoxScope.GameKeyboardBar(
                 CompactBarIconBtn(
                     icon = if (isGrabbed) Icons.AutoMirrored.Filled.Send else Icons.Default.Check,
                     contentDescription = if (isGrabbed) "Send" else "Done",
-                    bgColor = Color(0xCC34D399),
+                    bgColor = HudPalette.EmeraldCC,
                     tint = Color.Black
                 ) { submitInput() }
                 // Always reachable: if the system IME never shows (immersive mode, broken
@@ -427,7 +427,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
     val keyHeight = (33f * keyboardScale).coerceIn(25f, 44f)
     CompositionLocalProvider(LocalKeyboardKeyHeightDp provides keyHeight) {
     Surface(
-        color = Color(0xEC0B0F17),
+        color = HudPalette.InkEC,
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .align(Alignment.BottomCenter)
@@ -435,7 +435,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             .padding(bottom = 8.dp)
             .fillMaxWidth(widthFraction)
             .widthIn(min = 310.dp, max = 660.dp)
-            .border(1.dp, Color(0x6638BDF8), RoundedCornerShape(18.dp))
+            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(18.dp))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
@@ -454,27 +454,27 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             ) {
                 Text(
                     text = "⠿ Keyboard",
-                    color = Color(0xFF94A3B8),
+                    color = HudPalette.Slate400,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                SmallHudPill("A-", bgColor = Color(0x55334155)) {
+                SmallHudPill("A-", bgColor = HudPalette.Slate70055) {
                     onResizeKeyboard((keyboardScale - 0.10f).coerceIn(0.70f, 1.35f))
                 }
                 Text(
                     text = "${(keyboardScale * 100).roundToInt()}%",
-                    color = Color(0xFF94A3B8),
+                    color = HudPalette.Slate400,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
                 )
-                SmallHudPill("A+", bgColor = Color(0x55334155)) {
+                SmallHudPill("A+", bgColor = HudPalette.Slate70055) {
                     onResizeKeyboard((keyboardScale + 0.10f).coerceIn(0.70f, 1.35f))
                 }
-                SmallHudPill("Clear", bgColor = Color(0x667F1D1D), textColor = Color(0xFFFECACA), onClick = onClearAll)
-                SmallHudPill("Paste", bgColor = Color(0x661E3A5F), onClick = onPaste)
-                SmallHudPill("Sys", bgColor = Color(0x55334155), onClick = onSwitchToSystemIme)
-                SmallHudPill("Done", bgColor = Color(0xCC34D399), textColor = Color.Black, onClick = onClose)
+                SmallHudPill("Clear", bgColor = HudPalette.Danger66, textColor = HudPalette.RoseTint, onClick = onClearAll)
+                SmallHudPill("Paste", bgColor = HudPalette.SlateBlue80066, onClick = onPaste)
+                SmallHudPill("Sys", bgColor = HudPalette.Slate70055, onClick = onSwitchToSystemIme)
+                SmallHudPill("Done", bgColor = HudPalette.EmeraldCC, textColor = Color.Black, onClick = onClose)
             }
 
             if (layer == KeyboardLayer.ALPHA) {
@@ -492,7 +492,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                     }
                     RepeatableKeyButton(
                         label = "⌫",
-                        bgColor = Color(0x887F1D1D),
+                        bgColor = HudPalette.Danger88,
                         modifier = Modifier.weight(1.45f),
                         onRepeat = { onTapKey(KEY_BACKSPACE) }
                     )
@@ -513,8 +513,8 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                     }
                     MiniKeyButton(
                         label = shiftLabel,
-                        bgColor = if (upper) Color(0xCC38BDF8) else Color(0x66334155),
-                        textColor = if (upper) Color.Black else Color(0xFFF1F5F9),
+                        bgColor = if (upper) HudPalette.SkyCC else HudPalette.Slate70066,
+                        textColor = if (upper) Color.Black else HudPalette.TextPrimary,
                         modifier = Modifier.weight(1.45f),
                         onClick = onCycleShift
                     )
@@ -524,7 +524,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                     }
                     MiniKeyButton(
                         label = "Tab",
-                        bgColor = Color(0x661E3A5F),
+                        bgColor = HudPalette.SlateBlue80066,
                         modifier = Modifier.weight(1.3f),
                         onClick = { onTapKey(KEY_TAB) }
                     )
@@ -537,7 +537,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                     }
                     RepeatableKeyButton(
                         label = "⌫",
-                        bgColor = Color(0x887F1D1D),
+                        bgColor = HudPalette.Danger88,
                         modifier = Modifier.weight(1.45f),
                         onRepeat = { onTapKey(KEY_BACKSPACE) }
                     )
@@ -549,13 +549,13 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 MiniKeyButton(
                     label = if (layer == KeyboardLayer.ALPHA) "?123" else "ABC",
-                    bgColor = Color(0x661E3A5F),
+                    bgColor = HudPalette.SlateBlue80066,
                     modifier = Modifier.weight(1.35f),
                     onClick = onToggleLayer
                 )
                 MiniKeyButton(
                     label = "Esc",
-                    bgColor = Color(0x66334155),
+                    bgColor = HudPalette.Slate70066,
                     modifier = Modifier.weight(1.1f),
                     onClick = {
                         onTapKey(KEY_ESCAPE)
@@ -564,7 +564,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                 )
                 RepeatableKeyButton(
                     label = "←",
-                    bgColor = Color(0x66334155),
+                    bgColor = HudPalette.Slate70066,
                     modifier = Modifier.weight(1f),
                     onRepeat = { onTapKey(KEY_LEFT) }
                 )
@@ -575,13 +575,13 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                 )
                 RepeatableKeyButton(
                     label = "→",
-                    bgColor = Color(0x66334155),
+                    bgColor = HudPalette.Slate70066,
                     modifier = Modifier.weight(1f),
                     onRepeat = { onTapKey(KEY_RIGHT) }
                 )
                 MiniKeyButton(
                     label = "Send",
-                    bgColor = Color(0xCC34D399),
+                    bgColor = HudPalette.EmeraldCC,
                     textColor = Color.Black,
                     icon = Icons.AutoMirrored.Filled.Send,
                     modifier = Modifier.weight(1.55f),
@@ -612,8 +612,8 @@ private fun KeyRow(keys: List<String>, onChar: (Char) -> Unit) {
 private fun MiniKeyButton(
     label: String,
     modifier: Modifier = Modifier,
-    bgColor: Color = Color(0xB31E293B),
-    textColor: Color = Color(0xFFF1F5F9),
+    bgColor: Color = HudPalette.Slate800B3,
+    textColor: Color = HudPalette.TextPrimary,
     icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
@@ -624,7 +624,7 @@ private fun MiniKeyButton(
             .height(keyHeight.dp)
             .clip(RoundedCornerShape(7.dp))
             .background(bgColor)
-            .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))
+            .border(0.6.dp, HudPalette.Slate4004D, RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
     ) {
         if (icon != null) {
@@ -659,8 +659,8 @@ private fun MiniKeyButton(
 private fun RepeatableKeyButton(
     label: String,
     modifier: Modifier = Modifier,
-    bgColor: Color = Color(0xB31E293B),
-    textColor: Color = Color(0xFFF1F5F9),
+    bgColor: Color = HudPalette.Slate800B3,
+    textColor: Color = HudPalette.TextPrimary,
     onRepeat: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -673,8 +673,8 @@ private fun RepeatableKeyButton(
         modifier = modifier
             .height(keyHeight.dp)
             .clip(RoundedCornerShape(7.dp))
-            .background(if (pressed) Color(0xFF475569) else bgColor)
-            .border(0.6.dp, Color(0x4D94A3B8), RoundedCornerShape(7.dp))
+            .background(if (pressed) HudPalette.Slate600 else bgColor)
+            .border(0.6.dp, HudPalette.Slate4004D, RoundedCornerShape(7.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -707,8 +707,8 @@ private fun RepeatableKeyButton(
 private fun CompactBarIconBtn(
     icon: ImageVector,
     contentDescription: String,
-    bgColor: Color = Color(0x66334155),
-    tint: Color = Color(0xFFF1F5F9),
+    bgColor: Color = HudPalette.Slate70066,
+    tint: Color = HudPalette.TextPrimary,
     onClick: () -> Unit
 ) {
     Box(

@@ -1,5 +1,7 @@
 package com.kryon.launcher.core.installer
 
+import com.kryon.launcher.core.model.KryonVersion
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -31,7 +33,7 @@ class AuthlibInjectorInstaller(
                         val downloaded = runCatching {
                             val request = Request.Builder()
                                 .url(url)
-                                .header("User-Agent", "KryonLauncher/0.6.8")
+                                .header("User-Agent", KryonVersion.USER_AGENT)
                                 .build()
                             httpClient.newCall(request).execute().use { response ->
                                 if (!response.isSuccessful) {

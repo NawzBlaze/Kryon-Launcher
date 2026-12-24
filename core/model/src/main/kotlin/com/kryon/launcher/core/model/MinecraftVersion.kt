@@ -89,15 +89,18 @@ data class MinecraftVersion(
 
     /**
      * Whether `options.txt` uses modern 1.16+ keys (`graphicsMode`, boolean `ao`, `entityDistanceScaling`).
+     * Snapshots only count from 2020 on (1.16.2 era); an 18w snapshot predates
+     * every modern key and would otherwise receive ignored settings.
      */
     val usesModernVideoOptions: Boolean
-        get() = major >= 26 || (major == 1 && minor >= 16) || (isSnapshot && snapshotYear != null)
+        get() = major >= 26 || (major == 1 && minor >= 16) || (isSnapshot && (snapshotFullYear ?: 0) >= 2020)
 
     /**
      * Whether `options.txt` supports `simulationDistance` (added in 1.18).
+     * Snapshots only count from 2021 on (1.18 era).
      */
     val supportsSimulationDistance: Boolean
-        get() = major >= 26 || (major == 1 && minor >= 18) || (isSnapshot && snapshotYear != null)
+        get() = major >= 26 || (major == 1 && minor >= 18) || (isSnapshot && (snapshotFullYear ?: 0) >= 2021)
 
     override fun compareTo(other: MinecraftVersion): Int {
         // Unified (year, month, *) scale so traditional 1.x releases, year-based 26.x

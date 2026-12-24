@@ -53,8 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -86,6 +89,54 @@ private const val GLFW_KEY_LEFT_SHIFT = 340
 private const val GLFW_KEY_LEFT_CONTROL = 341
 private const val GLFW_MOUSE_LEFT = 0
 private const val GLFW_MOUSE_RIGHT = 1
+
+/**
+ * Frosted-glass control surface (P2 HUD restyle): a soft drop shadow, a
+ * radial sheen from the top-left over a dark glass base, and a light rim
+ * that catches at the top edge. [pressed]/[accent] swap the glass to the
+ * sky/emerald gradient with a coloured glow so a held or locked control
+ * reads instantly, without the flat solid fills the old buttons used.
+ * Purely visual — gesture handling lives in the callers.
+ */
+private fun Modifier.hudGlass(
+    shape: Shape,
+    pressed: Boolean = false,
+    accent: Boolean = false
+): Modifier {
+    val isHot = pressed || accent
+    return this
+        .shadow(
+            elevation = if (isHot) 10.dp else 5.dp,
+            shape = shape,
+            ambientColor = if (accent) HudPalette.Emerald else if (pressed) HudPalette.Sky else HudPalette.Black66,
+            spotColor = if (accent) HudPalette.Emerald else if (pressed) HudPalette.Sky else HudPalette.Black66
+        )
+        .clip(shape)
+        .background(
+            Brush.radialGradient(
+                colors = when {
+                    pressed -> listOf(HudPalette.SkyLight, HudPalette.Sky, HudPalette.SkyDeep)
+                    accent -> listOf(HudPalette.EmeraldLight, HudPalette.Emerald, HudPalette.EmeraldDeep)
+                    else -> listOf(HudPalette.GlassHi, HudPalette.GlassMid, HudPalette.GlassLo)
+                },
+                center = Offset(0.32f, 0.26f),
+                radius = 1.35f
+            )
+        )
+        .border(
+            width = if (isHot) 1.8.dp else 1.2.dp,
+            brush = Brush.linearGradient(
+                colors = if (isHot) {
+                    listOf(HudPalette.RimLight, HudPalette.RimLight)
+                } else {
+                    listOf(HudPalette.RimLight, HudPalette.RimDark)
+                },
+                start = Offset(0f, 0f),
+                end = Offset(0f, 1.4f)
+            ),
+            shape = shape
+        )
+}
 
 /**
  * Computes Minecraft Java Edition's exact GUI scale factor for [gameW] x [gameH],
@@ -142,7 +193,7 @@ fun BedrockControlsOverlay(
         Modifier
             .border(
                 width = if (selectedHudId == id) 2.dp else 1.dp,
-                color = if (selectedHudId == id) Color(0xFF38BDF8) else Color(0x6694A3B8),
+                color = if (selectedHudId == id) HudPalette.Sky else HudPalette.Slate40066,
                 shape = RoundedCornerShape(14.dp)
             )
             .pointerInput("drag_$id") {
@@ -313,13 +364,14 @@ fun BedrockControlsOverlay(
                 )
 
                 // Real Bedrock-style Inventory ("...") button docked right next to the hotbar
+                // Inventory ("...") button: a touch larger than the hotbar
+                // strip so it reads clearly under the thumb — 1.05x strip
+                // height with a 48dp floor, not a big oversized target.
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(hotbarHeightDp * 0.88f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x88121722))
-                        .border(1.dp, Color(0x88CBD5E1), RoundedCornerShape(8.dp))
+                        .size(maxOf(hotbarHeightDp * 1.05f, 48.dp))
+                        .hudGlass(RoundedCornerShape(12.dp))
                         .semantics {
                             contentDescription = "Open Inventory"
                             role = Role.Button
@@ -332,8 +384,8 @@ fun BedrockControlsOverlay(
                     Icon(
                         imageVector = Icons.Default.MoreHoriz,
                         contentDescription = null,
-                        tint = Color(0xFFF1F5F9),
-                        modifier = Modifier.size(hotbarHeightDp * 0.55f)
+                        tint = HudPalette.TextPrimary,
+                        modifier = Modifier.size(hotbarHeightDp * 0.58f)
                     )
                 }
             }
@@ -697,8 +749,7 @@ private fun DPadCornerTile(size: Dp, active: Boolean) {
         modifier = Modifier
             .size(size)
             .padding(3.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) Color(0x7738BDF8) else Color(0x22121722))
+            .hudGlass(RoundedCornerShape(10.dp), pressed = active)
     )
 }
 
@@ -710,25 +761,18 @@ private fun DPadTile(
     active: Boolean,
     isAccent: Boolean = false
 ) {
-    val bg = when {
-        active && isAccent -> Color(0xBB34D399)
-        active -> Color(0xAA38BDF8)
-        else -> Color(0x66121722)
-    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
             .padding(1.5.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(1.dp, Color(0x66CBD5E1), RoundedCornerShape(8.dp))
+            .hudGlass(RoundedCornerShape(10.dp), pressed = active && !isAccent, accent = active && isAccent)
             .semantics { contentDescription = label }
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (active) Color.Black else Color(0xFFE2E8F0),
+            tint = if (active) Color.Black else HudPalette.TextSoft,
             modifier = Modifier.size(size * 0.55f)
         )
     }
@@ -840,13 +884,7 @@ private fun BedrockJoystickPad(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(Color(0x440B0D14))
-            .border(
-                width = if (sprintActive) 2.dp else 1.5.dp,
-                color = if (sprintActive) Color(0xEE34D399) else Color(0x6694A3B8),
-                shape = CircleShape
-            )
+            .hudGlass(CircleShape, accent = sprintActive)
             .semantics { contentDescription = "Movement Joystick" }
             .then(
                 if (!editMode) {
@@ -886,16 +924,27 @@ private fun BedrockJoystickPad(
                 } else Modifier
             )
     ) {
+        // Inner track ring: gives the well depth the flat fill never had.
+        Box(
+            modifier = Modifier
+                .size(size * 0.78f)
+                .border(1.dp, HudPalette.Slate40066, CircleShape)
+        )
         if (sprintActive) {
-            Text(
-                text = "SPRINT",
-                color = Color(0xFF34D399),
-                fontSize = 8.sp,
-                fontWeight = FontWeight.ExtraBold,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 5.dp)
-            )
+                    .hudGlass(RoundedCornerShape(10.dp), accent = true)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "SPRINT",
+                    color = Color.Black,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -904,15 +953,7 @@ private fun BedrockJoystickPad(
                     translationX = knobOffset.x
                     translationY = knobOffset.y
                 }
-                .clip(CircleShape)
-                .background(
-                    when {
-                        sprintActive -> Color(0xCC34D399)
-                        activeMask != 0 -> Color(0xCC38BDF8)
-                        else -> Color(0x88334155)
-                    }
-                )
-                .border(1.5.dp, Color(0xCCE2E8F0), CircleShape)
+                .hudGlass(CircleShape, pressed = activeMask != 0, accent = sprintActive)
         )
     }
 }
@@ -962,19 +1003,7 @@ private fun BedrockCrouchAction(
                 scaleX = crouchScale
                 scaleY = crouchScale
             }
-            .clip(CircleShape)
-            .background(
-                when {
-                    locked -> Color(0xCC34D399)
-                    pressed -> Color(0xCC38BDF8)
-                    else -> Color(0x66121722)
-                }
-            )
-            .border(
-                width = 1.5.dp,
-                color = if (active) Color(0xFFE2E8F0) else Color(0x6694A3B8),
-                shape = CircleShape
-            )
+            .hudGlass(CircleShape, pressed = pressed, accent = locked)
             .semantics {
                 contentDescription = "Crouch / Descend"
                 role = Role.Button
@@ -1013,7 +1042,7 @@ private fun BedrockCrouchAction(
         Icon(
             imageVector = Icons.Default.ArrowDownward,
             contentDescription = null,
-            tint = if (active) Color.Black else Color(0xFFF1F5F9),
+            tint = if (active) Color.Black else HudPalette.TextPrimary,
             modifier = Modifier.size(size * 0.48f)
         )
     }
@@ -1070,13 +1099,7 @@ private fun BedrockHoldAction(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(CircleShape)
-            .background(if (pressed) Color(0xD938BDF8) else Color(0x8A0E1420))
-            .border(
-                width = if (pressed) 2.dp else 1.2.dp,
-                color = if (pressed) Color(0xFFF8FAFC) else Color(0x77CBD5E1),
-                shape = CircleShape
-            )
+            .hudGlass(CircleShape, pressed = pressed)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -1107,16 +1130,17 @@ private fun BedrockHoldAction(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (pressed) Color.Black else Color(0xFFF8FAFC),
+                tint = if (pressed) Color.Black else HudPalette.TextBright,
                 modifier = Modifier.size(size * if (showLabel) 0.40f else 0.48f)
             )
             if (showLabel) {
                 Text(
                     text = shortHudLabel(label),
-                    color = if (pressed) Color.Black else Color(0xFFCBD5E1),
-                    fontSize = 8.sp,
+                    color = if (pressed) Color.Black else HudPalette.TextMuted,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 9.sp
+                    letterSpacing = 0.6.sp,
+                    lineHeight = 10.sp
                 )
             }
         }
@@ -1151,13 +1175,7 @@ private fun BedrockSquareAction(
                 scaleX = toggleScale
                 scaleY = toggleScale
             }
-            .clip(CircleShape)
-            .background(if (active) Color(0xD934D399) else Color(0x8A0E1420))
-            .border(
-                width = if (active) 2.dp else 1.2.dp,
-                color = if (active) Color(0xFFF8FAFC) else Color(0x77CBD5E1),
-                shape = CircleShape
-            )
+            .hudGlass(CircleShape, accent = active)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -1178,16 +1196,17 @@ private fun BedrockSquareAction(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (active) Color.Black else Color(0xFFF8FAFC),
+                tint = if (active) Color.Black else HudPalette.TextBright,
                 modifier = Modifier.size(size * if (showLabel) 0.38f else 0.46f)
             )
             if (showLabel) {
                 Text(
                     text = shortHudLabel(label),
-                    color = if (active) Color.Black else Color(0xFFCBD5E1),
-                    fontSize = 8.sp,
+                    color = if (active) Color.Black else HudPalette.TextMuted,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 9.sp
+                    letterSpacing = 0.6.sp,
+                    lineHeight = 10.sp
                 )
             }
         }

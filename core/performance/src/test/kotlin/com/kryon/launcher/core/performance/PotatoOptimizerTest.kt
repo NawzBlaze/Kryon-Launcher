@@ -303,6 +303,27 @@ class PotatoOptimizerTest {
         // New: G1GC tiers get explicit-GC disable + string dedup.
         assertTrue(highPlan.jvmArgs.contains("-XX:+DisableExplicitGC"))
         assertTrue(highPlan.jvmArgs.contains("-XX:+UseStringDeduplication"))
+        // Client-tuned G1: lazy mixed collections, roomy survivor space.
+        assertTrue(highPlan.jvmArgs.contains("-XX:SurvivorRatio=32"))
+        assertTrue(highPlan.jvmArgs.contains("-XX:G1MixedGCCountTarget=3"))
+        assertTrue(highPlan.jvmArgs.contains("-XX:G1MixedGCLiveThresholdPercent=90"))
+        assertTrue(highPlan.jvmArgs.contains("-XX:G1HeapWastePercent=20"))
+    }
+
+    @Test
+    fun `all G1 profiles ship the client-tuned mixed-collection flags`() {
+        val phone = DeviceProfile(
+            totalRamMb = 4096, availableRamMb = 2000, cpuCores = 6, is64Bit = true,
+            androidApiLevel = 33, gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "SM6375", gpuGlRendererName = "Adreno (TM) 642L", gpuGlEsVersion = 32
+        )
+        for (tier in PerformanceTier.entries) {
+            val plan = PotatoOptimizer.buildPlanForTier(phone, tier, ModLoader.FABRIC)
+            assertTrue("$tier missing SurvivorRatio=32", plan.jvmArgs.contains("-XX:SurvivorRatio=32"))
+            assertTrue("$tier missing G1MixedGCCountTarget=3", plan.jvmArgs.contains("-XX:G1MixedGCCountTarget=3"))
+            assertTrue("$tier missing G1MixedGCLiveThresholdPercent=90", plan.jvmArgs.contains("-XX:G1MixedGCLiveThresholdPercent=90"))
+            assertTrue("$tier missing G1HeapWastePercent=20", plan.jvmArgs.contains("-XX:G1HeapWastePercent=20"))
+        }
     }
 
     @Test

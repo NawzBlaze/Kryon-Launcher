@@ -119,7 +119,9 @@ object AdaptivePerformanceEngine {
     fun profile(
         device: DeviceProfile,
         plan: OptimizationPlan,
-        thermalState: ThermalState = ThermalState.NOMINAL
+        thermalState: ThermalState = ThermalState.NOMINAL,
+        /** Curated per-SoC prior (see [SocTuningDatabase]); a second ceiling, never a raise. */
+        socTuning: SocTuning? = null
     ): AdaptiveProfile {
         val gpu = classify(device)
         val budget = ThermalGovernor.budget(thermalState)
@@ -127,7 +129,8 @@ object AdaptivePerformanceEngine {
         val initialScale = listOfNotNull(
             plan.resolutionScalePercent,
             gpu.maxRecommendedScalePercent,
-            thermalCapped
+            thermalCapped,
+            socTuning?.startingScaleCap
         ).min().coerceIn(35, 100)
         val minScale = minOf(50, initialScale - 20).coerceAtLeast(35)
         val baseRenderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
@@ -143,6 +146,7 @@ object AdaptivePerformanceEngine {
             append("start at $initialScale% (ceiling ${plan.resolutionScalePercent}%), ")
             append("DRS floor $minScale%")
             if (budget.scaleCapPercent != null) append(", thermal cap ${budget.scaleCapPercent}%")
+            if (socTuning != null) append(", tuned for ${socTuning.socLabel} (${socTuning.gpuLabel})")
             append(".")
         }
         return AdaptiveProfile(

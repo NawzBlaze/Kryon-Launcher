@@ -90,6 +90,7 @@ import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.KryonPrimaryButton
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -361,14 +362,10 @@ fun InstancesScreen(
                         // Two clear instance actions only — Explore lives in the bottom
                         // nav, and world import/export moved to Settings → Worlds so the
                         // hero card stops cramming four clipped buttons into one row.
-                        Button(
+                        KryonPrimaryButton(
                             onClick = onPlayInstance,
                             enabled = active != null && !actionsLocked,
-                            shape = RoundedCornerShape(15.dp),
-                            contentPadding = PaddingValues(vertical = 15.dp),
-                            modifier = Modifier
-                                .weight(1.6f)
-                                .height(52.dp)
+                            modifier = Modifier.weight(1.6f)
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
                             Spacer(Modifier.width(7.dp))

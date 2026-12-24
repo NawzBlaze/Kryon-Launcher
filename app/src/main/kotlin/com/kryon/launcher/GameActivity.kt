@@ -1,5 +1,7 @@
 package com.kryon.launcher
 
+import com.kryon.launcher.game.HudPalette
+
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -240,6 +242,7 @@ class GameActivity : ComponentActivity() {
     private var audioFailureHint: String? = null
     @Volatile
     private var exitListenerHandled = false
+    private var gameModeBattery = false
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Wall-clock origin for startup stage measurements (Activity construction). */
@@ -415,6 +418,18 @@ class GameActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // System Game Mode (Android 12+, read-only for apps): BATTERY mode
+        // caps the DRS ceiling at 50% so the SoC stays cool; PERFORMANCE
+        // keeps the pinned scale. Declared in game_mode_config.xml.
+        gameModeBattery = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val gm = getSystemService(Context.GAME_SERVICE) as? android.app.GameManager
+                gm?.gameMode == android.app.GameManager.GAME_MODE_BATTERY
+            } else {
+                false
+            }
+        }.getOrDefault(false)
 
         boostMainThreadPriority()
         requestHighestRefreshRate()
@@ -987,47 +1002,60 @@ class GameActivity : ComponentActivity() {
                 // CallbackBridge.getCurrentFps (the FPS chip and the
                 // auto-benchmark sample the same counter), so DRS reads it
                 // once a second — measured, zero native swap-hook changes.
-                // 30-sample EMA of frame time; down a5% step when > 17.5 ms
+                // 30-sample EMA of frame time; down a 5% step when > 17.5 ms
                 // twice running, up when < 13 ms four times running; range
-                // [50%, user's pinned scale]. The last stable scale persists
-                // per instance so the next session resumes where this one
-                // ended (bounded by the slider, which stays the ceiling).
+                // [50%, user's pinned scale]. The session always STARTS at
+                // the pinned ceiling — resuming a low persisted scale used
+                // to make players wait a minute before FPS recovered, and
+                // DRS pulls down within seconds if the scene needs it.
+                // Surface size is derived ONLY from the view's own measured
+                // width/height, so the buffer aspect always matches the
+                // on-screen view exactly: no side borders, ever.
+                fun applySurfaceScale(view: SurfaceView, percent: Int) {
+                    val physW = view.width.coerceAtLeast(1)
+                    val physH = view.height.coerceAtLeast(1)
+                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, percent)
+                    view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
+                }
+
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!config.dynamicResolution || !firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
-                    //10 s step cooldown: a phone whose steady state is below
-                    // the60 FPS budget (30 FPS =33 ms, permanently "slow")
+                    // System Battery Game Mode: start the session at 50% too,
+                    // so the first frames are already cool (not just the DRS
+                    // ceiling after the first tick).
+                    if (gameModeBattery && activeScalePercent > 50) {
+                        activeScalePercent = 50
+                        gameSurfaceView?.let { applySurfaceScale(it, 50) }
+                    }
+                    // 4 s step cooldown: a phone whose steady state is below
+                    // the 60 FPS budget (30 FPS = 33 ms, permanently "slow")
                     // would otherwise fire setFixedSize every ~2 s — a resize
                     // storm that killed the surface on the Galaxy A14 field
-                    // unit (black screen, FPS chip still counting).
+                    // unit (black screen, FPS chip still counting). 4 s is
+                    // fast enough to recover FPS in seconds, slow enough
+                    // that a step's own resize hitch never cascades.
                     val controller = DynamicScaleController(
-                        ceilingPercent = activeScalePercent,
-                        minStepIntervalMs = 10_000L
+                        // System Battery Game Mode caps the DRS ceiling at 50%
+                        // so heat and battery drain stay in check; the user's
+                        // pinned slider is untouched and PERFORMANCE mode
+                        // keeps the full ceiling.
+                        ceilingPercent = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent,
+                        minStepIntervalMs = 4_000L
                     )
-                    // v2: scales saved while menu and idle FPS caps were being
-                    // counted as load are too low, so they are dropped.
+                    // Start at the pinned ceiling every session: the previous
+                    // resume-from-persisted behaviour started low and climbed
+                    // at most 5% per 10 s, so good FPS took a minute.
+                    // DRS now pulls down within ~4 s of real load instead.
+                    // Old persisted scales are stale (they were saved while
+                    // menu/idle FPS caps counted as load) and are dropped.
                     File(config.workingDir, "dynamic_scale.txt").delete()
-                    val stateFile = File(config.workingDir, "dynamic_scale_v2.txt")
-                    val persisted = runCatching {
-                        stateFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
-                    }.getOrNull()
-                    val startScale = persisted?.let { controller.resumeAt(it) }
-                    if (startScale != null && startScale < activeScalePercent) {
-                        activeScalePercent = startScale
-                        val view = gameSurfaceView
-                        if (view != null) {
-                            val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
-                            val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
-                            val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, startScale)
-                            view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
-                        }
-                        appendLog("Dynamic resolution: resuming ${startScale}% (last stable scale)")
-                    }
-                    // Loading grace: the first half-minute is world-load,
-                    // not rendering — sampling it (or resizing the surface
-                    // during terrain generation) risks the scale floor before
-                    // the first real frame budget exists, and mid-load
-                    // resizes are exactly where Mali surfaces give up.
-                    delay(30_000)
+                    File(config.workingDir, "dynamic_scale_v2.txt").delete()
+                    val stateFile = File(config.workingDir, "dynamic_scale_v3.txt")
+                    // Short loading grace only: the idle/menu gates below
+                    // (isGrabbed, 45 s idle, sample cap) already keep
+                    // non-gameplay frames out of the EMA, so a 5 s wait is
+                    // enough for the world to appear — not 30 s.
+                    delay(5_000)
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
                     // Kryon 1.0 thermal governor: the DRS loop polls the
@@ -1037,6 +1065,7 @@ class GameActivity : ComponentActivity() {
                     val thermalTracker = com.kryon.launcher.core.performance.ThermalTracker()
                     var drsDisabled = false
                     var gameplaySamples = 0
+                    var lastAppliedStepAtMs = Long.MIN_VALUE / 2
                     while (!drsDisabled) {
                         delay(1000)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
@@ -1051,7 +1080,10 @@ class GameActivity : ComponentActivity() {
                         // input; the first seconds in a world are terrain generation.
                         val idleMs = android.os.SystemClock.elapsedRealtime() - lastInputAtMs
                         if (!isGrabbed || idleMs > 45_000L) continue
-                        if (++gameplaySamples <= 20) continue
+                        // Only the first few gameplay samples are terrain-gen
+                        // churn; after that the EMA is trustworthy. (Was 20 —
+                        // another ~20 s before DRS could react at all.)
+                        if (++gameplaySamples <= 4) continue
                         val thermalNewScale = runCatching {
                             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                 (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
@@ -1068,20 +1100,28 @@ class GameActivity : ComponentActivity() {
                                     null
                                 }
                         }.getOrNull()
+                        // Suppress frame-time samples for 2 s after an applied
+                        // step: the resize itself hitches the next frames, and
+                        // feeding that hitch into the EMA caused cascade
+                        // down-steps (the "FPS keeps dropping" spiral).
+                        // Thermal caps are NOT suppressed — heat acts now.
+                        val nowMs = System.currentTimeMillis()
+                        if (thermalNewScale == null && nowMs - lastAppliedStepAtMs < 2_000L) continue
                         val newScale = thermalNewScale ?: (controller.onSample(frameTimeMs) ?: continue)
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
                         val previousScale = activeScalePercent
                         activeScalePercent = newScale
-                        val physW = CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1)
-                        val physH = CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1)
-                        val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, newScale)
+                        lastAppliedStepAtMs = nowMs
+                        // View dimensions only: the buffer aspect then always
+                        // matches the on-screen view, so the game fills the
+                        // screen with no side borders at any scale.
+                        applySurfaceScale(view, newScale)
                         // Same path as the initial sizing: setFixedSize →
                         // surfaceChanged → CallbackBridge.windowWidth/Height →
                         // nativeSendScreenSize — so the game resize and the
                         // touch mapping (viewToGameCoords reads windowWidth)
                         // stay coherent with the buffer automatically.
-                        view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                         runCatching { stateFile.writeText(newScale.toString()) }
                         appendLog(
                             "Dynamic resolution: ${controller.ceilingPercent}% -> ${newScale}% " +
@@ -1100,15 +1140,11 @@ class GameActivity : ComponentActivity() {
                             activeScalePercent = previousScale
                             controller.resumeAt(previousScale)
                             runCatching {
-                                val back = SurfaceScaleHelper.computeScaledSizePreserveAspect(
-                                    CallbackBridge.physicalWidth.coerceAtLeast(view.width).coerceAtLeast(1),
-                                    CallbackBridge.physicalHeight.coerceAtLeast(view.height).coerceAtLeast(1),
-                                    previousScale
-                                )
-                                view.holder.setFixedSize(back.gameWidth, back.gameHeight)
+                                applySurfaceScale(view, previousScale)
                                 stateFile.writeText(previousScale.toString())
                             }
                             drsDisabled = true
+                            lastAppliedStepAtMs = System.currentTimeMillis()
                             appendLog(
                                 "Dynamic resolution: step to ${newScale}% lost the surface " +
                                     "(fps=$fpsAfter) — reverted to ${previousScale}%, DRS off for this session."
@@ -1127,7 +1163,7 @@ class GameActivity : ComponentActivity() {
                                 val physW = v.width
                                 val physH = v.height
                                 if (physW > 0 && physH > 0) {
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, activeScalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, activeScalePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -1142,7 +1178,7 @@ class GameActivity : ComponentActivity() {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
                                     val physW = width.coerceAtLeast(1)
                                     val physH = height.coerceAtLeast(1)
-                                    val scaled = SurfaceScaleHelper.computeScaledSize(physW, physH, activeScalePercent)
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, activeScalePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -1318,12 +1354,12 @@ class GameActivity : ComponentActivity() {
                         ) {
                             if (!firstFrameRendered) {
                                 Surface(
-                                    color = Color(0x990B0D14),
+                                    color = HudPalette.InkPanelAlt99,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text(
                                         text = jvmStatus,
-                                        color = Color(0xFFE2E8F0),
+                                        color = HudPalette.TextSoft,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -1331,7 +1367,7 @@ class GameActivity : ComponentActivity() {
                             }
                             audioIssue?.let { hint ->
                                 Surface(
-                                    color = Color(0xCC7C2D12),
+                                    color = HudPalette.RustCC,
                                     shape = RoundedCornerShape(10.dp),
                                     onClick = { audioIssue = null }
                                 ) {
@@ -1342,13 +1378,13 @@ class GameActivity : ComponentActivity() {
                                     ) {
                                         Text(
                                             text = "Audio: $hint",
-                                            color = Color(0xFFFED7AA),
+                                            color = HudPalette.Peach,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         Icon(
                                             Icons.Default.Close,
                                             contentDescription = "Dismiss audio warning",
-                                            tint = Color(0xFFFED7AA),
+                                            tint = HudPalette.Peach,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }

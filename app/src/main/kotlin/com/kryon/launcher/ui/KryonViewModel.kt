@@ -24,6 +24,7 @@ import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
+import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
@@ -34,6 +35,7 @@ import com.kryon.launcher.core.model.ModVersion
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.ResourcePackFormats
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.model.SkinProfile
@@ -49,6 +51,8 @@ import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
+import com.kryon.launcher.core.performance.SocTuning
+import com.kryon.launcher.core.performance.SocTuningDatabase
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
@@ -78,7 +82,14 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-private val DEFAULT_MC_VERSIONS = listOf("26.3", "26.1", "1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5")
+// Offline/curated fallback picker list. Kept current with Mojang's release
+// line (latest release 26.4.1, Deep Freeze, Dec 2026; 26.x needs Java 25).
+// The live manifest fetch supersedes this when online.
+private val DEFAULT_MC_VERSIONS = listOf(
+    "26.4.1", "26.4", "26.3", "26.2", "26.1",
+    "1.21.11", "1.21.4", "1.21.1", "1.20.4", "1.20.1",
+    "1.19.4", "1.18.2", "1.16.5"
+)
 
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
@@ -92,6 +103,7 @@ data class KryonUiState(
      * the user's explicit slider edits still win afterwards.
      */
     val adaptiveProfile: AdaptiveProfile? = null,
+    val socTuning: SocTuning? = null,
     /** Wave 2: backups of the active instance, refreshed on demand (Settings → Worlds). */
     val worldBackups: List<WorldBackupInfo> = emptyList(),
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
@@ -148,6 +160,13 @@ data class KryonUiState(
 }
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
+    private fun socTuningFor(device: DeviceProfile): SocTuning? =
+        SocTuningDatabase.lookup(device.gpuRendererName, device.gpuGlRendererName)
+
+    private fun adaptiveProfileFor(device: DeviceProfile, plan: OptimizationPlan): AdaptiveProfile =
+        AdaptivePerformanceEngine.profile(device, plan, socTuning = socTuningFor(device))
+
+
 
     private val app = application as KryonApplication
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
@@ -301,7 +320,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = effectivePlan,
-                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, effectivePlan),
+                    adaptiveProfile = adaptiveProfileFor(device, effectivePlan),
+                    socTuning = socTuningFor(device),
                     performanceTier = effectivePlan.tier,
                     installedJres = jres,
                     rendererStatuses = renderers,
@@ -346,7 +366,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = basePlan,
-                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, basePlan),
+                    adaptiveProfile = adaptiveProfileFor(device, basePlan),
+                    socTuning = socTuningFor(device),
                     performanceTier = basePlan.tier,
                     accounts = accounts,
                     needsOnboarding = true
@@ -664,7 +685,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // cannot fill 65%) lowers the *initial* scale only. The user
                 // can still raise the slider afterwards; dynamic resolution
                 // borrows it back down under real load.
-                val adaptive = AdaptivePerformanceEngine.profile(device, newPlan)
+                val adaptive = adaptiveProfileFor(device, newPlan)
 
                 if (current != null) {
                     // Render distance travels WITH the preset — the options.txt
@@ -892,6 +913,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 tmp.delete()
                 _installProgress.value = null
+            }
+        }
+    }
+
+    fun updateInstanceSfpew(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(settings = current.settings.copy(useSfpew = enabled))
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "SFPEW on: MobileGlues will run through the FPE wrapper (best for <= 1.16.5)."
+                        } else {
+                            "SFPEW off: MobileGlues runs directly."
+                        }
+                    )
+                }
             }
         }
     }
@@ -1688,19 +1729,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
         val lwjglJars = app.rendererPackManager.findLwjglOverrideJars(lwjglVer, includeLwjglx = false)
         val lwjglNatives = app.rendererPackManager.lwjglNativesDir(lwjglVer).takeIf { it.isDirectory }?.absolutePath
-        val jnaDir = app.rendererPackManager.findJnaNativesDir(preparedFiles?.jnaVersion)?.absolutePath
+        // Authoritative JNA version comes from the version JSON; fall back
+        // to the per-release pin (26.3 -> 5.17.0, 26.4 -> 5.19.1) so cached
+        // relaunches never load the highest-installed JNA for the wrong MC.
+        val effectiveJnaVersion =
+            preparedFiles?.jnaVersion ?: JnaVersionPins.forVersion(instance.minecraftVersion)
+        val jnaDir = app.rendererPackManager.findJnaNativesDir(effectiveJnaVersion)?.absolutePath
         val processLibraryPath = app.rendererPackManager.buildProcessLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
             backend = effectiveRenderer,
             lwjglVersion = lwjglVer,
-            jnaVersion = preparedFiles?.jnaVersion
+            jnaVersion = effectiveJnaVersion
         )
         val runtimeLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
             backend = effectiveRenderer,
             jreRootDir = matchingJre?.rootDir,
             lwjglVersion = lwjglVer,
-            jnaVersion = preparedFiles?.jnaVersion
+            jnaVersion = effectiveJnaVersion
         )
         val javaHome = matchingJre?.rootDir?.let { root ->
             val jreSub = File(root, "jre")
@@ -1779,28 +1825,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
 
-            val packFormat = when {
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "26.1") -> 64
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21.4") -> 46
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21.2") -> 42
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.21") -> 34
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.5") -> 32
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.3") -> 22
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20.2") -> 18
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.20") -> 15
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19.4") -> 13
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19.3") -> 12
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.19") -> 9
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.18") -> 8
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.17") -> 7
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.16.2") -> 6
-                MinecraftVersion.isAtLeast(instance.minecraftVersion, "1.15") -> 5
-                else -> 4
-            }
-
             packDir.mkdirs()
             File(packDir, "pack.mcmeta").writeText(
-                """{"pack":{"pack_format":$packFormat,"supported_formats":[4,99],"description":"Kryon Active Skin"}}"""
+                ResourcePackFormats.packMcmetaJson(instance.minecraftVersion, "Kryon Active Skin")
             )
             // MC 1.19.3+ hashes offline UUIDs across 9 default skins; cover all wide + slim + legacy paths.
             val defaultSkinNames = listOf("alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri")

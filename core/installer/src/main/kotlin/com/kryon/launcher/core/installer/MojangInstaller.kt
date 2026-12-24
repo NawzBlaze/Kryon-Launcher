@@ -3,6 +3,7 @@ package com.kryon.launcher.core.installer
 import com.kryon.launcher.core.model.ChecksumVerifier
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.NetworkRetry
+import com.kryon.launcher.core.model.KryonVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -299,7 +300,7 @@ class MojangInstaller(
     companion object {
         const val MANIFEST_V2_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val RESOURCES_BASE_URL = "https://resources.download.minecraft.net"
-        private const val USER_AGENT = "KryonLauncher/0.6.8"
+        private const val USER_AGENT = KryonVersion.USER_AGENT
 
         fun isLibraryAllowedOnAndroid(library: MojangLibrary): Boolean {
             if (library.natives.isNotEmpty()) return false

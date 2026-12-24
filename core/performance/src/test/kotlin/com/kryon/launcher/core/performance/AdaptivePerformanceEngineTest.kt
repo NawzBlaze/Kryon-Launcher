@@ -7,6 +7,7 @@ import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,6 +53,25 @@ class AdaptivePerformanceEngineTest {
         assertEquals(55, profile.initialScalePercent)
         assertTrue(profile.minScalePercent in 35..50)
         assertTrue(profile.minScalePercent < profile.initialScalePercent)
+    }
+
+    @Test
+    fun `soc tuning cap holds a mid-range SoC below its GPU ceiling`() {
+        // Adreno 642L classifies MID (cap 70) and the SoC prior also caps at 70;
+        // a 100% plan must still start at 70, never above either ceiling.
+        val tuning = SocTuningDatabase.lookup("Qualcomm Snapdragon 680", "Adreno (TM) 642L")
+        assertNotNull(tuning)
+        val device = DeviceProfile(
+            totalRamMb = 6144, availableRamMb = 3000, cpuCores = 8, is64Bit = true,
+            androidApiLevel = 33, gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "Qualcomm Snapdragon 680", gpuGlRendererName = "Adreno (TM) 642L",
+            gpuGlEsVersion = 32
+        )
+        val profile = AdaptivePerformanceEngine.profile(
+            device, plan(PerformanceTier.HIGH, 100), socTuning = tuning
+        )
+        assertEquals(70, profile.initialScalePercent)
+        assertTrue(profile.description.contains("Snapdragon 680"))
     }
 
     @Test

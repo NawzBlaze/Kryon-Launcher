@@ -34,7 +34,7 @@
 
 | Dimension | Supported | Unsupported / Notes |
 | --- | --- | --- |
-| **Minecraft Versions** | **1.13 – 1.21.x** (LWJGL 3.3.3), **26.1 – 26.3** (LWJGL 3.4.1) | **< 1.13** (LWJGL 2) is blocked in UI & installer until a verified LWJGL 2 bridge is added. |
+| **Minecraft Versions** | **1.13 – 1.21.11** (LWJGL 3.3.3), **26.1 – 26.4.1** (LWJGL 3.4.1) — latest release 26.4.1 (Deep Freeze) | **< 1.13** (LWJGL 2) is blocked in UI & installer until a verified LWJGL 2 bridge is added. 26.1+ needs Java 25. |
 | **Mod Loaders** | **Vanilla**, **Fabric** | **Forge, NeoForge, Quilt**, and modpacks are not implemented and not offered in UI. |
 | **Java Runtimes** | **OpenJDK 8, 17, 21, 25** (Zalith 2.9.2 runtime packs + validated local `.tar.xz`/`.zip` import) | Exact version/ABI match enforced (`release` + ELF header check); never falls back to older incompatible Java. |
 | **Android & ABIs** | **Android 8.0+ (API 26–35+)** on **`arm64-v8a`**, **`armeabi-v7a`**, **`x86_64`** | 32-bit `x86` is not built. 32-bit ARM devices are heap-clamped to `<= 700 MB` (`-Xmx`). |

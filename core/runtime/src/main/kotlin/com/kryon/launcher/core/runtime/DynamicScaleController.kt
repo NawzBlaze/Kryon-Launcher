@@ -46,12 +46,13 @@ class DynamicScaleController(
     private val upEvalStreak: Int = 4,
     /**
      * Minimum wall-clock gap between two APPLIED steps (0 = no limit, which
-     * is what the unit tests use). Production runs with10 s: without it a
-     * device whose steady state sits below the60 FPS budget (a 30 FPS phone
-     * =33 ms/frame, permanently "slow") fires a down-step every ~2 s — a
-     * resize storm of ~13 setFixedSize calls in30 s. Field report: Galaxy
-     * A14 black screen with the FPS chip still counting (the surface died
-     * mid-storm while swaps kept succeeding).
+     * is what the unit tests use). Production runs with 4 s: without it a
+     * device whose steady state sits below the 60 FPS budget (a 30 FPS
+     * phone = 33 ms/frame, permanently "slow") fires a down-step every
+     * ~2 s — a resize storm of ~13 setFixedSize calls in 30 s. Field
+     * report: Galaxy A14 black screen with the FPS chip still counting
+     * (the surface died mid-storm while swaps kept succeeding). 4 s keeps
+     * the storm away while DRS still reacts in seconds, not a minute.
      */
     val minStepIntervalMs: Long = 0,
     emaAlpha: Float = 1f / 30f
