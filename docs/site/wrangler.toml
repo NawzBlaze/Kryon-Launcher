@@ -1,0 +1,12 @@
+name = "kryonlauncher"
+pages_build_output_dir = "."
+compatibility_date = "2026-05-01"
+
+# Shared storage for the rating / review widget (keys prefixed kryon:review:)
+[[kv_namespaces]]
+binding = "DATA"
+id = "7af22ccb7578461ab76ca6644523bc5f"
+
+# Static site — no build command required.
+# Deploy: wrangler pages deploy . --project-name=kryonlauncher --branch=main
+# URL: https://kryonlauncher.pages.dev

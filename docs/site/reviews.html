@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Community Reviews &amp; Ratings — Kryon Launcher</title>
+  <meta name="description" content="Read real ratings, device FPS feedback, bug reports, and community reviews for Kryon Launcher — Minecraft Java Edition on Android." />
+  <meta name="theme-color" content="#0a0a0c" />
+
+  <link rel="canonical" href="https://kryonlauncher.pages.dev/reviews.html" />
+  <link rel="icon" type="image/png" href="assets/kryon-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="styles/base.css?v=10" />
+  <link rel="stylesheet" href="styles/components.css?v=10" />
+  <link rel="stylesheet" href="styles/responsive.css?v=10" />
+  <link rel="stylesheet" href="styles/reviews.css?v=13" />
+</head>
+
+<body>
+  <header class="nav" id="nav">
+    <div class="shell nav-inner">
+      <a href="index.html" class="brand" aria-label="Kryon Launcher home">
+        <img class="brand-mark" src="assets/kryon-crystal.png" alt="" />
+        <span class="brand-name">KRYON <span>LAUNCHER</span></span>
+        <span class="brand-version mono" id="nav-version">v0.7.7</span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="screenshots.html">Screenshots</a>
+        <a href="reviews.html" class="active">Reviews</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="icon-btn" href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.2c-3.2.7-3.88-1.36-3.88-1.36-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18A10.9 10.9 0 0 1 12 6.3c.98 0 1.96.13 2.88.39 2.19-1.49 3.15-1.18 3.15-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a class="btn btn-nav btn-primary" href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" target="_blank" rel="noopener noreferrer">
+          Download <span class="mono" id="nav-download-version">v0.7.7</span>
+        </a>
+        <button class="menu-btn" id="menu-btn" aria-label="Toggle menu" aria-expanded="false"><span></span><span></span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="reviews-hero">
+      <div class="shell">
+        <div class="reviews-hero-top">
+          <div>
+            <span class="section-no mono">COMMUNITY RATINGS &amp; BUG REPORTS</span>
+            <h1>Player voices &amp; bug reports.</h1>
+            <p>Every star rating, performance report, and bug submitted by Kryon Launcher users. One rating per device.</p>
+          </div>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="toggle-review-drawer" aria-expanded="false" aria-controls="review-drawer">
+              Rate &amp; Write a Review
+            </button>
+            <a class="btn btn-ghost" href="index.html">Back to Home</a>
+          </div>
+        </div>
+
+        <!-- Rating breakdown dashboard -->
+        <div class="rating-dashboard">
+          <div class="rating-dash-score">
+            <div class="rating-dash-num" id="summary-avg">—</div>
+            <div class="rating-stars-display" id="summary-stars" aria-label="Average rating"></div>
+            <span class="rating-dash-total mono" id="summary-count">Loading ratings…</span>
+          </div>
+          <div class="rating-bars" id="rating-bars" aria-label="Filter by star rating">
+            <button type="button" class="rating-bar-row" data-star="5">
+              <span class="rating-bar-label">5 <span>★</span></span>
+              <span class="rating-bar-track"><span class="rating-bar-fill" style="width:0%"></span></span>
+              <span class="rating-bar-count">0</span>
+            </button>
+            <button type="button" class="rating-bar-row" data-star="4">
+              <span class="rating-bar-label">4 <span>★</span></span>
+              <span class="rating-bar-track"><span class="rating-bar-fill" style="width:0%"></span></span>
+              <span class="rating-bar-count">0</span>
+            </button>
+            <button type="button" class="rating-bar-row" data-star="3">
+              <span class="rating-bar-label">3 <span>★</span></span>
+              <span class="rating-bar-track"><span class="rating-bar-fill" style="width:0%"></span></span>
+              <span class="rating-bar-count">0</span>
+            </button>
+            <button type="button" class="rating-bar-row" data-star="2">
+              <span class="rating-bar-label">2 <span>★</span></span>
+              <span class="rating-bar-track"><span class="rating-bar-fill" style="width:0%"></span></span>
+              <span class="rating-bar-count">0</span>
+            </button>
+            <button type="button" class="rating-bar-row" data-star="1">
+              <span class="rating-bar-label">1 <span>★</span></span>
+              <span class="rating-bar-track"><span class="rating-bar-fill" style="width:0%"></span></span>
+              <span class="rating-bar-count">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- User's own submitted review (always visible after rating/refresh) -->
+        <div class="my-review-wrap" id="my-review-wrap" hidden></div>
+
+        <!-- Collapsible review submission form -->
+        <div class="reviews-drawer" id="review-drawer" hidden>
+          <div class="review-card" style="margin-top:16px;">
+            <form id="review-form" novalidate>
+              <div class="star-picker-wrap">
+                <span class="review-label">Your rating <span>(required)</span></span>
+                <div class="star-picker-row">
+                  <div class="star-picker" id="star-picker" role="radiogroup" aria-label="Rate Kryon Launcher from 1 to 5 stars">
+                    <button type="button" class="star-btn" data-rating="1" role="radio" aria-checked="false" aria-label="1 star"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg></button>
+                    <button type="button" class="star-btn" data-rating="2" role="radio" aria-checked="false" aria-label="2 stars"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg></button>
+                    <button type="button" class="star-btn" data-rating="3" role="radio" aria-checked="false" aria-label="3 stars"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg></button>
+                    <button type="button" class="star-btn" data-rating="4" role="radio" aria-checked="false" aria-label="4 stars"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg></button>
+                    <button type="button" class="star-btn" data-rating="5" role="radio" aria-checked="false" aria-label="5 stars"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg></button>
+                  </div>
+                  <span class="star-picker-hint mono" id="star-hint">Tap a star to rate</span>
+                </div>
+              </div>
+
+              <div class="review-row">
+                <div class="review-field">
+                  <span class="review-label">Category</span>
+                  <div class="review-chips" id="review-category">
+                    <button type="button" class="review-chip is-active" data-category="Feedback">Feedback</button>
+                    <button type="button" class="review-chip" data-category="Bug report">Bug report</button>
+                    <button type="button" class="review-chip" data-category="Feature request">Feature</button>
+                    <button type="button" class="review-chip" data-category="Performance">Performance</button>
+                  </div>
+                </div>
+                <div class="review-field">
+                  <label class="review-label" for="review-name">Name <span>(optional)</span></label>
+                  <input class="review-input" id="review-name" maxlength="40" autocomplete="name" placeholder="Anonymous" />
+                </div>
+              </div>
+
+              <div class="review-row">
+                <div class="review-field">
+                  <span class="review-label">Screenshots <span>(optional, max 2)</span></span>
+                  <button type="button" class="review-upload" id="review-drop">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="m4 16 5-5 4 4 2-2 5 5"/><circle cx="9" cy="9" r="1.4"/></svg>
+                    <span class="review-upload-text">Add screenshots<small>PNG, JPG or WEBP · up to 1.5 MB each</small></span>
+                  </button>
+                  <input type="file" id="review-images" accept="image/png,image/jpeg,image/webp" multiple hidden />
+                  <div class="review-previews" id="review-previews"></div>
+                </div>
+              </div>
+
+              <div class="review-textarea-head">
+                <label class="review-label" for="review-text">Your review <span>(optional)</span></label>
+                <span class="review-char-count mono" id="review-char-count">0 / 1000</span>
+              </div>
+              <textarea class="review-input" id="review-text" rows="4" maxlength="1000" placeholder="How does Kryon run on your device? Share FPS, bugs, or what you want next…"></textarea>
+
+              <div class="review-actions">
+                <button class="btn btn-primary" type="submit">Publish rating &amp; review</button>
+                <a class="btn btn-ghost" id="review-github" href="https://github.com/NawzBlaze/Kryon-Launcher/issues/new" target="_blank" rel="noopener noreferrer">Open a GitHub issue <span aria-hidden="true">↗</span></a>
+              </div>
+              <p class="review-status" id="review-status" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+        </div>
+
+        <!-- Filter & Sort Toolbar -->
+        <div class="reviews-toolbar">
+          <div class="reviews-filters" id="reviews-cat-filter" aria-label="Filter by category">
+            <button type="button" class="review-chip is-active" data-filter-cat="All">All</button>
+            <button type="button" class="review-chip" data-filter-cat="Bug report">Bug report</button>
+            <button type="button" class="review-chip" data-filter-cat="Performance">Performance</button>
+            <button type="button" class="review-chip" data-filter-cat="Feedback">Feedback</button>
+            <button type="button" class="review-chip" data-filter-cat="Feature request">Feature</button>
+          </div>
+          <div class="reviews-controls">
+            <input type="search" class="reviews-search" id="reviews-search" placeholder="Search reviews or names…" aria-label="Search reviews" />
+            <select class="reviews-select" id="reviews-star-filter" aria-label="Filter by star rating">
+              <option value="0">All stars</option>
+              <option value="5">5 stars</option>
+              <option value="4">4 stars</option>
+              <option value="3">3 stars</option>
+              <option value="2">2 stars</option>
+              <option value="1">1 star</option>
+            </select>
+            <select class="reviews-select" id="reviews-sort" aria-label="Sort reviews">
+              <option value="newest">Newest first</option>
+              <option value="highest">Highest rated</option>
+              <option value="lowest">Lowest rated</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- All Reviews Grid -->
+        <div class="review-feed">
+          <div class="review-feed-head">
+            <h2 class="review-feed-title" id="reviews-showing">All reviews</h2>
+          </div>
+          <div class="review-grid" id="review-list">
+            <p class="review-empty">Loading community reviews…</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <div class="footer-brand">
+        <a href="index.html" class="brand"><img class="brand-mark" src="assets/kryon-crystal.png" alt="" /><span class="brand-name">KRYON <span>LAUNCHER</span></span></a>
+        <p>Open-source Minecraft: Java Edition launcher for Android.</p>
+        <span class="mono footer-meta">GPL-3.0 · ANDROID 8.0+ · <span id="footer-version">v0.7.7</span></span>
+      </div>
+      <div class="footer-col"><h4>Pages</h4><a href="index.html">Home</a><a href="features.html">Features &amp; Specs</a><a href="screenshots.html">Screenshots &amp; FAQ</a><a href="reviews.html">All Reviews</a></div>
+      <div class="footer-col"><h4>Project</h4><a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer">Source</a><a href="https://github.com/NawzBlaze/Kryon-Launcher/releases" target="_blank" rel="noopener noreferrer">Releases</a><a href="https://github.com/NawzBlaze/Kryon-Launcher/issues" target="_blank" rel="noopener noreferrer">Issues</a><a href="https://github.com/NawzBlaze/Kryon-Launcher/discussions" target="_blank" rel="noopener noreferrer">Discussions</a></div>
+      <div class="footer-col"><h4>Credits</h4><a href="https://github.com/ZalithLauncher/ZalithLauncher2" target="_blank" rel="noopener noreferrer">Zalith Launcher 2.9</a><a href="https://github.com/PojavLauncherTeam/PojavLauncher" target="_blank" rel="noopener noreferrer">PojavLauncher</a><a href="https://modrinth.com" target="_blank" rel="noopener noreferrer">Modrinth</a><a href="https://github.com/NawzBlaze" target="_blank" rel="noopener noreferrer">NawzBlaze</a></div>
+    </div>
+    <div class="shell footer-bottom mono"><span>© 2026 KRYON LAUNCHER</span><span>Minecraft is a trademark of Mojang Studios. Kryon is not affiliated with Mojang.</span><a href="#top">BACK TO TOP ↑</a></div>
+  </footer>
+
+  <script src="app.js?v=13"></script>
+  <script src="app-review.js?v=13"></script>
+</body>
+</html>

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Features &amp; Compatibility — Kryon Launcher</title>
+  <meta name="description" content="Explore Kryon Launcher's live-RAM heap budgeting, AES-256-GCM vault, 4-stage launch pipeline, and Android device compatibility tiers." />
+  <meta name="theme-color" content="#0a0a0c" />
+
+  <link rel="canonical" href="https://kryonlauncher.pages.dev/features.html" />
+  <link rel="icon" type="image/png" href="assets/kryon-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="styles/base.css?v=10" />
+  <link rel="stylesheet" href="styles/components.css?v=10" />
+  <link rel="stylesheet" href="styles/responsive.css?v=10" />
+</head>
+
+<body>
+  <header class="nav" id="nav">
+    <div class="shell nav-inner">
+      <a href="index.html" class="brand" aria-label="Kryon Launcher home">
+        <img class="brand-mark" src="assets/kryon-crystal.png" alt="" />
+        <span class="brand-name">KRYON <span>LAUNCHER</span></span>
+        <span class="brand-version mono" id="nav-version">v0.7.7</span>
+      </a>
+
+      <nav class="nav-links" id="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="features.html" class="active">Features</a>
+        <a href="screenshots.html">Screenshots</a>
+        <a href="reviews.html">Reviews</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="icon-btn" href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.2c-3.2.7-3.88-1.36-3.88-1.36-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18A10.9 10.9 0 0 1 12 6.3c.98 0 1.96.13 2.88.39 2.19-1.49 3.15-1.18 3.15-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
+        </a>
+        <a class="btn btn-nav btn-primary" href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" target="_blank" rel="noopener noreferrer">
+          Download <span class="mono" id="nav-download-version">v0.7.7</span>
+        </a>
+        <button class="menu-btn" id="menu-btn" aria-label="Toggle menu" aria-expanded="false"><span></span><span></span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="section" id="features">
+      <div class="shell">
+        <header class="section-head">
+          <span class="section-no mono">ARCHITECTURE</span>
+          <h1>Engineered for real Android hardware.</h1>
+          <p>Every subsystem — from native JNI launch guards to encrypted token storage — is built for reliability on constrained devices.</p>
+        </header>
+        <div class="bento">
+          <article class="card card-wide">
+            <div class="card-top"><span class="card-num mono">01 / MEMORY</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg></span></div>
+            <h3>Live-RAM heap budgeting</h3>
+            <p>Kryon clamps <code>-Xmx</code> to 80% of free RAM minus 128 MB at launch, then pairs SerialGC or G1GC with a C1-only JIT so 1–3 GB phones stay clear of Android's low-memory killer.</p>
+            <div class="tag-row mono"><span>-Xmx clamped</span><span>LIBGL_SHRINK=2</span><span>options.txt tuner</span><span>45 / 60 / 120 caps</span></div>
+          </article>
+          <article class="card">
+            <div class="card-top"><span class="card-num mono">02 / SECURITY</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span></div>
+            <h3>Encrypted account vault</h3>
+            <p>Play offline or sign in through Ely.by with SHA-256 verified authlib-injector. Tokens live in Android Keystore with AES-256-GCM and atomic writes.</p>
+          </article>
+          <article class="card">
+            <div class="card-top"><span class="card-num mono">03 / MODRINTH</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg></span></div>
+            <h3>One-tap Potato Boost</h3>
+            <p>Sodium, Lithium, FerriteCore and EntityCulling — filtered for your version, fetched from Modrinth, with dependencies resolved before you tap Play.</p>
+          </article>
+          <article class="card card-wide">
+            <div class="card-top"><span class="card-num mono">04 / ISOLATION</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></span></div>
+            <h3>Isolated <code>:game</code> process</h3>
+            <p>Minecraft runs in its own Android process with clean JVM teardown. Access tokens are redacted from logs, archives are slip-hardened, and OpenAL / LWJGL diagnostics report exact failure causes.</p>
+            <div class="tag-row mono"><span>Clean teardown</span><span>Token redaction</span><span>Offline cache</span><span>Verified downloads</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tight" id="engine">
+      <div class="shell">
+        <header class="section-head">
+          <span class="section-no mono">LAUNCH PIPELINE</span>
+          <h2>From tap to title screen.</h2>
+          <p>Deterministic four-stage launch pipeline designed to keep low-memory devices stable.</p>
+        </header>
+        <div class="pipeline">
+          <div class="step"><span class="mono">01 / DETECT</span><h3>Sample device</h3><p>Free RAM, Go edition, core count and ABI are sampled live — never guessed from a spec sheet.</p></div>
+          <div class="step"><span class="mono">02 / CLAMP</span><h3>Size the JVM</h3><p>Heap, GC, JIT and renderer flags are written into options.txt for this exact launch.</p></div>
+          <div class="step"><span class="mono">03 / VERIFY</span><h3>Check files</h3><p>Manifests and profiles are cached locally with SHA-1 verification for reliable offline play.</p></div>
+          <div class="step"><span class="mono">04 / LAUNCH</span><h3>Run isolated</h3><p>The game boots in its own process with readable diagnostics and redacted tokens.</p></div>
+        </div>
+        <div class="engine-note">
+          <span class="mono">RENDERER FALLBACK</span>
+          <p>Kopper Zink (Vulkan) is available manually and automatically falls back to MobileGlues if a driver crash is detected.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tight" id="specs">
+      <div class="shell">
+        <header class="section-head">
+          <span class="section-no mono">HARDWARE TIERS</span>
+          <h2>Compatibility matrix.</h2>
+          <p>Android 8.0+ (API 26–35), arm64-v8a / armeabi-v7a / x86_64. Vanilla and Fabric 1.13–1.21.x &amp; 26.1–26.3.</p>
+        </header>
+        <div class="matrix">
+          <div class="matrix-head mono"><span>Tier</span><span>Target device</span><span>JVM &amp; GC</span><span>Renderer</span><span>Scale</span><span>FPS</span></div>
+          <div class="matrix-row"><span class="tier">Potato</span><span>1–2 GB · Go · 32-bit</span><span>512–640 MB · SerialGC</span><span>GL4ES (shrink 2)</span><span>50%</span><span>45</span></div>
+          <div class="matrix-row"><span class="tier">Low</span><span>3 GB · 4-core SoC</span><span>1024 MB · SerialGC</span><span>GL4ES / MobileGlues</span><span>55%</span><span>60</span></div>
+          <div class="matrix-row featured"><span class="tier">Balanced <i>default</i></span><span>4–6 GB · live-clamped</span><span>1536–2048 MB · G1GC</span><span>MobileGlues</span><span>75%</span><span>60</span></div>
+          <div class="matrix-row"><span class="tier">High</span><span>8+ GB · flagship</span><span>2560 MB · G1GC</span><span>MobileGlues GLES 3.2</span><span>100%</span><span>120</span></div>
+        </div>
+        <p class="matrix-foot mono">FORGE / NEOFORGE &amp; PRE-1.13 VERSIONS NOT SUPPORTED · MICROSOFT OAUTH NOT YET IMPLEMENTED</p>
+      </div>
+    </section>
+
+    <section class="cta">
+      <div class="shell cta-inner">
+        <h2>Ready to try Kryon on your device?</h2>
+        <p>Download the latest signed APK or inspect real user ratings and bug reports.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/NawzBlaze/Kryon-Launcher/releases/latest" target="_blank" rel="noopener noreferrer">Download latest APK <span class="btn-meta mono" id="cta-version">v0.7.7</span></a>
+          <a class="btn btn-ghost" href="screenshots.html">View screenshots</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <div class="footer-brand">
+        <a href="index.html" class="brand"><img class="brand-mark" src="assets/kryon-crystal.png" alt="" /><span class="brand-name">KRYON <span>LAUNCHER</span></span></a>
+        <p>Open-source Minecraft: Java Edition launcher for Android.</p>
+        <span class="mono footer-meta">GPL-3.0 · ANDROID 8.0+ · <span id="footer-version">v0.7.7</span></span>
+      </div>
+      <div class="footer-col"><h4>Pages</h4><a href="index.html">Home</a><a href="features.html">Features &amp; Specs</a><a href="screenshots.html">Screenshots &amp; FAQ</a><a href="reviews.html">All Reviews</a></div>
+      <div class="footer-col"><h4>Project</h4><a href="https://github.com/NawzBlaze/Kryon-Launcher" target="_blank" rel="noopener noreferrer">Source</a><a href="https://github.com/NawzBlaze/Kryon-Launcher/releases" target="_blank" rel="noopener noreferrer">Releases</a><a href="https://github.com/NawzBlaze/Kryon-Launcher/issues" target="_blank" rel="noopener noreferrer">Issues</a><a href="https://github.com/NawzBlaze/Kryon-Launcher/discussions" target="_blank" rel="noopener noreferrer">Discussions</a></div>
+      <div class="footer-col"><h4>Credits</h4><a href="https://github.com/ZalithLauncher/ZalithLauncher2" target="_blank" rel="noopener noreferrer">Zalith Launcher 2.9</a><a href="https://github.com/PojavLauncherTeam/PojavLauncher" target="_blank" rel="noopener noreferrer">PojavLauncher</a><a href="https://modrinth.com" target="_blank" rel="noopener noreferrer">Modrinth</a><a href="https://github.com/NawzBlaze" target="_blank" rel="noopener noreferrer">NawzBlaze</a></div>
+    </div>
+    <div class="shell footer-bottom mono"><span>© 2026 KRYON LAUNCHER</span><span>Minecraft is a trademark of Mojang Studios. Kryon is not affiliated with Mojang.</span><a href="#top">BACK TO TOP ↑</a></div>
+  </footer>
+
+  <script src="app.js?v=10"></script>
+</body>
+</html>
