@@ -138,7 +138,14 @@ object PotatoOptimizer {
             // GLES and costs 30-50% frame time on current Minecraft. Routing
             // non-Fabric tiers through GL4ES made Balanced bench BELOW High
             // (High forced MobileGlues while Balanced fell into GL4ES).
-            else -> RendererBackend.MOBILE_GLUES
+            //
+            // SoC prior (last resort only): specific silicon with field-proven
+            // renderer behaviour — e.g. Adreno 610/612/615/618 run GL4ES far
+            // better than MobileGlues. The hard safety rules above always win,
+            // and RendererAutoPick still A/B-flips on device.
+            else -> SocTuningDatabase.lookup(
+                device.gpuRendererName, device.gpuGlRendererName
+            )?.recommendedRenderer ?: RendererBackend.MOBILE_GLUES
         }
 
         // P0-C 7.3: per-renderer native reserve, subtracted from the live budget
@@ -357,7 +364,16 @@ object PotatoOptimizer {
             // 512-1024 MB potato/low heaps this profile serves. Experimental
             // flag: the unlock MUST precede it (v0.7.19 field crash).
             "-XX:+UnlockExperimentalVMOptions",
-            "-XX:G1NewSizePercent=10"
+            "-XX:G1NewSizePercent=10",
+            // Client-tuned G1 (brucethemoose client flags, cross-checked
+            // against Aikar's server set): Minecraft's old-gen churn is low,
+            // so mixed collections should be few and lazy, and young pauses
+            // stay invisible. These four flags change collection shape only,
+            // never heap sizing.
+            "-XX:SurvivorRatio=32",
+            "-XX:G1MixedGCCountTarget=3",
+            "-XX:G1MixedGCLiveThresholdPercent=90",
+            "-XX:G1HeapWastePercent=20",
             )
         }
         fun g1LeanArgs(): List<String> {
@@ -387,7 +403,16 @@ object PotatoOptimizer {
                 // the unlock MUST precede the option it unlocks.
                 "-XX:+UnlockExperimentalVMOptions",
                 "-XX:G1NewSizePercent=10",
-                "-XX:+UseStringDeduplication"
+                "-XX:+UseStringDeduplication",
+                // Client-tuned G1 (brucethemoose client flags, cross-checked
+                // against Aikar's server set): Minecraft's old-gen churn is low,
+                // so mixed collections should be few and lazy, and young pauses
+                // stay invisible. These four flags change collection shape only,
+                // never heap sizing.
+                "-XX:SurvivorRatio=32",
+                "-XX:G1MixedGCCountTarget=3",
+                "-XX:G1MixedGCLiveThresholdPercent=90",
+                "-XX:G1HeapWastePercent=20",
             )
         }
 
@@ -457,6 +482,12 @@ object PotatoOptimizer {
                     // unlock MUST precede it (v0.7.19 field crash lesson).
                     "-XX:+UnlockExperimentalVMOptions",
                     "-XX:G1NewSizePercent=10",
+                    // Client-tuned G1 (see g1TinyArgs): lazy mixed collections
+                    // and a roomy survivor space for low old-gen churn.
+                    "-XX:SurvivorRatio=32",
+                    "-XX:G1MixedGCCountTarget=3",
+                    "-XX:G1MixedGCLiveThresholdPercent=90",
+                    "-XX:G1HeapWastePercent=20",
                     // Tier3/Tier4: sooner C2. The old Tier4=10000 (2x HotSpot's
                     // default 5000) delayed frame-loop promotion by minutes
                     // ("settles after minutes"); no ReservedCodeCacheSize —

@@ -50,6 +50,8 @@ import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
+import com.kryon.launcher.core.performance.SocTuning
+import com.kryon.launcher.core.performance.SocTuningDatabase
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
@@ -100,6 +102,7 @@ data class KryonUiState(
      * the user's explicit slider edits still win afterwards.
      */
     val adaptiveProfile: AdaptiveProfile? = null,
+    val socTuning: SocTuning? = null,
     /** Wave 2: backups of the active instance, refreshed on demand (Settings → Worlds). */
     val worldBackups: List<WorldBackupInfo> = emptyList(),
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
@@ -156,6 +159,13 @@ data class KryonUiState(
 }
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
+    private fun socTuningFor(device: DeviceProfile): SocTuning? =
+        SocTuningDatabase.lookup(device.gpuRendererName, device.gpuGlRendererName)
+
+    private fun adaptiveProfileFor(device: DeviceProfile, plan: OptimizationPlan): AdaptiveProfile =
+        AdaptivePerformanceEngine.profile(device, plan, socTuning = socTuningFor(device))
+
+
 
     private val app = application as KryonApplication
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
@@ -309,7 +319,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = effectivePlan,
-                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, effectivePlan),
+                    adaptiveProfile = adaptiveProfileFor(device, effectivePlan),
+                    socTuning = socTuningFor(device),
                     performanceTier = effectivePlan.tier,
                     installedJres = jres,
                     rendererStatuses = renderers,
@@ -354,7 +365,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     reducedAnimations = reducedAnim,
                     deviceProfile = device,
                     optimizationPlan = basePlan,
-                    adaptiveProfile = AdaptivePerformanceEngine.profile(device, basePlan),
+                    adaptiveProfile = adaptiveProfileFor(device, basePlan),
+                    socTuning = socTuningFor(device),
                     performanceTier = basePlan.tier,
                     accounts = accounts,
                     needsOnboarding = true
@@ -672,7 +684,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // cannot fill 65%) lowers the *initial* scale only. The user
                 // can still raise the slider afterwards; dynamic resolution
                 // borrows it back down under real load.
-                val adaptive = AdaptivePerformanceEngine.profile(device, newPlan)
+                val adaptive = adaptiveProfileFor(device, newPlan)
 
                 if (current != null) {
                     // Render distance travels WITH the preset — the options.txt
