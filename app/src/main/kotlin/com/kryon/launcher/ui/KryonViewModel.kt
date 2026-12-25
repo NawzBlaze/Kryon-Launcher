@@ -3689,9 +3689,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val instanceId = field("InstanceId")
                     val workDir = field("WorkingDir")
                     val latestLog = File(workDir, "latest_kryon.log")
+                    // 400 lines, not 100: a modern Fabric boot prints a hundred
+                    // lines of loader noise before the interesting part, and the
+                    // field report that only had the tail could not say whether the
+                    // JVM died with a stack trace or was killed outright.
                     val logTail = runCatching {
-                        if (latestLog.isFile) latestLog.readLines().takeLast(100).joinToString("\n") else ""
+                        if (latestLog.isFile) latestLog.readLines().takeLast(400).joinToString("\n") else ""
                     }.getOrDefault("")
+                    val lastLogLine = logTail.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
+                    // A log that simply stops is a different animal from one that
+                    // ends in an exception: no Java frame will ever explain it.
+                    val lowerTail = logTail.lowercase()
+                    val silentDeath = logTail.isNotBlank() &&
+                        "exception" !in lowerTail &&
+                        "caused by:" !in lowerTail &&
+                        "fatal signal" !in lowerTail &&
+                        "sigsegv" !in lowerTail &&
+                        "hs_err_pid" !in lowerTail
                     val hsErr = crashDir.listFiles()
                         ?.filter { it.isFile && it.name.startsWith("hs_err_${instanceId}_") }
                         ?.maxByOrNull { it.lastModified() }
@@ -3700,9 +3714,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         appendLine("The dedicated game process ended before it cleared its launch checkpoint.")
                         appendLine("This can be caused by a native crash, Android process termination, or a forced stop; the checkpoint alone does not identify the cause.")
                         append(checkpoint)
+                        if (silentDeath) {
+                            appendLine()
+                            appendLine(
+                                "=== Kryon: ${com.kryon.launcher.core.runtime.CrashCauseClassifier.NO_JAVA_EXCEPTION_MARKER} ==="
+                            )
+                            appendLine("The log stops at: $lastLogLine")
+                            appendLine("No Java exception was printed, so the JVM was terminated from outside.")
+                        }
                         if (logTail.isNotBlank()) {
                             appendLine()
-                            appendLine("=== Latest Minecraft log (last 100 lines) ===")
+                            appendLine("=== Latest Minecraft log (last 400 lines) ===")
                             appendLine(logTail)
                         }
                         if (hsErr?.isFile == true) {
