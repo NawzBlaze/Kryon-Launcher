@@ -105,6 +105,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
@@ -808,6 +809,24 @@ fun BoxScope.BedrockTopBar(
     onDoneEditing: () -> Unit,
     onUpdateLayout: (ControlLayoutConfig) -> Unit
 ) {
+
+    // Press and release in the SAME frame is dropped by Minecraft: it samples
+    // key state per frame, so when a phone renders slowly both events land
+    // between two polls and the key never registers. That is why the pause
+    // menu opened on some devices and did nothing on others. Hold the key for
+    // ~90 ms so at least one frame always sees it pressed.
+    val keyScope = rememberCoroutineScope()
+    fun tapKey(code: Int) {
+        if (!hostBridgeLoaded) return
+        runCatching {
+            CallbackBridge.sendKeyPress(code, true)
+            keyScope.launch {
+                delay(90L)
+                runCatching { CallbackBridge.sendKeyPress(code, false) }
+            }
+        }
+    }
+
     val topBarSlot = layoutConfig.slotFor("topbar")
     // Live values for the drag gesture — pointerInput does not restart on
     // recomposition, so reading the captured layoutConfig parameter inside onDrag
@@ -861,16 +880,10 @@ fun BoxScope.BedrockTopBar(
                 )
             } else {
                 TopBarIconBtn(Icons.Default.Pause, "Pause / Back (Esc)") {
-                    if (hostBridgeLoaded) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_ESCAPE, false)
-                    }
+                    tapKey(GLFW_KEY_ESCAPE)
                 }
                 TopBarIconBtn(Icons.Default.ChatBubbleOutline, "Chat / Keyboard") {
-                    if (isGrabbed && hostBridgeLoaded) {
-                        CallbackBridge.sendKeyPress(GLFW_KEY_T, true)
-                        CallbackBridge.sendKeyPress(GLFW_KEY_T, false)
-                    }
+                    if (isGrabbed) tapKey(GLFW_KEY_T)
                     onOpenChat()
                 }
                 TopBarIconBtn(
@@ -1300,7 +1313,11 @@ fun BoxScope.BedrockHudEditorPanel(
     onUpdateLayout: (ControlLayoutConfig) -> Unit,
     onSaveAndClose: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(true) }
+    // Collapsed first: positioning is what the editor is for, and a sheet that
+    // opens over the controls is what made it feel unusable. "More" opens the
+    // detail sheet (sensitivity, toggles, presets) when you actually want it.
+    var expanded by remember { mutableStateOf(false) }
+
     val hudElements = remember {
         listOf(
             HudElementDef("joystick", "Move Pad", Icons.Default.Gamepad),
@@ -1323,10 +1340,51 @@ fun BoxScope.BedrockHudEditorPanel(
         onUpdateLayout(layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)))
     }
 
+    fun nudgeSelected(dx: Float, dy: Float) {
+        updateSelectedSlot { it.copy(offsetX = it.offsetX + dx, offsetY = it.offsetY + dy) }
+    }
+
     // Anchored to the BOTTOM: the sheet used to sit at the top and cover the
     // controls it exists to let you move (top bar, jump/attack cluster). The
     // top ~60% of the screen now always belongs to the HUD, and "Hide"
     // collapses the sheet to its header when you only want to drag elements.
+    Row(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 10.dp, start = 10.dp, end = 10.dp)
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(HudPalette.InkPanelAltF2)
+            .border(1.dp, HudPalette.Sky66, RoundedCornerShape(14.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        SmallHudPill("Done", HudPalette.EmeraldCC, Color.Black) { onSaveAndClose() }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = selectedDef?.label ?: selectedHudId,
+                color = HudPalette.TextPrimary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Drag it, or nudge below",
+                color = HudPalette.Slate400,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+        }
+        NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") { nudgeSelected(-6f, 0f) }
+        NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") { nudgeSelected(0f, -6f) }
+        NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") { nudgeSelected(0f, 6f) }
+        NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") { nudgeSelected(6f, 0f) }
+        SmallHudPill(if (expanded) "Less" else "More", HudPalette.Sky33) { expanded = !expanded }
+    }
+
     Column(
         modifier = Modifier
             .align(Alignment.BottomCenter)
