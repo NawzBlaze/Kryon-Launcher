@@ -173,26 +173,14 @@ object ShaderMobileTuner {
         ) {
             return
         }
-        val builderThreads = (cpuCores / 2).coerceIn(2, 4)
-        val json = """
-            {
-              "quality": {
-                "weather_quality": "FAST",
-                "leaves_quality": "FAST",
-                "enable_vignette": false
-              },
-              "performance": {
-                "chunk_builder_threads": $builderThreads,
-                "always_defer_chunk_updates": true,
-                "animate_only_visible_textures": true,
-                "use_entity_culling": true,
-                "use_fog_occlusion": true,
-                "use_block_face_culling": true,
-                "use_particle_culling": true
-              }
-            }
-        """.trimIndent()
-        runCatching { file.writeText(json + "\n") }
+        // One source of truth for the mobile thread profile: ShaderMobileTuner
+        // used to write cores/2 (2-4) workers with no cpu_render_ahead_limit,
+        // which starves the big core on big.LITTLE and lets Sodium queue
+        // frames ahead of the render thread. SodiumMobileProfile writes the
+        // researched values (2 workers, ahead limit 1) and is what the launch
+        // path re-applies, so the shader path must not disagree.
+        val json = SodiumMobileProfile.seedJson(SodiumMobileProfile.chunkBuilderThreads(cpuCores))
+        runCatching { file.writeText(json) }
     }
 
     private fun tuneIris(

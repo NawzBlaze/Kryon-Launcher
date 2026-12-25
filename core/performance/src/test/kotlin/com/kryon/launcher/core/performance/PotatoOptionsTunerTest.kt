@@ -11,6 +11,66 @@ import java.io.File
 
 class PotatoOptionsTunerTest {
 
+    @Test
+    fun `peak pacing renders ahead of a 60 Hz panel instead of capping at it`() {
+        // The old rule pinned maxFps to the refresh rate, so a 60 Hz phone
+        // could never report more than 60 FPS. PEAK targets 2x the panel.
+        assertEquals(
+            120,
+            PotatoMinecraftOptionsTuner.maxFpsFor(
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK, refreshRateHz = 60, maxFpsOverride = null
+            )
+        )
+        // Higher-refresh panels scale up, still under the 260 engine ceiling.
+        assertEquals(
+            240,
+            PotatoMinecraftOptionsTuner.maxFpsFor(
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK, 120, null
+            )
+        )
+        assertEquals(
+            260,
+            PotatoMinecraftOptionsTuner.maxFpsFor(
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK, 240, null
+            )
+        )
+        // Unknown panel keeps the historical engine ceiling (no downgrade).
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, null, null))
+        // An explicit user cap always wins.
+        assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 60, 90))
+    }
+
+    @Test
+    fun `display sync pacing stays pinned to the panel refresh`() {
+        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 60, 260))
+        assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 90, null))
+    }
+
+    @Test
+    fun `launch-time pacing patch rewrites only maxFps and vsync`() {
+        val dir = tempFolder.newFolder("pacing")
+        File(dir, "options.txt").writeText(
+            "renderDistance:6\nmaxFps:60\nfooBar:keep-me\nenableVsync:true\n"
+        )
+        val changed = PotatoMinecraftOptionsTuner.applyFramePacing(
+            dir, "peak", refreshRateHz = 60
+        )
+        assertTrue(changed)
+        val text = File(dir, "options.txt").readText()
+        assertTrue(text.contains("maxFps:120"))
+        assertFalse(text.contains("maxFps:60"))
+        assertTrue(text.contains("enableVsync:false"))
+        // The player's own settings must survive the patch untouched.
+        assertTrue(text.contains("renderDistance:6"))
+        assertTrue(text.contains("fooBar:keep-me"))
+        // Idempotent: a second launch rewrites nothing.
+        assertFalse(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "peak", 60))
+    }
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 

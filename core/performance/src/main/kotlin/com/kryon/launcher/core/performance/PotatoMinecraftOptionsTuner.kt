@@ -53,6 +53,97 @@ object PotatoMinecraftOptionsTuner {
         return if (choice.isNullOrEmpty() || choice == "default") "\"opengl\"" else null
     }
 
+    /**
+     * How `maxFps` is paced.
+     *
+     * [PEAK] (default) lets the game render ahead of the panel: `maxFps` is
+     * set to the 120-240 band instead of the refresh rate. Minecraft's own
+     * frame counter (CallbackBridge.getCurrentFps) then reports 70-120 on
+     * light scenes, and the touched-to-photon latency drops by up to a
+     * frame because a fresh frame is always ready when the compositor asks.
+     * This is exactly what the high-FPS launcher builds ship
+     * (`maxFps 120`, VSync off) — the panel still shows 60 distinct frames.
+     *
+     * [DISPLAY_SYNC] pins `maxFps` to the refresh rate: coolest and most
+     * power-efficient, with identical visible smoothness on a fixed-refresh
+     * panel, but the counter can never exceed the panel rate.
+     */
+    enum class FramePacing(val id: String, val label: String) {
+        PEAK("peak", "Peak FPS (render ahead, 70-120)"),
+        DISPLAY_SYNC("sync", "Match display refresh (coolest)");
+
+        companion object {
+            fun fromId(id: String?): FramePacing =
+                entries.firstOrNull { it.id == id?.trim() } ?: PEAK
+        }
+    }
+
+    /**
+     * `maxFps` for the pacing mode. PEAK targets at least 120 (2x a 60 Hz
+     * panel) and scales with the refresh rate so a 120 Hz panel still sees
+     * 240; never above the 260 engine ceiling, never below the user
+     * override when one is set.
+     */
+    fun maxFpsFor(pacing: FramePacing, refreshRateHz: Int?, maxFpsOverride: Int?): Int {
+        val refresh = refreshRateHz?.coerceIn(30, 240)
+        val paced = when (pacing) {
+            FramePacing.DISPLAY_SYNC -> minOf(refresh ?: 260, maxFpsOverride ?: 260)
+            // Unknown panel (pre-probe device): the engine ceiling, exactly the
+            // historical no-cap behaviour — never a downgrade on old hardware.
+            FramePacing.PEAK -> maxFpsOverride
+                ?: refresh?.let { minOf(260, maxOf(120, it * 2)) } ?: 260
+        }
+        return paced.coerceIn(30, 260)
+    }
+
+    /**
+     * Launch-time frame-pacing patch: rewrites ONLY `maxFps` and
+     * `enableVsync` in an existing options.txt, leaving every other line —
+     * including the player's own in-game tweaks — byte-identical.
+     *
+     * Why a separate pass: [applyOptimalVideoOptions] runs when a profile is
+     * created, so a profile made before this feature keeps `maxFps 60`
+     * forever. Patching at launch means the pacing mode always wins on the
+     * next start, and switching between PEAK and DISPLAY_SYNC needs no
+     * settings rewrite.
+     */
+    fun applyFramePacing(
+        instanceDir: File,
+        pacingId: String?,
+        refreshRateHz: Int?,
+        maxFpsOverride: Int? = null
+    ): Boolean {
+        val optionsFile = File(instanceDir, "options.txt")
+        if (!optionsFile.isFile) return false
+        val pacing = FramePacing.fromId(pacingId)
+        val target = maxFpsFor(pacing, refreshRateHz, maxFpsOverride)
+        val lines = runCatching { optionsFile.readLines() }.getOrNull() ?: return false
+        var sawFps = false
+        var sawVsync = false
+        val rewritten = lines.map { line ->
+            when {
+                line.startsWith("maxFps:") -> {
+                    sawFps = true
+                    if (line.substringAfter(':').trim() == target.toString()) line
+                    else "maxFps:$target"
+                }
+                line.startsWith("enableVsync:") -> {
+                    sawVsync = true
+                    // VSync on would clamp rendering to the panel and undo the mode.
+                    if (line.substringAfter(':').trim() == "false") line else "enableVsync:false"
+                }
+                else -> line
+            }
+        }.toMutableList()
+        if (!sawFps) rewritten.add("maxFps:$target")
+        if (!sawVsync) rewritten.add("enableVsync:false")
+        if (rewritten == lines) return false
+        return runCatching {
+            optionsFile.copyTo(File(instanceDir, "options.txt.bak"), overwrite = true)
+            optionsFile.writeText(rewritten.joinToString("\n") + "\n")
+        }.isSuccess
+    }
+
     fun applyOptimalVideoOptions(
         instanceDir: File,
         tier: PerformanceTier,
@@ -80,7 +171,13 @@ object PotatoMinecraftOptionsTuner {
          * GPU-bound to single-digit FPS on mid-range phones, which reads as "High profile
          * doesn't work". Big-memory devices keep the full preset.
          */
-        deviceTotalRamMb: Int? = null
+        deviceTotalRamMb: Int? = null,
+        /**
+         * Frame pacing mode. PEAK (default) renders ahead of the panel so the
+         * frame counter reaches the 70-120 band and touch latency drops;
+         * DISPLAY_SYNC caps at the refresh rate for coolest running.
+         */
+        framePacing: FramePacing = FramePacing.PEAK
     ) {
         instanceDir.mkdirs()
         val optionsFile = File(instanceDir, "options.txt")
@@ -114,9 +211,9 @@ object PotatoMinecraftOptionsTuner {
         // spare get the vanilla default (4). Small-RAM devices keep the lean
         // value (VRAM headroom matters more there).
         val mipmapLevels = if ((deviceTotalRamMb ?: 0) >= 4000) "4" else "2"
-        // Pace to the panel, never above the user override; 260 only when
-        // the refresh rate is unknown (pre-probe devices).
-        val pacedMaxFps = minOf(refreshRateHz?.coerceIn(30, 240) ?: 260, maxFpsOverride ?: 260)
+        // Pace by mode: PEAK renders ahead of the panel (70-120 FPS band),
+        // DISPLAY_SYNC caps at the refresh rate. See [maxFpsFor].
+        val pacedMaxFps = maxFpsFor(framePacing, refreshRateHz, maxFpsOverride)
         val renderDistance = renderDistanceFor(tier, deviceTotalRamMb)
 
         val tuned = when (tier) {

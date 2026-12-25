@@ -51,6 +51,7 @@ import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
+import com.kryon.launcher.core.performance.SodiumMobileProfile
 import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.performance.SocTuning
 import com.kryon.launcher.core.performance.SocTuningDatabase
@@ -841,6 +842,29 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateInstanceFramePacing(pacingId: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val pacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(pacingId)
+                val updated = current.copy(settings = current.settings.copy(framePacing = pacing.id))
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = when (pacing) {
+                            PotatoMinecraftOptionsTuner.FramePacing.PEAK ->
+                                "Peak FPS on — the game renders ahead of the display for the highest frame rate and lowest touch latency."
+                            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC ->
+                                "Display-synced — frame rate pinned to the panel refresh for the coolest, most power-efficient run."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceDynamicResolution(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -1011,11 +1035,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
             // legacy values: bump them to 260 so old instances stop re-imposing the old
             // launcher ceiling on every launch (260 = engine ceiling, not a real cap).
-            val fpsCap = when (settings.targetFpsCap) {
-                60, 120 -> 260
-                else -> settings.targetFpsCap.coerceIn(30, 260)
-            }
-            if (fpsCap > 0) put("maxFps", fpsCap.toString())
+            // Pacing (maxFps + enableVsync) is written right after this block
+            // by [PotatoMinecraftOptionsTuner.applyFramePacing] — one source of
+            // truth for the PEAK/DISPLAY_SYNC maths, shared with the launch path.
             // Auto-jump: launcher-managed like maxFps — the HUD editor toggle is
             // written on every launch so the in-game setting always matches it
             // (ON → true, OFF → remove; MC defaults to off). Key exists 1.11+.
@@ -1028,6 +1050,21 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 if (idx >= 0) lines.removeAt(idx)
             }
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
+        }
+        // Frame pacing: PEAK renders ahead of the panel (70-120 FPS band),
+        // DISPLAY_SYNC pins to the refresh rate. Runs on every launch, and only
+        // rewrites maxFps/enableVsync — the player's other options are untouched.
+        // 60/120 are pre-uncap legacy caps: 260 means "no user cap".
+        runCatching {
+            PotatoMinecraftOptionsTuner.applyFramePacing(
+                instanceDir,
+                settings.framePacing,
+                _uiState.value.deviceProfile?.refreshRateHz,
+                when (settings.targetFpsCap) {
+                    60, 120 -> 260
+                    else -> settings.targetFpsCap.coerceIn(30, 260)
+                }
+            )
         }
     }
 
@@ -2080,6 +2117,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             statusBanner = "Reduced game heap to fit ${freshDevice.availableRamMb} MB of free RAM."
                         )
                     }
+                }
+
+                // Sodium mobile profile (last read by the game at start, so it
+                // must run after any mod install). Idempotent: sets only the
+                // thread/culling keys, and exits untouched when Sodium is absent
+                // or the config already matches. Frame pacing is applied earlier
+                // by applyInstanceOptions().
+                runCatching {
+                    SodiumMobileProfile.apply(spec.workingDir, freshDevice.cpuCores)
                 }
 
                 val config = PendingLaunchConfig(

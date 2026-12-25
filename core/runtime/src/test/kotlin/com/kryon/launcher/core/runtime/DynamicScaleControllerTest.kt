@@ -198,6 +198,37 @@ class DynamicScaleControllerTest {
     }
 
     @Test
+    fun `routine dips stop at the quality guard instead of grinding to the deep floor`() {
+        // Ceiling 100 with a routine floor of 80: a long run of mildly-slow
+        // frames (single 5% steps) must stop at 80 and keep the picture
+        // sharp; the deep 50% floor is reserved for proven heavy scenes.
+        val c = DynamicScaleController(
+            ceilingPercent = 100,
+            minPercent = 50,
+            routineFloorPercent = 80,
+            targetFrameMs = 1000.0 / 60
+        )
+        repeat(40) { c.onSample(25.0) }
+        assertEquals(80, c.currentPercent)
+    }
+
+    @Test
+    fun `a heavy scene may spend the deep floor past the quality guard`() {
+        // The same controller under > 2x slow frames double-steps through the
+        // routine floor: FPS wins when the scene is genuinely too heavy.
+        val c = DynamicScaleController(
+            ceilingPercent = 100,
+            minPercent = 50,
+            routineFloorPercent = 80,
+            targetFrameMs = 1000.0 / 60
+        )
+        assertNull(c.onSample(50.0))
+        assertEquals(90, c.onSample(50.0))
+        repeat(6) { c.onSample(50.0) }
+        assertTrue("heavy scene should pass the 80% guard, was ${c.currentPercent}", c.currentPercent < 80)
+    }
+
+    @Test
     fun `one hitch cannot drag the ema past the down-step decision`() {
         val c = DynamicScaleController(ceilingPercent = 75)
         // A run of solid fast frames first.

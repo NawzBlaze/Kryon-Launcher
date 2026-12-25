@@ -59,6 +59,15 @@ class DynamicScaleController(
      * the slider/shader cap stays the hard ceiling.
      */
     val minPercent: Int = minOf(50, (ceilingPercent - 10).coerceAtLeast(30)),
+    /**
+     * Quality guard: the floor a *routine* 5% step may reach. The deep
+     * [minPercent] is reserved for proven heavy scenes (double-step) and
+     * catastrophic ones (panic drop) — a mild dip on a capable device
+     * should not slowly grind a 100% render scale down to 50% and blur a
+     * viewport that was never the problem. Null keeps legacy behaviour
+     * (routine steps may reach [minPercent]).
+     */
+    val routineFloorPercent: Int? = null,
     val stepPercent: Int = 5,
     /** Panel target frame time (ms). Null keeps the historical fixed thresholds. */
     targetFrameMs: Double? = null,
@@ -127,7 +136,8 @@ class DynamicScaleController(
                     // the interval has passed, then applies exactly once.
                     if (nowMs - lastStepAtMs >= minStepIntervalMs) {
                         slowStreak = 0
-                        stepDown(dropSizeFor(ema), nowMs)
+                        val drop = dropSizeFor(ema)
+                        stepDown(drop, nowMs, routine = drop <= stepPercent)
                     } else {
                         null
                     }
@@ -207,9 +217,13 @@ class DynamicScaleController(
         else -> stepPercent
     }.coerceAtLeast(0)
 
-    private fun stepDown(size: Int, nowMs: Long): Int? {
-        if (size <= 0 || currentPercent <= minPercent) return null
-        currentPercent = (currentPercent - size).coerceAtLeast(minPercent)
+    private fun stepDown(size: Int, nowMs: Long, routine: Boolean = false): Int? {
+        // Routine steps stop at the quality guard; heavy/catastrophic ones
+        // (sized by dropSizeFor) may spend the deep floor.
+        val floor = if (routine) (routineFloorPercent ?: minPercent).coerceIn(minPercent, ceilingPercent)
+        else minPercent
+        if (size <= 0 || currentPercent <= floor) return null
+        currentPercent = (currentPercent - size).coerceAtLeast(floor)
         lastStepAtMs = nowMs
         return currentPercent
     }
