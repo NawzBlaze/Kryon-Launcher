@@ -85,6 +85,7 @@ fun SettingsScreen(
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
     onToggleDynamicResolution: (Boolean) -> Unit,
+    onSetFramePacing: (String) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -625,6 +626,25 @@ fun SettingsScreen(
                             enabled = activeInstance != null,
                             onCheckedChange = onToggleDynamicResolution
                         )
+                    }
+                    Text(
+                        "Frame Pacing: ${if ((activeInstance?.settings?.framePacing ?: "peak") == "sync") "Match display" else "Peak FPS"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Peak FPS lets the game render ahead of the display: the highest frame rate your phone can sustain and the snappiest touch response, at a little more heat. Match display pins the frame rate to the screen's refresh rate for the coolest, most battery-friendly run — the smoothest the panel can show either way.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("peak" to "Peak FPS", "sync" to "Match display").forEach { (id, label) ->
+                            if ((activeInstance?.settings?.framePacing ?: "peak") == id) {
+                                Button(onClick = { onSetFramePacing(id) }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { onSetFramePacing(id) }) { Text(label) }
+                            }
+                        }
                     }
                     Text(
                         "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto" else "GUI $it" }}",

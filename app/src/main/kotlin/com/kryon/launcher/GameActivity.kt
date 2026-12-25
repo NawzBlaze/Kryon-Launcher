@@ -1053,6 +1053,9 @@ class GameActivity : ComponentActivity() {
                     val panelHz = fastestDisplayMode()?.refreshRate
                         ?.coerceIn(30f, 240f)?.toInt() ?: 60
                     val drsCeiling = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent
+                    val drsFloor = config.drsFloorPercent
+                        ?.coerceIn(30, drsCeiling)
+                        ?: minOf(50, (drsCeiling - 10).coerceAtLeast(30))
                     val controller = DynamicScaleController(
                         // System Battery Game Mode caps the DRS ceiling at 50%
                         // so heat and battery drain stay in check; the user's
@@ -1062,9 +1065,13 @@ class GameActivity : ComponentActivity() {
                         // SoC prior floor (T606/Mali-G52 → 35%) so DRS has room
                         // below the classic 50% when terrain blows the budget;
                         // null keeps the legacy min(50, ceiling-10) rule.
-                        minPercent = config.drsFloorPercent
-                            ?.coerceIn(30, drsCeiling)
-                            ?: minOf(50, (drsCeiling - 10).coerceAtLeast(30)),
+                        minPercent = drsFloor,
+                        // Quality guard: routine 5% steps stop 20 points under
+                        // the pinned ceiling, so a capable device keeps a sharp
+                        // picture through mild dips. Only proven heavy scenes
+                        // (double-step) and catastrophic ones reach the deep
+                        // floor above.
+                        routineFloorPercent = maxOf(drsFloor, drsCeiling - 20),
                         targetFrameMs = 1000.0 / panelHz,
                         minStepIntervalMs = 2_500L
                     )

@@ -72,7 +72,16 @@ data class InstanceSettings(
      * (it costs a little performance on modern versions, as Zalith warns).
      * Only affects launches whose effective renderer is MobileGlues.
      */
-    val useSfpew: Boolean = false
+    val useSfpew: Boolean = false,
+    /**
+     * Frame pacing: "peak" (default) lets the game render ahead of the panel
+     * so the frame counter reaches the 70-120 band and touch-to-photon
+     * latency drops a frame; "sync" pins maxFps to the refresh rate for the
+     * coolest, most power-efficient run. Applied at every launch, so a
+     * setting change takes effect on the next start without touching the
+     * rest of options.txt.
+     */
+    val framePacing: String = "peak"
 ) {
     /**
      * Kryon 1.0 wave 2 — clamp every range-bound setting to the values the
