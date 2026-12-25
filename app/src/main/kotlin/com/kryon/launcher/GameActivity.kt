@@ -806,9 +806,17 @@ class GameActivity : ComponentActivity() {
             // Track the native pointer grab state so the hotbar touch strip can detach
             // whenever the game releases the pointer (inventory, chests, menus): with the
             // pointer free, taps must reach the game surface as native clicks.
+            //
+            // grabEverReported matters: some engines/versions never call back at all
+            // (the new SDL3 window on MC 26.x, and any session that never grabbed).
+            // Trusting a permanently-false flag is what made the whole touch HUD
+            // disappear on those devices — so the flag only ever *dims* the HUD,
+            // and only once the engine has proven it reports grab at all.
+            var grabEverReported by remember { mutableStateOf(false) }
             DisposableEffect(Unit) {
                 CallbackBridge.sGrabStateListener = CallbackBridge.GrabStateListener { grabbed ->
                     isGrabbed = grabbed
+                    if (grabbed) grabEverReported = true
                 }
                 onDispose {
                     CallbackBridge.sGrabStateListener = null
@@ -1604,7 +1612,31 @@ class GameActivity : ComponentActivity() {
                         )
                     }
 
-                    if (showControls && (isGrabbed || editMode)) {
+                    // The touch HUD is ALWAYS on screen while controls are enabled.
+                    // Grab state used to decide whether it existed at all, so one
+                    // dropped grab callback (or a game that never reports grab)
+                    // erased the joystick and every button mid-session — and a tap
+                    // that opened a GUI erased them under the player's thumb.
+                    // It now decides interactivity only: while a GUI owns the
+                    // screen the controls stay visible but let taps pass through.
+                    // Debounced: a one-frame grab wobble must not tear down a
+                    // half-finished joystick drag (that is the "button chhodte hi
+                    // ruk jata hai" glitch — the gesture coroutine is keyed on this
+                    // flag, so flipping it cancels the press and releases the key
+                    // under the player's thumb).
+                    val guiOpenNow = grabEverReported && !isGrabbed && !editMode
+                    var guiOpen by remember { mutableStateOf(false) }
+                    LaunchedEffect(guiOpenNow) {
+                        if (guiOpenNow) {
+                            delay(300)
+                            guiOpen = true
+                            // A GUI taking over must not leave W held down.
+                            releaseAllKeys()
+                        } else {
+                            guiOpen = false
+                        }
+                    }
+                    if (showControls) {
                         // PC-style pointer: capture it while the game owns the
                         // pointer so a hardware mouse sends deltas (look) instead
                         // of an absolute cursor. Released whenever a GUI is open.
@@ -1641,9 +1673,15 @@ class GameActivity : ComponentActivity() {
                                 )
                             }
                         } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (guiOpen) 0.35f else 1f)
+                        ) {
                         BedrockControlsOverlay(
                             layoutConfig = layoutConfig,
                             editMode = editMode,
+                            inputEnabled = !guiOpen,
                             selectedHudId = selectedHudId,
                             hostBridgeLoaded = hostBridgeLoaded,
                             heldGlfwKeys = heldGlfwKeys,
@@ -1658,6 +1696,7 @@ class GameActivity : ComponentActivity() {
                             onSprintLockChanged = { sprintLocked = it },
                             onSelectedSlotChanged = { selectedSlot = it }
                         )
+                        }
                         }
                     }
 

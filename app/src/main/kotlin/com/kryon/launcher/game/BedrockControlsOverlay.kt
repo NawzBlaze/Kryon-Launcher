@@ -239,6 +239,14 @@ fun BedrockControlsOverlay(
     selectedHotbarSlot: Int,
     configuredGuiScale: Int = 0,
     hasVoiceMod: Boolean = false,
+    /**
+     * False while a Minecraft GUI owns the screen (inventory, chest, chat): the
+     * controls stay VISIBLE so they never vanish under the player's thumb, but
+     * they stop swallowing taps that belong to the GUI. Disabled `clickable` /
+     * `pointerInput` modifiers do not consume pointer events, so taps fall
+     * through to the game surface underneath.
+     */
+    inputEnabled: Boolean = true,
     onSelectHudId: (String) -> Unit,
     onUpdateLayout: (ControlLayoutConfig) -> Unit,
     onSneakLockChanged: (Boolean) -> Unit,
@@ -318,6 +326,7 @@ fun BedrockControlsOverlay(
                 BedrockJoystickPad(
                     size = (112 * layoutConfig.buttonScale * joySlot.scale).dp,
                     editMode = editMode,
+                    inputEnabled = inputEnabled,
                     hostBridgeLoaded = hostBridgeLoaded,
                     heldGlfwKeys = heldGlfwKeys,
                     deadzone = layoutConfig.joystickDeadzone,
@@ -327,6 +336,7 @@ fun BedrockControlsOverlay(
                 BedrockDPad(
                     tileSize = (46 * layoutConfig.buttonScale * joySlot.scale).dp,
                     editMode = editMode,
+                    inputEnabled = inputEnabled,
                     hostBridgeLoaded = hostBridgeLoaded,
                     heldGlfwKeys = heldGlfwKeys,
                     sneakLocked = sneakLocked,
@@ -376,8 +386,8 @@ fun BedrockControlsOverlay(
                     modifier = Modifier
                         .width(hotbarWidthDp)
                         .height(hotbarHeightDp)
-                        .pointerInput("nativeHotbarTouch", hotbarWidthDp, editMode) {
-                            if (editMode) return@pointerInput
+                        .pointerInput("nativeHotbarTouch", hotbarWidthDp, editMode, inputEnabled) {
+                            if (editMode || !inputEnabled) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val stripWidth = size.width.toFloat().coerceAtLeast(1f)
@@ -449,7 +459,7 @@ fun BedrockControlsOverlay(
                             contentDescription = "Open Inventory"
                             role = Role.Button
                         }
-                        .clickable(enabled = !editMode) {
+                        .clickable(enabled = !editMode && inputEnabled) {
                             CallbackBridge.sendKeyPress(GLFW_KEY_E, true)
                             CallbackBridge.sendKeyPress(GLFW_KEY_E, false)
                         }
@@ -488,7 +498,7 @@ fun BedrockControlsOverlay(
                 icon = Icons.Default.ArrowUpward,
                 label = "Jump",
                 size = btnSize * jumpSlot.scale,
-                enabled = !editMode,
+                enabled = !editMode && inputEnabled,
                 onPress = {
                     if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_SPACE, true)
                     heldGlfwKeys.add(GLFW_KEY_SPACE)
@@ -518,7 +528,7 @@ fun BedrockControlsOverlay(
             ) {
                 BedrockCrouchAction(
                     size = secondaryBtnSize * crouchSlot.scale,
-                    enabled = !editMode,
+                    enabled = !editMode && inputEnabled,
                     locked = sneakLocked,
                     onStartHold = {
                         if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, true)
@@ -558,7 +568,7 @@ fun BedrockControlsOverlay(
                     icon = Icons.Default.Build,
                     label = "Attack / Mine",
                     size = btnSize * attackSlot.scale,
-                    enabled = !editMode,
+                    enabled = !editMode && inputEnabled,
                     onPress = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_LEFT, true) },
                     onRelease = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_LEFT, false) }
                 )
@@ -585,7 +595,7 @@ fun BedrockControlsOverlay(
                     icon = Icons.Default.PanTool,
                     label = "Use / Place",
                     size = secondaryBtnSize * useSlot.scale,
-                    enabled = !editMode,
+                    enabled = !editMode && inputEnabled,
                     onPress = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, true) },
                     onRelease = { if (hostBridgeLoaded) PvpHudState.mouseButton(GLFW_MOUSE_RIGHT, false) }
                 )
@@ -613,7 +623,7 @@ fun BedrockControlsOverlay(
                     label = "Offhand (F)",
                     size = secondaryBtnSize * offhandSlot.scale,
                     active = false,
-                    enabled = !editMode,
+                    enabled = !editMode && inputEnabled,
                     onTapToggle = {
                         if (hostBridgeLoaded) {
                             CallbackBridge.sendKeyPress(GLFW_KEY_F, true)
@@ -646,7 +656,7 @@ fun BedrockControlsOverlay(
                             icon = Icons.Default.DoubleArrow,
                             label = "Sprint",
                             size = secondaryBtnSize * sprintSlot.scale,
-                            enabled = !editMode,
+                            enabled = !editMode && inputEnabled,
                             onPress = {
                                 onSprintLockChanged(true)
                                 if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_CONTROL, true)
@@ -663,7 +673,7 @@ fun BedrockControlsOverlay(
                             label = "Sprint",
                             size = secondaryBtnSize * sprintSlot.scale,
                             active = sprintLocked,
-                            enabled = !editMode,
+                            enabled = !editMode && inputEnabled,
                             onTapToggle = {
                                 val next = !sprintLocked
                                 onSprintLockChanged(next)
@@ -701,7 +711,7 @@ fun BedrockControlsOverlay(
                         label = "Voice Key",
                         size = secondaryBtnSize * voiceSlot.scale,
                         active = false,
-                        enabled = !editMode,
+                        enabled = !editMode && inputEnabled,
                         onTapToggle = {
                             if (hostBridgeLoaded) {
                                 CallbackBridge.sendKeyPress(layoutConfig.customKeyCode, true)
@@ -723,6 +733,7 @@ fun BedrockControlsOverlay(
 private fun BedrockDPad(
     tileSize: Dp,
     editMode: Boolean,
+    inputEnabled: Boolean = true,
     hostBridgeLoaded: Boolean,
     heldGlfwKeys: MutableSet<Int>,
     sneakLocked: Boolean,
@@ -764,7 +775,7 @@ private fun BedrockDPad(
         modifier = Modifier
             .size(totalSize)
             .then(
-                if (!editMode) {
+                if (!editMode && inputEnabled) {
                     Modifier.pointerInput("bedrockDpad") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -860,6 +871,7 @@ private fun DPadTile(
 private fun BedrockJoystickPad(
     size: Dp,
     editMode: Boolean,
+    inputEnabled: Boolean = true,
     hostBridgeLoaded: Boolean,
     heldGlfwKeys: MutableSet<Int>,
     deadzone: Float = 0.25f,
@@ -960,7 +972,7 @@ private fun BedrockJoystickPad(
             .hudGlass(CircleShape, accent = sprintActive)
             .semantics { contentDescription = "Movement Joystick" }
             .then(
-                if (!editMode) {
+                if (!editMode && inputEnabled) {
                     Modifier.pointerInput("stick") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
