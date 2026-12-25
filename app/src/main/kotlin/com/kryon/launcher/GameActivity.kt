@@ -598,10 +598,15 @@ class GameActivity : ComponentActivity() {
             var showControls by remember { mutableStateOf(true) }
             var isGrabbed by remember { mutableStateOf(false) }
 
-            // Hardware input: a phone with a keyboard AND a mouse attached is a
-            // PC. The touch HUD stops being useful there, and the pointer has to
-            // be captured so the mouse can look around instead of dragging a
-            // cursor across the screen.
+            // Hardware input: a phone with a REAL keyboard AND a REAL mouse is a PC.
+            // The touch HUD stops being useful there, and the pointer has to be
+            // captured so the mouse can look around instead of dragging a cursor.
+            //
+            // Field report: a Bluetooth gamepad made the touch HUD vanish — every
+            // controller on Android also advertises SOURCE_KEYBOARD (and some OEM
+            // stylus/touchpad stacks advertise SOURCE_MOUSE with no ids), so the old
+            // "keyboard && mouse" test fired on a phone that had neither. A
+            // controller must never be mistaken for PC input.
             val inputManager = remember {
                 getSystemService(INPUT_SERVICE) as android.hardware.input.InputManager
             }
@@ -615,14 +620,24 @@ class GameActivity : ComponentActivity() {
                         val device = runCatching { inputManager.getInputDevice(id) }.getOrNull()
                             ?: return@forEach
                         if (device.isVirtual) return@forEach
-                        if ((device.sources and android.view.InputDevice.SOURCE_KEYBOARD) ==
+                        val sources = device.sources
+                        val gamepad = (sources and (
+                            android.view.InputDevice.SOURCE_GAMEPAD or
+                                android.view.InputDevice.SOURCE_JOYSTICK
+                            )) != 0
+                        if (!gamepad &&
+                            (sources and android.view.InputDevice.SOURCE_KEYBOARD) ==
                             android.view.InputDevice.SOURCE_KEYBOARD &&
                             device.keyboardType != android.view.InputDevice.KEYBOARD_TYPE_NONE
                         ) {
                             keyboard = true
                         }
-                        if ((device.sources and android.view.InputDevice.SOURCE_MOUSE) ==
-                            android.view.InputDevice.SOURCE_MOUSE
+                        // A genuine mouse, not an emulated/stylus pointer: real
+                        // hardware reports non-zero vendor and product ids.
+                        if ((sources and android.view.InputDevice.SOURCE_MOUSE) ==
+                            android.view.InputDevice.SOURCE_MOUSE &&
+                            device.vendorId != 0 &&
+                            device.productId != 0
                         ) {
                             mouse = true
                         }
@@ -647,6 +662,11 @@ class GameActivity : ComponentActivity() {
                 }
             }
             val hardwarePcMode = hardwareKeyboard && hardwareMouse
+            // The player can always ask for the touch HUD back, and that choice
+            // survives until the activity is recreated. Nothing about input
+            // detection is allowed to lock someone out of their own controls.
+            var touchHudOverride by remember { mutableStateOf(false) }
+            val hideTouchHud = hardwarePcMode && !touchHudOverride && !editMode
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
@@ -1588,26 +1608,33 @@ class GameActivity : ComponentActivity() {
                         // PC-style pointer: capture it while the game owns the
                         // pointer so a hardware mouse sends deltas (look) instead
                         // of an absolute cursor. Released whenever a GUI is open.
-                        LaunchedEffect(hardwareMouse, isGrabbed) {
+                        LaunchedEffect(hardwareMouse, isGrabbed, hideTouchHud) {
                             val view = gameSurfaceView ?: return@LaunchedEffect
                             runCatching {
-                                if (hardwareMouse && isGrabbed) {
+                                // With the touch HUD forced back on, the mouse is a
+                                // normal cursor again — capturing it would leave the
+                                // player without a pointer in the inventory.
+                                if (hardwareMouse && isGrabbed && hideTouchHud) {
                                     view.requestPointerCapture()
                                 } else {
                                     view.releasePointerCapture()
                                 }
                             }
                         }
-                        if (hardwarePcMode && !editMode) {
+                        if (hideTouchHud) {
                             Surface(
                                 color = HudPalette.InkA6,
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .padding(14.dp)
+                                    .clickable {
+                                        releaseAllKeys()
+                                        touchHudOverride = true
+                                    }
                             ) {
                                 Text(
-                                    text = "\u2328 Keyboard + mouse — touch controls hidden",
+                                    text = "\u2328 Keyboard + mouse — touch controls hidden · tap to show",
                                     color = HudPalette.TextSoft,
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

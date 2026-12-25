@@ -57,6 +57,21 @@ class CrashCauseClassifierTest {
     }
 
     @Test
+    fun `the engine agent's missing oshi helper is not blamed on a mod`() {
+        // Field report (MC 26.4.1, Java 25): the launcher said "a mod was built for a
+        // different Minecraft or Java version" while the real cause was the agent's
+        // helper class being invisible to Knot's loader.
+        val report = """
+            [MioLibPatcher/INFO]: Patch target class: oshi/ffm/platform/linux/LinuxLibcFunctions
+            java.lang.NoClassDefFoundError: com/mio/libpatcher/transformer/oshi/OshiLibcFunctionsStub
+            	at knot//oshi.ffm.platform.linux.LinuxLibcFunctions.<clinit>(LinuxLibcFunctions.java:225)
+        """.trimIndent()
+        val cause = CrashCauseClassifier.causeOf(report)
+        assertEquals(CrashCauseClassifier.Cause.ENGINE_AGENT, cause)
+        assertTrue(CrashCauseClassifier.explain(cause).contains("launcher component"))
+    }
+
+    @Test
     fun `unknown text gets no invented diagnosis`() {
         val cause = CrashCauseClassifier.causeOf("Description: Something unexpected\nat foo.Bar(Bar.java:1)")
         assertEquals(CrashCauseClassifier.Cause.UNKNOWN, cause)

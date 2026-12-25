@@ -21,6 +21,7 @@ object CrashCauseClassifier {
         RENDERER,
         OUT_OF_MEMORY,
         NATIVE_CRASH,
+        ENGINE_AGENT,
         UNKNOWN
     }
 
@@ -39,6 +40,15 @@ object CrashCauseClassifier {
             "outofmemoryerror" in text ||
                 "java heap space" in text ||
                 "gc overhead limit" in text -> Cause.OUT_OF_MEMORY
+
+            // Before the generic class-loading rule: MC 26.x (Java 25, oshi 7.x FFM)
+            // died in CrashReport.preload with NoClassDefFoundError for
+            // com.mio.libpatcher.transformer.oshi.OshiLibcFunctionsStub. That is the
+            // engine's javaagent helper being invisible to Fabric's Knot loader, not
+            // a mod the player installed — telling them to "disable a mod" was wrong.
+            "oshi" in text && "libpatcher" in text ||
+                "oshilibcfunctionsstub" in text ->
+                Cause.ENGINE_AGENT
 
             "noclassdeffounderror" in text ||
                 "classnotfoundexception" in text ||
@@ -73,6 +83,11 @@ object CrashCauseClassifier {
 
         Cause.MOD_VERSION_MISMATCH ->
             "A mod was built for a different Minecraft or Java version. Update it or disable it."
+
+        Cause.ENGINE_AGENT ->
+            "The engine's Java agent could not hand its helper classes to Minecraft's " +
+                "class loader (MC 26.x / Java 25 path). Update Kryon, then relaunch — this " +
+                "is a launcher component, not a mod you added."
 
         Cause.OUT_OF_MEMORY ->
             "The game ran out of memory. Lower the heap in Settings (or close background apps) and retry."

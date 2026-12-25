@@ -259,6 +259,80 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `the patcher agent jar is also on the game classpath so Knot can load its helpers`() {
+        // Field crash (MC 26.4.1, Java 25, Fabric): NoClassDefFoundError for
+        // com.mio.libpatcher.transformer.oshi.OshiLibcFunctionsStub thrown from
+        // LinuxLibcFunctions.<clinit> while CrashReport.preload ran. The agent had
+        // rewritten the class to call its own helper, but Fabric's Knot loader only
+        // defines classes from the GAME classpath — so the helper was invisible and
+        // the launch died before the first frame. The jar has to be on both sides.
+        val components = Files.createTempDirectory("kryon-launcher-components").toFile()
+        File(components, "MioLibPatcher.jar").writeText("stub")
+        File(components, "MioLaunchWrapper.jar").writeText("stub")
+
+        val account = Account(
+            id = "acc-1",
+            username = "KryonDev",
+            uuid = "00000000-0000-0000-0000-000000000001",
+            authType = AuthType.OFFLINE,
+            accessToken = "0",
+            useAuthlibInjector = false
+        )
+        val plan = OptimizationPlan(
+            tier = PerformanceTier.BALANCED,
+            suggestedMcVersion = "26.4.1",
+            recommendedMaxMemoryMb = 2048,
+            recommendedRenderer = RendererBackend.MOBILE_GLUES,
+            resolutionScalePercent = 75,
+            targetFpsCap = 260,
+            enableReducedLauncherAnimations = true,
+            jvmArgs = listOf("-Xmx2048M"),
+            tips = emptyList()
+        )
+        val prepared = PreparedGameFiles(
+            minecraftVersion = "26.4.1",
+            mainClass = "net.minecraft.client.main.Main",
+            requiredJavaMajor = 25,
+            assetIndexId = "26",
+            assetsDirPath = "/data/assets",
+            clientJarPath = "/data/26.4.1.jar",
+            classpathJars = listOf("/data/26.4.1.jar")
+        )
+        val instance = MinecraftInstance(
+            id = "mc26",
+            name = "MC 26",
+            minecraftVersion = "26.4.1",
+            modLoader = ModLoader.FABRIC,
+            settings = com.kryon.launcher.core.model.InstanceSettings(renderer = RendererBackend.MOBILE_GLUES)
+        )
+
+        val spec = LaunchArgsBuilder.build(
+            instance = instance,
+            instanceDir = File("/data/instances/mc26"),
+            account = account,
+            plan = plan,
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
+            preparedGameFiles = prepared,
+            rendererLibPath = "/data/native_engine/libmobileglues.so",
+            launcherComponentsDir = components
+        )
+
+        val patcher = File(components, "MioLibPatcher.jar").absolutePath
+        assertTrue(
+            "the agent jar must be a -javaagent",
+            spec.jvmArgs.any { it == "-javaagent:$patcher" }
+        )
+        val cpIndex = spec.jvmArgs.indexOf("-cp")
+        assertTrue("classpath flag expected", cpIndex >= 0)
+        val cpEntries = spec.jvmArgs[cpIndex + 1].split(File.pathSeparator)
+        assertTrue(
+            "the agent jar must ALSO be on the game classpath, otherwise Knot cannot " +
+                "resolve the agent's helper classes",
+            cpEntries.contains(patcher)
+        )
+    }
+
+    @Test
     fun `zink renderer emits the Kopper Zink Mesa-over-Vulkan contract`() {
         val account = Account(
             id = "acc-1",
