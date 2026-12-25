@@ -205,10 +205,16 @@ object ModHealthScanner {
      * first numeric run in the name, compared as a dotted version.
      */
     private fun versionScore(fileName: String): Long {
-        val base = fileName.substringBeforeLast('.').lowercase().replace('_', '.').replace('-', '.')
-        val numbers = base.split('.').filter { it.isNotEmpty() && it.all(Char::isDigit) }
+        val base = fileName.substringBeforeLast('.').lowercase()
+        // The mod's own version starts at the first digit and ends at the
+        // Minecraft-version suffix ("+mc1.21.1", "+1.21.1") — that suffix must
+        // not enter the comparison, or 0.6.9+mc1.21.1 and 0.6.13+mc1.21.1 both
+        // score as "0.6.<mc minor>" and the wrong jar survives.
+        val fromFirstDigit = base.dropWhile { !it.isDigit() }
+        val core = fromFirstDigit.substringBefore('+').substringBefore("mc")
+        val numbers = core.split('.', '-', '_')
+            .filter { it.isNotEmpty() && it.all(Char::isDigit) }
         if (numbers.isEmpty()) return 0
-        // First three groups as a sortable integer: 0.6.13 → 6*10^8+13 ...
         val major = numbers.getOrNull(0)?.take(3)?.toLongOrNull() ?: 0
         val minor = numbers.getOrNull(1)?.take(3)?.toLongOrNull() ?: 0
         val patch = numbers.getOrNull(2)?.take(3)?.toLongOrNull() ?: 0

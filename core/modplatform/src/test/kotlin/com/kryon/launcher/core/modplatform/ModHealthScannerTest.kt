@@ -30,6 +30,22 @@ class ModHealthScannerTest {
     }
 
     @Test
+    fun `the newest jar wins even when the minecraft suffix shares digits`() {
+        // 0.6.10 must beat 0.6.9 numerically, and the +mc1.21.1 suffix must not
+        // leak into the comparison (it used to make both score as 0.6.21).
+        val issues = ModHealthScanner.scan(
+            mods = listOf(
+                jar("sodium-fabric-0.6.9+mc1.21.1.jar"),
+                jar("sodium-fabric-0.6.10+mc1.21.1.jar"),
+                jar("fabric-api-0.115.1+1.21.1.jar")
+            ),
+            loader = ModLoader.FABRIC
+        )
+        val dup = issues.first { it.title.contains("Two copies") }
+        assertEquals(listOf("sodium-fabric-0.6.9+mc1.21.1.jar"), dup.disableFileNames)
+    }
+
+    @Test
     fun `different mods with version numbers are not treated as duplicates`() {
         val issues = ModHealthScanner.scan(
             mods = listOf(
