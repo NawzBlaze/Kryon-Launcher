@@ -24,6 +24,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -116,7 +118,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1319,13 +1323,17 @@ fun BoxScope.BedrockHudEditorPanel(
         onUpdateLayout(layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to updated)))
     }
 
+    // Anchored to the BOTTOM: the sheet used to sit at the top and cover the
+    // controls it exists to let you move (top bar, jump/attack cluster). The
+    // top ~60% of the screen now always belongs to the HUD, and "Hide"
+    // collapses the sheet to its header when you only want to drag elements.
     Column(
         modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 48.dp, start = 12.dp, end = 12.dp)
-            .fillMaxWidth(0.92f)
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 14.dp, start = 12.dp, end = 12.dp)
+            .fillMaxWidth(0.94f)
             .widthIn(max = 560.dp)
-            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55).dp)
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.42).dp)
     ) {
         Surface(
             color = HudPalette.InkPanelAltF2,
@@ -1725,7 +1733,24 @@ private fun HudSliderRow(
     steps: Int = 0,
     onValueChange: (Float) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
+    val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
+    // The drag lambda outlives recompositions, so it must call the newest
+    // callback or it would keep writing a stale layout snapshot while dragged.
+    val latestOnChange by rememberUpdatedState(onValueChange)
+
+    fun emitFromX(x: Float, width: Float) {
+        if (width <= 0f) return
+        val raw = (x / width).coerceIn(0f, 1f)
+        var snapped = range.start + span * raw
+        if (steps > 0) {
+            val stepSize = span / (steps + 1)
+            snapped = range.start + Math.round((snapped - range.start) / stepSize) * stepSize
+        }
+        latestOnChange(snapped.coerceIn(range.start, range.endInclusive))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1741,23 +1766,53 @@ private fun HudSliderRow(
                 text = valueText,
                 color = HudPalette.Mint,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
             )
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            steps = steps,
-            colors = SliderDefaults.colors(
-                thumbColor = HudPalette.Mint,
-                activeTrackColor = HudPalette.Emerald,
-                inactiveTrackColor = HudPalette.Slate800,
-                activeTickColor = HudPalette.Mint,
-                inactiveTickColor = HudPalette.Slate500
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+        // Drawn by hand so no Material theme colour can leak in: one 34 dp
+        // touch strip, a 10 dp track, a mint fill and a white thumb.
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .pointerInput(range, steps) {
+                    detectTapGestures { offset -> emitFromX(offset.x, size.width.toFloat()) }
+                }
+                .pointerInput(range, steps) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        emitFromX(change.position.x, size.width.toFloat())
+                    }
+                }
+        ) {
+            val trackHeight = 10.dp.toPx()
+            val radius = trackHeight / 2f
+            val centerY = size.height / 2f
+            drawRoundRect(
+                color = Color(0xFF131C29),
+                topLeft = Offset(0f, centerY - radius),
+                size = Size(size.width, trackHeight),
+                cornerRadius = CornerRadius(radius, radius)
+            )
+            drawRoundRect(
+                color = HudPalette.Emerald,
+                topLeft = Offset(0f, centerY - radius),
+                size = Size((size.width * fraction).coerceAtLeast(trackHeight), trackHeight),
+                cornerRadius = CornerRadius(radius, radius)
+            )
+            val thumbX = (size.width * fraction).coerceIn(0f, size.width)
+            drawCircle(
+                color = HudPalette.Mint.copy(alpha = 0.22f),
+                radius = 13.dp.toPx(),
+                center = Offset(thumbX, centerY)
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 8.dp.toPx(),
+                center = Offset(thumbX, centerY)
+            )
+        }
     }
 }
 
