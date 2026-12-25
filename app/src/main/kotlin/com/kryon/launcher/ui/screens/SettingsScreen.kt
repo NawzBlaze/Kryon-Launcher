@@ -82,6 +82,7 @@ fun SettingsScreen(
     onUpdateSfpew: (Boolean) -> Unit = {},
     onUpdateGuiScale: (Int) -> Unit,
     onUpdateRenderDistance: (Int) -> Unit,
+    onApplyShaderFpsPreset: () -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
     onToggleDynamicResolution: (Boolean) -> Unit,
@@ -681,6 +682,22 @@ fun SettingsScreen(
                         onValueChangeFinished = { onUpdateRenderDistance(renderDistance.roundToInt()) },
                         valueRange = 2f..16f,
                         steps = 13
+                    )
+                    OutlinedButton(
+                        onClick = onApplyShaderFpsPreset,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Apply frames-first shader preset (35% scale, 2 chunks)")
+                    }
+                    Text(
+                        "Shaders cost 3-5x more than vanilla on a mobile GPU: an Adreno 618 runs a " +
+                            "heavy pack at ~10 FPS whatever the settings. This preset gives the " +
+                            "cheapest shadow profile plus a 35% render scale — expect 35-50 FPS with a " +
+                            "light pack (MakeUp UltraFast, Sildur's Basic, Chocapic Very Low) and " +
+                            "around 20 with a heavy one. A small interface is the trade: the GUI " +
+                            "cannot stay large while the world renders at a third of the panel.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     // P0-C 7.1: boost mods auto-install on the first Fabric launch by
                     // default; this is the opt-out. Saved immediately per profile.

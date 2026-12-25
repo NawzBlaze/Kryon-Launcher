@@ -28,7 +28,15 @@ object ShaderMobileTuner {
         instanceDir: File,
         cpuCores: Int,
         minecraftVersion: String? = null,
-        totalRamMb: Int? = null
+        totalRamMb: Int? = null,
+        /**
+         * FPS-first shader session: the profile's render scale is low enough
+         * that the player has already chosen frames over fidelity, so the
+         * cheapest shader profile applies regardless of how much RAM the phone
+         * has. A 6 GB phone still cannot afford a full shadow pass on a
+         * mid-range GPU — RAM is not the limit, the GPU is.
+         */
+        forceLowest: Boolean = false
     ) {
         // Field report: shaders on 2-4 GB phones sat at 5-7 FPS. Every shader-pass
         // pixel and chunk has to be cut on those devices.
@@ -36,8 +44,8 @@ object ShaderMobileTuner {
         // the regular low-end profile, so world budget and shadow passes drop again.
         // 4.2-6 GB = mid: shadow-pass geometry is still the top cost, so shadows step
         // down one level while everything else keeps the default mobile profile.
-        val lowEnd = totalRamMb != null && totalRamMb <= 4200
-        val ultraLow = totalRamMb != null && totalRamMb <= 2600
+        val lowEnd = forceLowest || (totalRamMb != null && totalRamMb <= 4200)
+        val ultraLow = forceLowest || (totalRamMb != null && totalRamMb <= 2600)
         val midRange = totalRamMb != null && totalRamMb <= 6000 && !lowEnd
         val configDir = File(instanceDir, "config").apply { mkdirs() }
         tuneModernFix(configDir)
@@ -75,10 +83,15 @@ object ShaderMobileTuner {
                 // shared 3-chunk floor from the tier tuner.
                 "simulationDistance" to
                     maxOf(viewDistance, PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE).toString(),
-                "entityDistanceScaling" to "0.5",
+                "entityDistanceScaling" to if (ultraLow) "0.35" else "0.5",
                 "particles" to "2",
                 "entityShadows" to "false"
             )
+            if (ultraLow) {
+                // Clouds are a full extra translucent pass under a shader pack.
+                overrides["renderClouds"] = "false"
+                overrides["entityDistanceScaling"] = "0.35"
+            }
             if (lowEnd) {
                 // Vanilla graphics barely show through a shader pack, and fast
                 // leaves/water skip the translucent mesh pass — free frames on
