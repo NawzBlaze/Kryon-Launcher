@@ -59,6 +59,24 @@ object ShaderMobileTuner {
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically.
         tuneAllShaderPacks(shaderpacksDir, activePack, lowEnd, ultraLow, midRange)
+        if (!activePack.isNullOrBlank()) {
+            // The single biggest lever under a shader pack is the pack's own
+            // quality profile: its "Very Low"/"Potato" presets keep the colour
+            // grading, water and lighting while dropping the volumetric work and
+            // long shadows that cost most of the frame. Runs last so the option
+            // file it edits is the one the cap pass above produced.
+            runCatching {
+                ShaderPackProfileTuner.apply(
+                    instanceDir,
+                    activePack,
+                    if (lowEnd || ultraLow) {
+                        ShaderPackProfileTuner.LOW_END
+                    } else {
+                        ShaderPackProfileTuner.MID_END
+                    }
+                )
+            }
+        }
     }
 
     private fun tuneOptionsForActiveShaders(
@@ -71,26 +89,38 @@ object ShaderMobileTuner {
         if (!optionsFile.isFile) return
         runCatching {
             val lines = optionsFile.readLines().toMutableList()
+            // Research (2026-12): under a shader pack the *profile* and the
+            // shadow pass dominate cost; render distance is the lever that
+            // destroys the view. 2-3 chunks looked like a dead world on the
+            // field unit, so the distance stays playable and the pack's own
+            // lowest profile does the work instead.
             val viewDistance = when {
-                ultraLow -> 2
-                lowEnd -> 3
-                else -> 4
+                ultraLow -> 4
+                lowEnd -> 5
+                else -> 6
             }
             val overrides = mutableMapOf(
                 "renderDistance" to viewDistance.toString(),
-                // Sim distance follows the view distance and never exceeds it (a
-                // shader session must not tick chunks it cannot draw), with the
+                // Sim distance trails the view distance by one (a shader session
+                // must not tick chunks it cannot draw) and never goes below the
                 // shared 3-chunk floor from the tier tuner.
-                "simulationDistance" to
-                    maxOf(viewDistance, PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE).toString(),
-                "entityDistanceScaling" to if (ultraLow) "0.35" else "0.5",
+                "simulationDistance" to maxOf(
+                    PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE,
+                    minOf(viewDistance, viewDistance - 1)
+                ).toString(),
+                "entityDistanceScaling" to when {
+                    ultraLow -> "0.5"
+                    lowEnd -> "0.6"
+                    else -> "0.8"
+                },
                 "particles" to "2",
                 "entityShadows" to "false"
             )
             if (ultraLow) {
-                // Clouds are a full extra translucent pass under a shader pack.
+                // Only the cheapest tier gives up clouds: they are a whole extra
+                // translucent pass, but losing them is exactly the kind of visual
+                // cut the mid profile is supposed to avoid.
                 overrides["renderClouds"] = "false"
-                overrides["entityDistanceScaling"] = "0.35"
             }
             if (lowEnd) {
                 // Vanilla graphics barely show through a shader pack, and fast

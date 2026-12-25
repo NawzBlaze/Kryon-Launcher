@@ -1132,7 +1132,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // distance to 4 while a shader pack is on — disabling shaders later restores
         // the configured value because it is re-written from settings every launch.
         val renderDistance = if (ShaderMobileTuner.hasActiveShaderPack(instanceDir)) {
-            minOf(settings.renderDistance.coerceIn(2, 16), 4)
+            // 6, not 4: under a shader pack the pack's own profile carries the
+            // performance, and clamping the world to 4 chunks was the ugliest
+            // part of the old shader path.
+            minOf(settings.renderDistance.coerceIn(2, 16), 6)
         } else {
             settings.renderDistance.coerceIn(2, 16)
         }
@@ -1478,10 +1481,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Frames-first shader preset: 35% render scale and render distance 2 with the
-     * cheapest shader profile. This is the honest ceiling for a mid-range mobile
-     * GPU under a shader pack — 60 FPS in shaders is not physically available on
-     * an Adreno 618, and pretending otherwise only wastes the player's evening.
+     * Shader preset that spends the frame budget where the eye notices it:
+     * a 55% render scale (the single biggest FPS lever that does not delete
+     * scenery), 6-chunk render distance, and the pack's own lowest profile that
+     * still has shadows. The world stays a world.
      */
     fun applyShaderFpsPreset() {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
@@ -1489,17 +1492,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val updated = current.copy(
                     settings = current.settings.copy(
-                        resolutionScalePercent = 35,
-                        renderDistance = 2
+                        resolutionScalePercent = 55,
+                        renderDistance = 6
                     )
                 )
                 app.instanceManager.saveInstance(updated)
                 _uiState.update {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
-                        statusBanner = "Frames-first shader preset applied: 35% render scale, 2-chunk " +
-                            "render distance, cheapest shadow profile. Expect 35-50 FPS with a light " +
-                            "pack on this GPU; a heavy pack will still sit near 20."
+                        statusBanner = "Shader preset applied: 55% render scale, 6-chunk render distance, " +
+                            "and the pack's own lowest shadow-bearing profile at next launch."
                     )
                 }
             }
