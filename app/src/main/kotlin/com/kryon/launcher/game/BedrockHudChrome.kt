@@ -3,6 +3,7 @@ package com.kryon.launcher.game
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -88,6 +89,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -117,6 +119,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -262,6 +265,7 @@ fun GameBootOverlay(
     onShowLogs: () -> Unit,
     onExit: () -> Unit
 ) {
+    // Honest clock: whole seconds actually spent on this screen.
     var elapsedSec by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -275,53 +279,65 @@ fun GameBootOverlay(
     LaunchedEffect(Unit) { fadeIn = true }
     val alpha by animateFloatAsState(
         targetValue = if (fadeIn) 1f else 0f,
-        animationSpec = tween(durationMillis = 350),
+        animationSpec = tween(durationMillis = 320),
         label = "bootFadeIn"
     )
 
     val stageIndex = remember(bootStage) { bootStageIndex(bootStage) }
-
-    // The active stage's shimmer: a light band sweeping the active segment
-    // of the bar. It signals "working" without claiming how far along.
-    val transition = rememberInfiniteTransition(label = "bootShimmer")
-    val shimmer by transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing)
-        ),
-        label = "activeStageShimmer"
-    )
-    val spin by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing)
-        ),
-        label = "activeStageSpin"
-    )
-    val spinAlpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "activeDotPulse"
-    )
-
-    // Time spent in the current stage, so a long JVM wait reads as honest
-    // progress ("Starting Java · 0:14") instead of a static spinner.
     var stageEnteredAtSec by remember { mutableStateOf(0) }
     LaunchedEffect(stageIndex) { stageEnteredAtSec = elapsedSec }
+    val stageSeconds = (elapsedSec - stageEnteredAtSec).coerceAtLeast(0)
 
     var tipIndex by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(8000L)
+            delay(9000L)
             tipIndex = (tipIndex + 1) % BOOT_TIPS.size
         }
     }
+
+    // Every value below drives either a LAYER TRANSFORM or a BRUSH. No
+    // per-frame Canvas drawing happens anywhere on this screen: the v1.0.3
+    // crash was a main-thread draw exception from an animated full-screen
+    // Canvas, so the motion here is graphicsLayer rotations, brush offsets and
+    // Material's own indicator — all hardware-cheap and crash-proof.
+    val anim = rememberInfiniteTransition(label = "bootAnim")
+    val ringSpin by anim.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 2600, easing = LinearEasing)),
+        label = "ringSpin"
+    )
+    val halo by anim.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "halo"
+    )
+    val nodePulse by anim.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.10f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "nodePulse"
+    )
+    val shimmer by anim.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1900, easing = LinearEasing)),
+        label = "shimmer"
+    )
+    val sweepX by anim.animateFloat(
+        initialValue = -1.2f,
+        targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 4600, easing = LinearEasing)),
+        label = "sweep"
+    )
 
     Box(
         modifier = Modifier
@@ -333,7 +349,7 @@ fun GameBootOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.weight(1f))
@@ -342,422 +358,31 @@ fun GameBootOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Brand hero: logo with a soft glow ring, wordmark, instance.
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Breathing halo: a soft emerald ring behind the logo
-                    // that pulses gently, so the wait never reads as frozen.
-                    val halo by transition.animateFloat(
-                        initialValue = 0.25f,
-                        targetValue = 0.7f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1800, easing = LinearEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "bootLogoHalo"
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(92.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(88.dp)
-                                .alpha(halo)
-                                .clip(RoundedCornerShape(26.dp))
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color(0xFF10B981).copy(alpha = 0.35f),
-                                            Color.Transparent
-                                        )
-                                    )
-                                )
-                        )
-                        Image(
-                            painter = painterResource(id = R.drawable.kryon_brand_logo),
-                            contentDescription = "Kryon",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(72.dp)
-                                .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
-                                .clip(RoundedCornerShape(20.dp))
-                                .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
-                        )
-                    }
-                    Text(
-                        text = "K R Y O N",
-                        color = HudPalette.TextMuted,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 5.sp
-                    )
-                    Text(
-                        text = instanceName.ifBlank { "Minecraft: Java Edition" },
-                        color = HudPalette.TextPrimary,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = HudPalette.InkPanelAlt99,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.border(1.dp, HudPalette.Slate800, RoundedCornerShape(999.dp))
-                        ) {
-                            Text(
-                                text = "Minecraft $minecraftVersion",
-                                color = HudPalette.TextSoft,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        Surface(
-                            color = Color(0xFF10B981).copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(999.dp))
-                        ) {
-                            Text(
-                                text = rendererName,
-                                color = HudPalette.Mint,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Stage timeline — the only progress shown is real.
-                // Light sweep: a soft diagonal band gliding across the
-                // card once every few seconds — pure Brush animation.
-                val sweepX by transition.animateFloat(
-                    initialValue = -1.2f,
-                    targetValue = 1.2f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 4200, easing = LinearEasing)
-                    ),
-                    label = "bootCardSweep"
+                BootOrbitHero(
+                    instanceName = instanceName,
+                    minecraftVersion = minecraftVersion,
+                    rendererName = rendererName,
+                    spin = ringSpin,
+                    halo = halo
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                ) {
-                    Surface(
-                        color = HudPalette.InkSurface,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(20.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                        BOOT_STAGE_DEFS.forEachIndexed { index, def ->
-                            val state = when {
-                                index < stageIndex -> BootStageState.DONE
-                                index == stageIndex -> BootStageState.ACTIVE
-                                else -> BootStageState.PENDING
-                            }
-                            // Staggered entrance: rows cascade in once, so the
-                            // checklist feels alive instead of static.
-                            AnimatedVisibility(
-                                visible = true,
-                                enter = (fadeIn(tween(350, delayMillis = index * 120)) +
-                                    slideInVertically(tween(350, delayMillis = index * 120)) { it / 3 })
-                            ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(36.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .then(
-                                                when (state) {
-                                                    BootStageState.DONE ->
-                                                        Modifier.background(HudPalette.Emerald)
-                                                    BootStageState.ACTIVE ->
-                                                        Modifier
-                                                            .background(HudPalette.InkPanelAlt99)
-                                                            .border(1.5.dp, HudPalette.Mint, CircleShape)
-                                                    BootStageState.PENDING ->
-                                                        Modifier
-                                                            .background(HudPalette.InkPanelAlt99)
-                                                            .border(1.dp, HudPalette.Slate800, CircleShape)
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        when (state) {
-                                            BootStageState.DONE ->
-                                                Icon(
-                                                    Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            BootStageState.ACTIVE -> {
-                                                // Rotating icon, not a Canvas: the boot
-                                                // screen draws under a long JVM load and
-                                                // a per-frame Canvas redraw was a crash
-                                                // suspect on the field unit. The
-                                                // infinite transition already drives
-                                                // `spin` — the modifier just rotates.
-                                                Icon(
-                                                    Icons.Default.Refresh,
-                                                    contentDescription = null,
-                                                    tint = HudPalette.Mint,
-                                                    modifier = Modifier
-                                                        .size(20.dp)
-                                                        .rotate(spin)
-                                                )
-                                            }
-                                            BootStageState.PENDING ->
-                                                Text(
-                                                    text = "${index + 1}",
-                                                    color = HudPalette.Slate500,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                        }
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = def.title,
-                                        color = when (state) {
-                                            BootStageState.DONE -> HudPalette.TextMuted
-                                            BootStageState.ACTIVE -> HudPalette.TextPrimary
-                                            BootStageState.PENDING -> HudPalette.Slate500
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (state == BootStageState.ACTIVE) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                    Text(
-                                        text = if (state == BootStageState.ACTIVE && bootStage.isNotBlank()) {
-                                            bootStage
-                                        } else if (state == BootStageState.DONE) {
-                                            "Done"
-                                        } else {
-                                            def.descriptor
-                                        },
-                                        color = HudPalette.Slate400,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (state == BootStageState.ACTIVE) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .alpha(spinAlpha)
-                                                .clip(CircleShape)
-                                                .background(HudPalette.Mint)
-                                        )
-                                        Text(
-                                            text = "Working… ${elapsedSec - stageEnteredAtSec}s",
-                                            color = HudPalette.Mint,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-                            if (index < BOOT_STAGE_DEFS.lastIndex) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(start = 17.dp)
-                                        .width(2.dp)
-                                        .height(8.dp)
-                                        .background(
-                                            if (index < stageIndex) HudPalette.Emerald else HudPalette.Slate800
-                                        )
-                                )
-                            }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        // Honest progress: completed stages fill the bar; the
-                        // active stage shows only a sweeping shimmer.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(HudPalette.Slate800)
-                        ) {
-                            val completedFraction = stageIndex.toFloat() / BOOT_STAGE_DEFS.size
-                            if (completedFraction > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(completedFraction)
-                                        .fillMaxHeight()
-                                        .background(HudPalette.Emerald)
-                                )
-                            }
-                            if (stageIndex < BOOT_STAGE_DEFS.size) {
-                                val segment = 1f / BOOT_STAGE_DEFS.size
-                                val sweep = (shimmer * 0.5f + 0.5f) * segment
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth((completedFraction + sweep).coerceIn(0f, 1f))
-                                        .fillMaxHeight()
-                                        .alpha(0.35f)
-                                        .background(HudPalette.Mint)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Elapsed  $elapsedFormatted",
-                                color = HudPalette.Slate400,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                text = "Stage ${stageIndex + 1} of ${BOOT_STAGE_DEFS.size}",
-                                color = HudPalette.Slate400,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(0.10f)
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color(0xFF6EE7B7),
-                                        Color.Transparent
-                                    ),
-                                    startX = sweepX * 460f,
-                                    endX = sweepX * 460f + 220f
-                                )
-                            )
-                    )
-                    }
-                }
-
-                // Live output: the last real log lines, so the wait shows work.
+                BootPhaseHeader(
+                    stageIndex = stageIndex,
+                    bootStage = bootStage,
+                    stageSeconds = stageSeconds
+                )
+                BootStageCard(
+                    stageIndex = stageIndex,
+                    bootStage = bootStage,
+                    elapsedFormatted = elapsedFormatted,
+                    stageSeconds = stageSeconds,
+                    shimmer = shimmer,
+                    nodePulse = nodePulse,
+                    sweepX = sweepX
+                )
                 if (logTail.isNotEmpty()) {
-                    Surface(
-                        color = HudPalette.InkPanelAlt99,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(16.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.Terminal,
-                                    contentDescription = null,
-                                    tint = HudPalette.Mint,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "LIVE OUTPUT",
-                                    color = HudPalette.Mint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.2.sp
-                                )
-                            }
-                            logTail.takeLast(3).forEach { line ->
-                                Text(
-                                    text = line,
-                                    color = HudPalette.TextSoft,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    BootLiveOutput(logTail)
                 }
-
-                // While-you-wait tips: real features, rotating slowly.
-                Surface(
-                    color = HudPalette.InkPanelAlt99,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            Icons.Default.Lightbulb,
-                            contentDescription = null,
-                            tint = HudPalette.Amber,
-                            modifier = Modifier.size(18.dp).padding(top = 1.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = "DID YOU KNOW",
-                                color = HudPalette.Amber,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp
-                            )
-                            AnimatedContent(
-                                targetState = tipIndex,
-                                transitionSpec = {
-                                    (fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 2 }) togetherWith
-                                        (fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 2 })
-                                },
-                                label = "bootTip"
-                            ) { index ->
-                                Text(
-                                    text = BOOT_TIPS[index],
-                                    color = HudPalette.TextSoft,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
+                BootTip(tipIndex)
             }
             Spacer(Modifier.weight(1f))
             Row(
@@ -792,6 +417,466 @@ fun GameBootOverlay(
                         Icon(Icons.Default.Close, contentDescription = null, tint = HudPalette.RoseTint, modifier = Modifier.size(18.dp))
                         Text("Cancel", color = HudPalette.RoseTint, fontWeight = FontWeight.SemiBold)
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Brand hero with an orbit ring that actually revolves.
+ *
+ * The ring is a sweep-gradient box inside a graphicsLayer rotation, masked by
+ * a backdrop-coloured inner circle — one layer transform per frame and zero
+ * draw calls for the gradient itself. It reads as the "spinner" the reference
+ * loading animations use, but it wraps the logo instead of replacing the
+ * progress information underneath.
+ */
+@Composable
+private fun BootOrbitHero(
+    instanceName: String,
+    minecraftVersion: String,
+    rendererName: String,
+    spin: Float,
+    halo: Float
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(112.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(108.dp)
+                    .alpha(halo)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF10B981).copy(alpha = 0.42f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .size(108.dp)
+                    .graphicsLayer { rotationZ = spin }
+                    .clip(CircleShape)
+                    .background(
+                        Brush.sweepGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0xFF6EE7B7),
+                                HudPalette.Mint,
+                                Color.Transparent,
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            // Punch the middle out so the sweep reads as a thin orbit ring.
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .clip(CircleShape)
+                    .background(HudPalette.InkVoid)
+            )
+            Image(
+                painter = painterResource(id = R.drawable.kryon_brand_logo),
+                contentDescription = "Kryon",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(72.dp)
+                    .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF10B981).copy(alpha = 0.35f))
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(1.5.dp, HudPalette.Mint66, RoundedCornerShape(20.dp))
+            )
+        }
+        Text(
+            text = "K R Y O N",
+            color = HudPalette.TextMuted,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 5.sp
+        )
+        Text(
+            text = instanceName.ifBlank { "Minecraft: Java Edition" },
+            color = HudPalette.TextPrimary,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = HudPalette.InkPanelAlt99,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.border(1.dp, HudPalette.Slate800, RoundedCornerShape(999.dp))
+            ) {
+                Text(
+                    text = "Minecraft $minecraftVersion",
+                    color = HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Surface(
+                color = Color(0xFF10B981).copy(alpha = 0.12f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+            ) {
+                Text(
+                    text = rendererName,
+                    color = HudPalette.Mint,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+/** What is happening right now, in the launch's own words. */
+@Composable
+private fun BootPhaseHeader(stageIndex: Int, bootStage: String, stageSeconds: Int) {
+    val def = BOOT_STAGE_DEFS.getOrNull(stageIndex)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = (def?.title ?: "Preparing").uppercase(),
+            color = HudPalette.Mint,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 3.sp
+        )
+        Text(
+            text = bootStage.ifBlank { def?.descriptor.orEmpty() },
+            color = HudPalette.TextSoft,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${stageSeconds}s in this stage",
+            color = HudPalette.Slate400,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+/** Real stage checklist: completed nodes fill, the active one spins. */
+@Composable
+private fun BootStageCard(
+    stageIndex: Int,
+    bootStage: String,
+    elapsedFormatted: String,
+    stageSeconds: Int,
+    shimmer: Float,
+    nodePulse: Float,
+    sweepX: Float
+) {
+    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
+        Surface(
+            color = HudPalette.InkSurface,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, HudPalette.Slate800, RoundedCornerShape(20.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                BOOT_STAGE_DEFS.forEachIndexed { index, def ->
+                    val state = when {
+                        index < stageIndex -> BootStageState.DONE
+                        index == stageIndex -> BootStageState.ACTIVE
+                        else -> BootStageState.PENDING
+                    }
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = (fadeIn(tween(320, delayMillis = index * 110)) +
+                            slideInVertically(tween(320, delayMillis = index * 110)) { it / 3 })
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when (state) {
+                                        BootStageState.DONE -> Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(HudPalette.Emerald),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        BootStageState.ACTIVE -> CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .scale(nodePulse),
+                                            color = HudPalette.Mint,
+                                            trackColor = HudPalette.Slate800,
+                                            strokeWidth = 2.5.dp
+                                        )
+                                        BootStageState.PENDING -> Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(HudPalette.InkPanelAlt99)
+                                                .border(1.dp, HudPalette.Slate800, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${index + 1}",
+                                                color = HudPalette.Slate500,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = def.title,
+                                        color = when (state) {
+                                            BootStageState.DONE -> HudPalette.TextMuted
+                                            BootStageState.ACTIVE -> HudPalette.TextPrimary
+                                            BootStageState.PENDING -> HudPalette.Slate500
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (state == BootStageState.ACTIVE) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        text = when (state) {
+                                            BootStageState.ACTIVE -> def.descriptor
+                                            BootStageState.DONE -> "Done"
+                                            BootStageState.PENDING -> def.descriptor
+                                        },
+                                        color = HudPalette.Slate400,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (state == BootStageState.ACTIVE) {
+                                    Text(
+                                        text = "${stageSeconds}s",
+                                        color = HudPalette.Mint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                            if (index < BOOT_STAGE_DEFS.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = 15.dp)
+                                        .width(2.dp)
+                                        .height(8.dp)
+                                        .background(
+                                            if (index < stageIndex) HudPalette.Emerald else HudPalette.Slate800
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                // Honest progress bar: completed stages fill it; the active
+                // stage adds only a sweeping highlight.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(HudPalette.Slate800)
+                ) {
+                    val completedFraction = stageIndex.toFloat() / BOOT_STAGE_DEFS.size
+                    if (completedFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(completedFraction)
+                                .fillMaxHeight()
+                                .background(HudPalette.Emerald)
+                        )
+                    }
+                    if (stageIndex < BOOT_STAGE_DEFS.size) {
+                        val segment = 1f / BOOT_STAGE_DEFS.size
+                        val sweep = (shimmer * 0.5f + 0.5f) * segment
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((completedFraction + sweep).coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .alpha(0.35f)
+                                .background(HudPalette.Mint)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Elapsed  $elapsedFormatted",
+                        color = HudPalette.Slate400,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "Stage ${stageIndex + 1} of ${BOOT_STAGE_DEFS.size}",
+                        color = HudPalette.Slate400,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+        // Slow diagonal light sweep across the card — a brush offset, nothing
+        // else, so it costs the same as a static gradient.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.10f)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFF6EE7B7),
+                            Color.Transparent
+                        ),
+                        startX = sweepX * 460f,
+                        endX = sweepX * 460f + 220f
+                    )
+                )
+        )
+    }
+}
+
+/** The last real log lines, so a long JVM wait shows live work. */
+@Composable
+private fun BootLiveOutput(logTail: List<String>) {
+    Surface(
+        color = HudPalette.InkPanelAlt99,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(16.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Terminal,
+                    contentDescription = null,
+                    tint = HudPalette.Mint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "LIVE OUTPUT",
+                    color = HudPalette.Mint,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+            }
+            AnimatedContent(
+                targetState = logTail.takeLast(3),
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                label = "bootLogTail"
+            ) { lines ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    lines.forEach { line ->
+                        Text(
+                            text = line,
+                            color = HudPalette.TextSoft,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BootTip(tipIndex: Int) {
+    Surface(
+        color = HudPalette.InkPanelAlt99,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                Icons.Default.Lightbulb,
+                contentDescription = null,
+                tint = HudPalette.Amber,
+                modifier = Modifier.size(18.dp).padding(top = 1.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "DID YOU KNOW",
+                    color = HudPalette.Amber,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                AnimatedContent(
+                    targetState = tipIndex,
+                    transitionSpec = {
+                        (fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 2 }) togetherWith
+                            (fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 2 })
+                    },
+                    label = "bootTip"
+                ) { index ->
+                    Text(
+                        text = BOOT_TIPS[index],
+                        color = HudPalette.TextSoft,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
