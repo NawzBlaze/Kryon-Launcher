@@ -26,7 +26,14 @@ import java.io.File
  */
 object SodiumMobileProfile {
 
-    const val RENDER_AHEAD_LIMIT = 1
+    /**
+     * Sodium's own default. The profile used to write 1, which forces the
+     * render thread to wait for chunk uploads far more often — cheap when the
+     * world is already built, but the direct cause of the sudden 70 → 30 FPS
+     * collapses while walking into new terrain. 3 lets the builder stay ahead
+     * so uploads land in bursts instead of stalling frames.
+     */
+    const val RENDER_AHEAD_LIMIT = 3
 
     /** Keys written into Sodium's `performance` object, in write order. */
     private fun desired(cpuCores: Int) = linkedMapOf(
@@ -46,7 +53,16 @@ object SodiumMobileProfile {
      * for big-core headroom, never more.
      */
     fun chunkBuilderThreads(cpuCores: Int): Int = when {
-        cpuCores >= 12 -> 3
+        // Sodium's `auto` = physical cores, which on big.LITTLE piles workers
+        // onto the little cores and starves the big one. But 2 (the value the
+        // phone modpacks ship for 4-6 GB devices) is too few on an 8-core
+        // entry chip: chunk meshing then takes minutes to catch up after
+        // entering a world, which reads as "20 FPS for a while, then it
+        // suddenly flies". Half the cores is the balance — enough to build
+        // terrain at a playable rate, few enough to leave the big core free
+        // for the game tick.
+        cpuCores >= 8 -> 4
+        cpuCores >= 6 -> 3
         else -> 2
     }
 

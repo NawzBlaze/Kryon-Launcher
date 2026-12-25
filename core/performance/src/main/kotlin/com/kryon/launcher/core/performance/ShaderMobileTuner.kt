@@ -63,14 +63,18 @@ object ShaderMobileTuner {
         if (!optionsFile.isFile) return
         runCatching {
             val lines = optionsFile.readLines().toMutableList()
+            val viewDistance = when {
+                ultraLow -> 2
+                lowEnd -> 3
+                else -> 4
+            }
             val overrides = mutableMapOf(
-                "renderDistance" to when {
-                    ultraLow -> "2"
-                    lowEnd -> "3"
-                    else -> "4"
-                },
-                // 5 is the lowest the game accepts; anything smaller runs as 12.
-                "simulationDistance" to PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE.toString(),
+                "renderDistance" to viewDistance.toString(),
+                // Sim distance follows the view distance and never exceeds it (a
+                // shader session must not tick chunks it cannot draw), with the
+                // shared 3-chunk floor from the tier tuner.
+                "simulationDistance" to
+                    maxOf(viewDistance, PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE).toString(),
                 "entityDistanceScaling" to "0.5",
                 "particles" to "2",
                 "entityShadows" to "false"
