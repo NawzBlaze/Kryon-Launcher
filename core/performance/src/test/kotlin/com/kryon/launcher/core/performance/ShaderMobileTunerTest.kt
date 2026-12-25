@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.performance
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -74,6 +75,20 @@ class ShaderMobileTunerTest {
             options.contains("entityDistanceScaling:0.8"))
         assertTrue("chunk rebuilds must not pre-empt frames on 1.21.1",
             options.contains("prioritizeChunkUpdates:0"))
+    }
+
+    @Test
+    fun `revert only deletes option files this launcher wrote`() {
+        val dir = tempFolder.newFolder("revert-instance")
+        val packs = File(dir, "shaderpacks").apply { mkdirs() }
+        val ours = File(packs, "complementary.zip.txt")
+            .apply { writeText("# Kryon Mobile Extreme-FPS Shader Profile\nSHADOW_RES=384\n") }
+        val players = File(packs, "bsl.zip.txt").apply { writeText("SHADOW_RES=2048\n") }
+
+        assertEquals(1, ShaderMobileTuner.revertKryonShaderOverrides(dir))
+        assertFalse("our generated file must be gone", ours.exists())
+        assertTrue("a player-edited file must survive", players.exists())
+        assertEquals("second pass is a no-op", 0, ShaderMobileTuner.revertKryonShaderOverrides(dir))
     }
 
     @Test

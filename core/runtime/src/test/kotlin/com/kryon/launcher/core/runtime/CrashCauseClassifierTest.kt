@@ -72,6 +72,18 @@ class CrashCauseClassifierTest {
     }
 
     @Test
+    fun `a log that simply stops is a silent death, not an unknown`() {
+        val report = """
+            === Kryon: ${CrashCauseClassifier.NO_JAVA_EXCEPTION_MARKER} ===
+            The log stops at: [00:22:28] [Datafixer Bootstrap #0/INFO]: 313 Datafixer optimizations took 4549 milliseconds
+            No Java exception was printed, so the JVM was terminated from outside.
+        """.trimIndent()
+        val cause = CrashCauseClassifier.causeOf(report)
+        assertEquals(CrashCauseClassifier.Cause.SILENT_DEATH, cause)
+        assertTrue(CrashCauseClassifier.explain(cause).contains("killed from"))
+    }
+
+    @Test
     fun `unknown text gets no invented diagnosis`() {
         val cause = CrashCauseClassifier.causeOf("Description: Something unexpected\nat foo.Bar(Bar.java:1)")
         assertEquals(CrashCauseClassifier.Cause.UNKNOWN, cause)

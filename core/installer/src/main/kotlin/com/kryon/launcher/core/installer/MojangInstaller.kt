@@ -8,6 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -21,6 +24,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class MojangInstaller(
     private val gameDataRoot: File,
@@ -209,34 +213,114 @@ class MojangInstaller(
         val semaphore = Semaphore(concurrency.coerceIn(1, 16))
         val doneCount = AtomicInteger(0)
         val total = items.size
-        val lastEmitMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val bytesSoFar = AtomicLong(0L)
+        val lastEmitMs = AtomicLong(0L)
+        // Proof of life. A file COUNT is the wrong heartbeat: a 4 000-file asset
+        // batch can sit on one stalled socket for minutes while the counter looks
+        // frozen ("sticking while downloading assets"). Bytes are the real signal.
+        val lastByteAtMs = AtomicLong(System.currentTimeMillis())
+
+        fun emitProgress(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            val prev = lastEmitMs.get()
+            if (!force && (now - prev < 250L || !lastEmitMs.compareAndSet(prev, now))) return
+            if (force) lastEmitMs.set(now)
+            val mb = bytesSoFar.get() / (1024.0 * 1024.0)
+            val label = if (mb >= 0.05) "$stageName · %.1f MB".format(mb) else stageName
+            onProgress(InstallProgress(label, doneCount.get(), total))
+        }
 
         onProgress(InstallProgress(stageName, 0, total))
-        items.map { (url, file, sha1) ->
-            async(Dispatchers.IO) {
-                semaphore.withPermit {
-                    downloadWithSha1(url, file, sha1, verifyExistingSha1 = verifyExistingSha1)
-                    val completed = doneCount.incrementAndGet()
-                    val now = System.currentTimeMillis()
-                    val prev = lastEmitMs.get()
-                    if (completed == total || (now - prev >= 200L && lastEmitMs.compareAndSet(prev, now))) {
-                        onProgress(InstallProgress(stageName, completed, total))
-                    }
+
+        val watchdog = launch {
+            while (isActive) {
+                delay(STALL_CHECK_INTERVAL_MS)
+                val idleMs = System.currentTimeMillis() - lastByteAtMs.get()
+                if (idleMs >= STALL_TIMEOUT_MS) {
+                    throw IOException(
+                        "Download stalled: no data for ${idleMs / 1000}s while fetching " +
+                            "$stageName (${doneCount.get()}/$total done). Check the connection " +
+                            "and press Install again — finished files are kept."
+                    )
                 }
             }
-        }.awaitAll()
+        }
+
+        fun fetch(item: Triple<String, File, String>): Result<Unit> = runCatching {
+            downloadWithSha1(item.first, item.second, item.third, verifyExistingSha1) { chunkBytes ->
+                bytesSoFar.addAndGet(chunkBytes)
+                lastByteAtMs.set(System.currentTimeMillis())
+                emitProgress()
+            }
+        }
+
+        try {
+            val results = items.map { item ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val result = fetch(item)
+                        if (result.isSuccess) {
+                            doneCount.incrementAndGet()
+                            lastByteAtMs.set(System.currentTimeMillis())
+                            emitProgress()
+                        }
+                        result
+                    }
+                }
+            }.awaitAll()
+
+            // One file failing must not throw away a 4 000-file batch that is
+            // 99% done: retry only the stragglers, once, before giving up.
+            val failed = items.filterIndexed { index, _ -> results[index].isFailure }
+            if (failed.isNotEmpty()) {
+                var lastError: Throwable? = null
+                for (item in failed) {
+                    val retry = withContext(Dispatchers.IO) {
+                        runCatching {
+                            downloadWithSha1(item.first, item.second, item.third, verifyExistingSha1) { chunkBytes ->
+                                bytesSoFar.addAndGet(chunkBytes)
+                                lastByteAtMs.set(System.currentTimeMillis())
+                                emitProgress()
+                            }
+                        }
+                    }
+                    if (retry.isSuccess) {
+                        doneCount.incrementAndGet()
+                        emitProgress(force = true)
+                    } else {
+                        lastError = retry.exceptionOrNull()
+                    }
+                }
+                val error = lastError
+                if (error != null) {
+                    throw IOException(
+                        "Could not download ${failed.size} file(s) of $stageName: " +
+                            "${error.message}. Press Install again to resume — finished files are kept.",
+                        error
+                    )
+                }
+            }
+            emitProgress(force = true)
+        } finally {
+            watchdog.cancel()
+        }
     }
 
     internal fun downloadWithSha1(
         url: String,
         target: File,
         expectedSha1: String,
-        verifyExistingSha1: Boolean = true
+        verifyExistingSha1: Boolean = true,
+        onBytes: ((Long) -> Unit)? = null
     ) {
         if (target.exists() && target.length() > 0L) {
             if (!verifyExistingSha1 || expectedSha1.isBlank() ||
                 ChecksumVerifier.verifyFile(target, expectedSha1, ChecksumVerifier.Algorithm.SHA1)
             ) {
+                // Still a heartbeat: re-checking thousands of already-downloaded
+                // files moves no bytes, and the stall watchdog must not mistake
+                // that for a dead socket.
+                onBytes?.invoke(0L)
                 return
             }
         }
@@ -245,13 +329,24 @@ class MojangInstaller(
         // "failed to connect ... after 15000ms" / "timeout" banners). Retry the whole
         // single-file fetch with backoff before failing the install.
         NetworkRetry.retrying { attempt ->
+            onBytes?.invoke(0L)
             val temp = File(target.parentFile, "${target.name}.tmp")
             try {
                 val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw httpException(response.code, "downloading $url")
                     val body = response.body?.byteStream() ?: throw IOException("Empty body for $url")
-                    temp.outputStream().use { out -> body.copyTo(out) }
+                    val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
+                    temp.outputStream().buffered().use { out ->
+                        while (true) {
+                            val read = body.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            // Report as data lands, not when the file finishes: a slow
+                            // socket then still shows movement instead of a frozen bar.
+                            onBytes?.invoke(read.toLong())
+                        }
+                    }
                 }
                 if (expectedSha1.isNotBlank() &&
                     !ChecksumVerifier.verifyFile(temp, expectedSha1, ChecksumVerifier.Algorithm.SHA1)
@@ -298,6 +393,11 @@ class MojangInstaller(
     }
 
     companion object {
+        /** No byte received for this long during a batch means the socket is dead. */
+        const val STALL_TIMEOUT_MS = 45_000L
+        const val STALL_CHECK_INTERVAL_MS = 5_000L
+        private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
+
         const val MANIFEST_V2_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         const val RESOURCES_BASE_URL = "https://resources.download.minecraft.net"
         private const val USER_AGENT = KryonVersion.USER_AGENT
