@@ -596,6 +596,56 @@ class GameActivity : ComponentActivity() {
             var selectedHudId by remember { mutableStateOf("joystick") }
             var showControls by remember { mutableStateOf(true) }
             var isGrabbed by remember { mutableStateOf(false) }
+
+            // Hardware input: a phone with a keyboard AND a mouse attached is a
+            // PC. The touch HUD stops being useful there, and the pointer has to
+            // be captured so the mouse can look around instead of dragging a
+            // cursor across the screen.
+            val inputManager = remember {
+                getSystemService(INPUT_SERVICE) as android.hardware.input.InputManager
+            }
+            var hardwareKeyboard by remember { mutableStateOf(false) }
+            var hardwareMouse by remember { mutableStateOf(false) }
+            DisposableEffect(inputManager) {
+                fun refresh() {
+                    var keyboard = false
+                    var mouse = false
+                    inputManager.inputDeviceIds.forEach { id ->
+                        val device = runCatching { inputManager.getInputDevice(id) }.getOrNull()
+                            ?: return@forEach
+                        if (device.isVirtual) return@forEach
+                        if ((device.sources and android.view.InputDevice.SOURCE_KEYBOARD) ==
+                            android.view.InputDevice.SOURCE_KEYBOARD &&
+                            device.keyboardType != android.view.InputDevice.KEYBOARD_TYPE_NONE
+                        ) {
+                            keyboard = true
+                        }
+                        if ((device.sources and android.view.InputDevice.SOURCE_MOUSE) ==
+                            android.view.InputDevice.SOURCE_MOUSE
+                        ) {
+                            mouse = true
+                        }
+                    }
+                    hardwareKeyboard = keyboard
+                    hardwareMouse = mouse
+                }
+                val listener = object : android.hardware.input.InputManager.InputDeviceListener {
+                    override fun onInputDeviceAdded(deviceId: Int) = refresh()
+                    override fun onInputDeviceRemoved(deviceId: Int) = refresh()
+                    override fun onInputDeviceChanged(deviceId: Int) = refresh()
+                }
+                runCatching {
+                    inputManager.registerInputDeviceListener(
+                        listener,
+                        android.os.Handler(android.os.Looper.getMainLooper())
+                    )
+                }
+                refresh()
+                onDispose {
+                    runCatching { inputManager.unregisterInputDeviceListener(listener) }
+                }
+            }
+            val hardwarePcMode = hardwareKeyboard && hardwareMouse
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
@@ -1237,7 +1287,7 @@ class GameActivity : ComponentActivity() {
 
                 AndroidView(
                     factory = { ctx ->
-                        SurfaceView(ctx).apply {
+                        KryonGameSurfaceView(ctx).apply {
                             var lastSetGameW = -1
                             var lastSetGameH = -1
 
@@ -1348,7 +1398,10 @@ class GameActivity : ComponentActivity() {
                                     }
                                 }
                             })
-                        }.also { gameSurfaceView = it }
+                        }.also {
+                            gameSurfaceView = it
+                            (it as? KryonGameSurfaceView)?.bridgeReady = hostBridgeLoaded
+                        }
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1506,6 +1559,35 @@ class GameActivity : ComponentActivity() {
                     }
 
                     if (showControls && (isGrabbed || editMode)) {
+                        // PC-style pointer: capture it while the game owns the
+                        // pointer so a hardware mouse sends deltas (look) instead
+                        // of an absolute cursor. Released whenever a GUI is open.
+                        LaunchedEffect(hardwareMouse, isGrabbed) {
+                            val view = gameSurfaceView ?: return@LaunchedEffect
+                            runCatching {
+                                if (hardwareMouse && isGrabbed) {
+                                    view.requestPointerCapture()
+                                } else {
+                                    view.releasePointerCapture()
+                                }
+                            }
+                        }
+                        if (hardwarePcMode && !editMode) {
+                            Surface(
+                                color = HudPalette.InkA6,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(14.dp)
+                            ) {
+                                Text(
+                                    text = "\u2328 Keyboard + mouse — touch controls hidden",
+                                    color = HudPalette.TextSoft,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else {
                         BedrockControlsOverlay(
                             layoutConfig = layoutConfig,
                             editMode = editMode,
@@ -1523,6 +1605,7 @@ class GameActivity : ComponentActivity() {
                             onSprintLockChanged = { sprintLocked = it },
                             onSelectedSlotChanged = { selectedSlot = it }
                         )
+                        }
                     }
 
                     // The editor panel is composed AFTER the controls overlay
@@ -2466,5 +2549,55 @@ class GameActivity : ComponentActivity() {
         private const val GLFW_MOUSE_BUTTON_LEFT = 0
         private const val GLFW_MOUSE_BUTTON_RIGHT = 1
         private const val GLFW_MOUSE_BUTTON_MIDDLE = 2
+    }
+}
+
+/**
+ * Game surface that also understands a captured hardware pointer.
+ *
+ * When a mouse is attached Kryon captures the pointer, exactly like a desktop
+ * game window: Android then delivers RELATIVE movement (x/y are deltas), which
+ * is what GLFW's cursor-delta path needs to turn the mouse into camera look.
+ * Without the capture the mouse could only drag an absolute cursor around.
+ */
+private class KryonGameSurfaceView(context: android.content.Context) : SurfaceView(context) {
+
+    /** Set once the native engine is loaded; until then the JNI calls would throw. */
+    @Volatile
+    var bridgeReady: Boolean = false
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    override fun onCapturedPointerEvent(event: android.view.MotionEvent): Boolean {
+        if (!bridgeReady) return super.onCapturedPointerEvent(event)
+        return when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_MOVE -> {
+                runCatching { CallbackBridge.sendCursorDelta(event.x, event.y) }
+                true
+            }
+            android.view.MotionEvent.ACTION_BUTTON_PRESS,
+            android.view.MotionEvent.ACTION_BUTTON_RELEASE -> {
+                val buttons = event.buttonState
+                runCatching {
+                    CallbackBridge.sendMouseButton(
+                        0,
+                        (buttons and android.view.MotionEvent.BUTTON_PRIMARY) != 0
+                    )
+                    CallbackBridge.sendMouseButton(
+                        1,
+                        (buttons and android.view.MotionEvent.BUTTON_SECONDARY) != 0
+                    )
+                    CallbackBridge.sendMouseButton(
+                        2,
+                        (buttons and android.view.MotionEvent.BUTTON_TERTIARY) != 0
+                    )
+                }
+                true
+            }
+            else -> super.onCapturedPointerEvent(event)
+        }
     }
 }
