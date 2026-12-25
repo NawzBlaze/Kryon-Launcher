@@ -49,6 +49,8 @@ import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.modplatform.ModHealthScanner
+import com.kryon.launcher.core.modplatform.FabricModMetadataReader
+import com.kryon.launcher.core.modplatform.ModDependencyResolver
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
@@ -1673,6 +1675,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
+                    // Hard-dependency repair. Field crash 2026-12-25 (MC 1.20.1):
+                    // FPS Boost installed MoreCulling, the loader needed
+                    // cloth-config, and the game exited with code 1 before a window
+                    // existed. The jars' own fabric.mod.json is authoritative —
+                    // Modrinth's project metadata marks that dependency optional.
+                    val stillMissing = repairMissingModDependencies(instance)
+                    if (stillMissing.isNotEmpty()) {
+                        val wanted = ModDependencyResolver.installSlugs(stillMissing).joinToString()
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = "Cannot start: $wanted is required by an installed mod and could not be installed.",
+                                modIssues = listOf(
+                                    ModHealthScanner.Issue(
+                                        severity = ModHealthScanner.Severity.BLOCKER,
+                                        title = "Missing dependency: $wanted",
+                                        detail = "An installed mod requires $wanted. Fabric Loader refuses to " +
+                                            "start without it (the game exits with code 1). Retry with a " +
+                                            "connection, install it from Discover, or disable the mod that " +
+                                            "needs it."
+                                    )
+                                ) + _uiState.value.modIssues.filterNot { issue -> issue.title.startsWith("Missing dependency") }
+                            )
+                        }
+                        return@withLock
+                    }
+
                     val authlibPath = if (activeAccount.useAuthlibInjector) {
                         _installProgress.value = InstallProgress("Verifying authlib-injector...", 0, 1)
                         app.authlibInjectorInstaller.ensureInstalled().fold(
@@ -1737,6 +1765,70 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    /**
+     * Install the hard dependencies that installed mods declare in their own
+     * `fabric.mod.json`.
+     *
+     * Field crash (2026-12-25, Minecraft 1.20.1): MoreCulling was installed by
+     * FPS Boost, cloth-config was not, and Fabric Loader aborted with exit code
+     * 1 before the window was created — a crash the user cannot read and the
+     * launcher never prevented. The jar is the source of truth here, so this
+     * reads metadata straight out of the jars and installs what is missing.
+     *
+     * @return the mod ids still missing afterwards (empty when the stack is
+     *   complete or nothing could be read).
+     */
+    private suspend fun repairMissingModDependencies(instance: MinecraftInstance): List<String> {
+        if (instance.modLoader != ModLoader.FABRIC) return emptyList()
+        val modsDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+        val enabledJars = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+            .filter { it.enabled }
+            .map { File(modsDir, it.fileName) }
+            .filter { it.isFile }
+        if (enabledJars.isEmpty()) return emptyList()
+        val metadata = enabledJars.mapNotNull { FabricModMetadataReader.read(it) }
+        if (metadata.isEmpty()) return emptyList()
+        val missing = ModDependencyResolver.missing(metadata)
+        if (missing.isEmpty()) return emptyList()
+
+        val slugs = ModDependencyResolver.installSlugs(missing)
+        _uiState.update {
+            it.copy(statusBanner = "Installing missing mod ${if (slugs.size == 1) "dependency" else "dependencies"}: ${slugs.joinToString()}")
+        }
+        val outcome = runCatching {
+            modCoordinator.installBatch(
+                targets = slugs.map { slug -> slug to slug },
+                minecraftVersion = instance.minecraftVersion,
+                modLoader = instance.modLoader,
+                resourceKind = ResourceKind.MOD,
+                destinationDir = modsDir,
+                existingByProjectOrSlug = buildExistingMap(instance.id)
+            )
+        }.getOrNull()
+        if (outcome == null) return missing
+
+        _uiState.update {
+            it.copy(
+                instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
+                installedSlugs = app.instanceManager.loadTrackedRecords(instance.id)
+                    .map { record -> record.slug }.filter { slug -> slug.isNotBlank() }.toSet()
+            )
+        }
+        val stillMissing = ModDependencyResolver.missing(FabricModMetadataReader.readDirectory(modsDir))
+        if (stillMissing.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    statusBanner = if (outcome.installed.isNotEmpty()) {
+                        "Installed ${outcome.installed.size} missing dependency(ies): ${slugs.joinToString()}"
+                    } else {
+                        "Mod dependencies are already satisfied."
+                    }
+                )
+            }
+        }
+        return stillMissing
     }
 
     /**

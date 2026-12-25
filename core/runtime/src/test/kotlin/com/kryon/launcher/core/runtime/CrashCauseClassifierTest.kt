@@ -1,0 +1,65 @@
+package com.kryon.launcher.core.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CrashCauseClassifierTest {
+
+    @Test
+    fun `the 1_20_1 moreculling crash is classified as a missing dependency`() {
+        // Verbatim shape of the field crash: Fabric loader aborts, exit code 1.
+        val report = """
+            [main/INFO]: Immediate reason: [HARD_DEP_NO_CANDIDATE moreculling 1.20.1-0.24.6
+            {depends cloth-config @ [>=11.0.99]}]
+            Incompatible mods found!
+            Mod 'More Culling' (moreculling) 1.20.1-0.24.6 requires version 11.0.99 or later of
+            cloth-config, which is missing!
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.MOD_DEPENDENCY, CrashCauseClassifier.causeOf(report))
+        assertTrue(CrashCauseClassifier.summarise(report).contains("missing a dependency"))
+    }
+
+    @Test
+    fun `renderer failures are separated from mod failures`() {
+        val renderer = """
+            GLFW error 65542: EGL: Failed to create window
+            Surface Info: <no surface>
+            Graphics Device: <none>
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.RENDERER, CrashCauseClassifier.causeOf(renderer))
+    }
+
+    @Test
+    fun `out of memory is not mistaken for a mod problem`() {
+        val oom = "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.client.main.Main"
+        assertEquals(CrashCauseClassifier.Cause.OUT_OF_MEMORY, CrashCauseClassifier.causeOf(oom))
+    }
+
+    @Test
+    fun `mixin failures are mod conflicts`() {
+        val mixin = "org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin apply failed sodium.mixins.json"
+        assertEquals(CrashCauseClassifier.Cause.MOD_CONFLICT, CrashCauseClassifier.causeOf(mixin))
+    }
+
+    @Test
+    fun `wrong class version points at a mismatched mod`() {
+        val mismatch = "java.lang.UnsupportedClassVersionError: net/fabricmc/loader/FabricLoader has been compiled by a more recent version"
+        assertEquals(CrashCauseClassifier.Cause.MOD_VERSION_MISMATCH, CrashCauseClassifier.causeOf(mismatch))
+    }
+
+    @Test
+    fun `native signals are their own family`() {
+        assertEquals(
+            CrashCauseClassifier.Cause.NATIVE_CRASH,
+            CrashCauseClassifier.causeOf("SIGSEGV (0xb) at pc=0x0000007f8a2b1c40, pid=12345")
+        )
+    }
+
+    @Test
+    fun `unknown text gets no invented diagnosis`() {
+        val cause = CrashCauseClassifier.causeOf("Description: Something unexpected\nat foo.Bar(Bar.java:1)")
+        assertEquals(CrashCauseClassifier.Cause.UNKNOWN, cause)
+        assertTrue(CrashCauseClassifier.explain(cause).contains("could not classify"))
+    }
+}
