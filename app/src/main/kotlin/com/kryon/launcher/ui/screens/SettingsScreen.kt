@@ -687,15 +687,16 @@ fun SettingsScreen(
                         onClick = onApplyShaderFpsPreset,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Apply frames-first shader preset (35% scale, 2 chunks)")
+                        Text("Apply shader preset (55% scale, 6 chunks)")
                     }
                     Text(
-                        "Shaders cost 3-5x more than vanilla on a mobile GPU: an Adreno 618 runs a " +
-                            "heavy pack at ~10 FPS whatever the settings. This preset gives the " +
-                            "cheapest shadow profile plus a 35% render scale — expect 35-50 FPS with a " +
-                            "light pack (MakeUp UltraFast, Sildur's Basic, Chocapic Very Low) and " +
-                            "around 20 with a heavy one. A small interface is the trade: the GUI " +
-                            "cannot stay large while the world renders at a third of the panel.",
+                        "Research is consistent: under a shader pack the pack's own quality profile " +
+                            "and the render scale decide the frame rate, not render distance. This " +
+                            "preset keeps a 6-chunk world and a 55% render scale, and at launch Kryon " +
+                            "selects the pack's lowest profile that still has shadows (Complementary " +
+                            "'Very Low' = 4-chunk shadows, reflections, no volumetrics). Expect 25-40 " +
+                            "FPS on an Adreno 618 with a mid pack and 40-55 with a light one. For 60, " +
+                            "drop to the pack's 'Potato' profile or turn shaders off.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

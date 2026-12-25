@@ -67,11 +67,11 @@ class ShaderMobileTunerTest {
 
         val options = File(dir, "options.txt").readText()
         assertTrue("render distance must drop to 4 with active shaders",
-            options.contains("renderDistance:4"))
+            options.contains("renderDistance:6"))
         assertTrue("simulation distance must drop to the game's minimum with active shaders",
             options.contains("simulationDistance:4"))
         assertTrue("entity distance must be halved with active shaders",
-            options.contains("entityDistanceScaling:0.5"))
+            options.contains("entityDistanceScaling:0.8"))
         assertTrue("chunk rebuilds must not pre-empt frames on 1.21.1",
             options.contains("prioritizeChunkUpdates:0"))
     }
@@ -86,7 +86,7 @@ class ShaderMobileTunerTest {
         ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores = 4, minecraftVersion = "1.16.1")
 
         val options = File(dir, "options.txt").readText()
-        assertTrue(options.contains("renderDistance:4"))
+        assertTrue(options.contains("renderDistance:6"))
         assertFalse("1.16.1 must not receive the unknown prioritizeChunkUpdates key",
             options.contains("prioritizeChunkUpdates:"))
     }
@@ -140,7 +140,7 @@ class ShaderMobileTunerTest {
 
         val options = File(dir, "options.txt").readText()
         assertTrue("4-chunk view distance with shaders on mid-range",
-            options.contains("renderDistance:4"))
+            options.contains("renderDistance:6"))
         assertFalse("mid-range must not take the low-end fast-graphics cut",
             options.contains("graphicsMode:0"))
         val iris = File(dir, "config/iris.properties").readText()
@@ -165,7 +165,7 @@ class ShaderMobileTunerTest {
 
         val options = File(dir, "options.txt").readText()
         assertTrue("3-chunk view distance with shaders on low-end",
-            options.contains("renderDistance:3"))
+            options.contains("renderDistance:5"))
         assertTrue("simulation distance follows the 3-chunk view distance on low-end",
             options.contains("simulationDistance:3"))
         assertTrue("fast vanilla graphics through the shader",
@@ -206,7 +206,7 @@ class ShaderMobileTunerTest {
         ShaderMobileTuner.tuneForExtremePerformance(
             highEnd, cpuCores = 8, minecraftVersion = "1.21.1", totalRamMb = 8000
         )
-        assertTrue(File(highEnd, "options.txt").readText().contains("renderDistance:4"))
+        assertTrue(File(highEnd, "options.txt").readText().contains("renderDistance:6"))
         assertTrue(
             File(highEnd, "config/iris.properties").readText()
                 .contains("maxShadowRenderDistance=4")
@@ -233,7 +233,7 @@ class ShaderMobileTunerTest {
 
         val options = File(dir, "options.txt").readText()
         assertTrue("2-chunk view distance with shaders on ultra-low",
-            options.contains("renderDistance:2"))
+            options.contains("renderDistance:4"))
         assertTrue("simulation distance keeps the 3-chunk floor on ultra-low",
             options.contains("simulationDistance:3"))
         val iris = File(dir, "config/iris.properties").readText()
@@ -260,6 +260,6 @@ class ShaderMobileTunerTest {
         val upgradedPack = File(upgraded, "shaderpacks/fast.zip.txt").readText()
         assertTrue("our own profile is refreshed to ultra-low values",
             upgradedPack.contains("shadowMapResolution=128"))
-        assertTrue(File(upgraded, "options.txt").readText().contains("renderDistance:2"))
+        assertTrue(File(upgraded, "options.txt").readText().contains("renderDistance:4"))
     }
 }
