@@ -249,6 +249,15 @@ class GameActivity : ComponentActivity() {
     private var audioFailureHint: String? = null
     @Volatile
     private var exitListenerHandled = false
+
+    /**
+     * Mirrors the Compose `firstFrameRendered` state for code that runs before
+     * (or outside) setContent — the early JVM exit listener has to know whether
+     * a death happened before the game ever drew a frame, and that flag only
+     * existed inside the composition.
+     */
+    @Volatile
+    private var firstFrameEverRendered = false
     private var gameModeBattery = false
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -566,11 +575,21 @@ class GameActivity : ComponentActivity() {
             ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
                 exitListenerHandled = true
                 android.util.Log.e("KryonGame", "sExitListener(early): code=$code isSignal=$isSignal")
-                if (code != 0 || isSignal) {
+                // Any death BEFORE the first frame is a launch failure even when the
+                // exit code is 0 (the JVM can return cleanly after an engine or window
+                // init failure), and that case used to leave the player with no report
+                // at all — just "the game closed". The late listener already treats a
+                // pre-frame exit as a failure; this one now matches it.
+                if (code != 0 || isSignal || !firstFrameEverRendered) {
                     val logTail = runCatching {
-                        if (logFile.isFile) logFile.readLines().takeLast(60).joinToString("\n") else ""
+                        if (logFile.isFile) logFile.readLines().takeLast(400).joinToString("\n") else ""
                     }.getOrDefault("")
-                    writeCrashReport(config, "Minecraft JVM Exit ($code)", "Early JVM exit code=$code isSignal=$isSignal\n\n$logTail")
+                    val stage = if (firstFrameEverRendered) "in-game" else "before the first frame"
+                    writeCrashReport(
+                        config,
+                        "Minecraft JVM Exit ($code)",
+                        "JVM exited $stage: code=$code isSignal=$isSignal\n\n$logTail"
+                    )
                 }
             }
         }
@@ -841,6 +860,7 @@ class GameActivity : ComponentActivity() {
                             CallbackBridge.GraphicOutputListener {
                                 if (!firstFrameRendered) {
                                     firstFrameRendered = true
+                                    firstFrameEverRendered = true
                                     timelineMark(LaunchPhase.FIRST_FRAME)
                                     bootMark("Minecraft rendered its first frame")
                                     // Launch succeeded once the first frame is on screen; clear the

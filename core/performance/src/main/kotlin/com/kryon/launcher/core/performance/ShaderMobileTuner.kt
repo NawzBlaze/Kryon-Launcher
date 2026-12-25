@@ -163,6 +163,28 @@ object ShaderMobileTuner {
         }
     }
 
+    /**
+     * Deletes ONLY the pack option files this launcher wrote (they carry
+     * [PROFILE_MARKER]); a file the player edited or the pack shipped is left
+     * exactly as it is. Used by the crash-safe launch: if a launch died before
+     * the first frame, the retry must not repeat our shader tuning until the
+     * session has proven it can render.
+     *
+     * @return how many of our files were removed.
+     */
+    fun revertKryonShaderOverrides(instanceDir: File): Int {
+        val dir = File(instanceDir, "shaderpacks")
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".txt", ignoreCase = true) }
+            ?: return 0
+        var removed = 0
+        files.forEach { file ->
+            val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+            if (PROFILE_MARKER !in text) return@forEach
+            if (runCatching { file.delete() }.getOrDefault(false)) removed++
+        }
+        return removed
+    }
+
     fun hasActiveShaderPack(instanceDir: File): Boolean {
         val irisProps = File(instanceDir, "config/iris.properties")
         if (!irisProps.isFile) return false

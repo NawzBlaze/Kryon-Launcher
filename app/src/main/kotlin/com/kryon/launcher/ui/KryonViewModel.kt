@@ -89,6 +89,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -177,6 +178,12 @@ data class KryonUiState(
         get() = skins.find { it.isActive } ?: skins.firstOrNull()
 
 }
+
+/** Free space a launch needs for a world save, a crash report and caches. */
+private const val MIN_FREE_BYTES_FOR_LAUNCH = 200L * 1024L * 1024L
+
+/** One-shot pref: the profile whose last session died before its first frame. */
+private const val SAFE_LAUNCH_PENDING = "safe_launch_pending"
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun socTuningFor(device: DeviceProfile): SocTuning? =
@@ -1693,6 +1700,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
+                    // Storage preflight: a full data partition kills the game
+                    // process before it can even write a crash report ("exit without
+                    // a report"), and it is the one cause the player can fix in ten
+                    // seconds. Checked here, before any file work, on every launch.
+                    runCatching {
+                        val dir = app.instanceManager.instanceDir(instance.id)
+                        val probe = generateSequence(dir) { it.parentFile }
+                            .firstOrNull { it.exists() } ?: return@runCatching
+                        val usable = probe.usableSpace
+                        if (usable in 1 until MIN_FREE_BYTES_FOR_LAUNCH) {
+                            throw IOException(
+                                "Not enough storage to launch: ${usable / (1024 * 1024)} MB free, " +
+                                    "need at least ${MIN_FREE_BYTES_FOR_LAUNCH / (1024 * 1024)} MB. " +
+                                    "Delete an old profile or a download, then press Play again."
+                            )
+                        }
+                    }.onFailure { err ->
+                        val message = err.message ?: "Not enough storage to launch."
+                        _uiState.update {
+                            it.copy(statusBanner = message, launchBlockedReason = message)
+                        }
+                        return@withLock
+                    }
+
                     _installProgress.value = InstallProgress("Preparing ${instance.name}...", 0, 1)
                     // Re-apply launcher-managed display options (GUI scale, render distance)
                     // on every launch so the configured values always reach the game.
@@ -2131,9 +2162,34 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             else -> chosenRenderer
         }
-        val effectiveInstance = if (effectiveRenderer != instance.settings.renderer) {
+        var effectiveInstance = if (effectiveRenderer != instance.settings.renderer) {
             instance.copy(settings = instance.settings.copy(renderer = effectiveRenderer))
         } else instance
+        // Crash-safe launch: the last session died before its first frame, so this
+        // one must not repeat the aggressive tuning that may have caused it. The
+        // profile's own video settings and a modest render scale are the floor;
+        // once a session renders a frame the checkpoint clears and the flag goes
+        // away (see the recovery block in refreshAfterProcessDeath).
+        val safeLaunch = prefs.getString(SAFE_LAUNCH_PENDING, "") == instance.id
+        if (safeLaunch) {
+            effectiveInstance = effectiveInstance.copy(
+                settings = effectiveInstance.settings.copy(
+                    resolutionScalePercent = effectiveInstance.settings.resolutionScalePercent
+                        .coerceIn(35, 75)
+                )
+            )
+            val reverted = runCatching { ShaderMobileTuner.revertKryonShaderOverrides(dir) }
+                .getOrDefault(0)
+            runCatching { QualityAutoPick.fileIn(dir).delete() }
+            _uiState.update {
+                it.copy(
+                    statusBanner = "Safe launch: the last attempt stopped before rendering, so this " +
+                        "one runs the pack's own shader settings" +
+                        (if (reverted > 0) " (removed $reverted Kryon-written pack profile file(s))" else "") +
+                        " and a 75% render scale at most."
+                )
+            }
+        }
         // P3 A/B closed: persist the measured winner so the settings UI shows
         // the backend the next launch will actually use (the launch itself
         // already honors it via effectiveRenderer above; this syncs state).
@@ -2190,16 +2246,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val mobileGluesDir = File(app.filesDir, "mobileglues").apply { mkdirs() }
         val gpuVendorName = _uiState.value.deviceProfile?.gpuVendor?.name ?: "UNKNOWN"
         val cpuCores = _uiState.value.deviceProfile?.cpuCores ?: 4
-        ShaderMobileTuner.tuneForExtremePerformance(
-            dir,
-            cpuCores,
-            instance.minecraftVersion,
-            _uiState.value.deviceProfile?.totalRamMb,
-            // 45% or lower is a frames-first choice: use the cheapest shader
-            // profile even on a 6 GB phone, because the GPU (not the RAM) is
-            // what a shader pass runs out of.
-            forceLowest = instance.settings.resolutionScalePercent <= 45
-        )
+        if (!safeLaunch) {
+            ShaderMobileTuner.tuneForExtremePerformance(
+                dir,
+                cpuCores,
+                instance.minecraftVersion,
+                _uiState.value.deviceProfile?.totalRamMb,
+                // 45% or lower is a frames-first choice: use the cheapest shader
+                // profile even on a 6 GB phone, because the GPU (not the RAM) is
+                // what a shader pass runs out of.
+                forceLowest = instance.settings.resolutionScalePercent <= 45
+            )
+        }
         runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
 
         val baseSpec = LaunchArgsBuilder.build(
@@ -3780,12 +3838,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             .putString("renderer_fallback_pending", "$instanceId|$rendererId")
                             .apply()
                     }
+                    // A death before the first frame also disables Kryon's own
+                    // aggressive tuning for exactly one retry: the shader pack goes
+                    // back to its own profiles and the render scale is capped, so a
+                    // launcher-written setting can never keep a profile unlaunchable.
+                    if (instanceId.isNotBlank() && !stage.startsWith("VMLauncher returned")) {
+                        prefs.edit().putString(SAFE_LAUNCH_PENDING, instanceId).apply()
+                    }
                     activeSession.delete()
                 }
             } else if (!activeSession.isFile) {
                 // Checkpoint cleared = the last session reached its first frame, so the
-                // renderer choice proved itself: allow a future one-shot flip again.
-                prefs.edit().remove("renderer_fallback_done").apply()
+                // renderer choice proved itself: allow a future one-shot flip again and
+                // stop the safe-launch restriction.
+                prefs.edit().remove("renderer_fallback_done").remove(SAFE_LAUNCH_PENDING).apply()
             }
 
             val legacyCrash = File(app.filesDir, "last_game_crash.txt")
