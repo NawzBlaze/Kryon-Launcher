@@ -1477,6 +1477,35 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Frames-first shader preset: 35% render scale and render distance 2 with the
+     * cheapest shader profile. This is the honest ceiling for a mid-range mobile
+     * GPU under a shader pack — 60 FPS in shaders is not physically available on
+     * an Adreno 618, and pretending otherwise only wastes the player's evening.
+     */
+    fun applyShaderFpsPreset() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        resolutionScalePercent = 35,
+                        renderDistance = 2
+                    )
+                )
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Frames-first shader preset applied: 35% render scale, 2-chunk " +
+                            "render distance, cheapest shadow profile. Expect 35-50 FPS with a light " +
+                            "pack on this GPU; a heavy pack will still sit near 20."
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceRenderDistance(distance: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -2113,7 +2142,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             dir,
             cpuCores,
             instance.minecraftVersion,
-            _uiState.value.deviceProfile?.totalRamMb
+            _uiState.value.deviceProfile?.totalRamMb,
+            // 45% or lower is a frames-first choice: use the cheapest shader
+            // profile even on a 6 GB phone, because the GPU (not the RAM) is
+            // what a shader pass runs out of.
+            forceLowest = instance.settings.resolutionScalePercent <= 45
         )
         runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
 

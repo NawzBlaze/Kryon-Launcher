@@ -348,6 +348,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onUpdateSfpew = viewModel::updateInstanceSfpew,
                         onUpdateGuiScale = viewModel::updateInstanceGuiScale,
                         onUpdateRenderDistance = viewModel::updateInstanceRenderDistance,
+                        onApplyShaderFpsPreset = viewModel::applyShaderFpsPreset,
                         onTogglePotatoBoostAuto = viewModel::updateInstancePotatoBoostAuto,
                         onToggleCheatsOnLaunch = viewModel::updateInstanceCheatsOnLaunch,
                         onToggleDynamicResolution = viewModel::updateInstanceDynamicResolution,
