@@ -21,6 +21,13 @@ package com.kryon.launcher.core.performance
  * at 100%, before and after a DRS step. World looks whichever way the user
  * likes; the interface stays put.
  */
+data class GuiPlan(
+    /** Render scale this session must run at (>= the profile's slider). */
+    val surfacePercent: Int,
+    /** The only GUI scale that is stable at that render scale. */
+    val guiScale: Int
+)
+
 object GuiScaleResolver {
 
     /** `guiScale:0` in Minecraft means "auto". */
@@ -48,6 +55,77 @@ object GuiScaleResolver {
             if (fitsWidth && fitsHeight) best = candidate else break
         }
         return best
+    }
+
+    /**
+     * The scale Minecraft will ACTUALLY end up using in a window of this size.
+     *
+     * `Window#calculateScale` clamps even an explicit value: it walks up from 1
+     * only while `width / scale >= 320 && height / scale >= 240`. Kryon renders
+     * into a scaled surface, so an explicit 3 written from the panel becomes 1
+     * inside a 540-px-wide window — the inventory that looks tiny on world
+     * entry — and then 3 once dynamic resolution has grown the window back.
+     * That is the field report "small at the start, normal after a while",
+     * which the v1.0.8 explicit-scale fix could not cure because the option
+     * itself was being clamped.
+     */
+    fun resolveForSurface(requested: Int, surfaceWidthPx: Int, surfaceHeightPx: Int): Int {
+        if (surfaceWidthPx <= 0 || surfaceHeightPx <= 0) return 1
+        val ceiling = minOf(
+            MAX_SCALE,
+            surfaceWidthPx / MIN_GUI_WIDTH,
+            surfaceHeightPx / MIN_GUI_HEIGHT
+        ).coerceAtLeast(1)
+        return if (requested in 1..MAX_SCALE) minOf(requested, ceiling) else ceiling
+    }
+
+    /**
+     * One render scale and one GUI scale for the whole session.
+     *
+     * Integer GUI scales quantise the interface: elements are `scale` pixels
+     * per GUI unit, so the on-screen density is decided by
+     * `surfaceWidth / scale`. Rendering below the size a scale needs makes the
+     * GUI jump as the surface grows — the surface therefore stays put, and the
+     * scale is chosen for it. [surfacePercent] is the profile's render scale
+     * raised, only when necessary, to the smallest value that still fits the
+     * interface at the density the full panel would give.
+     */
+    fun plan(panelWidthPx: Int, panelHeightPx: Int, profilePercent: Int): GuiPlan =
+        plan(panelWidthPx, panelHeightPx, profilePercent, AUTO)
+
+    /**
+     * @param desired the profile's GUI-scale choice: 0 = auto (density-matched
+     *   to the full panel), 1..4 = the player picked a size and gets exactly it,
+     *   with the render scale raised as far as needed to host it.
+     */
+    fun plan(panelWidthPx: Int, panelHeightPx: Int, profilePercent: Int, desired: Int): GuiPlan {
+        val base = profilePercent.coerceIn(35, 100)
+        if (panelWidthPx > 0 && panelHeightPx > 0 && desired in 1..MAX_SCALE) {
+            // Minecraft only applies scale N when the window is at least
+            // N*320 x N*240; anything smaller is silently clamped down.
+            val neededW = desired * MIN_GUI_WIDTH
+            val neededH = desired * MIN_GUI_HEIGHT
+            val percentW = (100 * neededW + panelWidthPx - 1) / panelWidthPx
+            val percentH = (100 * neededH + panelHeightPx - 1) / panelHeightPx
+            val percent = maxOf(base, percentW, percentH).coerceIn(35, 100)
+            val scale = resolveForSurface(desired, panelWidthPx * percent / 100, panelHeightPx * percent / 100)
+            return GuiPlan(percent, scale)
+        }
+        if (panelWidthPx <= 0 || panelHeightPx <= 0) return GuiPlan(base, 1)
+        val nativeScale = resolve(AUTO, panelWidthPx, panelHeightPx)
+        // Interface elements must stay within 30% of the density the full
+        // panel gives. Tighter than that would force 70-90% profiles up to
+        // 100% on 1080p panels, which is an FPS regression for a cosmetic gain.
+        val densityLimit = (panelWidthPx / nativeScale) * 13 / 10
+        var percent = base
+        while (percent <= 100) {
+            val width = panelWidthPx * percent / 100
+            val height = panelHeightPx * percent / 100
+            val scale = resolveForSurface(MAX_SCALE, width, height)
+            if (width / scale <= densityLimit) return GuiPlan(percent, scale)
+            percent += 1
+        }
+        return GuiPlan(100, nativeScale)
     }
 
     /** Human label for Settings ("Auto (2)", "Large (3)"). */
