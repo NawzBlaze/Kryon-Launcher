@@ -402,7 +402,8 @@ fun InstancesScreen(
                 report = state.activeBenchmark,
                 advice = state.performanceAdvice,
                 onApplyAdvice = onApplyPerformanceAdvice,
-                onRerun = onRerunBenchmark
+                onRerun = onRerunBenchmark,
+                autoQualityLine = state.autoQualityLine
             )
         }
 

@@ -56,6 +56,7 @@ import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.SodiumMobileProfile
+import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
 import com.kryon.launcher.core.performance.SocTuning
 import com.kryon.launcher.core.performance.SocTuningDatabase
@@ -153,6 +154,8 @@ data class KryonUiState(
     val launchBlockedReason: String? = null,
     /** Latest finished benchmark run for the active profile, read from benchmark/latest.json. */
     val activeBenchmark: SessionPerformanceReport? = null,
+    /** One-line auto-quality ladder status, from quality_ladder.txt (null before any run). */
+    val autoQualityLine: String? = null,
     /** One-tap next step derived from [activeBenchmark] (see PerformanceAdvisor). */
     val performanceAdvice: PerformanceAdvisor.Advice? = null,
     /** Crash-causing mod stacks (duplicates, OptiFine+Sodium, Forge in Fabric…). */
@@ -588,10 +591,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 ?: instance?.settings?.resolutionScalePercent ?: 0,
             renderDistance = instance?.settings?.renderDistance ?: 0
         )
+        val ladderLine = instance?.let { inst ->
+            QualityAutoPick.readState(app.instanceManager.instanceDir(inst.id))?.let { ladder ->
+                "Auto quality: ${ladder.scalePercent}% scale, ${ladder.renderDistance} chunks " +
+                    "(${ladder.measurements} measured session(s), step ${ladder.step})"
+            }
+        }
         _uiState.update {
             it.copy(
                 activeBenchmark = report,
-                performanceAdvice = if (instance == null) null else advice
+                performanceAdvice = if (instance == null) null else advice,
+                autoQualityLine = ladderLine
             )
         }
         refreshModHealth()
@@ -905,6 +915,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val ceiling = device?.let { PotatoOptimizer.safeDeviceHeapCeilingMb(it) } ?: 4096
                 val safeMem = (maxMemoryMb ?: current.settings.maxMemoryMb).coerceIn(384, ceiling)
 
+                resetQualityLadder(current.id)
                 val updated = current.copy(
                     settings = current.settings.copy(
                         maxMemoryMb = safeMem,
@@ -1123,13 +1134,39 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * simulationDistance) into options.txt while preserving every other in-game
      * setting. Called on every launch so launcher choices always win over stale files.
      */
-    private fun applyInstanceOptions(instance: MinecraftInstance) {
+    private fun applyInstanceOptions(source: MinecraftInstance) {
+        val sourceDir = app.instanceManager.instanceDir(source.id)
+        // Measured-FPS auto quality ladder: the game process folds the last 60 s
+        // window into quality_ladder.txt, and video settings can only change
+        // between sessions — so the level it settled on is applied to the profile
+        // here, on every launch path, and the player is told what changed.
+        val instance = QualityAutoPick.pendingTuning(
+            sourceDir,
+            source.settings.resolutionScalePercent,
+            source.settings.renderDistance
+        )?.let { pending ->
+            val tuned = source.copy(
+                settings = source.settings.copy(
+                    resolutionScalePercent = pending.scalePercent,
+                    renderDistance = pending.renderDistance
+                )
+            )
+            runCatching { app.instanceManager.saveInstance(tuned) }
+            _uiState.update {
+                it.copy(
+                    instances = app.instanceManager.listInstances(),
+                    statusBanner = "Auto quality: ${pending.scalePercent}% scale and " +
+                        "${pending.renderDistance} chunks after measuring this phone once."
+                )
+            }
+            tuned
+        } ?: source
         val settings = instance.settings
         val scale = settings.guiScale
-        val instanceDir = app.instanceManager.instanceDir(instance.id)
+        val instanceDir = sourceDir
         // Active shaders make each render-distance chunk roughly 4x more expensive
         // (shadow pass + shader lighting). Clamp the launcher-managed view/sim
-        // distance to 4 while a shader pack is on — disabling shaders later restores
+        // distance to 6 while a shader pack is on — disabling shaders later restores
         // the configured value because it is re-written from settings every launch.
         val renderDistance = if (ShaderMobileTuner.hasActiveShaderPack(instanceDir)) {
             // 6, not 4: under a shader pack the pack's own profile carries the
@@ -1490,6 +1527,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
+                resetQualityLadder(current.id)
                 val updated = current.copy(
                     settings = current.settings.copy(
                         resolutionScalePercent = 55,
@@ -1508,11 +1546,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * The auto ladder only ever owns the profile while the player leaves the
+     * tuning alone: any manual change deletes its state so the next measured
+     * session re-anchors on what the player just chose instead of overwriting it.
+     */
+    private fun resetQualityLadder(instanceId: String) {
+        runCatching {
+            QualityAutoPick.fileIn(app.instanceManager.instanceDir(instanceId)).delete()
+        }
+    }
+
     fun updateInstanceRenderDistance(distance: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val clamped = distance.coerceIn(2, 16)
+                resetQualityLadder(current.id)
                 val updated = current.copy(settings = current.settings.copy(renderDistance = clamped))
                 app.instanceManager.saveInstance(updated)
                 applyInstanceOptions(updated)
