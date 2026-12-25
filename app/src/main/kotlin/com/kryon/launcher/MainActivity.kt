@@ -315,6 +315,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
                         onBlockedPlay = viewModel::reportLaunchBlocked,
                         onApplyPerformanceAdvice = viewModel::applyPerformanceAdvice,
+                        onFixModIssues = viewModel::fixModIssues,
                         onRerunBenchmark = viewModel::rerunBenchmark,
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(

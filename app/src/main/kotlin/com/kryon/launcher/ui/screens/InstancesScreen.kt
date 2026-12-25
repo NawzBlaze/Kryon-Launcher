@@ -91,6 +91,7 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.KryonPrimaryButton
+import com.kryon.launcher.ui.components.ModHealthCard
 import com.kryon.launcher.ui.components.PerformanceCard
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
@@ -121,6 +122,7 @@ fun InstancesScreen(
     onBlockedPlay: () -> Unit = {},
     onApplyPerformanceAdvice: () -> Unit = {},
     onRerunBenchmark: () -> Unit = {},
+    onFixModIssues: () -> Unit = {},
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
@@ -388,6 +390,13 @@ fun InstancesScreen(
         // Measured performance + the one next step. Sits directly under the
         // play card because "is it fast now?" is the question every FPS fix
         // raises, and the benchmark data already existed — nothing read it.
+        // Crash-risk warnings sit above everything else on the screen: a
+        // duplicate jar makes the next launch fail before any FPS tuning
+        // matters. Renders nothing when the folder is healthy.
+        item(key = "modHealth", contentType = "modHealth") {
+            ModHealthCard(issues = state.modIssues, onFix = onFixModIssues)
+        }
+
         item(key = "perfCard", contentType = "perfCard") {
             PerformanceCard(
                 report = state.activeBenchmark,
