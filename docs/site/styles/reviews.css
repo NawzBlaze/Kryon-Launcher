@@ -61,6 +61,13 @@
 }
 .star-picker-hint { font-size: 11px; color: var(--dim); }
 .star-picker-hint.has-value { color: var(--ink); }
+.quick-rate-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  border-radius: 7px;
+  margin-left: auto;
+}
+.quick-rate-btn[hidden] { display: none; }
 
 /* ---------- form fields ---------- */
 .review-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
@@ -132,6 +139,7 @@ textarea.review-input { min-height: 92px; }
   opacity: .45;
   pointer-events: none;
 }
+#review-form.is-locked .quick-rate-btn { display: none; }
 
 /* ---------- review feed & cards ---------- */
 .review-feed-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; flex-wrap: wrap; }

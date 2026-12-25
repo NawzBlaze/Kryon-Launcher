@@ -497,6 +497,8 @@
   var chips = $$("#review-category .review-chip");
   var starButtons = $$("#star-picker .star-btn");
   var starHint = $("#star-hint");
+  var quickRateBtn = $("#quick-rate-btn");
+  var submitBtn = reviewForm.querySelector('button[type="submit"]');
   var fileInput = $("#review-images");
   var dropButton = $("#review-drop");
   var previewBox = $("#review-previews");
@@ -505,6 +507,31 @@
   var category = "Feedback";
   var rating = 0;
   var selected = [];
+
+  var syncSubmitLabels = function () {
+    var hasText = textArea && textArea.value.trim().length > 0;
+    if (quickRateBtn) {
+      var showQuick = rating >= 1 && !reviewForm.classList.contains("is-locked");
+      quickRateBtn.hidden = !showQuick;
+      if (showQuick) quickRateBtn.textContent = "Submit " + rating + "★ rating";
+    }
+    if (submitBtn) {
+      submitBtn.textContent = (rating >= 1 && !hasText)
+        ? "Submit " + rating + "★ rating"
+        : "Publish rating & review";
+    }
+  };
+
+  if (quickRateBtn) {
+    quickRateBtn.addEventListener("click", function () {
+      if (reviewForm.classList.contains("is-locked") || rating < 1) return;
+      if (typeof reviewForm.requestSubmit === "function") {
+        reviewForm.requestSubmit();
+      } else {
+        reviewForm.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      }
+    });
+  }
 
   var paintStars = function (hoverVal) {
     var activeVal = hoverVal || rating;
@@ -518,6 +545,7 @@
       starHint.textContent = activeVal ? RATING_LABELS[activeVal] : "Tap a star to rate";
       starHint.classList.toggle("has-value", activeVal > 0);
     }
+    if (!hoverVal) syncSubmitLabels();
   };
 
   starButtons.forEach(function (btn) {
@@ -544,6 +572,7 @@
   if (textArea && charCount) {
     var updateCharCount = function () {
       charCount.textContent = textArea.value.length + " / 1000";
+      syncSubmitLabels();
     };
     textArea.addEventListener("input", updateCharCount);
     updateCharCount();

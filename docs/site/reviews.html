@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="styles/base.css?v=10" />
   <link rel="stylesheet" href="styles/components.css?v=10" />
   <link rel="stylesheet" href="styles/responsive.css?v=10" />
-  <link rel="stylesheet" href="styles/reviews.css?v=13" />
+  <link rel="stylesheet" href="styles/reviews.css?v=14" />
 </head>
 
 <body>
@@ -118,6 +118,7 @@
                     <button type="button" class="star-btn" data-rating="5" role="radio" aria-checked="false" aria-label="5 stars"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg></button>
                   </div>
                   <span class="star-picker-hint mono" id="star-hint">Tap a star to rate</span>
+                  <button type="button" class="btn btn-primary quick-rate-btn" id="quick-rate-btn" hidden>Submit rating</button>
                 </div>
               </div>
 
@@ -153,7 +154,7 @@
                 <label class="review-label" for="review-text">Your review <span>(optional)</span></label>
                 <span class="review-char-count mono" id="review-char-count">0 / 1000</span>
               </div>
-              <textarea class="review-input" id="review-text" rows="4" maxlength="1000" placeholder="How does Kryon run on your device? Share FPS, bugs, or what you want next…"></textarea>
+              <textarea class="review-input" id="review-text" rows="4" maxlength="1000" placeholder="Optional — how does Kryon run on your device? Share FPS, bugs, or ideas…"></textarea>
 
               <div class="review-actions">
                 <button class="btn btn-primary" type="submit">Publish rating &amp; review</button>
@@ -218,7 +219,7 @@
     <div class="shell footer-bottom mono"><span>© 2026 KRYON LAUNCHER</span><span>Minecraft is a trademark of Mojang Studios. Kryon is not affiliated with Mojang.</span><a href="#top">BACK TO TOP ↑</a></div>
   </footer>
 
-  <script src="app.js?v=13"></script>
-  <script src="app-review.js?v=13"></script>
+  <script src="app.js?v=14"></script>
+  <script src="app-review.js?v=14"></script>
 </body>
 </html>
