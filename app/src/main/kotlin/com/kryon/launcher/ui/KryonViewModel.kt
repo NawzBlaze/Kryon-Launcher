@@ -48,6 +48,7 @@ import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.GuiScaleResolver
+import com.kryon.launcher.core.modplatform.ModHealthScanner
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
@@ -152,6 +153,8 @@ data class KryonUiState(
     val activeBenchmark: SessionPerformanceReport? = null,
     /** One-tap next step derived from [activeBenchmark] (see PerformanceAdvisor). */
     val performanceAdvice: PerformanceAdvisor.Advice? = null,
+    /** Crash-causing mod stacks (duplicates, OptiFine+Sodium, Forge in Fabric…). */
+    val modIssues: List<ModHealthScanner.Issue> = emptyList(),
     /**
      * True on first launch when the onboarding wizard should show instead of the main UI.
      * Set by [KryonViewModel.bootstrap] when `onboarding_completed` pref is false and no
@@ -589,6 +592,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 performanceAdvice = if (instance == null) null else advice
             )
         }
+        refreshModHealth()
+    }
+
+    /**
+     * Scan the active profile's mods folder for the stacks that crash on
+     * startup (duplicate versions, OptiFine beside Sodium, Iris without
+     * Sodium, Forge jars in a Fabric profile, disabled Sodium).
+     */
+    fun refreshModHealth() {
+        val instance = _uiState.value.activeInstance
+        val issues = instance?.let { inst ->
+            val jars = app.instanceManager.listResources(inst.id, ResourceKind.MOD).map {
+                ModHealthScanner.ModJar(fileName = it.fileName, enabled = it.enabled)
+            }
+            ModHealthScanner.scan(jars, inst.modLoader)
+        }.orEmpty()
+        _uiState.update { it.copy(modIssues = issues) }
     }
 
     /**
@@ -1449,6 +1469,44 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         instances = app.instanceManager.listInstances(),
                         statusBanner = "Render distance: $clamped chunks"
                     )
+                }
+            }
+        }
+    }
+
+    /** Disable the duplicate/foreign jars the scanner nominated (its only safe auto-fix). */
+    fun fixModIssues() {
+        val targets = _uiState.value.modIssues.flatMap { it.disableFileNames }.distinct()
+        if (targets.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                _uiState.update { it.copy(isBusyOperation = true) }
+                try {
+                    val instance = _uiState.value.activeInstance ?: return@withLock
+                    var fixed = 0
+                    targets.forEach { fileName ->
+                        val mod = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+                            .firstOrNull { it.fileName == fileName && it.enabled }
+                        if (mod != null) {
+                            val toggled = runCatching {
+                                app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
+                            }.getOrDefault(false)
+                            if (toggled) fixed++
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
+                            statusBanner = if (fixed > 0) {
+                                "Disabled $fixed conflicting mod file(s). Launch again to verify."
+                            } else {
+                                "Nothing to disable — the mod list changed. Pull to refresh."
+                            }
+                        )
+                    }
+                    refreshModHealth()
+                } finally {
+                    _uiState.update { it.copy(isBusyOperation = false) }
                 }
             }
         }
