@@ -11,6 +11,8 @@
   .lede { margin-inline: auto; }
   .hero-actions { justify-content: center; }
   .hero-rating-row { display: flex; justify-content: center; }
+  .hero-showcase { grid-template-columns: 1fr; max-width: 520px; margin-inline: auto; }
+  .hero-device { max-width: 220px; margin-inline: auto; }
   .faq-layout { grid-template-columns: 1fr; gap: 32px; }
   .pipeline { grid-template-columns: 1fr 1fr; }
   .screens-grid { grid-template-columns: repeat(2, 1fr); }

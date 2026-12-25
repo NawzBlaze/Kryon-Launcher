@@ -25,10 +25,12 @@
   --r-md: 10px;
   --r-lg: 14px;
 
-  --display: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --display: "Inter Tight", "Inter", -apple-system, sans-serif;
   --body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   --ease: cubic-bezier(.22, 1, .36, 1);
+  --elev-1: 0 1px 0 rgba(255,255,255,.05) inset, 0 10px 30px rgba(0,0,0,.34);
+  --elev-2: 0 1px 0 rgba(255,255,255,.08) inset, 0 22px 54px rgba(0,0,0,.52);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -96,10 +98,27 @@ code {
   white-space: nowrap;
 }
 .btn:active { transform: translateY(1px); }
-.btn-primary { background: var(--white); color: #09090b; font-weight: 600; }
-.btn-primary:hover { background: #ffffff; }
-.btn-ghost { color: var(--ink); background: transparent; border-color: var(--line-strong); }
-.btn-ghost:hover { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.28); }
+.btn-primary {
+  background: var(--white);
+  color: #09090b;
+  font-weight: 600;
+  box-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 6px 18px rgba(0,0,0,.35);
+}
+.btn-primary:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 10px 24px rgba(0,0,0,.45);
+}
+.btn-ghost {
+  color: var(--ink);
+  background: rgba(255,255,255,.025);
+  border-color: var(--line-strong);
+}
+.btn-ghost:hover {
+  background: rgba(255,255,255,.065);
+  border-color: rgba(255,255,255,.28);
+  transform: translateY(-1px);
+}
 .btn-meta { font-size: 11px; color: #45474f; border-left: 1px solid rgba(0,0,0,.16); padding-left: 8px; font-variant-numeric: tabular-nums; }
 
 /* ---------- shared section system ---------- */
