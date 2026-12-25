@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -133,6 +134,44 @@ fun ThemePreset.toColorScheme(): ColorScheme = when (this) {
     ThemePreset.ROSE_PINE -> RosePineColors
     ThemePreset.FLUENT_DARK -> FluentDarkColors
     ThemePreset.AMOLED_POTATO -> AmoledPotatoColors
+}.withDerivedSurfaces()
+
+/**
+ * Fill the Material 3 tonal-surface slots every component actually reads.
+ *
+ * Theme bug found in the 2026-12 audit: none of the five schemes defined
+ * `surfaceContainer`, `surfaceContainerHigh/Low` or `outlineVariant`, so
+ * `darkColorScheme()`/`lightColorScheme()` fell back to **baseline Material
+ * grey** for them. Every card ([KryonCard] uses `surfaceContainer`), every
+ * divider and every nested panel therefore ignored the theme — most visibly
+ * on AMOLED, where a #1C1C1C baseline card sat on a #000000 background and
+ * looked like a different app.
+ *
+ * The derived tones interpolate the scheme's own surface/variant/outline
+ * colours, so a new preset only has to define the base palette and the
+ * container ladder stays coherent. Error containers are derived too: three
+ * of the five schemes never defined them.
+ */
+private fun ColorScheme.withDerivedSurfaces(): ColorScheme {
+    fun mix(a: Color, b: Color, t: Float): Color = lerp(a, b, t)
+    return copy(
+        surfaceContainerLowest = mix(background, surface, 0.40f),
+        surfaceContainerLow = mix(background, surface, 0.70f),
+        // Perceptibly above `surface` so cards read as raised in every theme.
+        surfaceContainer = mix(surface, surfaceVariant, 0.55f),
+        surfaceContainerHigh = surfaceVariant,
+        surfaceContainerHighest = mix(surfaceVariant, onSurface, 0.08f),
+        // Dividers: quiet, palette-derived, never baseline grey.
+        outlineVariant = mix(outline, surface, 0.55f),
+        // Baseline error containers are a pink/red that clashes with Rose Pine
+        // and Fluent; derive them from this scheme's own error colour.
+        errorContainer = mix(background, error, 0.20f),
+        onErrorContainer = mix(onSurface, error, 0.25f),
+        surfaceTint = primary,
+        inverseSurface = onSurface,
+        inverseOnSurface = surface,
+        inversePrimary = mix(primary, background, 0.45f)
+    )
 }
 
 val LocalReducedAnimations = staticCompositionLocalOf { false }

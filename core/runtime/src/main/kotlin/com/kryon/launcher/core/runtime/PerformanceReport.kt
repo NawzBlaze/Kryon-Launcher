@@ -120,9 +120,21 @@ object PerformanceAdvisor {
         renderDistance: Int
     ): Advice {
         if (report == null) {
+            // No measurement yet, but one thing is knowable without it: Sodium
+            // installed or not. On Fabric that single mod outweighs every other
+            // lever, so say it before the first run instead of after.
+            if (!boostInstalled) {
+                return Advice(
+                    lever = Lever.INSTALL_FPS_BOOST,
+                    headline = "FPS Boost is not installed",
+                    detail = "Sodium replaces Minecraft's renderer and is the biggest FPS win available on this " +
+                        "phone — worth more than every other setting combined. One tap installs it with its " +
+                        "pinned dependencies."
+                )
+            }
             return Advice(
                 lever = Lever.NONE,
-                headline = "No benchmark yet",
+                headline = "Not measured yet",
                 detail = "Play once (about a minute) and Kryon measures your real FPS here — no guessing."
             )
         }

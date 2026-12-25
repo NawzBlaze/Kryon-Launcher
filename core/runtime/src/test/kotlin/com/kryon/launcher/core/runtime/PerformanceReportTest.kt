@@ -115,6 +115,15 @@ class PerformanceReportTest {
             report = null, boostInstalled = true, rendererId = "mobileglues", scalePercent = 75, renderDistance = 6
         )
         assertEquals(PerformanceAdvisor.Lever.NONE, advice.lever)
-        assertTrue(advice.headline.contains("No benchmark"))
+        assertTrue(advice.headline.contains("Not measured"))
+    }
+
+    @Test
+    fun `missing sodium is suggested even before the first measurement`() {
+        val advice = PerformanceAdvisor.advise(
+            report = null, boostInstalled = false, rendererId = "mobileglues", scalePercent = 75, renderDistance = 6
+        )
+        assertEquals(PerformanceAdvisor.Lever.INSTALL_FPS_BOOST, advice.lever)
+        assertTrue(advice.headline.contains("FPS Boost"))
     }
 }

@@ -63,7 +63,11 @@ fun PerformanceCard(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (report == null) "Not measured yet" else verdictLabel(report.verdict),
+                    text = when {
+                        report != null -> verdictLabel(report.verdict)
+                        advice?.lever == PerformanceAdvisor.Lever.INSTALL_FPS_BOOST -> "FPS Boost available"
+                        else -> "Not measured yet"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -74,14 +78,28 @@ fun PerformanceCard(
         }
 
         if (report == null) {
+            // Before the first measurement one thing is already known: whether
+            // Sodium is installed. Say it now, with the one-tap install.
+            val preAdvice = advice
             Text(
-                text = "Kryon measures your real FPS during your first minute in a world — then this card " +
+                text = preAdvice?.detail
+                    ?: "Kryon measures your real FPS during your first minute in a world — then this card " +
                     "tells you exactly what to change if it is slow.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            OutlinedButton(onClick = onRerun, modifier = Modifier.fillMaxWidth()) {
-                Text("Measure on next launch")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (preAdvice != null && preAdvice.lever != PerformanceAdvisor.Lever.NONE) {
+                    KryonPrimaryButton(onClick = onApplyAdvice, modifier = Modifier.weight(1f)) {
+                        Text(actionLabel(preAdvice.lever), fontWeight = FontWeight.Bold)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onRerun,
+                    modifier = Modifier.weight(if (preAdvice == null || preAdvice.lever == PerformanceAdvisor.Lever.NONE) 1f else 0.8f)
+                ) {
+                    Text("Measure")
+                }
             }
             return@KryonCard
         }
