@@ -2125,7 +2125,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // or the config already matches. Frame pacing is applied earlier
                 // by applyInstanceOptions().
                 runCatching {
-                    SodiumMobileProfile.apply(File(spec.workingDir), freshDevice.cpuCores)
+                    SodiumMobileProfile.apply(spec.workingDir, freshDevice.cpuCores)
                 }
 
                 val config = PendingLaunchConfig(
