@@ -615,7 +615,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Dynamic Resolution", fontWeight = FontWeight.Bold)
                             Text(
-                                "Borrows render scale in heavy scenes to keep FPS up and restores it when calm — never above your slider value. Works on every profile, with or without shaders.",
+                                "Off since 1.0.11. Every step resized the render surface, and Minecraft takes the interface size from that surface — so the inventory and HUD changed size mid-session and each resize cost frames. One render scale is now held for the whole session; lower the slider for more FPS.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -647,7 +647,7 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto" else "GUI $it" }}",
+                        "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto (matches your screen)" else "GUI $it — render scale rises to fit it" }}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )

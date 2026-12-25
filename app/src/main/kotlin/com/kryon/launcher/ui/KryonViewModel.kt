@@ -1149,11 +1149,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // 396x880 window → GUI 1 instead of 2), so the inventory looked
             // tiny on world entry and changed size again after every dynamic
             // resolution step. See GuiScaleResolver.
+            // One plan for the session: the render scale that the interface
+            // can live on, and the GUI scale that fits it. Writing the panel's
+            // own scale while the game renders into a smaller surface is what
+            // made the inventory tiny on world entry — Minecraft clamps an
+            // explicit scale to the window it actually got, so the number only
+            // became true again once dynamic resolution grew the surface.
             val metrics = app.resources.displayMetrics
-            put(
-                "guiScale",
-                GuiScaleResolver.resolve(scale, metrics.widthPixels, metrics.heightPixels).toString()
+            val guiPlan = GuiScaleResolver.plan(
+                metrics.widthPixels,
+                metrics.heightPixels,
+                settings.resolutionScalePercent,
+                scale
             )
+            put("guiScale", guiPlan.guiScale.toString())
+            if (guiPlan.surfacePercent > settings.resolutionScalePercent) {
+                // Say it out loud: the render scale went up for the interface.
+                _uiState.update {
+                    it.copy(
+                        statusBanner = "Interface size needs a ${guiPlan.surfacePercent}% render scale " +
+                            "(profile was ${settings.resolutionScalePercent}%). That is what keeps the " +
+                            "inventory the same size for the whole session."
+                    )
+                }
+            }
             // 26.x picks Vulkan by default, which would skip the profile's renderer.
             val backendKey = "preferredGraphicsBackend"
             PotatoMinecraftOptionsTuner.graphicsBackendOverride(
@@ -2401,7 +2420,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     javaMajor = matchedJre.majorVersion,
                     rendererId = spec.activeRenderer.id,
                     rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
-                    scalePercent = effectiveScalePercent,
+                    scalePercent = GuiScaleResolver.plan(
+                        app.resources.displayMetrics.widthPixels,
+                        app.resources.displayMetrics.heightPixels,
+                        effectiveScalePercent,
+                        active.settings.guiScale
+                    ).surfacePercent,
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,
                     libJliPath = libJliPath,
@@ -2422,7 +2446,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // budget, and hands it back when the scene calms). The
                     // quality guard is unchanged: the slider (or the shader
                     // render-scale cap, whichever is lower) stays the ceiling.
-                    dynamicResolution = active.settings.dynamicResolution,
+                    // Dynamic resolution is OFF by design since 1.0.11.
+                    // Every step resized the render surface, and Minecraft
+                    // derives the GUI scale from that surface, so the
+                    // interface changed size mid-session ("inventory small at
+                    // the start, normal later") and each resize cost frames.
+                    // The session now holds one scale; the profile slider (or
+                    // its GUI-floor raise) is the FPS lever.
+                    dynamicResolution = false,
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
