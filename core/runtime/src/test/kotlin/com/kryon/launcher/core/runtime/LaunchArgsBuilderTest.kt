@@ -311,7 +311,7 @@ class LaunchArgsBuilderTest {
             instanceDir = File("/data/instances/mc26"),
             account = account,
             plan = plan,
-            authlibInjectorJarPath = null,
+            authlibInjectorJarPath = "/data/authlib-injector.jar",
             preparedGameFiles = prepared,
             rendererLibPath = "/data/native_engine/libmobileglues.so",
             launcherComponentsDir = components
