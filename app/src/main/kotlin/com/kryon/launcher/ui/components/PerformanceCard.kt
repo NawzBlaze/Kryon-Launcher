@@ -51,7 +51,12 @@ fun PerformanceCard(
     advice: PerformanceAdvisor.Advice?,
     onApplyAdvice: () -> Unit,
     onRerun: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * The measured-FPS auto ladder's current level (quality_ladder.txt), shown
+     * so "it got faster by itself" is visible instead of mysterious.
+     */
+    autoQualityLine: String? = null
 ) {
     KryonCard(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,6 +131,15 @@ fun PerformanceCard(
             Metric(label = "95th", value = "${report.p95Fps}")
             Metric(label = "Stutter", value = "${report.stutterSeconds}s")
             if (report.scalePercent > 0) Metric(label = "Scale", value = "${report.scalePercent}%")
+        }
+
+        autoQualityLine?.let { line ->
+            Text(
+                text = line,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.SemiBold
+            )
         }
 
         if (report.renderer.isNotBlank()) {

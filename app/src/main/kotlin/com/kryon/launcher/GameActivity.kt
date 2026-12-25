@@ -131,6 +131,7 @@ import com.kryon.launcher.core.model.HudButtonSlot
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ToggleMode
 import com.kryon.launcher.core.performance.GpuProbe
+import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.BenchmarkRecorder
@@ -917,6 +918,23 @@ class GameActivity : ComponentActivity() {
                     )
                 ) ?: return@LaunchedEffect
                 val avg = BenchmarkStats.average(recorder.samples)
+                // Measured-FPS auto quality ladder: the same window decides whether
+                // the next launch gets more pixels or fewer. The state file is read
+                // by the launcher process, which is the only side that may touch
+                // video settings — they cannot change under a live GL context.
+                val ladderResult = runCatching {
+                    val currentRd = runCatching {
+                        File(config.workingDir, "options.txt").readLines()
+                            .firstOrNull { it.startsWith("renderDistance:") }
+                            ?.substringAfter(':')?.trim()?.toIntOrNull()
+                    }.getOrNull() ?: 6
+                    val previous = QualityAutoPick.readState(config.workingDir)
+                        ?: QualityAutoPick.State.of(config.scalePercent, currentRd)
+                    val result = QualityAutoPick.fold(previous, avg.toInt())
+                    QualityAutoPick.writeState(config.workingDir, result.state)
+                    appendLog("Quality ladder: " + QualityAutoPick.describe(result, avg.toInt()))
+                    result
+                }.getOrNull()
                 runCatching {
                     benchDir.mkdirs()
                     resultFile.writeText(json)
@@ -942,6 +960,13 @@ class GameActivity : ComponentActivity() {
                 }.getOrDefault(false)
                 val abDir = File(config.workingDir)
                 val abState = RendererAutoPick.read(abDir)
+                // Keep measuring while the ladder can still move: one cold-start
+                // window is not enough to settle a phone, and clearing the marker
+                // makes the next session re-run the same 60 s harness. Bounded by
+                // QualityAutoPick.MAX_MEASUREMENTS so it stops once it has settled.
+                if (ladderResult != null && ladderResult.state.wantsAnotherMeasurement) {
+                    runCatching { resultFile.delete() }
+                }
                 when {
                     abState == null && !hasGl3Mod && avg < RendererAutoPick.TARGET_FPS -> {
                         val current = RendererBackend.entries.firstOrNull { it.id == config.rendererId }
