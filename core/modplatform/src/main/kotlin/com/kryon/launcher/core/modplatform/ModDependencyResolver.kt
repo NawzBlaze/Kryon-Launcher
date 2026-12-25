@@ -23,11 +23,21 @@ object ModDependencyResolver {
     val BUILT_IN: Set<String> = setOf(
         "minecraft",
         "java",
+        "java.base",
+        // The loader registers itself under several ids across versions.
         "fabricloader",
         "fabric-loader",
+        "fabric_loader",
         "quilt_loader",
         "quilt-loader",
-        "java.base"
+        "quilted_fabric_loader",
+        // MixinExtras ships INSIDE Fabric Loader 0.15+. Mods declare it as a
+        // dependency, no jar ever provides it, and Modrinth has no project to
+        // install — a field report (1.21.1, 2026-12) had this reported as
+        // "missing" and the auto-install then failed for the whole batch.
+        "mixinextras",
+        "mixinextras-fabric",
+        "mixin_extras"
     )
 
     /**
