@@ -611,6 +611,11 @@ class GameActivity : ComponentActivity() {
             var currentFps by remember { mutableIntStateOf(0) }
             var firstFrameRendered by remember { mutableStateOf(false) }
             var jvmExitedCode by remember { mutableStateOf<Int?>(null) }
+            // A failed launch used to drop the player back to the launcher with
+            // the log hidden behind a drawer, which reads as "it just closed".
+            // Anything that exits before the first frame, or with a non-zero
+            // code, now raises a dialog that leads to the log.
+            var exitFailureReason by remember { mutableStateOf<String?>(null) }
             var audioIssue by remember { mutableStateOf<String?>(null) }
             var jvmStatus by remember {
                 mutableStateOf(
@@ -770,7 +775,7 @@ class GameActivity : ComponentActivity() {
                         ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
                             exitListenerHandled = true
                             appendLog("JVM exit signal received (code=$code, isSignal=$isSignal)")
-                            if (code != 0 || isSignal) {
+                            if (code != 0 || isSignal || !firstFrameRendered) {
                                 val note = if (isSignal) {
                                     "Terminated by native signal ($code). Note: raw GPU/C native signals do not produce a Java stack trace; check hs_err.log and latest_kryon.log below."
                                 } else {
@@ -782,9 +787,23 @@ class GameActivity : ComponentActivity() {
                                 writeCrashReport(config, "Minecraft JVM Exit ($code)", "$note\n\n$logTail")
                             }
                             runOnUiThread {
+                                val reachedFrame = firstFrameRendered
                                 jvmExitedCode = code
                                 jvmStatus = if (code == 0 && !isSignal) "Exited cleanly" else "Exited ($code)"
                                 if (code != 0 || isSignal) showConsole = true
+                                if (code != 0 || isSignal || !reachedFrame) {
+                                    exitFailureReason = buildString {
+                                        append(
+                                            if (reachedFrame) {
+                                                "Minecraft stopped after loading (exit $code)."
+                                            } else {
+                                                "Minecraft stopped before it could draw a frame (exit $code)."
+                                            }
+                                        )
+                                        if (isSignal) append(" Terminated by a native signal — usually the graphics driver.")
+                                        append(" The log and a crash report are saved.")
+                                    }
+                                }
                             }
                         }
                     }.onFailure { err ->
@@ -1577,6 +1596,24 @@ class GameActivity : ComponentActivity() {
                                 } else {
                                     showExitConfirm = true
                                 }
+                            }
+                        )
+                    }
+
+                    exitFailureReason?.let { reason ->
+                        MinecraftConfirmDialog(
+                            title = "The game stopped",
+                            message = reason,
+                            detail = "Kryon keeps the full log and the crash report for this launch. " +
+                                "\"View log\" opens them; Send report from the launcher attaches them.",
+                            confirmText = "View log",
+                            onConfirm = {
+                                exitFailureReason = null
+                                showConsole = true
+                            },
+                            onDismiss = {
+                                exitFailureReason = null
+                                exitToLauncher(config)
                             }
                         )
                     }
