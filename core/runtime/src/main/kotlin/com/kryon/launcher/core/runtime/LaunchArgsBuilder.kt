@@ -90,6 +90,16 @@ object LaunchArgsBuilder {
 
         val combinedClasspath = buildList {
             addAll(lwjglOverrideJars)
+            // MioLibPatcher ships BOTH a javaagent and helper classes that the
+            // game-side classloader must be able to see. Field crash on MC 26.x
+            // (Java 25, oshi 7.x FFM) was a NoClassDefFoundError for
+            // com.mio.libpatcher.transformer.oshi.OshiLibcFunctionsStub thrown
+            // from LinuxLibcFunctions.<clinit>: the agent had rewritten the class
+            // to call its helper, but Fabric's Knot loader only defines classes
+            // from the GAME classpath, so the helper was invisible and the whole
+            // launch died at CrashReport.preload(). Keeping the agent jar out of
+            // the classpath was the bug — it must be on both.
+            mioPatcherJar?.let { add(it.absolutePath) }
             mioWrapperJar?.let { add(it.absolutePath) }
             if (preparedGameFiles != null) {
                 val filtered = if (lwjglOverrideJars.isNotEmpty()) {
