@@ -2243,6 +2243,27 @@ class GameActivity : ComponentActivity() {
                         appendLine(hsErrTail)
                     }
                 }
+                // Minecraft's own crash report has the exception; the exit dump
+                // above has only the stage. Attach the head of the newest one
+                // (10-minute freshness window so an old report never gets blamed
+                // on this launch) plus a plain-language cause line.
+                runCatching {
+                    val reportDir = File(config.workingDir, "crash-reports")
+                    val newest = reportDir
+                        .listFiles { f -> f.isFile && f.name.startsWith("crash-") && f.name.endsWith(".txt") }
+                        ?.maxByOrNull { it.lastModified() }
+                    if (newest != null &&
+                        System.currentTimeMillis() - newest.lastModified() < 10 * 60_000L
+                    ) {
+                        val text = runCatching { newest.readText() }.getOrDefault("")
+                        if (text.isNotBlank()) {
+                            appendLine()
+                            appendLine("=== Why: ${com.kryon.launcher.core.runtime.CrashCauseClassifier.summarise(text)} ===")
+                            appendLine("Minecraft crash report: ${newest.name}")
+                            appendLine(LaunchArgsBuilder.redactCrashReport(text.take(4000)))
+                        }
+                    }
+                }
                 audioFailureHint?.let { appendLine("Audio diagnostics: $it") }
                 if (processJliBlockers.isNotEmpty()) {
                     appendLine("JLI pre-launch adjustments:")
