@@ -2230,6 +2230,45 @@ class GameActivity : ComponentActivity() {
                             "lowMemory=${mem.lowMemory}, threshold=${mem.threshold / (1024 * 1024)} MB"
                     )
                 }
+                // Android 15+ ships 16 KB-page kernels. A JRE whose libjvm.so is
+                // 4 KB-aligned cannot be mapped there; the process dies inside the
+                // first dlopen, so there is no surface, no Java frame and no log
+                // line — an exit of -1 while the stage still reads JLI_Launch.
+                // Recording the numbers turns that class of crash from a guess
+                // into a fact.
+                runCatching {
+                    val pageSize = android.system.Os
+                        .sysconf(android.system.OsConstants._SC_PAGESIZE)
+                        .toInt()
+                    val libDir = config.jreRoot.takeIf { it.isNotBlank() }?.let { File(it, "lib") }
+                    val libs = listOf(
+                        File(libDir, "libjli.so"),
+                        File(libDir, "server/libjvm.so"),
+                        File(libDir, "libjava.so")
+                    ).filter { it.isFile }
+                    appendLine()
+                    appendLine("=== Native page alignment ===")
+                    appendLine("Device page size: $pageSize B (${pageSize / 1024} KB)")
+                    if (libs.isEmpty()) {
+                        appendLine("JRE native libraries: none found under ${libDir?.path ?: "(no jreRoot)"}")
+                    } else {
+                        val results = libs.map { com.kryon.launcher.core.runtime.NativePageAlignment.inspect(it) }
+                        results.forEach { appendLine(it.describe(pageSize)) }
+                        val misaligned = results.filter {
+                            it.isElf && !it.isCompatibleWith(pageSize)
+                        }
+                        if (misaligned.isNotEmpty()) {
+                            appendLine(
+                                "Verdict: ${misaligned.joinToString { it.file }} is aligned to " +
+                                    "${misaligned.first().minLoadAlign} B and cannot be mapped on a " +
+                                    "$pageSize B-page device — the JVM dies before any Java code runs. " +
+                                    "This runtime pack was not built for this device."
+                            )
+                        } else {
+                            appendLine("Verdict: JRE native libraries are compatible with this page size.")
+                        }
+                    }
+                }
                 // The JVM writes hs_err_pid*.log into the working dir on fatal errors;
                 // surface its tail (redacted below) so the report is self-contained.
                 runCatching {
