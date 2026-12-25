@@ -143,7 +143,12 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val lifecycleOwner = findLifecycleOwner(context)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.checkLastGameCrash()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.checkLastGameCrash()
+                // The session that just ended wrote a fresh measurement; show it
+                // without waiting for a manual refresh or an app restart.
+                viewModel.refreshBenchmark()
+            }
         }
         lifecycleOwner?.lifecycle?.addObserver(observer)
         onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
@@ -309,6 +314,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onInstallJre = viewModel::installCompleteRuntime,
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
                         onBlockedPlay = viewModel::reportLaunchBlocked,
+                        onApplyPerformanceAdvice = viewModel::applyPerformanceAdvice,
+                        onRerunBenchmark = viewModel::rerunBenchmark,
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,

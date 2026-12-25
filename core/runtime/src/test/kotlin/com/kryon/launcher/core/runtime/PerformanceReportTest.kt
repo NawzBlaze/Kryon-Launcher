@@ -1,0 +1,120 @@
+package com.kryon.launcher.core.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PerformanceReportTest {
+
+    private fun sampleJson(avg: Double, verdict: String = "POOR") = """
+        {
+          "schema": "kryon-benchmark-v1",
+          "timestampMillis": 1766000000000,
+          "durationSeconds": 60,
+          "device": { "model": "V2031" },
+          "settings": {
+            "instanceId": "abc",
+            "minecraftVersion": "26.3",
+            "renderer": "mobileglues",
+            "scalePercent": "55",
+            "javaMajor": "21"
+          },
+          "settingsHash": "deadbeefdeadbeef",
+          "stats": {
+            "avgFps": $avg,
+            "minFps": 9,
+            "p1LowFps": 9,
+            "p5Fps": 12,
+            "p95Fps": 34,
+            "stutterSeconds": 4,
+            "verdict": "$verdict",
+            "samplesPerSecond": [30, 28, 9, 12, 27]
+          }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `parses a real benchmark document`() {
+        val report = SessionPerformanceReportParser.parse(sampleJson(24.5))
+        assertNotNull(report)
+        assertEquals(24.5, report!!.averageFps, 0.001)
+        assertEquals(9, report.minimumFps)
+        assertEquals(34, report.p95Fps)
+        assertEquals(4, report.stutterSeconds)
+        assertEquals(BenchmarkVerdict.POOR, report.verdict)
+        assertEquals("mobileglues", report.renderer)
+        assertEquals(55, report.scalePercent)
+        assertEquals(1766000000000L, report.recordedAtMillis)
+        assertEquals(listOf(30, 28, 9, 12, 27), report.samples)
+        assertTrue(report.hasSparkline)
+    }
+
+    @Test
+    fun `unreadable or partial documents return null instead of inventing numbers`() {
+        assertNull(SessionPerformanceReportParser.parse(""))
+        assertNull(SessionPerformanceReportParser.parse("{\"stats\":"))
+        assertNull(SessionPerformanceReportParser.parse("""{"schema":"x"}"""))
+        // stats without avgFps is not a measurement we can show.
+        assertNull(SessionPerformanceReportParser.parse("""{"stats":{"minFps":3}}"""))
+    }
+
+    @Test
+    fun `missing sodium is always the first lever on a slow run`() {
+        val report = SessionPerformanceReportParser.parse(sampleJson(22.0))!!
+        val advice = PerformanceAdvisor.advise(
+            report, boostInstalled = false, rendererId = "mobileglues", scalePercent = 55, renderDistance = 4
+        )
+        assertEquals(PerformanceAdvisor.Lever.INSTALL_FPS_BOOST, advice.lever)
+        assertTrue(advice.headline.contains("Sodium"))
+    }
+
+    @Test
+    fun `with sodium installed the renderer becomes the lever on a very slow mall mali run`() {
+        val report = SessionPerformanceReportParser.parse(sampleJson(22.0))!!
+        val advice = PerformanceAdvisor.advise(
+            report, boostInstalled = true, rendererId = "mobileglues", scalePercent = 55, renderDistance = 4
+        )
+        assertEquals(PerformanceAdvisor.Lever.TRY_OTHER_RENDERER, advice.lever)
+    }
+
+    @Test
+    fun `scale is the lever when the renderer is already the alternative one`() {
+        val report = SessionPerformanceReportParser.parse(sampleJson(22.0))!!
+        val advice = PerformanceAdvisor.advise(
+            report, boostInstalled = true, rendererId = "ng-gl4es", scalePercent = 100, renderDistance = 4
+        )
+        assertEquals(PerformanceAdvisor.Lever.LOWER_RENDER_SCALE, advice.lever)
+        // The suggestion never goes below the storage floor.
+        assertTrue(advice.detail.contains("85%"))
+    }
+
+    @Test
+    fun `render distance is only suggested after scale is already low`() {
+        val report = SessionPerformanceReportParser.parse(sampleJson(38.0))!!
+        val advice = PerformanceAdvisor.advise(
+            report, boostInstalled = true, rendererId = "ng-gl4es", scalePercent = 50, renderDistance = 8
+        )
+        assertEquals(PerformanceAdvisor.Lever.LOWER_RENDER_DISTANCE, advice.lever)
+    }
+
+    @Test
+    fun `a smooth run gets no advice at all`() {
+        val report = SessionPerformanceReportParser.parse(sampleJson(58.0, verdict = "SMOOTH"))!!
+        val advice = PerformanceAdvisor.advise(
+            report, boostInstalled = true, rendererId = "mobileglues", scalePercent = 80, renderDistance = 6
+        )
+        assertEquals(PerformanceAdvisor.Lever.NONE, advice.lever)
+        assertTrue(advice.headline.contains("Smooth"))
+    }
+
+    @Test
+    fun `a profile that never ran a benchmark is told how to get one`() {
+        val advice = PerformanceAdvisor.advise(
+            report = null, boostInstalled = true, rendererId = "mobileglues", scalePercent = 75, renderDistance = 6
+        )
+        assertEquals(PerformanceAdvisor.Lever.NONE, advice.lever)
+        assertTrue(advice.headline.contains("No benchmark"))
+    }
+}

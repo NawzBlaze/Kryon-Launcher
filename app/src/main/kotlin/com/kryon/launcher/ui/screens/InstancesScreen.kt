@@ -91,6 +91,7 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.KryonPrimaryButton
+import com.kryon.launcher.ui.components.PerformanceCard
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,6 +119,8 @@ fun InstancesScreen(
     onInstallJre: (Int) -> Unit,
     onDismissLaunchPreview: () -> Unit,
     onBlockedPlay: () -> Unit = {},
+    onApplyPerformanceAdvice: () -> Unit = {},
+    onRerunBenchmark: () -> Unit = {},
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
@@ -382,6 +385,18 @@ fun InstancesScreen(
         }
 
         // 4-Tier Phone Performance Switcher
+        // Measured performance + the one next step. Sits directly under the
+        // play card because "is it fast now?" is the question every FPS fix
+        // raises, and the benchmark data already existed — nothing read it.
+        item(key = "perfCard", contentType = "perfCard") {
+            PerformanceCard(
+                report = state.activeBenchmark,
+                advice = state.performanceAdvice,
+                onApplyAdvice = onApplyPerformanceAdvice,
+                onRerun = onRerunBenchmark
+            )
+        }
+
         item(key = "perf", contentType = "perf") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

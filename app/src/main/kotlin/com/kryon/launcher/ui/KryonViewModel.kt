@@ -60,6 +60,10 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.LaunchSpec
+import com.kryon.launcher.core.runtime.BenchmarkRecorder
+import com.kryon.launcher.core.runtime.PerformanceAdvisor
+import com.kryon.launcher.core.runtime.SessionPerformanceReport
+import com.kryon.launcher.core.runtime.SessionPerformanceReportParser
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -143,6 +147,10 @@ data class KryonUiState(
     val readyLibJliPath: String? = null,
     /** Why the last play/prepare attempt stopped, shown as a plain-language next step. */
     val launchBlockedReason: String? = null,
+    /** Latest finished benchmark run for the active profile, read from benchmark/latest.json. */
+    val activeBenchmark: SessionPerformanceReport? = null,
+    /** One-tap next step derived from [activeBenchmark] (see PerformanceAdvisor). */
+    val performanceAdvice: PerformanceAdvisor.Advice? = null,
     /**
      * True on first launch when the onboarding wizard should show instead of the main UI.
      * Set by [KryonViewModel.bootstrap] when `onboarding_completed` pref is false and no
@@ -343,6 +351,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             maybeAutoFetchActiveAccountSkin()
+            // Seed the performance card from the last saved run, so the first
+            // screen after a cold start already answers "how fast is it?".
+            refreshBenchmark()
 
             app.mojangInstaller.fetchVersionManifest().onSuccess { manifest ->
                 val allReleases = manifest.versions
@@ -542,6 +553,99 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Read the active profile's last benchmark run and derive the next lever.
+     * Cheap (one small file) and safe to call on every resume, so the card
+     * reflects the session that just ended without any polling loop.
+     */
+    fun refreshBenchmark() {
+        val instance = _uiState.value.activeInstance
+        val report = instance?.let { inst ->
+            val file = File(app.instanceManager.instanceDir(inst.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
+            if (!file.isFile) null
+            else SessionPerformanceReportParser.parse(
+                runCatching { file.readText() }.getOrNull().orEmpty()
+            )
+        }
+        val boostInstalled = instance?.let { inst ->
+            app.instanceManager.listResources(inst.id, ResourceKind.MOD).any { mod ->
+                mod.enabled && mod.fileName.contains("sodium", ignoreCase = true) &&
+                    !mod.fileName.contains("sodiumextra", ignoreCase = true)
+            }
+        } ?: false
+        val advice = PerformanceAdvisor.advise(
+            report = report,
+            boostInstalled = boostInstalled,
+            rendererId = report?.renderer?.takeIf { it.isNotBlank() }
+                ?: instance?.settings?.renderer?.id.orEmpty(),
+            scalePercent = report?.scalePercent?.takeIf { it > 0 }
+                ?: instance?.settings?.resolutionScalePercent ?: 0,
+            renderDistance = instance?.settings?.renderDistance ?: 0
+        )
+        _uiState.update {
+            it.copy(
+                activeBenchmark = report,
+                performanceAdvice = if (instance == null) null else advice
+            )
+        }
+    }
+
+    /**
+     * One tap on the performance card's action button. Dispatches to the
+     * existing, already-tested commands instead of inventing a second path.
+     */
+    fun applyPerformanceAdvice() {
+        val advice = _uiState.value.performanceAdvice ?: return
+        val instance = _uiState.value.activeInstance ?: return
+        when (advice.lever) {
+            PerformanceAdvisor.Lever.INSTALL_FPS_BOOST -> installPotatoBoostPack()
+            PerformanceAdvisor.Lever.TRY_OTHER_RENDERER -> {
+                // Flip to the other GL translator, keeping the memory budget.
+                val next = when (instance.settings.renderer) {
+                    RendererBackend.MOBILE_GLUES -> RendererBackend.NG_GL4ES
+                    RendererBackend.NG_GL4ES -> RendererBackend.MOBILE_GLUES
+                    else -> RendererBackend.MOBILE_GLUES
+                }
+                updateInstanceRenderer(
+                    next,
+                    instance.settings.resolutionScalePercent,
+                    instance.settings.maxMemoryMb
+                )
+            }
+            PerformanceAdvisor.Lever.LOWER_RENDER_SCALE -> updateInstanceRenderer(
+                instance.settings.renderer,
+                (instance.settings.resolutionScalePercent - 15).coerceAtLeast(35),
+                instance.settings.maxMemoryMb
+            )
+            PerformanceAdvisor.Lever.LOWER_RENDER_DISTANCE ->
+                updateInstanceRenderDistance((instance.settings.renderDistance - 2).coerceAtLeast(2))
+            PerformanceAdvisor.Lever.NONE -> Unit
+        }
+    }
+
+    /**
+     * Ask for a fresh measurement: the auto-benchmark runs once per profile
+     * (its result file is the marker), so deleting it schedules a new run on
+     * the next launch. Renders the launch-lock honestly instead of pretending.
+     */
+    fun rerunBenchmark() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance ?: return@launch
+            val file = File(app.instanceManager.instanceDir(instance.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
+            val deleted = runCatching { file.delete() }.getOrDefault(false)
+            _uiState.update {
+                it.copy(
+                    statusBanner = if (deleted) {
+                        "Next launch measures your FPS for 60 seconds, then this card updates."
+                    } else {
+                        "No saved measurement to clear — the next launch will measure automatically."
+                    }
+                )
+            }
+            refreshBenchmark()
+        }
+    }
+
     fun selectInstance(instanceId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) {
@@ -572,6 +676,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         launchBlockedReason = null
                     )
                 }
+                refreshBenchmark()
             }
         }
     }
