@@ -66,11 +66,11 @@ class ShaderMobileTunerTest {
         ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores = 4, minecraftVersion = "1.21.1")
 
         val options = File(dir, "options.txt").readText()
-        assertTrue("render distance must drop to 4 with active shaders",
+        assertTrue("render distance holds at 6 with active shaders",
             options.contains("renderDistance:6"))
-        assertTrue("simulation distance must drop to the game's minimum with active shaders",
-            options.contains("simulationDistance:4"))
-        assertTrue("entity distance must be halved with active shaders",
+        assertTrue("simulation distance trails the view distance with active shaders",
+            options.contains("simulationDistance:5"))
+        assertTrue("entity distance shrinks but keeps the world alive",
             options.contains("entityDistanceScaling:0.8"))
         assertTrue("chunk rebuilds must not pre-empt frames on 1.21.1",
             options.contains("prioritizeChunkUpdates:0"))
@@ -139,7 +139,7 @@ class ShaderMobileTunerTest {
         )
 
         val options = File(dir, "options.txt").readText()
-        assertTrue("4-chunk view distance with shaders on mid-range",
+        assertTrue("6-chunk view distance with shaders on mid-range",
             options.contains("renderDistance:6"))
         assertFalse("mid-range must not take the low-end fast-graphics cut",
             options.contains("graphicsMode:0"))
@@ -164,10 +164,10 @@ class ShaderMobileTunerTest {
         )
 
         val options = File(dir, "options.txt").readText()
-        assertTrue("3-chunk view distance with shaders on low-end",
+        assertTrue("5-chunk view distance with shaders on low-end",
             options.contains("renderDistance:5"))
-        assertTrue("simulation distance follows the 3-chunk view distance on low-end",
-            options.contains("simulationDistance:3"))
+        assertTrue("simulation distance trails the 5-chunk view distance on low-end",
+            options.contains("simulationDistance:4"))
         assertTrue("fast vanilla graphics through the shader",
             options.contains("graphicsMode:0"))
         val iris = File(dir, "config/iris.properties").readText()
@@ -232,7 +232,7 @@ class ShaderMobileTunerTest {
         )
 
         val options = File(dir, "options.txt").readText()
-        assertTrue("2-chunk view distance with shaders on ultra-low",
+        assertTrue("4-chunk view distance with shaders on ultra-low",
             options.contains("renderDistance:4"))
         assertTrue("simulation distance keeps the 3-chunk floor on ultra-low",
             options.contains("simulationDistance:3"))

@@ -55,20 +55,28 @@ object ShaderMobileTuner {
         if (!activePack.isNullOrBlank()) {
             tuneIris(configDir, activePack, lowEnd, ultraLow, midRange)
             tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd, ultraLow)
-            // The single biggest lever under a shader pack is the pack's own
-            // quality profile: "VLOW" keeps short shadows and reflections while
-            // dropping the volumetric work that costs most of the frame.
-            runCatching {
-                ShaderPackProfileTuner.apply(
-                    instanceDir,
-                    activePack,
-                    if (lowEnd || ultraLow) ShaderPackProfileTuner.LOW_END else ShaderPackProfileTuner.MID_END
-                )
-            }
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically.
         tuneAllShaderPacks(shaderpacksDir, activePack, lowEnd, ultraLow, midRange)
+        if (!activePack.isNullOrBlank()) {
+            // The single biggest lever under a shader pack is the pack's own
+            // quality profile: its "Very Low"/"Potato" presets keep the colour
+            // grading, water and lighting while dropping the volumetric work and
+            // long shadows that cost most of the frame. Runs last so the option
+            // file it edits is the one the cap pass above produced.
+            runCatching {
+                ShaderPackProfileTuner.apply(
+                    instanceDir,
+                    activePack,
+                    if (lowEnd || ultraLow) {
+                        ShaderPackProfileTuner.LOW_END
+                    } else {
+                        ShaderPackProfileTuner.MID_END
+                    }
+                )
+            }
+        }
     }
 
     private fun tuneOptionsForActiveShaders(
@@ -93,11 +101,13 @@ object ShaderMobileTuner {
             }
             val overrides = mutableMapOf(
                 "renderDistance" to viewDistance.toString(),
-                // Sim distance follows the view distance and never exceeds it (a
-                // shader session must not tick chunks it cannot draw), with the
+                // Sim distance trails the view distance by one (a shader session
+                // must not tick chunks it cannot draw) and never goes below the
                 // shared 3-chunk floor from the tier tuner.
-                "simulationDistance" to
-                    maxOf(viewDistance, PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE).toString(),
+                "simulationDistance" to maxOf(
+                    PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE,
+                    minOf(viewDistance, viewDistance - 1)
+                ).toString(),
                 "entityDistanceScaling" to when {
                     ultraLow -> "0.5"
                     lowEnd -> "0.6"
