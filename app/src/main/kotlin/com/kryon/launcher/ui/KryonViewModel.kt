@@ -3582,7 +3582,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     .runningAppProcesses?.any { it.processName.endsWith(":game") } == true
             }.getOrDefault(false)
             val activeSession = File(app.filesDir, "active_game_session.txt")
-            if (!gameProcessAlive && activeSession.isFile && activeSession.length() > 0L) {
+            // A checkpoint older than ten minutes is stale whatever the process
+            // table says: the boot stages finish in seconds, and a checkpoint
+            // surviving that long means the game process is gone but the OS
+            // still lists a zombie :game.
+            val checkpointAgeMs = if (activeSession.isFile) {
+                System.currentTimeMillis() - activeSession.lastModified()
+            } else 0L
+            if ((!gameProcessAlive || checkpointAgeMs > 10 * 60_000L) &&
+                activeSession.isFile && activeSession.length() > 0L
+            ) {
                 runCatching {
                     val checkpoint = activeSession.readText()
                     fun field(name: String): String =
@@ -3617,8 +3626,33 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             appendLine(runCatching { hsErr.readText().takeLast(6000) }.getOrDefault(""))
                         }
                     }
+                    // One plain-language line at the top, from the same
+                    // classifier the in-game crash dump uses. "It just closed"
+                    // has to come back as a sentence, not a wall of log.
+                    val why = runCatching {
+                        com.kryon.launcher.core.runtime.CrashCauseClassifier.summarise(
+                            recovered + "\n" + logTail
+                        )
+                    }.getOrDefault("")
+                    val reportBody = buildString {
+                        if (why.isNotBlank()) appendLine("=== Why: $why ===")
+                        append(recovered)
+                    }
                     val dest = File(crashDir, "recovered_game_${System.currentTimeMillis()}.txt")
-                    dest.writeText(LaunchArgsBuilder.redactCrashReport(recovered))
+                    dest.writeText(LaunchArgsBuilder.redactCrashReport(reportBody))
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = buildString {
+                                append("The last launch of ")
+                                append(field("Instance").ifBlank { "this profile" })
+                                append(" stopped before it could render")
+                                field("Renderer").takeIf { r -> r.isNotBlank() }?.let { r ->
+                                    append(" (renderer: $r)")
+                                }
+                                append(". The report is saved and the next Play tries a different renderer.")
+                            }
+                        )
+                    }
 
                     // Renderer self-heal: a death BEFORE the first frame (the checkpoint
                     // survives only while the boot stages are active) often means the
