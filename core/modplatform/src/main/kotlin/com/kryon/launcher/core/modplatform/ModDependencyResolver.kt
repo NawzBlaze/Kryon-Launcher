@@ -90,5 +90,10 @@ object ModDependencyResolver {
 
     /** Human-readable install plan: unique slugs for a set of missing ids. */
     fun installSlugs(missingIds: List<String>): List<String> =
-        missingIds.map { modrinthSlug(it) }.distinct().filter { it.isNotBlank() }
+        missingIds
+            .map { it.lowercase().trim() }
+            .filter { it.isNotEmpty() && it !in BUILT_IN }
+            .map { modrinthSlug(it) }
+            .distinct()
+            .filter { it.isNotBlank() }
 }
