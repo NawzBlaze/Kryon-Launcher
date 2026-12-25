@@ -86,7 +86,7 @@ class PotatoOptionsTunerTest {
         val content = options.readText()
         assertTrue(content.contains("key_key.jump:key.keyboard.space"))
         assertTrue(content.contains("renderDistance:4"))
-        assertTrue(content.contains("simulationDistance:5"))
+        assertTrue(content.contains("simulationDistance:4"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("maxFps:260"))
@@ -230,8 +230,12 @@ class PotatoOptionsTunerTest {
                 )
                 val lines = File(dir, "options.txt").readLines()
                 val sim = lines.first { it.startsWith("simulationDistance:") }.substringAfter(':').toInt()
-                assertTrue("$tier at $ramMb MB wrote simulationDistance:$sim", sim >= 5)
                 val view = lines.first { it.startsWith("renderDistance:") }.substringAfter(':').toInt()
+                // Never simulate more chunks than are drawn: that ring is
+                // generated, lit and ticked for nothing and dominated
+                // world-entry CPU on entry chips.
+                assertTrue("$tier at $ramMb MB wrote sim:$sim > view:$view", sim <= view)
+                assertTrue("$tier at $ramMb MB wrote simulationDistance:$sim", sim >= 3)
                 assertEquals(PotatoMinecraftOptionsTuner.renderDistanceFor(tier, ramMb), view)
             }
         }
@@ -244,8 +248,8 @@ class PotatoOptionsTunerTest {
         assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.BALANCED, 5697))
         assertEquals(8, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 5000))
         assertEquals(12, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 8000))
-        assertEquals(5, PotatoMinecraftOptionsTuner.simulationDistanceFor(2))
-        assertEquals(5, PotatoMinecraftOptionsTuner.simulationDistanceFor(4))
+        assertEquals(3, PotatoMinecraftOptionsTuner.simulationDistanceFor(2))
+        assertEquals(4, PotatoMinecraftOptionsTuner.simulationDistanceFor(4))
         assertEquals(6, PotatoMinecraftOptionsTuner.simulationDistanceFor(6))
         assertEquals(8, PotatoMinecraftOptionsTuner.simulationDistanceFor(16))
     }

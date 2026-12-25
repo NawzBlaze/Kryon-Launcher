@@ -11,12 +11,14 @@ import java.io.File
 class SodiumMobileProfileTest {
 
     @Test
-    fun `chunk builder threads stay at the mobile two-thread value`() {
+    fun `chunk builder threads scale with the core count but never saturate the chip`() {
         assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(4))
-        assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(8))
-        assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(10))
-        // Flagships with real big-core headroom get one extra worker, never more.
-        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(12))
+        // 8-core entry chips: 2 workers took minutes to catch up after world
+        // entry, 8 (Sodium's auto) starved the big core. Half the cores.
+        assertEquals(4, SodiumMobileProfile.chunkBuilderThreads(8))
+        assertEquals(4, SodiumMobileProfile.chunkBuilderThreads(10))
+        assertEquals(4, SodiumMobileProfile.chunkBuilderThreads(12))
+        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(6))
     }
 
     @Test
@@ -34,10 +36,10 @@ class SodiumMobileProfileTest {
         val merged = SodiumMobileProfile.merge(existing, cpuCores = 8)
         assertNotNull(merged)
         // Mobile thread cap wins over Sodium's desktop default (cores).
-        assertTrue(merged!!.contains("\"chunk_builder_threads\": 2"))
+        assertTrue(merged!!.contains("\"chunk_builder_threads\": 4"))
         assertFalse(merged.contains("\"chunk_builder_threads\": 8"))
         // Render-ahead limit is added even though Sodium never wrote it.
-        assertTrue(merged.contains("\"cpu_render_ahead_limit\": 1"))
+        assertTrue(merged.contains("\"cpu_render_ahead_limit\": 3"))
         // Unknown keys and untouched sections survive.
         assertTrue(merged.contains("\"some_future_key\": 42"))
         assertTrue(merged.contains("\"weather_quality\": \"FANCY\""))
@@ -59,7 +61,7 @@ class SodiumMobileProfileTest {
     fun `merge adds the performance keys to an empty object`() {
         val merged = SodiumMobileProfile.merge("""{ "performance": { } }""", cpuCores = 8)
         assertNotNull(merged)
-        assertTrue(merged!!.contains("\"chunk_builder_threads\": 2"))
+        assertTrue(merged!!.contains("\"chunk_builder_threads\": 4"))
         assertTrue(merged.contains("\"use_fog_occlusion\": true"))
         assertEquals(merged.count { it == '{' }, merged.count { it == '}' })
     }
@@ -72,9 +74,9 @@ class SodiumMobileProfileTest {
 
     @Test
     fun `seeded config carries the mobile performance profile`() {
-        val json = SodiumMobileProfile.seedJson(2)
-        assertTrue(json.contains("\"chunk_builder_threads\": 2"))
-        assertTrue(json.contains("\"cpu_render_ahead_limit\": 1"))
+        val json = SodiumMobileProfile.seedJson(4)
+        assertTrue(json.contains("\"chunk_builder_threads\": 4"))
+        assertTrue(json.contains("\"cpu_render_ahead_limit\": 3"))
         assertTrue(json.contains("\"always_defer_chunk_updates\": true"))
         assertEquals(json.count { it == '{' }, json.count { it == '}' })
         // No trailing comma before the closing brace — Sodium's parser is strict.
@@ -92,7 +94,7 @@ class SodiumMobileProfileTest {
             File(dir, "mods/sodium-fabric-0.9.2.jar").writeText("jar")
             assertTrue(SodiumMobileProfile.apply(dir, 8))
             val written = File(dir, "config/sodium-options.json").readText()
-            assertTrue(written.contains("\"chunk_builder_threads\": 2"))
+            assertTrue(written.contains("\"chunk_builder_threads\": 4"))
         } finally {
             dir.deleteRecursively()
         }

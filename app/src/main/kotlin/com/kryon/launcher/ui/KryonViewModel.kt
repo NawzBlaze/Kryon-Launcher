@@ -47,6 +47,7 @@ import com.kryon.launcher.core.modplatform.MrpackInstaller
 import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
+import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
@@ -1120,7 +1121,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val idx = lines.indexOfFirst { it.startsWith("$key:") }
                 if (idx >= 0) lines[idx] = "$key:$value" else lines.add("$key:$value")
             }
-            if (scale in 1..4) put("guiScale", scale.toString())
+            // GUI scale is always written explicitly, resolved against the
+            // PHYSICAL panel. Leaving `guiScale` at Minecraft's auto value made
+            // the game compute it from our scaled render surface (55% → a
+            // 396x880 window → GUI 1 instead of 2), so the inventory looked
+            // tiny on world entry and changed size again after every dynamic
+            // resolution step. See GuiScaleResolver.
+            val metrics = app.resources.displayMetrics
+            put(
+                "guiScale",
+                GuiScaleResolver.resolve(scale, metrics.widthPixels, metrics.heightPixels).toString()
+            )
             // 26.x picks Vulkan by default, which would skip the profile's renderer.
             val backendKey = "preferredGraphicsBackend"
             PotatoMinecraftOptionsTuner.graphicsBackendOverride(

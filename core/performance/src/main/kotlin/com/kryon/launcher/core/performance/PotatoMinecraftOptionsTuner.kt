@@ -26,7 +26,12 @@ object PotatoMinecraftOptionsTuner {
      * not clamped by the game: it is rejected and the game's default of 12 is used,
      * which ticks far more chunks than the value that was asked for.
      */
-    const val MIN_SIMULATION_DISTANCE = 5
+    /**
+     * Floor for `simulationDistance`. 3 keeps mob spawning and redstone in the
+     * player's immediate surroundings while staying cheap; anything below the
+     * render distance is invisible work (see [simulationDistanceFor]).
+     */
+    const val MIN_SIMULATION_DISTANCE = 3
 
     /**
      * Render distance each tier is tuned for. Profiles must also store it in their
@@ -39,6 +44,18 @@ object PotatoMinecraftOptionsTuner {
     }
 
     /** Simulation distance that goes with a view distance: never below what the game accepts. */
+    /**
+     * Simulation distance for a given render distance.
+     *
+     * Was `coerceIn(5, 8)`, which on every low tier produced a simulation
+     * radius *larger* than the rendered one (RD 4 → sim 5). The integrated
+     * server then generated, lit and ticked a ring of chunks nobody could
+     * see — on a 1.6 GHz entry chip that is the single most expensive thing
+     * happening during the first minutes of a fresh world, which is exactly
+     * the "20 FPS for a few minutes, then 60-100" warm-up pattern reported
+     * from the field. Capped at the render distance: no visible change (those
+     * chunks were never drawn), a large cut in world-entry CPU work.
+     */
     fun simulationDistanceFor(renderDistance: Int): Int =
         renderDistance.coerceIn(MIN_SIMULATION_DISTANCE, 8)
 
@@ -258,6 +275,10 @@ object PotatoMinecraftOptionsTuner {
                 put("narrator", "0")
                 put("tutorialStep", "none")
                 put("pauseOnLostFocus", "true")
+                // Chunk writes are the disk half of terrain generation. Async
+                // writes keep the first minutes of a fresh world from hitching
+                // on storage (the warm-up stall), at no visual cost.
+                put("syncChunkWrites", "false")
             }
             PerformanceTier.LOW -> buildMap {
                 put("renderDistance", renderDistance.toString())
@@ -284,6 +305,7 @@ object PotatoMinecraftOptionsTuner {
                 put("narrator", "0")
                 put("tutorialStep", "none")
                 put("pauseOnLostFocus", "true")
+                put("syncChunkWrites", "false")
             }
             PerformanceTier.BALANCED -> buildMap {
                 // Balanced after field report (2026-12-20): a V2031-class phone held

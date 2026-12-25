@@ -1091,7 +1091,14 @@ class GameActivity : ComponentActivity() {
                     // non-gameplay frames out of the EMA, so 1.5 s is enough
                     // for the world to appear — the old 5 s delay was pure
                     // lost FPS on the first seconds of gameplay.
-                    delay(1_500)
+                    // World-entry grace: the first seconds in a world are
+                    // terrain generation + light propagation + chunk meshing,
+                    // i.e. CPU work DRS cannot fix by shrinking the picture.
+                    // Sample it and DRS spends the floor during exactly the
+                    // window where the frame rate is about to recover on its
+                    // own (field report: 20 FPS on entry, 60-100 a few minutes
+                    // later, with the scale left in the wrong place).
+                    delay(6_000)
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
                     // Kryon 1.0 thermal governor: the DRS loop polls the
@@ -1130,7 +1137,7 @@ class GameActivity : ComponentActivity() {
                         // terrain-gen churn; after that the EMA is trustworthy.
                         // (Was 4, then 20 — every extra sample is a second of
                         // 15 FPS DRS should already be fixing.)
-                        if (++gameplaySamples <= 2) continue
+                        if (++gameplaySamples <= 4) continue
                         val thermalNewScale = runCatching {
                             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                 (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
