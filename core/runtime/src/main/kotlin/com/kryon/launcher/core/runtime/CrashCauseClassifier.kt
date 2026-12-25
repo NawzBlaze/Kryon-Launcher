@@ -22,12 +22,24 @@ object CrashCauseClassifier {
         OUT_OF_MEMORY,
         NATIVE_CRASH,
         ENGINE_AGENT,
+        SILENT_DEATH,
         UNKNOWN
     }
+
+    /**
+     * Marker the launcher appends to a recovered report when the game's own log
+     * stops without any Java exception: the process was terminated from outside
+     * (native crash in the driver, or Android reclaiming the memory) and there is
+     * no stack trace to classify. Kept as a token so the detection lives in one
+     * place and the sentence stays honest.
+     */
+    const val NO_JAVA_EXCEPTION_MARKER = "kryon:no-java-exception"
 
     fun causeOf(crashText: String): Cause {
         val text = crashText.lowercase()
         return when {
+            NO_JAVA_EXCEPTION_MARKER in text -> Cause.SILENT_DEATH
+
             "hard_dep" in text ||
                 "incompatible mods found" in text ||
                 "requires version" in text && "which is missing" in text -> Cause.MOD_DEPENDENCY
@@ -88,6 +100,12 @@ object CrashCauseClassifier {
             "The engine's Java agent could not hand its helper classes to Minecraft's " +
                 "class loader (MC 26.x / Java 25 path). Update Kryon, then relaunch — this " +
                 "is a launcher component, not a mod you added."
+
+        Cause.SILENT_DEATH ->
+            "Minecraft's log stops with no Java exception, so the process was killed from " +
+                "outside: a native crash in the graphics driver, or Android reclaiming memory. " +
+                "The next Play already switches renderer; if it repeats, lower the heap and the " +
+                "render scale, and send this report."
 
         Cause.OUT_OF_MEMORY ->
             "The game ran out of memory. Lower the heap in Settings (or close background apps) and retry."
