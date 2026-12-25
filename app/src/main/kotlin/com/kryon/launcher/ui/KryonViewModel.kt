@@ -1699,25 +1699,33 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // cloth-config, and the game exited with code 1 before a window
                     // existed. The jars' own fabric.mod.json is authoritative —
                     // Modrinth's project metadata marks that dependency optional.
+                    // Auto-repair missing Fabric dependencies, but NEVER gate the
+                    // launch on it. Field report (1.21.1, 2026-12): a mod declared
+                    // `mixinextras`, which Fabric Loader ships internally and
+                    // Modrinth has no project for — the repair failed, and the
+                    // launcher then refused to start a profile that had been
+                    // running fine. A guess must never be stronger than the
+                    // loader's own verdict, and the crash report now explains a
+                    // real failure anyway.
                     val stillMissing = repairMissingModDependencies(instance)
                     if (stillMissing.isNotEmpty()) {
                         val wanted = ModDependencyResolver.installSlugs(stillMissing).joinToString()
                         _uiState.update {
                             it.copy(
-                                statusBanner = "Cannot start: $wanted is required by an installed mod and could not be installed.",
+                                statusBanner = "Heads-up: $wanted could not be installed. " +
+                                    "If the game exits with \"Incompatible mods found\", install it from Discover.",
                                 modIssues = listOf(
                                     ModHealthScanner.Issue(
-                                        severity = ModHealthScanner.Severity.BLOCKER,
+                                        severity = ModHealthScanner.Severity.WARNING,
                                         title = "Missing dependency: $wanted",
-                                        detail = "An installed mod requires $wanted. Fabric Loader refuses to " +
-                                            "start without it (the game exits with code 1). Retry with a " +
-                                            "connection, install it from Discover, or disable the mod that " +
-                                            "needs it."
+                                        detail = "An installed mod lists $wanted as required and it could not be " +
+                                            "installed automatically. Kryon still lets this launch: Fabric only " +
+                                            "stops if the dependency is genuinely missing for this version. " +
+                                            "Install it from Discover, or disable the mod that needs it."
                                     )
                                 ) + _uiState.value.modIssues.filterNot { issue -> issue.title.startsWith("Missing dependency") }
                             )
                         }
-                        return@withLock
                     }
 
                     val authlibPath = if (activeAccount.useAuthlibInjector) {
@@ -1816,17 +1824,27 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(statusBanner = "Installing missing mod ${if (slugs.size == 1) "dependency" else "dependencies"}: ${slugs.joinToString()}")
         }
-        val outcome = runCatching {
-            modCoordinator.installBatch(
-                targets = slugs.map { slug -> slug to slug },
-                minecraftVersion = instance.minecraftVersion,
-                modLoader = instance.modLoader,
-                resourceKind = ResourceKind.MOD,
-                destinationDir = modsDir,
-                existingByProjectOrSlug = buildExistingMap(instance.id)
-            )
-        }.getOrNull()
-        if (outcome == null) return missing
+        // One request per dependency: a single unobtainable id (a loader-internal
+        // module, a renamed project) used to fail the whole batch and make every
+        // other dependency look uninstallable too.
+        var installedCount = 0
+        slugs.forEach { slug ->
+            val outcome = runCatching {
+                modCoordinator.installBatch(
+                    targets = listOf(slug to slug),
+                    minecraftVersion = instance.minecraftVersion,
+                    modLoader = instance.modLoader,
+                    resourceKind = ResourceKind.MOD,
+                    destinationDir = modsDir,
+                    existingByProjectOrSlug = buildExistingMap(instance.id)
+                )
+            }.getOrNull()
+            // A failure here is not fatal: whatever is still unsatisfied is
+            // reported after the sweep, and the launch is only warned about.
+            if (outcome != null && outcome.failed.isEmpty()) {
+                installedCount += outcome.installed.size
+            }
+        }
 
         _uiState.update {
             it.copy(
@@ -1839,8 +1857,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         if (stillMissing.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    statusBanner = if (outcome.installed.isNotEmpty()) {
-                        "Installed ${outcome.installed.size} missing dependency(ies): ${slugs.joinToString()}"
+                    statusBanner = if (installedCount > 0) {
+                        "Installed $installedCount missing dependency(ies): ${slugs.joinToString()}."
                     } else {
                         "Mod dependencies are already satisfied."
                     }

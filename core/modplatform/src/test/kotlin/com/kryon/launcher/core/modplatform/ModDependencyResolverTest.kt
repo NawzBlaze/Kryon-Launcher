@@ -145,3 +145,54 @@ class ModDependencyResolverTest {
         }
     }
 }
+
+/** Field report 2026-12: 1.21.1 profile reported "fabric-api, mixinextras" missing. */
+class BuiltInAndFalsePositiveTest {
+
+    @Test
+    fun `mixinextras ships inside the loader and is never reported missing`() {
+        val installed = listOf(
+            FabricModMetadata(
+                id = "sodium-extra",
+                version = "0.6.0+1.21.1",
+                depends = mapOf("minecraft" to "1.21.1", "mixinextras" to ">=0.3.5", "fabric-api" to "*"),
+                provides = emptySet()
+            )
+        )
+        // fabric-api really is absent, mixinextras never can be.
+        assertEquals(listOf("fabric-api"), ModDependencyResolver.missing(installed))
+    }
+
+    @Test
+    fun `loader and quilt ids are built in`() {
+        val installed = listOf(
+            FabricModMetadata(
+                id = "some-mod",
+                version = "1.0",
+                depends = mapOf(
+                    "fabricloader" to ">=0.15",
+                    "quilt_loader" to "*",
+                    "quilted_fabric_loader" to "*",
+                    "java" to ">=17"
+                ),
+                provides = emptySet()
+            )
+        )
+        assertTrue(ModDependencyResolver.missing(installed).isEmpty())
+    }
+
+    @Test
+    fun `a jar that provides fabric-api satisfies a module dependency`() {
+        val installed = listOf(
+            FabricModMetadata("fabric-api", "0.115.0", emptyMap(), setOf("fabric-api-base", "fabric-rendering-v1")),
+            FabricModMetadata("iris", "1.8.0", mapOf("fabric-rendering-v1" to "*"), emptySet())
+        )
+        assertTrue(ModDependencyResolver.missing(installed).isEmpty())
+    }
+
+    @Test
+    fun `install slugs never include a built-in`() {
+        val slugs = ModDependencyResolver.installSlugs(listOf("mixinextras", "fabric-api", "cloth-config2"))
+        assertEquals(listOf("fabric-api", "cloth-config"), slugs)
+    }
+}
