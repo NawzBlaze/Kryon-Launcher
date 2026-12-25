@@ -922,16 +922,17 @@ class GameActivity : ComponentActivity() {
                 // the next launch gets more pixels or fewer. The state file is read
                 // by the launcher process, which is the only side that may touch
                 // video settings — they cannot change under a live GL context.
+                val ladderDir = File(config.workingDir)
                 val ladderResult = runCatching {
                     val currentRd = runCatching {
                         File(config.workingDir, "options.txt").readLines()
                             .firstOrNull { it.startsWith("renderDistance:") }
                             ?.substringAfter(':')?.trim()?.toIntOrNull()
                     }.getOrNull() ?: 6
-                    val previous = QualityAutoPick.readState(config.workingDir)
+                    val previous = QualityAutoPick.readState(ladderDir)
                         ?: QualityAutoPick.State.of(config.scalePercent, currentRd)
                     val result = QualityAutoPick.fold(previous, avg.toInt())
-                    QualityAutoPick.writeState(config.workingDir, result.state)
+                    QualityAutoPick.writeState(ladderDir, result.state)
                     appendLog("Quality ladder: " + QualityAutoPick.describe(result, avg.toInt()))
                     result
                 }.getOrNull()
