@@ -1002,7 +1002,7 @@ private fun CreateInstanceDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Minecraft Version (1.13+ LWJGL 3)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("Minecraft Version (1.13+ — LWJGL 3 engine)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(availableVersions) { ver ->
                         val javaMajor = MinecraftVersion.parseOrNull(ver)?.requiredJavaMajor ?: 21
@@ -1023,6 +1023,12 @@ private fun CreateInstanceDialog(
                         )
                     }
                 }
+                Text(
+                    text = "1.7.10, 1.8.9 and 1.12.2 need LWJGL 2 natives the arm64 engine " +
+                        "doesn't ship, so they can't start here. 1.13+ works.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {

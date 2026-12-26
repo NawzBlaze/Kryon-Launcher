@@ -83,6 +83,60 @@ object ShaderPackProfileTuner {
         return choice.key
     }
 
+    /**
+     * Option ids whose cost grows with their number, with the (mid, low) ceiling
+     * the launcher is willing to leave in place. Both are OptiFine/Iris standard
+     * shader options with the same meaning in every pack, so clamping them never
+     * changes what a pack looks like — only how much shadow pass it pays for.
+     */
+    private val COSTLY_OPTION_CEILINGS = mapOf(
+        "shadowdistance" to (96 to 64),
+        "shadowmapresolution" to (2048 to 1024)
+    )
+
+    /**
+     * Lowers shadow cost in the pack's already-written options.
+     *
+     * Deliberately one-directional: an option is only rewritten when the pack's
+     * options file already holds a number above the ceiling, so a pack that
+     * defaults to 32-block shadows keeps them — the launcher never raises a
+     * value and never invents an option the pack does not already use.
+     *
+     * @return human-readable "key: old -> new" strings for each clamp applied.
+     */
+    fun capCostlyOptions(instanceDir: File, packFileName: String, lowEnd: Boolean): List<String> {
+        val pack = File(File(instanceDir, "shaderpacks"), packFileName)
+        if (!pack.exists()) return emptyList()
+        val names = buildSet {
+            add("$packFileName.txt")
+            add(packFileName.removeSuffix(".zip").removeSuffix(".ZIP") + ".txt")
+        }
+        val applied = mutableListOf<String>()
+        names.forEach { name ->
+            val target = File(File(instanceDir, "shaderpacks"), name)
+            if (!target.isFile) return@forEach
+            runCatching {
+                val fileClamps = mutableListOf<String>()
+                val rewritten = target.readLines().map { line ->
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("option.", ignoreCase = true)) return@map line
+                    val key = trimmed.removePrefix("option.").substringBefore('=').trim()
+                    val ceiling = COSTLY_OPTION_CEILINGS[normalise(key)] ?: return@map line
+                    val wanted = if (lowEnd) ceiling.second else ceiling.first
+                    val current = trimmed.substringAfter('=').trim().toIntOrNull() ?: return@map line
+                    if (current <= wanted) return@map line
+                    fileClamps += "$key: $current -> $wanted"
+                    "option.$key=$wanted"
+                }
+                if (fileClamps.isNotEmpty()) {
+                    target.writeText(rewritten.joinToString("\n") + "\n")
+                    applied += fileClamps
+                }
+            }
+        }
+        return applied.distinct()
+    }
+
     private fun readShadersProperties(pack: File): String? {
         if (pack.isDirectory) {
             val inner = File(pack, "shaders/shaders.properties")

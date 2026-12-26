@@ -414,6 +414,16 @@ private fun VersionStep(
                 )
             }
         }
+        Spacer(Modifier.height(16.dp))
+        // Users ask for 1.7.10/1.8.9/1.12.2 by name. Saying so up front — and why
+        // — is better than letting the install fail two screens later.
+        Text(
+            text = "1.7.10, 1.8.9 and 1.12.2 can't run here: they load LWJGL 2, and the " +
+                "arm64 engine ships LWJGL 3. 1.13 and newer (including 1.21.1) work.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

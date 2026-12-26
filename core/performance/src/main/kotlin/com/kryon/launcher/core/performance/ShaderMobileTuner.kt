@@ -75,6 +75,15 @@ object ShaderMobileTuner {
                         ShaderPackProfileTuner.MID_END
                     }
                 )
+                // Profile picks the preset; this trims the expensive shadow
+                // numbers that preset may still carry (long shadow distance,
+                // 4K shadow maps) down to what the device can actually pay for.
+                // One-directional: a pack already using cheaper values keeps them.
+                ShaderPackProfileTuner.capCostlyOptions(
+                    instanceDir,
+                    activePack,
+                    lowEnd || ultraLow
+                )
             }
         }
     }

@@ -182,6 +182,9 @@ data class KryonUiState(
 /** Free space a launch needs for a world save, a crash report and caches. */
 private const val MIN_FREE_BYTES_FOR_LAUNCH = 200L * 1024L * 1024L
 
+/** Modrinth slug of the client-side skin provider offered on the Skins screen. */
+private const val SKIN_SUPPORT_SLUG = "customskinloader"
+
 /** View-distance ceiling a shader pack session is allowed to use. */
 private const val SHADER_VIEW_DISTANCE_CEILING = 6
 
@@ -2066,6 +2069,107 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 "FPS Boost incomplete (${outcome.failed.joinToString { it.first }}) — will retry next launch. "
         }
         return outcome.failed.isEmpty()
+    }
+
+    /**
+     * Installs the client-side skin provider (CustomSkinLoader) into the active
+     * profile.
+     *
+     * Why a mod and not a launcher feature: in offline mode the server sends no
+     * skin data at all, so every other player is rendered with the default skin.
+     * The only fix is a client mod that fetches skins from Mojang's own skin
+     * servers by username — it cannot be done from the launcher side, and saying
+     * otherwise would be a lie. The button installs it through the same Modrinth
+     * pipeline as every other mod, so dependencies and version matching are
+     * handled.
+     */
+    fun installSkinSupportMod() {
+        if (_uiState.value.isBusyOperation) {
+            _uiState.update {
+                it.copy(statusBanner = "Another step is still running — wait a moment, then tap again.")
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance ?: return@withLock
+                if (instance.modLoader == ModLoader.VANILLA) {
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = "Skin support needs a Fabric profile. This one is Vanilla — " +
+                                "create a Fabric profile (or install Fabric on this one) and tap again."
+                        )
+                    }
+                    return@withLock
+                }
+                _uiState.update { it.copy(isBusyOperation = true) }
+                try {
+                    val modsDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+                        .apply { mkdirs() }
+                    _installProgress.value =
+                        InstallProgress("Installing skin support (CustomSkinLoader)...", 0, 1)
+                    val outcome = runCatching {
+                        modCoordinator.installBatch(
+                            targets = listOf(SKIN_SUPPORT_SLUG to "CustomSkinLoader"),
+                            minecraftVersion = instance.minecraftVersion,
+                            modLoader = instance.modLoader,
+                            resourceKind = ResourceKind.MOD,
+                            destinationDir = modsDir,
+                            existingByProjectOrSlug = buildExistingMap(instance.id)
+                        )
+                    }.getOrNull()
+                    when {
+                        outcome == null -> _uiState.update {
+                            it.copy(
+                                statusBanner = "Could not reach Modrinth to fetch skin support. " +
+                                    "Check the connection and tap again."
+                            )
+                        }
+
+                        outcome.installed.isNotEmpty() -> {
+                            outcome.installed.forEach { item ->
+                                app.instanceManager.saveTrackedRecord(
+                                    instance.id,
+                                    TrackedModRecord(
+                                        projectId = item.projectId,
+                                        slug = item.slug,
+                                        fileName = item.fileName,
+                                        title = item.title,
+                                        versionNumber = item.versionNumber,
+                                        kind = ResourceKind.MOD
+                                    )
+                                )
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    statusBanner = "Skin support installed for ${instance.name} — " +
+                                        "other players' skins now load from Mojang. Restart the game."
+                                )
+                            }
+                        }
+
+                        outcome.skipped.isNotEmpty() -> _uiState.update {
+                            it.copy(
+                                statusBanner = "Skin support is already installed for ${instance.name}."
+                            )
+                        }
+
+                        else -> _uiState.update {
+                            it.copy(
+                                statusBanner = "Skin support has no build for MC " +
+                                    "${instance.minecraftVersion} on ${instance.modLoader.displayName}: " +
+                                    (outcome.failed.firstOrNull()?.second ?: "no compatible release").take(160) +
+                                    "."
+                            )
+                        }
+                    }
+                } finally {
+                    _installProgress.value = null
+                    _uiState.update { it.copy(isBusyOperation = false) }
+                    refreshModHealth()
+                }
+            }
+        }
     }
 
     private fun planForInstance(

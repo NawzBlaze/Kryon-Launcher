@@ -334,7 +334,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onFetchElyBySkin = viewModel::fetchElyBySkin,
                         onImportLocalSkin = viewModel::importLocalSkin,
                         onSelectSkin = viewModel::setActiveSkin,
-                        onDeleteSkin = viewModel::deleteSkin
+                        onDeleteSkin = viewModel::deleteSkin,
+                        onInstallSkinSupport = viewModel::installSkinSupportMod
                     )
                     KryonTab.SETTINGS -> SettingsScreen(
                         state = state,

@@ -84,7 +84,13 @@ data class MinecraftVersion(
 
     fun unsupportedReason(): String? {
         if (isSupported) return null
-        return "Minecraft $raw uses LWJGL 2 (< 1.13), which is not supported in this release."
+        // Say what is missing and what to pick instead. A bare "not supported"
+        // left 1.7.10/1.8.9/1.12.2 players guessing whether the launcher or their
+        // setup was at fault; the honest answer is the graphics layer: pre-1.13
+        // games load LWJGL 2 natives, and the arm64 engine bundle ships LWJGL 3.
+        return "Minecraft $raw is a LWJGL 2 game (pre-1.13). The arm64 engine ships " +
+            "LWJGL 3 only, so this version cannot start here — use 1.13 or newer; " +
+            "1.21.1 is the best pick for mods."
     }
 
     /**
