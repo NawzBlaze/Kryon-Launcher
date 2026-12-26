@@ -182,6 +182,9 @@ data class KryonUiState(
 /** Free space a launch needs for a world save, a crash report and caches. */
 private const val MIN_FREE_BYTES_FOR_LAUNCH = 200L * 1024L * 1024L
 
+/** View-distance ceiling a shader pack session is allowed to use. */
+private const val SHADER_VIEW_DISTANCE_CEILING = 6
+
 /** One-shot pref: the profile whose last session died before its first frame. */
 private const val SAFE_LAUNCH_PENDING = "safe_launch_pending"
 
@@ -1143,6 +1146,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun applyInstanceOptions(source: MinecraftInstance) {
         val sourceDir = app.instanceManager.instanceDir(source.id)
+        val shadersActive = ShaderMobileTuner.hasActiveShaderPack(sourceDir)
         // Measured-FPS auto quality ladder: the game process folds the last 60 s
         // window into quality_ladder.txt, and video settings can only change
         // between sessions — so the level it settled on is applied to the profile
@@ -1152,10 +1156,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             source.settings.resolutionScalePercent,
             source.settings.renderDistance
         )?.let { pending ->
+            // With a shader pack on, the world budget has a ceiling that the
+            // ladder must respect too — otherwise the settings screen promises 8
+            // chunks while the launch clamps to 6, and the ladder keeps "raising"
+            // into a wall it can never see.
+            val ladderRd = if (shadersActive) {
+                minOf(pending.renderDistance, SHADER_VIEW_DISTANCE_CEILING)
+            } else {
+                pending.renderDistance
+            }
             val tuned = source.copy(
                 settings = source.settings.copy(
                     resolutionScalePercent = pending.scalePercent,
-                    renderDistance = pending.renderDistance
+                    renderDistance = ladderRd
                 )
             )
             runCatching { app.instanceManager.saveInstance(tuned) }
@@ -1175,11 +1188,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // (shadow pass + shader lighting). Clamp the launcher-managed view/sim
         // distance to 6 while a shader pack is on — disabling shaders later restores
         // the configured value because it is re-written from settings every launch.
-        val renderDistance = if (ShaderMobileTuner.hasActiveShaderPack(instanceDir)) {
+        val renderDistance = if (shadersActive) {
             // 6, not 4: under a shader pack the pack's own profile carries the
             // performance, and clamping the world to 4 chunks was the ugliest
             // part of the old shader path.
-            minOf(settings.renderDistance.coerceIn(2, 16), 6)
+            minOf(settings.renderDistance.coerceIn(2, 16), SHADER_VIEW_DISTANCE_CEILING)
         } else {
             settings.renderDistance.coerceIn(2, 16)
         }
