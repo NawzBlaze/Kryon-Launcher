@@ -136,11 +136,15 @@ data class OptimizationPlan(
  */
 @Serializable
 enum class ThemePreset(val displayName: String, val description: String, val isLight: Boolean = false) {
+    // Order = the order the theme picker lists them, so the default comes first.
+    AMOLED_POTATO(
+        "AMOLED Black",
+        "Pure black surfaces for OLED screens: true pixels-off black, emerald accents, best battery life"
+    ),
     CATPPUCCIN_MOCHA("Kryon Signature", "Deep botanical neutrals with sage and warm amber accents"),
-    CATPPUCCIN_LATTE("Catppuccin Latte", "Clean light palette for bright environments", isLight = true),
     ROSE_PINE("Rosé Pine", "Minimalist dark rose and pine palette"),
     FLUENT_DARK("Fluent Dark", "Neutral dark palette inspired by Microsoft Fluent"),
-    AMOLED_POTATO("AMOLED Black", "Pure black background for maximum battery savings on OLED screens")
+    CATPPUCCIN_LATTE("Catppuccin Latte", "Clean light palette for bright environments", isLight = true)
 }
 
 /**
@@ -187,7 +191,9 @@ enum class ToggleMode {
 data class HudButtonSlot(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
-    val opacity: Float = 0.78f,
+    // Matches the layout default so a slot the player never touched is as visible
+    // as the rest of the HUD (0.78 vanished on bright terrain).
+    val opacity: Float = 0.85f,
     /** Per-button size multiplier (1.0 = default), independent of the global [ControlLayoutConfig.buttonScale]. */
     val scale: Float = 1.0f,
     /** When false an optional button is hidden from the HUD (still selectable in Customize HUD). */
@@ -198,7 +204,10 @@ data class HudButtonSlot(
 data class ControlLayoutConfig(
     val useJoystick: Boolean = true,
     val buttonScale: Float = 1.0f,
-    val opacity: Float = 0.78f,
+    // 0.85, not 0.78: on a bright world (desert, snow, nether lava) a 78% glass
+    // button disappears into the scene, and a control the player cannot see is a
+    // control they cannot find in a fight. Still translucent enough to see through.
+    val opacity: Float = 0.85f,
     val leftHanded: Boolean = false,
     val joystickOffsetX: Float = 0f,
     val joystickOffsetY: Float = 0f,
@@ -241,8 +250,14 @@ data class ControlLayoutConfig(
     val keyboardScale: Float = 1.0f,
     /** Shows clear micro-labels (ATK, USE, JMP, SNK, etc.) on HUD action buttons. */
     val showButtonLabels: Boolean = true,
-    /** When true, dragging in Customize HUD mode snaps positions to an 8 px grid. */
-    val snapToGrid: Boolean = false,
+    /**
+     * When true, dragging in Customize HUD mode snaps positions to an 8 px grid.
+     *
+     * On by default: hand-dragged controls land a few pixels apart and the cluster
+     * looks sloppy. Snapping makes a hand-built layout look placed instead of
+     * dropped, and the 8 px grid is small enough to still nudge freely.
+     */
+    val snapToGrid: Boolean = true,
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
     val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
 ) {
@@ -250,4 +265,44 @@ data class ControlLayoutConfig(
         opacity = opacity,
         visible = id !in setOf("voice", "offhand")
     )
+
+    /**
+     * One-tap layouts for Customize HUD → Presets.
+     *
+     * Every preset starts from the current layout and changes only the knobs it is
+     * about, so a player who already dragged their buttons around keeps those
+     * positions when they pick a size preset — the alternative (wholesale replace)
+     * silently threw away their work, which is why the old "Minimal" pill felt
+     * destructive.
+     */
+    enum class Preset(val label: String, val description: String) {
+        COMPACT("Compact", "Smaller, quieter buttons — maximum view of the world"),
+        STANDARD("Standard", "Balanced size and contrast for most phones"),
+        LARGE("Large", "Bigger buttons for large hands, small screens or gloves"),
+        LEFT_HANDED("Left-handed", "Movement on the right, actions on the left")
+    }
+
+    fun withPreset(preset: Preset): ControlLayoutConfig = when (preset) {
+        Preset.COMPACT -> copy(
+            buttonScale = 0.86f,
+            opacity = 0.72f,
+            showButtonLabels = false
+        )
+        Preset.STANDARD -> copy(
+            buttonScale = 1.0f,
+            opacity = 0.85f,
+            showButtonLabels = true
+        )
+        Preset.LARGE -> copy(
+            buttonScale = 1.18f,
+            opacity = 0.92f,
+            showButtonLabels = true
+        )
+        Preset.LEFT_HANDED -> copy(
+            leftHanded = true,
+            buttonScale = 1.0f,
+            opacity = 0.85f,
+            showButtonLabels = true
+        )
+    }
 }

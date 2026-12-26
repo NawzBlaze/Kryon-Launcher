@@ -13,6 +13,37 @@ import org.junit.Test
 class PotatoOptimizerTest {
 
     @Test
+    fun `no tier recommends a version older than 1-21-1`() {
+        // 1.16.5 and 1.20.1 used to be the Potato/Low suggestions. They read as a
+        // broken launcher next to the 1.21.x screenshots everyone sees online, so the
+        // recommended starting version is now 1.21.1 at the floor.
+        val device = DeviceProfile(
+            deviceName = "Test Phone",
+            totalRamMb = 4096,
+            availableRamMb = 2048,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 31,
+            gpuVendor = GpuVendor.ADRENO,
+            gpuRendererName = "Adreno 618"
+        )
+        PerformanceTier.entries.forEach { tier ->
+            val plan = PotatoOptimizer.buildPlanForTier(device, tier)
+            val suggested = com.kryon.launcher.core.model.MinecraftVersion.parseOrNull(plan.suggestedMcVersion)
+            val floor = com.kryon.launcher.core.model.MinecraftVersion.parse("1.21.1")
+            assertTrue(
+                "${tier.name} must suggest a parseable version, got ${plan.suggestedMcVersion}",
+                suggested != null
+            )
+            assertTrue(
+                "${tier.name} suggests ${plan.suggestedMcVersion}, which is older than 1.21.1",
+                suggested!!.compareTo(floor) >= 0
+            )
+        }
+    }
+
+    @Test
     fun `2GB device selects Potato Mode, uncapped 260 FPS ceiling, tiny-G1, full tiered JIT, and live-RAM heap budget`() {
         val potatoPhone = DeviceProfile(
             deviceName = "Redmi 9A",

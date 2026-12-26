@@ -72,6 +72,18 @@ class PerformanceModelsCopyTest {
     }
 
     @Test
+    fun `AMOLED Black is the default theme and is listed first`() {
+        // v1.0.23: the picker lists themes in enum order and the launcher defaults to
+        // AMOLED, so the default must be the first entry a player sees.
+        assertEquals(ThemePreset.AMOLED_POTATO, ThemePreset.entries.first())
+        assertTrue(
+            "AMOLED description must mention what it is for: ${ThemePreset.AMOLED_POTATO.description}",
+            ThemePreset.AMOLED_POTATO.description.contains("OLED", ignoreCase = true)
+        )
+        assertFalse(ThemePreset.AMOLED_POTATO.isLight)
+    }
+
+    @Test
     fun `Catppuccin Latte theme uses its real name not Daylight Crisp`() {
         assertEquals("Catppuccin Latte", ThemePreset.CATPPUCCIN_LATTE.displayName)
     }

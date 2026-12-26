@@ -19,7 +19,9 @@ class ControlLayoutConfigTest {
         val config = ControlLayoutConfig()
         assertTrue(config.useJoystick)
         assertEquals(1.0f, config.buttonScale, 0.001f)
-        assertEquals(0.78f, config.opacity, 0.001f)
+        // v1.0.23: 0.78 glass disappeared against bright terrain, so the default
+        // is 0.85. Existing controls_layout.json files keep their saved value.
+        assertEquals(0.85f, config.opacity, 0.001f)
         assertFalse(config.leftHanded)
         assertEquals(0f, config.joystickOffsetX, 0.001f)
         assertEquals(0f, config.joystickOffsetY, 0.001f)
@@ -41,8 +43,9 @@ class ControlLayoutConfigTest {
         assertFalse(config.dynamicJoystick)
         // autoJump = false matches the old behaviour (no autoJump key written to options.txt).
         assertFalse(config.autoJump)
-        // snapToGrid = false matches the old free-form drag (no8 px quantization).
-        assertFalse(config.snapToGrid)
+        // v1.0.23: snapping is ON by default so a hand-dragged layout lines up;
+        // free-form dragging is still one toggle away.
+        assertTrue(config.snapToGrid)
         // sneakMode and sprintMode = TOGGLE match the old onTapToggle behaviour.
         assertEquals(ToggleMode.TOGGLE, config.sneakMode)
         assertEquals(ToggleMode.TOGGLE, config.sprintMode)
