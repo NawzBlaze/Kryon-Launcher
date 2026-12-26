@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,7 +68,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -78,7 +81,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kryon.launcher.core.model.MinecraftVersion
+import com.kryon.launcher.core.model.StatusClassifier
+import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
+import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.KryonViewModel
+import com.kryon.launcher.ui.components.KryonStatusHost
 import com.kryon.launcher.ui.components.KryonTopBar
 import com.kryon.launcher.ui.screens.DiscoverScreen
 import com.kryon.launcher.ui.screens.InstancesScreen
@@ -114,14 +122,33 @@ private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when
     else -> null
 }
 
-/** Heuristic for banner tinting/dwell time: anything that reads like a failure
- *  stays on screen longer (6.5s) and uses the error container. */
-private fun isErrorBanner(banner: String): Boolean =
-    banner.contains("fail", ignoreCase = true) ||
-        banner.contains("error", ignoreCase = true) ||
-        banner.contains("reject", ignoreCase = true) ||
-        banner.contains("missing", ignoreCase = true) ||
-        banner.contains("unsupported", ignoreCase = true)
+/**
+ * How long a banner stays is decided next to the tone that colours it
+ * ([StatusClassifier.dwellMillis]), so colour and dwell time can never disagree:
+ * failures get reading time, confirmations get out of the way.
+ */
+
+/**
+ * The two facts a player needs before pressing Play, in one line: which Java the
+ * active profile will run on, and whether the engine is actually ready.
+ *
+ * Deliberately short — this sits under the wordmark, not in a banner. Anything
+ * that needs an explanation still goes through the status banner.
+ */
+private fun headerStatusLine(state: KryonUiState): String {
+    val instance = state.activeInstance ?: return "SETTING UP YOUR FIRST PROFILE"
+    val javaMajor = MinecraftVersion.parseOrNull(instance.minecraftVersion)?.requiredJavaMajor
+    val hasJava = javaMajor != null && state.installedJres.any { jre ->
+        JavaRuntimeCompatibility.isMajorCompatible(jre.majorVersion, javaMajor)
+    }
+    val engine = when {
+        !state.isEngineReady -> "engine missing"
+        !hasJava -> "Java $javaMajor needed"
+        else -> "ready to play"
+    }
+    val tier = state.performanceTier.displayName
+    return "$tier  ·  $engine"
+}
 
 private enum class KryonTab(val labelRes: Int, val icon: ImageVector) {
     PLAY(R.string.tab_play, Icons.Default.PlayArrow),
@@ -139,6 +166,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val crashReport by viewModel.crashReportText.collectAsState()
     val crashSendState by viewModel.crashSendState.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val haptics = LocalHapticFeedback.current
 
     val lifecycleOwner = findLifecycleOwner(context)
     DisposableEffect(lifecycleOwner) {
@@ -157,8 +185,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     LaunchedEffect(state.statusBanner) {
         val banner = state.statusBanner
         if (!banner.isNullOrBlank()) {
-            val isError = isErrorBanner(banner)
-            delay(if (isError) 6500L else 3500L)
+            delay(StatusClassifier.dwellMillis(banner))
             viewModel.clearStatusBanner()
         }
     }
@@ -199,80 +226,70 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     KryonTopBar(
                         activeAccount = state.activeAccount,
                         activeSkinPath = state.activeSkin?.localFilePath,
-                        onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal }
+                        onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal },
+                        statusLine = headerStatusLine(state)
                     )
-                    state.statusBanner?.let { banner ->
-                        val isError = isErrorBanner(banner)
-                        Surface(
-                            color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = banner,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = viewModel::clearStatusBanner,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
+                    // One banner, one look: the tone (success / info / warning /
+                    // error) comes from the sentence itself, and the whole card
+                    // animates in and out instead of popping into the layout.
+                    KryonStatusHost(
+                        message = state.statusBanner,
+                        onDismiss = viewModel::clearStatusBanner
+                    )
+                }
+            },
+            bottomBar = {
+                // A hairline seam above the bar reads as chrome rather than as a
+                // floating strip of colour, and the bar keeps the same surface
+                // tone as the cards above it.
+                Column {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 0.dp
+                    ) {
+                        KryonTab.entries.forEachIndexed { index, tab ->
+                            val label = stringResource(tab.labelRes)
+                            val selected = selectedTabIndex == index
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    // A tick on every tab change: on a phone this is the
+                                    // difference between "I tapped" and "did it register?".
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedTabIndex = index
+                                },
+                                icon = {
                                     Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Dismiss message",
-                                        modifier = Modifier.size(16.dp)
+                                        tab.icon,
+                                        contentDescription = label,
+                                        modifier = Modifier.size(if (selected) 25.dp else 23.dp)
                                     )
-                                }
-                            }
+                                },
+                                label = {
+                                    Text(
+                                        label,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
                         }
                     }
                 }
             },
-            bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 0.dp
-                ) {
-                    KryonTab.entries.forEachIndexed { index, tab ->
-                        val label = stringResource(tab.labelRes)
-                        NavigationBarItem(
-                            selected = selectedTabIndex == index,
-                            onClick = { selectedTabIndex = index },
-                            icon = { Icon(tab.icon, contentDescription = label) },
-                            label = {
-                                Text(
-                                    label,
-                                    maxLines = 1,
-                                    fontWeight = if (selectedTabIndex == index) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        )
-                    }
-                }
-            }
         ) { innerPadding ->
             // Subtle directional slide+fade between tabs (disabled when the
             // user turned on reduced animations — KryonMotion zeroes the

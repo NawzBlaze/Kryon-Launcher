@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -33,7 +34,13 @@ import com.kryon.launcher.core.model.Account
 fun KryonTopBar(
     activeAccount: Account?,
     activeSkinPath: String?,
-    onProfileClick: () -> Unit
+    onProfileClick: () -> Unit,
+    /**
+     * Live one-liner under the wordmark, e.g. "Java 21 · Balanced · Engine ready".
+     * It turns the header from decoration into a status readout: the two facts a
+     * player needs before pressing Play are always on screen.
+     */
+    statusLine: String? = null
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -70,10 +77,17 @@ fun KryonTopBar(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "JAVA EDITION  ·  ANDROID",
+                            text = statusLine?.takeIf { it.isNotBlank() } ?: "JAVA EDITION  ·  ANDROID",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (statusLine.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 220.dp)
                         )
                     }
                 }

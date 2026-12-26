@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.KryonLauncher" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.KryonLauncher" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kryon_window_background</item>
+    </style>
 </resources>

@@ -24,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -40,6 +42,7 @@ fun KryonPrimaryButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -70,7 +73,12 @@ fun KryonPrimaryButton(
             .height(52.dp)
     ) {
         Button(
-            onClick = onClick,
+            onClick = {
+                // The Play button is the one press in the app that must never feel
+                // ambiguous: a short tick confirms it without the system's heavy click.
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            },
             enabled = enabled,
             interactionSource = interaction,
             shape = RoundedCornerShape(16.dp),

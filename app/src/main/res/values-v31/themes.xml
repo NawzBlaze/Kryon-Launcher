@@ -1,0 +1,12 @@
+<resources>
+    <!--
+        Android 12+ draws its own splash screen from the launching window. Pin it
+        to the brand surface with the Kryon mark, so the cold start looks like a
+        product launch instead of a grey rectangle with a tiny default icon.
+    -->
+    <style name="Theme.KryonLauncher" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kryon_window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/kryon_window_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

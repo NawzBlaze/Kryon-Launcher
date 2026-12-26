@@ -138,6 +138,30 @@ fun ThemePreset.toColorScheme(): ColorScheme = when (this) {
 val LocalReducedAnimations = staticCompositionLocalOf { false }
 
 /**
+ * Spacing scale. Screens used to mix 5/6/11/13/14/18 dp paddings that read as
+ * accidents; four steps plus a screen gutter keep every screen on the same
+ * rhythm without rewriting each one.
+ */
+object KryonSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 22.dp
+    val xxl = 32.dp
+    val screenGutter = 18.dp
+}
+
+/**
+ * Tabular figures for anything that counts (FPS, MB, chunks, progress).
+ *
+ * Proportional digits make a live number jitter left and right as it changes;
+ * a launcher that reports performance should look like an instrument.
+ */
+val TextStyle.tabular: TextStyle
+    get() = copy(fontFeatureSettings = "tnum")
+
+/**
  * Kryon 1.0 design system — one type scale, one shape language, one motion
  * vocabulary, shared by every screen. Previously each screen reached for
  * ad-hoc `titleSmall`/`RoundedCornerShape(18.dp)` values; a single source
