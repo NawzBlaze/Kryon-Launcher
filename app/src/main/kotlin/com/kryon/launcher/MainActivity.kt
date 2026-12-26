@@ -330,6 +330,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         },
                         onInstallJre = viewModel::installCompleteRuntime,
                         onDismissLaunchPreview = viewModel::dismissLaunchPreview,
+                        onStartAnyway = viewModel::startLaunchAnyway,
+                        onDismissLaunchVeto = viewModel::dismissLaunchVeto,
                         onBlockedPlay = viewModel::reportLaunchBlocked,
                         onApplyPerformanceAdvice = viewModel::applyPerformanceAdvice,
                         onFixModIssues = viewModel::fixModIssues,

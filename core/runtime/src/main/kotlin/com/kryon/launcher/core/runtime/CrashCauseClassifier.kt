@@ -22,6 +22,7 @@ object CrashCauseClassifier {
         OUT_OF_MEMORY,
         NATIVE_CRASH,
         ENGINE_AGENT,
+        STARTUP_MEMORY,
         SILENT_DEATH,
         UNKNOWN
     }
@@ -52,6 +53,13 @@ object CrashCauseClassifier {
             "outofmemoryerror" in text ||
                 "java heap space" in text ||
                 "gc overhead limit" in text -> Cause.OUT_OF_MEMORY
+
+            // Field report (v1.0.18): 26.4.1 on a 32-bit 2.8 GB phone, launched with
+            // -Xmx495M, exited with code 1 right after JLI_Launch and never printed a
+            // Java exception. That is the JVM starving before Minecraft exists: the
+            // launcher's own report carries the heap it passed and the version, so it
+            // can say so instead of "unknown crash".
+            isStartupHeapStarvation(text) -> Cause.STARTUP_MEMORY
 
             // Before the generic class-loading rule: MC 26.x (Java 25, oshi 7.x FFM)
             // died in CrashReport.preload with NoClassDefFoundError for
@@ -84,6 +92,23 @@ object CrashCauseClassifier {
         }
     }
 
+    /**
+     * `JVM Exit (n)` with no Java exception, and a heap smaller than the version
+     * needs. Deliberately narrow: a real OOM inside the game prints its own
+     * `OutOfMemoryError`, and that path stays [Cause.OUT_OF_MEMORY].
+     */
+    private fun isStartupHeapStarvation(text: String): Boolean {
+        if (!text.contains("jvm exit (")) return false
+        val heap = Regex("-xmx(\\d+)m").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: return false
+        if (text.contains("outofmemoryerror") || text.contains("java heap space")) return false
+        val version = Regex("minecraft:\\s*([0-9][0-9a-z._-]*)").find(text)
+            ?.groupValues?.getOrNull(1) ?: return false
+        val required = com.kryon.launcher.core.model.MinecraftVersion
+            .parseOrNull(version)?.recommendedHeapFloorMb ?: return false
+        return heap < required * 0.75f
+    }
+
     /** The sentence shown above the raw report. */
     fun explain(cause: Cause): String = when (cause) {
         Cause.MOD_DEPENDENCY ->
@@ -100,6 +125,12 @@ object CrashCauseClassifier {
             "The engine's Java agent could not hand its helper classes to Minecraft's " +
                 "class loader (MC 26.x / Java 25 path). Update Kryon, then relaunch — this " +
                 "is a launcher component, not a mod you added."
+
+        Cause.STARTUP_MEMORY ->
+            "The JVM was given less memory than this Minecraft version needs and exited " +
+                "before the game could start — no mod is involved. Close other apps and " +
+                "retry, or start a lighter version; the report below lists the exact heap " +
+                "Kryon passed (-Xmx)."
 
         Cause.SILENT_DEATH ->
             "Minecraft's log stops with no Java exception, so the process was killed from " +
