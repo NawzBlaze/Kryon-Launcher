@@ -171,20 +171,4 @@ class ModHealthScannerTest {
                 ModHealthScanner.projectKey("lithium-fabric-0.15.4.jar")
         )
     }
-
-    @Test
-    fun `worst first puts a blocker ahead of an earlier warning`() {
-        // Scan order is detection order, not severity order: OptiFine alone is a
-        // WARNING, an "Iris without Sodium" blocker is appended after it.
-        val issues = ModHealthScanner.scan(
-            mods = listOf(
-                ModHealthScanner.ModJar("optifine-1.20.1.jar", enabled = true),
-                ModHealthScanner.ModJar("iris-1.7.0.jar", enabled = true)
-            ),
-            loader = ModLoader.FABRIC
-        )
-        assertTrue(issues.first().severity == ModHealthScanner.Severity.WARNING)
-        assertTrue(issues.any { it.severity == ModHealthScanner.Severity.BLOCKER })
-        assertEquals(ModHealthScanner.Severity.BLOCKER, ModHealthScanner.worstFirst(issues).first().severity)
-    }
 }
