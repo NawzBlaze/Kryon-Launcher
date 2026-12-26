@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.runtime.BenchmarkVerdict
 import com.kryon.launcher.core.runtime.PerformanceAdvisor
 import com.kryon.launcher.core.runtime.SessionPerformanceReport
+import com.kryon.launcher.ui.theme.tabular
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -95,7 +96,9 @@ fun PerformanceCard(
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = report.averageFps.roundToInt().toString(),
-                style = MaterialTheme.typography.displaySmall,
+                // Tabular figures: an FPS readout that changes every second must
+                // not shove its own label sideways.
+                style = MaterialTheme.typography.displaySmall.tabular,
                 fontWeight = FontWeight.Bold,
                 color = verdictColor(report.verdict)
             )
@@ -188,7 +191,7 @@ private fun Metric(label: String, value: String) {
     Column {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.tabular,
             fontWeight = FontWeight.Bold
         )
         Text(

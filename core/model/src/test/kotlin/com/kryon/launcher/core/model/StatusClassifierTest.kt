@@ -32,6 +32,17 @@ class StatusClassifierTest {
     }
 
     @Test
+    fun `a caveat that reuses success vocabulary is still a caveat`() {
+        // The caveat wins over the word "installed": this is the sentence the user
+        // has to act on, so it must not be painted as a confirmation.
+        assertEquals(
+            StatusTone.WARNING,
+            StatusClassifier.classify("Java 21 already installed — engine pack out of date")
+        )
+        assertEquals(StatusTone.WARNING, StatusClassifier.classify("Engine missing"))
+    }
+
+    @Test
     fun `plain information stays neutral`() {
         assertEquals(
             StatusTone.INFO,
