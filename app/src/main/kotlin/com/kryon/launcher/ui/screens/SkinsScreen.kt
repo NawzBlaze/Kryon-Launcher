@@ -69,7 +69,13 @@ fun SkinsScreen(
     onFetchElyBySkin: (String) -> Unit,
     onImportLocalSkin: (String, ByteArray, SkinModel) -> Unit,
     onSelectSkin: (String) -> Unit,
-    onDeleteSkin: (String) -> Unit
+    onDeleteSkin: (String) -> Unit,
+    /**
+     * Installs the skin-provider mod for the active profile. An offline-mode
+     * server never sends skin data, so other players look like default Steves
+     * no matter what the launcher does — the client has to fetch skins itself.
+     */
+    onInstallSkinSupport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var searchUser by remember { mutableStateOf("") }
@@ -132,6 +138,57 @@ fun SkinsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Other players' skins: the honest explanation, plus the one action that
+        // actually changes anything (a client-side skin provider).
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant,
+                        RoundedCornerShape(18.dp)
+                    )
+                    .padding(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "OTHER PLAYERS' SKINS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "An offline-mode server never sends skin data, so friends show up as " +
+                            "default skins. A client-side skin provider fetches them for you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = onInstallSkinSupport,
+                        enabled = !state.isBusyOperation,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Install skin support (CustomSkinLoader)")
+                    }
+                    Text(
+                        text = "Needs a Fabric profile. Your own skin already works here — this only " +
+                            "affects how you see everyone else.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 

@@ -79,7 +79,12 @@ class MinecraftVersionTest {
     fun `blocks LWJGL 2 versions below 1_13 and selects LWJGL 3_4_1 for 26_x`() {
         val v1122 = MinecraftVersion.parse("1.12.2")
         assertFalse(v1122.isSupported)
-        assertNotNull(v1122.unsupportedReason())
+        val reason = v1122.unsupportedReason()
+        assertNotNull(reason)
+        // The refusal has to name the cause (LWJGL 2) and a way forward (1.13+),
+        // not just say "unsupported".
+        assertTrue(reason!!.contains("LWJGL 2"))
+        assertTrue(reason.contains("1.13"))
 
         val v113 = MinecraftVersion.parse("1.13")
         assertTrue(v113.isSupported)
