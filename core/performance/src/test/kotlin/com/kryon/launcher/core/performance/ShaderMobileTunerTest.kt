@@ -92,6 +92,41 @@ class ShaderMobileTunerTest {
     }
 
     @Test
+    fun `1_17 and older never receive 1_18-only options`() {
+        val dir = tempFolder.newFolder("old-shaders")
+        File(File(dir, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(dir, "options.txt")
+            .writeText("renderDistance:16\nsimulationDistance:8\nentityDistanceScaling:1.0\n")
+        writeFastZip(dir)
+
+        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores = 4, minecraftVersion = "1.17.1")
+
+        val options = File(dir, "options.txt").readText()
+        assertTrue("view distance still applies", options.contains("renderDistance:6"))
+        assertFalse(
+            "simulationDistance does not exist before 1.18",
+            options.contains("simulationDistance:5")
+        )
+        assertFalse(
+            "entityDistanceScaling does not exist before 1.18",
+            options.contains("entityDistanceScaling:0.8")
+        )
+
+        // 1.18+ keeps both, so the tuning is not lost on modern versions.
+        val modern = tempFolder.newFolder("modern-shaders")
+        File(File(modern, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(modern, "options.txt")
+            .writeText("renderDistance:16\nsimulationDistance:8\nentityDistanceScaling:1.0\n")
+        writeFastZip(modern)
+        ShaderMobileTuner.tuneForExtremePerformance(modern, cpuCores = 4, minecraftVersion = "1.20.1")
+        val modernOptions = File(modern, "options.txt").readText()
+        assertTrue(modernOptions.contains("simulationDistance:5"))
+        assertTrue(modernOptions.contains("entityDistanceScaling:0.8"))
+    }
+
+    @Test
     fun `chunk priority key is skipped before 1_16_2`() {
         val dir = tempFolder.newFolder("old-instance")
         File(File(dir, "config").apply { mkdirs() }, "iris.properties")

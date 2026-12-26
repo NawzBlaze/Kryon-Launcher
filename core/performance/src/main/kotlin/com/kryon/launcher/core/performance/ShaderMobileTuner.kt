@@ -99,20 +99,31 @@ object ShaderMobileTuner {
                 lowEnd -> 5
                 else -> 6
             }
+            // simulationDistance and entityDistanceScaling both arrived in 1.18;
+            // 1.13-1.17 must not receive keys their Options class never had.
+            val supportsEntityDistance = minecraftVersion == null ||
+                MinecraftVersion.isAtLeast(minecraftVersion, "1.18")
             val overrides = mutableMapOf(
                 "renderDistance" to viewDistance.toString(),
                 // Sim distance trails the view distance by one (a shader session
                 // must not tick chunks it cannot draw) and never goes below the
-                // shared 3-chunk floor from the tier tuner.
-                "simulationDistance" to maxOf(
-                    PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE,
-                    minOf(viewDistance, viewDistance - 1)
-                ).toString(),
-                "entityDistanceScaling" to when {
-                    ultraLow -> "0.5"
-                    lowEnd -> "0.6"
-                    else -> "0.8"
-                },
+                // shared 3-chunk floor from the tier tuner. The key itself only
+                // exists from 1.18 on.
+                *if (supportsEntityDistance) arrayOf(
+                    "simulationDistance" to maxOf(
+                        PotatoMinecraftOptionsTuner.MIN_SIMULATION_DISTANCE,
+                        minOf(viewDistance, viewDistance - 1)
+                    ).toString()
+                ) else emptyArray(),
+                // entityDistanceScaling only exists from 1.18 on; older versions
+                // must not receive a key their Options class has never heard of.
+                *if (supportsEntityDistance) arrayOf(
+                    "entityDistanceScaling" to when {
+                        ultraLow -> "0.5"
+                        lowEnd -> "0.6"
+                        else -> "0.8"
+                    }
+                ) else emptyArray(),
                 "particles" to "2",
                 "entityShadows" to "false"
             )

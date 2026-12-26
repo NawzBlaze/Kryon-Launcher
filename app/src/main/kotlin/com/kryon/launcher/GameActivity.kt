@@ -1656,6 +1656,31 @@ class GameActivity : ComponentActivity() {
                             guiOpen = false
                         }
                     }
+                    // Escape hatch first: it must be reachable even when the touch
+                    // HUD is toggled off, or a player who hid the controls has no way
+                    // back on a keyboard+mouse setup.
+                    if (hideTouchHud) {
+                        Surface(
+                            color = HudPalette.InkA6,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(14.dp)
+                                .clickable {
+                                    releaseAllKeys()
+                                    touchHudOverride = true
+                                    showControls = true
+                                }
+                        ) {
+                            Text(
+                                text = "\u2328 Keyboard + mouse — touch controls hidden · tap to show",
+                                color = HudPalette.TextSoft,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     if (showControls) {
                         // PC-style pointer: capture it while the game owns the
                         // pointer so a hardware mouse sends deltas (look) instead
@@ -1674,24 +1699,7 @@ class GameActivity : ComponentActivity() {
                             }
                         }
                         if (hideTouchHud) {
-                            Surface(
-                                color = HudPalette.InkA6,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(14.dp)
-                                    .clickable {
-                                        releaseAllKeys()
-                                        touchHudOverride = true
-                                    }
-                            ) {
-                                Text(
-                                    text = "\u2328 Keyboard + mouse — touch controls hidden · tap to show",
-                                    color = HudPalette.TextSoft,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
+                            // handled above, outside this block
                         } else {
                         Box(
                             modifier = Modifier
