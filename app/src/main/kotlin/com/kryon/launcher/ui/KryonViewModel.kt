@@ -104,7 +104,7 @@ private val DEFAULT_MC_VERSIONS = listOf(
 )
 
 data class KryonUiState(
-    val themePreset: ThemePreset = ThemePreset.CATPPUCCIN_MOCHA,
+    val themePreset: ThemePreset = ThemePreset.AMOLED_POTATO,
     val reducedAnimations: Boolean = false,
     val deviceProfile: DeviceProfile? = null,
     val optimizationPlan: OptimizationPlan? = null,
@@ -276,11 +276,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val savedThemeName = prefs.getString("theme_preset", null)
         val initialTheme = savedThemeName?.let { name ->
             ThemePreset.entries.find { it.name == name }
-        } ?: if (basePlan.tier == PerformanceTier.POTATO) {
-            ThemePreset.AMOLED_POTATO
-        } else {
-            ThemePreset.CATPPUCCIN_MOCHA
-        }
+        } ?: ThemePreset.AMOLED_POTATO
 
         val reducedAnim = prefs.getBoolean("reduced_anim", basePlan.enableReducedLauncherAnimations)
 

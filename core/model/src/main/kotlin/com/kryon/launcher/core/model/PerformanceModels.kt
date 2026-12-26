@@ -136,11 +136,15 @@ data class OptimizationPlan(
  */
 @Serializable
 enum class ThemePreset(val displayName: String, val description: String, val isLight: Boolean = false) {
+    // Order = the order the theme picker lists them, so the default comes first.
+    AMOLED_POTATO(
+        "AMOLED Black",
+        "Pure black surfaces for OLED screens: true pixels-off black, emerald accents, best battery life"
+    ),
     CATPPUCCIN_MOCHA("Kryon Signature", "Deep botanical neutrals with sage and warm amber accents"),
-    CATPPUCCIN_LATTE("Catppuccin Latte", "Clean light palette for bright environments", isLight = true),
     ROSE_PINE("Rosé Pine", "Minimalist dark rose and pine palette"),
     FLUENT_DARK("Fluent Dark", "Neutral dark palette inspired by Microsoft Fluent"),
-    AMOLED_POTATO("AMOLED Black", "Pure black background for maximum battery savings on OLED screens")
+    CATPPUCCIN_LATTE("Catppuccin Latte", "Clean light palette for bright environments", isLight = true)
 }
 
 /**

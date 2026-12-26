@@ -45,6 +45,35 @@ Three real fixes came with it:
   default so a hand-built layout looks placed instead of dropped.
 - **Bigger targets.** Tab rail and preset rows are 38–44 dp, not 24 dp pills.
 
+## Themes, designed properly (AMOLED is now the default)
+
+Two things were wrong with the colour system, and only one of them was cosmetic.
+
+**The card system was never themed.** Each preset was a hand-written
+`darkColorScheme(...)` that omitted the `surfaceContainer*` ramp. Compose then
+filled those roles from the Material baseline, so every card, banner and divider
+rendered in M3's default grey-purple no matter which theme you picked — the accent
+changed, the surfaces did not. Each preset now derives its own five-step container
+ramp from its own background and foreground, so a card is always *that theme's*
+card.
+
+**AMOLED Black is now the default**, and it is a proper pure-black theme rather
+than a tinted dark one:
+
+| Role | Value |
+|---|---|
+| background | `#000000` (true pixels-off) |
+| card ramp | `#08080A → #0C0C0E → #131316 → #1A1A1E` |
+| primary / secondary / tertiary | emerald `#4ADE80` / sky `#7DD3FC` / amber `#FBBF24` |
+| outline / outlineVariant | `#2E2E33` / `#232327` |
+
+The card steps are hand-placed greys instead of percentages of a tinted
+background: on true black a derived ramp is either invisible or mud. The cold-start
+window colour is now `#000000` too, so launch → first frame has no visible seam.
+
+Your saved theme is kept; only new installs and the "no preference yet" path use
+AMOLED. The picker lists the default first.
+
 ## No more old-version recommendations
 
 Potato used to suggest **1.16.5** and Low suggested **1.20.1**. Getting dropped
@@ -108,6 +137,6 @@ not pretend otherwise:
 ## Verification
 
 Sandbox has no device and no display, so no screenshots. Evidence for this build:
-the unit-test suite (new `ControlLayoutPresetTest`, plus a Potato/Low/High
-"no suggestion older than 1.21.1" case), `lintVitalRelease` and
-`assembleRelease` in CI.
+the unit-test suite (new `ControlLayoutPresetTest`, a Potato/Low/High "no
+suggestion older than 1.21.1" case, and an "AMOLED Black is the default and
+listed first" case), `lintVitalRelease` and `assembleRelease` in CI.
