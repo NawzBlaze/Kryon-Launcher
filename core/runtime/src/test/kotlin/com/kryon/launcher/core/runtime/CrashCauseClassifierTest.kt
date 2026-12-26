@@ -89,4 +89,36 @@ class CrashCauseClassifierTest {
         assertEquals(CrashCauseClassifier.Cause.UNKNOWN, cause)
         assertTrue(CrashCauseClassifier.explain(cause).contains("could not classify"))
     }
+
+    @Test
+    fun `a silent JVM exit with a tiny heap is blamed on memory, not on a mod`() {
+        // The v1.0.18 field report: 26.4.1 on a 32-bit phone, -Xmx495M, exit code 1
+        // right after JLI_Launch with no Java exception at all.
+        val report = """
+            === Minecraft JVM Exit (1) ===
+            Instance: Minecraft 26.4.1 (instance-38eb21)
+            Minecraft: 26.4.1 | Java 25
+            Renderer: gl4es | ABI: armeabi-v7a
+            JVM memory arg: -Xms495M
+            JVM memory arg: -Xmx495M
+            [DEBUG] Calling JLI_Launch
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.STARTUP_MEMORY, CrashCauseClassifier.causeOf(report))
+        val why = CrashCauseClassifier.summarise(report)
+        assertTrue(why.contains("less memory"))
+        // "no mod is involved" is the intended wording; the wrong advice would read
+        // "A mod is…" or tell the player to disable something.
+        assertTrue("Must not blame a mod: $why", !why.contains("A mod is"))
+        assertTrue("Must not advise disabling mods: $why", !why.contains("disable"))
+    }
+
+    @Test
+    fun `a generous heap keeps the same exit classified elsewhere`() {
+        val report = """
+            === Minecraft JVM Exit (1) ===
+            Minecraft: 1.21.4 | Java 21
+            JVM memory arg: -Xmx3072M
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.UNKNOWN, CrashCauseClassifier.causeOf(report))
+    }
 }

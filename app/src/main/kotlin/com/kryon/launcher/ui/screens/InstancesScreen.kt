@@ -120,6 +120,8 @@ fun InstancesScreen(
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
     onInstallJre: (Int) -> Unit,
     onDismissLaunchPreview: () -> Unit,
+    onStartAnyway: () -> Unit,
+    onDismissLaunchVeto: () -> Unit,
     onBlockedPlay: () -> Unit = {},
     onApplyPerformanceAdvice: () -> Unit = {},
     onRerunBenchmark: () -> Unit = {},
@@ -854,6 +856,32 @@ fun InstancesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Memory verdict: the launcher refuses a launch it knows cannot reach the title
+    // screen, and shows the numbers instead of a native "JVM Exit (1)".
+    state.launchVeto?.let { verdict ->
+        AlertDialog(
+            onDismissRequest = onDismissLaunchVeto,
+            title = { Text("Not enough memory", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(verdict, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "Starting anyway is allowed — it will most likely exit at the " +
+                            "loading screen. Close apps first if you want a real chance.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = onStartAnyway) { Text("Start anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissLaunchVeto) { Text("Cancel") }
             }
         )
     }

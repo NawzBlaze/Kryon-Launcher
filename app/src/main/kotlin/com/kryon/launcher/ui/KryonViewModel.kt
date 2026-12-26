@@ -63,6 +63,7 @@ import com.kryon.launcher.core.performance.SocTuningDatabase
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.LaunchViability
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.core.runtime.BenchmarkRecorder
@@ -153,6 +154,12 @@ data class KryonUiState(
     val readyLibJliPath: String? = null,
     /** Why the last play/prepare attempt stopped, shown as a plain-language next step. */
     val launchBlockedReason: String? = null,
+    /**
+     * Set when a launch is refused for a reason the player can override after seeing
+     * the numbers (currently: not enough memory). Rendered as a dialog with
+     * "Start anyway", unlike [launchBlockedReason] which is informational.
+     */
+    val launchVeto: String? = null,
     /** Latest finished benchmark run for the active profile, read from benchmark/latest.json. */
     val activeBenchmark: SessionPerformanceReport? = null,
     /** One-line auto-quality ladder status, from quality_ladder.txt (null before any run). */
@@ -1666,6 +1673,21 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** One-shot: the player saw the memory verdict and asked to try anyway. */
+    private var allowMemoryOverride = false
+
+    /** "Start anyway" from the memory verdict dialog. */
+    fun startLaunchAnyway() {
+        allowMemoryOverride = true
+        _uiState.update { it.copy(launchVeto = null) }
+        playActiveInstance()
+    }
+
+    fun dismissLaunchVeto() {
+        allowMemoryOverride = false
+        _uiState.update { it.copy(launchVeto = null) }
+    }
+
     fun playActiveInstance() {
         if (_installProgress.value != null || _uiState.value.isBusyOperation) {
             _uiState.update {
@@ -1718,6 +1740,34 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBanner = parsedVersion.unsupportedReason()) }
             return
         }
+
+        // Memory reality check. The launcher knows the version, the heap it is about
+        // to pass (-Xmx) and how much RAM is actually free; launching a combination
+        // that cannot reach the title screen produces a native "JVM Exit (1)" with no
+        // Java exception, which reads as "the launcher is broken". Refuse it with the
+        // real numbers instead, and let the player override after seeing them.
+        val deviceForViability = state.deviceProfile
+        if (deviceForViability != null && !allowMemoryOverride) {
+            val verdict = LaunchViability.evaluate(
+                minecraftVersion = instance.minecraftVersion,
+                plannedHeapMb = plan.recommendedMaxMemoryMb,
+                is64Bit = deviceForViability.is64Bit,
+                availableRamMb = deviceForViability.availableRamMb,
+                totalRamMb = deviceForViability.totalRamMb
+            )
+            if (verdict.blocked) {
+                _uiState.update {
+                    it.copy(
+                        statusBanner = "Not enough memory to start Minecraft " +
+                            "${instance.minecraftVersion} on this phone — ${verdict.effectiveHeapMb} MB " +
+                            "free for a game that needs ${verdict.requiredHeapMb} MB.",
+                        launchVeto = verdict.message
+                    )
+                }
+                return
+            }
+        }
+        allowMemoryOverride = false
 
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
