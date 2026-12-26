@@ -51,6 +51,10 @@ import com.kryon.launcher.core.model.ModProject
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.ResourceKind
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.KryonEmptyState
+import com.kryon.launcher.ui.theme.KryonSpacing
+import com.kryon.launcher.ui.components.KryonShimmer
+import com.kryon.launcher.ui.components.KryonSkeletonList
 import com.kryon.launcher.ui.components.SectionHeader
 
 @Composable
@@ -105,7 +109,7 @@ fun DiscoverScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 10.dp)
+            .padding(horizontal = KryonSpacing.screenGutter, vertical = KryonSpacing.md)
     ) {
         Column(
             modifier = Modifier.padding(top = 5.dp, bottom = 13.dp),
@@ -235,11 +239,23 @@ fun DiscoverScreen(
         }
 
         if (state.isSearchingMods) {
-            Box(
+            // Skeletons, not a spinner: the wait is the same length, but the
+            // screen already shows the shape of what is arriving.
+            Column(
                 modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                CircularProgressIndicator()
+                KryonShimmer(
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .height(12.dp)
+                )
+                KryonSkeletonList(count = 5)
+                Text(
+                    text = "Fetching releases for ${active?.let { "${it.minecraftVersion} · ${it.modLoader.displayName}" } ?: "your profile"}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             LazyColumn(
@@ -266,20 +282,13 @@ fun DiscoverScreen(
 
                 if (state.searchResults.isEmpty()) {
                     item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("No results found", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = "Try a different keyword or check your internet connection.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        KryonEmptyState(
+                            icon = Icons.Default.Search,
+                            title = if (state.searchQuery.isBlank()) "Nothing to show yet" else "No results for \"${state.searchQuery}\"",
+                            body = "Check the spelling, try a shorter keyword, or switch the category above. Results are filtered to the active profile's Minecraft version and loader.",
+                            actionLabel = "Search again",
+                            onAction = onSearch
+                        )
                     }
                 }
 

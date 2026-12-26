@@ -94,6 +94,7 @@ import com.kryon.launcher.ui.components.KryonPrimaryButton
 import com.kryon.launcher.ui.components.ModHealthCard
 import com.kryon.launcher.ui.components.PerformanceCard
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
+import com.kryon.launcher.ui.theme.KryonSpacing
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -158,7 +159,10 @@ fun InstancesScreen(
     val actionsLocked = state.isBusyOperation || installProgress != null
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(
+            horizontal = KryonSpacing.lg,
+            vertical = KryonSpacing.sm
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "personalGreeting", contentType = "personalGreeting") {

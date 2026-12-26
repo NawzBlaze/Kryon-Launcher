@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The window colour shown between tapping the icon and the first Compose
+        frame. It matches the launcher's signature background, so the app opens
+        on its own colour instead of flashing white (which is what the default
+        Material window background does in a dark-themed app).
+    -->
+    <color name="kryon_window_background">#0B0F14</color>
+</resources>

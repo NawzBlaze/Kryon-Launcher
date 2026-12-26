@@ -58,6 +58,7 @@ import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.skins.OnlineSkinCatalog
 import com.kryon.launcher.core.skins.OnlineSkinItem
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.KryonEmptyState
 import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import com.kryon.launcher.ui.components.SkinHeadPreview
@@ -404,6 +405,28 @@ fun SkinsScreen(
                 repeat(3 - rowItems.size) {
                     Spacer(Modifier.weight(1f))
                 }
+            }
+        }
+
+        // A search that legitimately finds nothing gets an explanation and a way
+        // out instead of an empty gap under the search field.
+        if (filteredSkins.isEmpty()) {
+            item {
+                KryonEmptyState(
+                    icon = Icons.Default.Search,
+                    title = if (searchUser.isBlank()) "No skins in this category" else "No skins match \"$searchUser\"",
+                    body = if (searchUser.isBlank()) {
+                        "Pick another category, or paste any Minecraft username above and tap Use to fetch their skin directly."
+                    } else {
+                        "Skin sites only know players who have uploaded a skin. Try the exact username, or import a PNG with the Upload button below."
+                    },
+                    actionLabel = "Clear filters",
+                    onAction = {
+                        searchUser = ""
+                        selectedCategory = "All"
+                        visibleLimit = 60
+                    }
+                )
             }
         }
 
