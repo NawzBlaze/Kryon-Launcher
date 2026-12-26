@@ -106,7 +106,10 @@ class CrashCauseClassifierTest {
         assertEquals(CrashCauseClassifier.Cause.STARTUP_MEMORY, CrashCauseClassifier.causeOf(report))
         val why = CrashCauseClassifier.summarise(report)
         assertTrue(why.contains("less memory"))
-        assertTrue("Must not blame a mod: $why", !why.contains("mod is"))
+        // "no mod is involved" is the intended wording; the wrong advice would read
+        // "A mod is…" or tell the player to disable something.
+        assertTrue("Must not blame a mod: $why", !why.contains("A mod is"))
+        assertTrue("Must not advise disabling mods: $why", !why.contains("disable"))
     }
 
     @Test

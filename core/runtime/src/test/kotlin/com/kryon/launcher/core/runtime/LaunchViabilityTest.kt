@@ -19,10 +19,12 @@ class LaunchViabilityTest {
             totalRamMb = 2836
         )
         assertTrue("A 495 MB heap cannot run 26.4.1", verdict.blocked)
-        assertEquals(495, verdict.effectiveHeapMb)
+        // 495 MB planned, but the live free-RAM budget (835 MB − OS/renderer
+        // headroom) leaves 476 MB — which is what the sentence must quote.
+        assertEquals(476, verdict.effectiveHeapMb)
         assertTrue(verdict.requiredHeapMb >= 1400)
         assertTrue("Message must name the version", verdict.message.contains("26.4.1"))
-        assertTrue("Message must name the heap", verdict.message.contains("495 MB"))
+        assertTrue("Message must name the heap: ${verdict.message}", verdict.message.contains("476 MB"))
         assertTrue("Message must explain the 32-bit limit", verdict.message.contains("32-bit"))
         // No supported version fits 495 MB (1.16.5 needs 640 MB), so the honest
         // advice is "close apps", not an older build that also cannot run.
