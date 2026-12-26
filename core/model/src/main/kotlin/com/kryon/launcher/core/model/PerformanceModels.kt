@@ -187,7 +187,9 @@ enum class ToggleMode {
 data class HudButtonSlot(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
-    val opacity: Float = 0.78f,
+    // Matches the layout default so a slot the player never touched is as visible
+    // as the rest of the HUD (0.78 vanished on bright terrain).
+    val opacity: Float = 0.85f,
     /** Per-button size multiplier (1.0 = default), independent of the global [ControlLayoutConfig.buttonScale]. */
     val scale: Float = 1.0f,
     /** When false an optional button is hidden from the HUD (still selectable in Customize HUD). */
