@@ -53,7 +53,14 @@ object ShaderMobileTuner {
         val shaderpacksDir = File(instanceDir, "shaderpacks")
         val activePack = readActiveShaderPack(configDir)
         if (!activePack.isNullOrBlank()) {
-            tuneIris(configDir, activePack, lowEnd, ultraLow, midRange)
+            // Iris-specific keys only belong in a profile that actually runs Iris.
+            // An OptiFine profile reports its pack through optionsshaders.txt, and
+            // writing config/iris.properties there would both invent a config for a
+            // mod that is not installed and make the next launch believe Iris owns
+            // the shader state.
+            if (irisShadersEnabled(configDir)) {
+                tuneIris(configDir, activePack, lowEnd, ultraLow, midRange)
+            }
             tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd, ultraLow)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
@@ -207,23 +214,59 @@ object ShaderMobileTuner {
 
     fun hasActiveShaderPack(instanceDir: File): Boolean {
         val irisProps = File(instanceDir, "config/iris.properties")
+        if (irisProps.isFile) {
+            val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
+            val enabled = lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }
+            val pack = lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+                ?.substringAfter("=")?.trim()
+            val active = enabled && !pack.isNullOrBlank() && !pack.equals("(internal)", ignoreCase = true)
+            // Iris is authoritative when it is installed: an iris.properties that
+            // says "off" means off, even if a leftover OptiFine file says otherwise.
+            return active
+        }
+        // OptiFine-loaded profiles keep the same information in optionsshaders.txt.
+        // Without this fallback a sideloaded OptiFine profile ran the shader pass
+        // with none of the shader-session guards (6-chunk ceiling, shadow caps).
+        return optifineActiveShaderPack(instanceDir) != null
+    }
+
+    /** Pack file name from an OptiFine `optionsshaders.txt`, or null when shaders are off. */
+    fun optifineActiveShaderPack(instanceDir: File): String? {
+        val file = File(instanceDir, "optionsshaders.txt")
+        if (!file.isFile) return null
+        val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+        return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+            ?.substringAfter("=")?.trim()
+            ?.takeIf {
+                it.isNotBlank() &&
+                    !it.equals("OFF", ignoreCase = true) &&
+                    !it.equals("(internal)", ignoreCase = true)
+            }
+    }
+
+    /** True when `config/iris.properties` itself says shaders are on with a pack. */
+    private fun irisShadersEnabled(configDir: File): Boolean {
+        val irisProps = File(configDir, "iris.properties")
         if (!irisProps.isFile) return false
         val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
-        val enabled = lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }
-        val pack = lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+        if (!lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }) return false
+        return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
             ?.substringAfter("=")?.trim()
-        return enabled && !pack.isNullOrBlank() && !pack.equals("(internal)", ignoreCase = true)
+            ?.let { it.isNotBlank() && !it.equals("(internal)", ignoreCase = true) } == true
     }
 
     private fun readActiveShaderPack(configDir: File): String? {
         val irisProps = File(configDir, "iris.properties")
-        if (!irisProps.isFile) return null
-        val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
-        val enabled = lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }
-        if (!enabled) return null
-        return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
-            ?.substringAfter("=")?.trim()
-            ?.takeIf { it.isNotBlank() && !it.equals("(internal)", ignoreCase = true) }
+        if (irisProps.isFile) {
+            val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
+            val enabled = lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }
+            if (!enabled) return null
+            return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+                ?.substringAfter("=")?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals("(internal)", ignoreCase = true) }
+        }
+        // OptiFine profiles: same pack, different file (see hasActiveShaderPack).
+        return configDir.parentFile?.let { optifineActiveShaderPack(it) }
     }
 
     private fun tuneModernFix(configDir: File) {

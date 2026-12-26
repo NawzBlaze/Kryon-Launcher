@@ -37,6 +37,15 @@ object ModHealthScanner {
         val actionLabel: String? = null
     )
 
+    /**
+     * Issues sorted worst-first.
+     *
+     * [scan] appends in detection order (duplicates, OptiFine, Iris, …), so a UI
+     * that wants to headline "the problem that will stop the game" cannot just
+     * take the first element — a WARNING could hide a BLOCKER behind it.
+     */
+    fun worstFirst(issues: List<Issue>): List<Issue> = issues.sortedBy { it.severity.ordinal }
+
     /** Minimal view of a mod jar; keeps this class free of Android/IO. */
     data class ModJar(val fileName: String, val enabled: Boolean)
 

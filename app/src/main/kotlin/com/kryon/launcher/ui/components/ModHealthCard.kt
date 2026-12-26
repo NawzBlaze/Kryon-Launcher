@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,7 +36,11 @@ fun ModHealthCard(
     modifier: Modifier = Modifier
 ) {
     if (issues.isEmpty()) return
-    val worst = issues.first()
+    // The scanner appends in detection order (duplicates, OptiFine, Iris, …), not
+    // by severity, so `first()` could headline a WARNING while a WILL-CRASH
+    // blocker sat in the folded-away list. Sort once, worst first.
+    val ranked = remember(issues) { ModHealthScanner.worstFirst(issues) }
+    val worst = ranked.first()
     val fixable = issues.any { it.disableFileNames.isNotEmpty() }
     val accent = when (worst.severity) {
         ModHealthScanner.Severity.BLOCKER -> MaterialTheme.colorScheme.error
@@ -74,7 +79,7 @@ fun ModHealthCard(
         )
         if (issues.size > 1) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                issues.drop(1).take(3).forEach { issue ->
+                ranked.drop(1).take(3).forEach { issue ->
                     Text(
                         text = "• ${issue.title}",
                         style = MaterialTheme.typography.labelSmall,

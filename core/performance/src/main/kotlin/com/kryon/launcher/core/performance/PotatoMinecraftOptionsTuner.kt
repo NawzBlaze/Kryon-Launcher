@@ -18,6 +18,9 @@ object PotatoMinecraftOptionsTuner {
     /** Fast/Fancy became separate options here; the game ignores `graphicsMode` once it has saved the file. */
     const val SPLIT_GRAPHICS_SINCE = "1.21.11"
 
+    /** `syncChunkWrites` (async chunk saving) was added in 1.14. */
+    private const val SYNC_CHUNK_WRITES_SINCE = "1.14"
+
     /** 26.2 tries Vulkan before OpenGL; 26.1 is used so that its snapshots are covered too. */
     private const val GRAPHICS_BACKEND_SINCE = "26.1"
 
@@ -221,6 +224,9 @@ object PotatoMinecraftOptionsTuner {
         val chunkPriority = MinecraftVersion.isAtLeast(minecraftVersion, CHUNK_PRIORITY_SINCE)
         // autoJump was added in MC 1.11 (16w32a). Gate it so older versions don't get an unknown key.
         val supportsAutoJump = MinecraftVersion.isAtLeast(minecraftVersion, "1.11")
+        // syncChunkWrites arrived in 1.14; 1.13 (the oldest version this launcher runs)
+        // would only receive a key its Options class drops again on the next save.
+        val supportsSyncChunkWrites = MinecraftVersion.isAtLeast(minecraftVersion, SYNC_CHUNK_WRITES_SINCE)
 
         // Quality-first (2026-12-20 field ask: "quality mein kam se kam
         // compromises"): mipmaps cost almost no GPU — they REDUCE texture
@@ -278,7 +284,7 @@ object PotatoMinecraftOptionsTuner {
                 // Chunk writes are the disk half of terrain generation. Async
                 // writes keep the first minutes of a fresh world from hitching
                 // on storage (the warm-up stall), at no visual cost.
-                put("syncChunkWrites", "false")
+                if (supportsSyncChunkWrites) put("syncChunkWrites", "false")
             }
             PerformanceTier.LOW -> buildMap {
                 put("renderDistance", renderDistance.toString())
@@ -305,7 +311,7 @@ object PotatoMinecraftOptionsTuner {
                 put("narrator", "0")
                 put("tutorialStep", "none")
                 put("pauseOnLostFocus", "true")
-                put("syncChunkWrites", "false")
+                if (supportsSyncChunkWrites) put("syncChunkWrites", "false")
             }
             PerformanceTier.BALANCED -> buildMap {
                 // Balanced after field report (2026-12-20): a V2031-class phone held

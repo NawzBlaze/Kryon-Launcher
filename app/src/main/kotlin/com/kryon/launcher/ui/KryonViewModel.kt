@@ -320,8 +320,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     app.instanceManager.instanceDir(starter.id),
                     basePlan.tier,
                     starter.minecraftVersion,
-                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-                    refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                    // `device` is the profile inspected at the top of bootstrap();
+                    // reading _uiState here always produced nulls because the state
+                    // is only published further down, so the starter profile was
+                    // tuned as if the phone's RAM and panel refresh were unknown.
+                    deviceTotalRamMb = device.totalRamMb,
+                    refreshRateHz = device.refreshRateHz
                 )
                 listOf(starter)
             } else {
@@ -489,8 +493,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     app.instanceManager.instanceDir(created.id),
                     tier,
                     created.minecraftVersion,
-                    deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-                    refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                    // Same trap as the starter profile: the wizard can run before
+                    // the device profile is published, so use the local one.
+                    deviceTotalRamMb = device.totalRamMb,
+                    refreshRateHz = device.refreshRateHz
                 )
 
                 val instances = app.instanceManager.listInstances()
@@ -1246,10 +1252,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // Simulation distance drives server-side ticking cost. It follows the view
             // distance, but never below the game's minimum: a smaller value is rejected
             // and the game ticks its default 12 chunks instead.
-            put(
-                "simulationDistance",
-                PotatoMinecraftOptionsTuner.simulationDistanceFor(renderDistance).toString()
-            )
+            // The key itself only exists from 1.18 on — writing it into a 1.13-1.17
+            // options.txt contradicted the shader tuner's own version gate (v1.0.19)
+            // and left keys those Options classes never had.
+            if (MinecraftVersion.parseOrNull(instance.minecraftVersion)?.supportsSimulationDistance ?: true) {
+                put(
+                    "simulationDistance",
+                    PotatoMinecraftOptionsTuner.simulationDistanceFor(renderDistance).toString()
+                )
+            }
             // The instance's FPS cap must reach options.txt on every launch — without this
             // the profile's maxFps only applied on the first-ever tune and later preset
             // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
@@ -2640,14 +2651,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val shadersActive = ShaderMobileTuner.hasActiveShaderPack(spec.workingDir)
-        if (shadersActive && "black screen" !in launchNotes) {
-            // Field: some packs render black on Mali/GLES translation while
-            // the game keeps running (FPS chip still counts). Give the user
-            // the out AND ask for the pack name we need to debug it.
-            // (buildSpecForInstance runs more than once per launch — dedupe.)
-            launchNotes += "Shaders active — black screen? Video Settings > Shaders > None, then tell me the pack name. "
-        }
-                val deviceRamMb = _uiState.value.deviceProfile?.totalRamMb ?: 4096
+                if (shadersActive && "black screen" !in launchNotes) {
+                    // Field: some packs render black on Mali/GLES translation while
+                    // the game keeps running (FPS chip still counts). Give the user
+                    // the out AND ask for the pack name we need to debug it.
+                    // (buildSpecForInstance runs more than once per launch — dedupe.)
+                    launchNotes += "Shaders active — black screen? Video Settings > Shaders > None, then tell me the pack name. "
+                }
+                // Use the profile measured a few lines above: _uiState may still be
+                // holding an older inspection (or none at all, right after onboarding),
+                // and an unknown RAM reading silently picked the wrong shader band.
+                val deviceRamMb = freshDevice.totalRamMb
                 // Shader render-scale caps: ≤4.2 GB devices are GPU-bound in the
                 // shader pass (field report: 5-7 FPS), so they render at 40% and
                 // Android scales the surface up; the mid step (4.2-6 GB) renders at 50% for peak

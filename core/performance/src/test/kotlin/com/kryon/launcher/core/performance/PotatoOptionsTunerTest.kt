@@ -431,4 +431,15 @@ class PotatoOptionsTunerTest {
         assertEquals(null, override("26.3", "\"opengl\""))
         assertEquals(null, override("1.21.11", null))
     }
+
+    @Test
+    fun `async chunk writes are only written for 1_14 and newer`() {
+        val old = tempFolder.newFolder("mc-1-13-2")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(old, PerformanceTier.POTATO, "1.13.2")
+        assertFalse(File(old, "options.txt").readText().contains("syncChunkWrites:"))
+
+        val modern = tempFolder.newFolder("mc-1-14-4")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(modern, PerformanceTier.POTATO, "1.14.4")
+        assertTrue(File(modern, "options.txt").readText().contains("syncChunkWrites:false"))
+    }
 }
