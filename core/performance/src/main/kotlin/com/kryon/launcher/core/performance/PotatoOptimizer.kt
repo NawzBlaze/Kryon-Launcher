@@ -222,10 +222,20 @@ object PotatoOptimizer {
         // mid-end phones (e.g. a Vivo V2031 in Potato) well below their real peak.
         val fpsCap = 260
 
+        // Recommended starting version, per tier.
+        //
+        // 1.16.5 and 1.20.1 used to be the Potato/Low suggestions because they are
+        // cheap to run. They are also years behind: the interface, the world
+        // generation, the mod ecosystem and every screenshot the player sees online
+        // are 1.21.x. Getting dropped into an old build reads as "this launcher is
+        // broken", not as "this is optimised for my phone". The floor is now 1.21.1
+        // for the weak tiers and 1.21.4 for the strong ones; the render distance,
+        // scale and heap still do the performance work, and the player can pick any
+        // version from the list.
         val suggestedMc = when (tier) {
-            PerformanceTier.POTATO -> "1.16.5"
-            PerformanceTier.LOW -> "1.20.1"
-            PerformanceTier.BALANCED -> "1.21.1"
+            PerformanceTier.POTATO -> "1.21.1"
+            PerformanceTier.LOW -> "1.21.1"
+            PerformanceTier.BALANCED -> "1.21.4"
             PerformanceTier.HIGH -> "1.21.4"
         }
 

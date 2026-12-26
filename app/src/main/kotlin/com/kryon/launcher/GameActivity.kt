@@ -832,6 +832,21 @@ class GameActivity : ComponentActivity() {
             // disappear on those devices — so the flag only ever *dims* the HUD,
             // and only once the engine has proven it reports grab at all.
             var grabEverReported by remember { mutableStateOf(false) }
+            // Minecraft only grabs the pointer once a world is running, so this
+            // latch is our "the player is actually in a world" signal. The HUD
+            // stays hidden until then: a joystick floating over the title screen
+            // looks broken and steals taps meant for the menu.
+            //
+            // Safety net: if a future engine build never reports grab at all, the
+            // controls appear anyway after two minutes rather than trapping the
+            // player with no way to move. Same reason the keyboard/mouse chip
+            // exists — a silent bridge must never cost the player their controls.
+            var bridgeSilentFallback by remember { mutableStateOf(false) }
+            LaunchedEffect(firstFrameRendered) {
+                if (!firstFrameRendered) return@LaunchedEffect
+                delay(120_000)
+                if (!grabEverReported) bridgeSilentFallback = true
+            }
             DisposableEffect(Unit) {
                 CallbackBridge.sGrabStateListener = CallbackBridge.GrabStateListener { grabbed ->
                     isGrabbed = grabbed
@@ -936,11 +951,47 @@ class GameActivity : ComponentActivity() {
                 val benchDir = File(config.workingDir, "benchmark")
                 val resultFile = File(benchDir, "latest.json")
                 if (resultFile.isFile) return@LaunchedEffect
+                // Measure gameplay, not loading screens. The old loop started the
+                // moment a frame appeared, so the average was dominated by the title
+                // screen, terrain generation and shader compilation — and that number
+                // then drove the quality ladder and the renderer A/B. A player who
+                // opened the app slowly could be handed a worse renderer on the next
+                // launch because of a 20 FPS loading screen.
+                val waitStartedAt = android.os.SystemClock.elapsedRealtime()
+                while (!isGrabbed && android.os.SystemClock.elapsedRealtime() - waitStartedAt < 180_000L) {
+                    delay(500)
+                }
+                if (!isGrabbed) {
+                    appendLog(
+                        "Benchmark: skipped — no world was entered within 3 minutes, so " +
+                            "there is nothing honest to measure. Play a world once and " +
+                            "delete benchmark/latest.json to re-run."
+                    )
+                    return@LaunchedEffect
+                }
+                // Give the world a moment to finish its first chunk meshes; those
+                // seconds are world load, not the frame rate the player will live at.
+                delay(8_000)
                 val recorder = BenchmarkRecorder()
-                appendLog("Benchmark: recording ${recorder.durationSeconds}s of FPS (auto-run on first launch)...")
+                var gameplaySamples = 0
+                appendLog("Benchmark: recording ${recorder.durationSeconds}s of in-world FPS (auto-run on first launch)...")
                 while (!recorder.isFinished) {
-                    recorder.addSample(runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0))
+                    val sample = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                    // Only in-world frames count; a menu opened mid-window is not
+                    // a verdict on the renderer.
+                    if (isGrabbed && sample > 0) {
+                        recorder.addSample(sample)
+                        gameplaySamples++
+                    }
                     delay(1000)
+                }
+                if (gameplaySamples < 30) {
+                    appendLog(
+                        "Benchmark: discarded — only $gameplaySamples in-world samples " +
+                            "(${recorder.durationSeconds}s window). Quality ladder and renderer " +
+                            "A/B were left untouched."
+                    )
+                    return@LaunchedEffect
                 }
                 val totalRamMb = runCatching {
                     val memInfo = android.app.ActivityManager.MemoryInfo()
@@ -1644,6 +1695,11 @@ class GameActivity : ComponentActivity() {
                     // ruk jata hai" glitch — the gesture coroutine is keyed on this
                     // flag, so flipping it cancels the press and releases the key
                     // under the player's thumb).
+                    // Gameplay controls exist only in a world (see bridgeSilentFallback
+                    // for the safety net). Latched, so a dropped grab callback can
+                    // never erase the HUD mid-session.
+                    val controlsInWorld = grabEverReported || editMode || isPreviewOnly ||
+                        bridgeSilentFallback
                     val guiOpenNow = grabEverReported && !isGrabbed && !editMode
                     var guiOpen by remember { mutableStateOf(false) }
                     LaunchedEffect(guiOpenNow) {
@@ -1700,11 +1756,20 @@ class GameActivity : ComponentActivity() {
                         }
                         if (hideTouchHud) {
                             // handled above, outside this block
+                        } else if (!controlsInWorld) {
+                            // Title screen / loading: no joystick, no action cluster.
+                            // The top bar (menu, FPS chip, exit) stays — it is the
+                            // only way back out, and it does not cover gameplay.
                         } else {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (guiOpen) 0.35f else 1f)
+                            // `alpha(1f)` still costs a fullscreen offscreen layer
+                            // in Compose, every frame, on top of a live GL surface.
+                            // Only pay for it while a GUI actually dims the HUD.
+                            modifier = if (guiOpen) {
+                                Modifier.fillMaxSize().alpha(0.35f)
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
                         ) {
                         BedrockControlsOverlay(
                             layoutConfig = layoutConfig,

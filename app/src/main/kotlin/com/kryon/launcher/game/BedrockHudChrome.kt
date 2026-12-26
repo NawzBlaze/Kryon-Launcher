@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DoubleArrow
@@ -1317,6 +1318,13 @@ fun BoxScope.BedrockHudEditorPanel(
     // opens over the controls is what made it feel unusable. "More" opens the
     // detail sheet (sensitivity, toggles, presets) when you actually want it.
     var expanded by remember { mutableStateOf(false) }
+    // Three panes instead of one long scroll: moving a control, tuning the camera
+    // and picking a preset are different jobs, and the old single column buried the
+    // presets under twenty sliders.
+    var tab by remember { mutableStateOf(HudEditorTab.CONTROLS) }
+    val hideableHudIds = remember {
+        setOf("crouch", "attack", "use", "offhand", "sprint", "voice", "hotbar", "topbar")
+    }
 
     val hudElements = remember {
         listOf(
@@ -1471,182 +1479,193 @@ fun BoxScope.BedrockHudEditorPanel(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // ── Element picker: tappable grid cards ──
-                        HudSectionLabel("ELEMENT")
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            hudElements.chunked(5).forEach { row ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    row.forEach { def ->
-                                        HudElementCard(
-                                            icon = def.icon,
-                                            label = def.label,
-                                            selected = def.id == selectedHudId,
-                                            modifier = Modifier.weight(1f)
-                                        ) { onSelectHudId(def.id) }
-                                    }
-                                    // Pad a short last row so cards stay equal width.
-                                    repeat(5 - row.size) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
+                        HudEditorTabRail(selected = tab) { tab = it }
 
-                        // ── Selected element ──
-                        HudSectionLabel("SELECTED: ${selectedDef?.label?.uppercase() ?: selectedHudId}")
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") {
-                                    updateSelectedSlot { it.copy(offsetY = it.offsetY - 8f) }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") {
-                                        updateSelectedSlot { it.copy(offsetX = it.offsetX - 8f) }
-                                    }
-                                    NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") {
-                                        updateSelectedSlot { it.copy(offsetX = it.offsetX + 8f) }
-                                    }
-                                }
-                                NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") {
-                                    updateSelectedSlot { it.copy(offsetY = it.offsetY + 8f) }
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Drag the button directly, or nudge by 8 px.",
-                                    color = HudPalette.TextSoft,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "Offset ${selectedSlotCfg.offsetX.roundToInt()}, ${selectedSlotCfg.offsetY.roundToInt()}",
-                                    color = HudPalette.Mint,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1
-                                )
-                                Row(
-                                    modifier = Modifier.padding(top = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SmallHudPill("Center") {
-                                        updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
-                                    }
-                                    if (selectedHudId in setOf("crouch", "attack", "use", "offhand", "sprint")) {
-                                        SmallHudPill(
-                                            if (selectedSlotCfg.visible) "Hide" else "Show"
+                        when (tab) {
+                            HudEditorTab.CONTROLS -> {
+                                HudSectionLabel("ELEMENT")
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    hudElements.chunked(5).forEach { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            updateSelectedSlot { it.copy(visible = !it.visible) }
+                                            row.forEach { def ->
+                                                HudElementCard(
+                                                    icon = def.icon,
+                                                    label = def.label,
+                                                    selected = def.id == selectedHudId,
+                                                    modifier = Modifier.weight(1f)
+                                                ) { onSelectHudId(def.id) }
+                                            }
+                                            repeat(5 - row.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                        HudSliderRow(
-                            label = "Size",
-                            valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
-                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
-                            range = 0.5f..1.6f
-                        ) { newScale -> updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) } }
-                        HudSliderRow(
-                            label = "Opacity",
-                            valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
-                            range = 0.10f..1.0f
-                        ) { newAlpha -> updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) } }
 
-                        // ── Global ──
-                        HudSectionLabel("GLOBAL")
-                        HudSliderRow(
-                            label = "All buttons",
-                            valueText = "${(layoutConfig.buttonScale * 100).roundToInt()}%",
-                            value = layoutConfig.buttonScale,
-                            range = 0.6f..1.35f
-                        ) { onUpdateLayout(layoutConfig.copy(buttonScale = it)) }
-                        HudSliderRow(
-                            label = "Look sensitivity",
-                            valueText = "${"%.1f".format(layoutConfig.lookSensitivity)}x",
-                            value = layoutConfig.lookSensitivity,
-                            range = 0.1f..5.0f,
-                            steps = 48
-                        ) {
-                            onUpdateLayout(
-                                layoutConfig.copy(
-                                    lookSensitivity = InputMath.clampSensitivity((it * 10f).roundToInt() / 10f)
-                                )
-                            )
-                        }
-                        HudSliderRow(
-                            label = "Joystick deadzone",
-                            valueText = "${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
-                            value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
-                            range = 0.05f..0.45f
-                        ) { onUpdateLayout(layoutConfig.copy(joystickDeadzone = it.coerceIn(0.05f, 0.45f))) }
-
-                        // ── Movement & camera ──
-                        HudSectionLabel("MOVEMENT & CAMERA")
-                        HudToggleRow("Joystick movement", layoutConfig.useJoystick) {
-                            onUpdateLayout(layoutConfig.copy(useJoystick = !layoutConfig.useJoystick))
-                        }
-                        HudToggleRow("Left-handed layout", layoutConfig.leftHanded) {
-                            onUpdateLayout(layoutConfig.copy(leftHanded = !layoutConfig.leftHanded))
-                        }
-                        HudToggleRow("Invert look Y", layoutConfig.invertY) {
-                            onUpdateLayout(layoutConfig.copy(invertY = !layoutConfig.invertY))
-                        }
-                        HudToggleRow("Auto-Jump", layoutConfig.autoJump) {
-                            onUpdateLayout(layoutConfig.copy(autoJump = !layoutConfig.autoJump))
-                        }
-                        HudToggleRow("Snap to 8 px grid", layoutConfig.snapToGrid) {
-                            onUpdateLayout(layoutConfig.copy(snapToGrid = !layoutConfig.snapToGrid))
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Sprint",
-                                color = HudPalette.TextPrimary,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            HudSegmentedControl(
-                                options = listOf(
-                                    "Hold" to ToggleMode.HOLD,
-                                    "Toggle" to ToggleMode.TOGGLE,
-                                    "Double-tap" to ToggleMode.DOUBLE_TAP_FORWARD
-                                ),
-                                selected = layoutConfig.sprintMode
-                            ) { onUpdateLayout(layoutConfig.copy(sprintMode = it)) }
-                        }
-
-                        // ── Overlay & presets ──
-                        HudSectionLabel("OVERLAY")
-                        HudToggleRow("Show FPS chip", layoutConfig.showFps) {
-                            onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
-                        }
-                        HudToggleRow("Show button labels", layoutConfig.showButtonLabels) {
-                            onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SmallHudPill("Minimal") {
-                                val hidden = setOf("attack", "use", "offhand", "sprint", "voice")
-                                onUpdateLayout(
-                                    layoutConfig.copy(
-                                        buttonSlots = (layoutConfig.buttonSlots.keys + hidden).associateWith { id ->
-                                            layoutConfig.slotFor(id).copy(visible = id !in hidden)
+                                HudSectionLabel("SELECTED: ${selectedDef?.label?.uppercase() ?: selectedHudId.uppercase()}")
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") {
+                                            updateSelectedSlot { it.copy(offsetY = it.offsetY - 8f) }
                                         }
-                                    )
-                                )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") {
+                                                updateSelectedSlot { it.copy(offsetX = it.offsetX - 8f) }
+                                            }
+                                            NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") {
+                                                updateSelectedSlot { it.copy(offsetX = it.offsetX + 8f) }
+                                            }
+                                        }
+                                        NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") {
+                                            updateSelectedSlot { it.copy(offsetY = it.offsetY + 8f) }
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Drag the control itself, or nudge it here.",
+                                            color = HudPalette.TextSoft,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                        Text(
+                                            text = "x ${selectedSlotCfg.offsetX.roundToInt()}   y ${selectedSlotCfg.offsetY.roundToInt()}",
+                                            color = HudPalette.Mint,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                        Row(
+                                            modifier = Modifier.padding(top = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SmallHudPill("Center") {
+                                                updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
+                                            }
+                                            if (selectedHudId in hideableHudIds) {
+                                                SmallHudPill(
+                                                    if (selectedSlotCfg.visible) "Hide" else "Show"
+                                                ) {
+                                                    updateSelectedSlot { it.copy(visible = !it.visible) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                HudSliderRow(
+                                    label = "This control's size",
+                                    valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                                    value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                                    range = 0.5f..1.6f
+                                ) { newScale -> updateSelectedSlot { it.copy(scale = newScale.coerceIn(0.5f, 1.6f)) } }
+                                HudSliderRow(
+                                    label = "This control's opacity",
+                                    valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                                    value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                                    range = 0.10f..1.0f
+                                ) { newAlpha -> updateSelectedSlot { it.copy(opacity = newAlpha.coerceIn(0.10f, 1.0f)) } }
+                                HudToggleRow("Snap to 8 px grid", layoutConfig.snapToGrid) {
+                                    onUpdateLayout(layoutConfig.copy(snapToGrid = !layoutConfig.snapToGrid))
+                                }
+                                HudButtonScaleRow(layoutConfig) { onUpdateLayout(it) }
                             }
-                            SmallHudPill("Reset all") {
-                                onUpdateLayout(ControlLayoutConfig())
+
+                            HudEditorTab.FEEL -> {
+                                HudSectionLabel("LOOK")
+                                HudSliderRow(
+                                    label = "Look sensitivity",
+                                    valueText = "${"%.1f".format(layoutConfig.lookSensitivity)}x",
+                                    value = layoutConfig.lookSensitivity,
+                                    range = 0.1f..5.0f,
+                                    steps = 48
+                                ) {
+                                    onUpdateLayout(
+                                        layoutConfig.copy(
+                                            lookSensitivity = InputMath.clampSensitivity((it * 10f).roundToInt() / 10f)
+                                        )
+                                    )
+                                }
+                                HudToggleRow("Invert look Y", layoutConfig.invertY) {
+                                    onUpdateLayout(layoutConfig.copy(invertY = !layoutConfig.invertY))
+                                }
+                                HudSliderRow(
+                                    label = "Joystick deadzone",
+                                    valueText = "${(layoutConfig.joystickDeadzone * 100).roundToInt()}%",
+                                    value = layoutConfig.joystickDeadzone.coerceIn(0.05f, 0.45f),
+                                    range = 0.05f..0.45f
+                                ) { onUpdateLayout(layoutConfig.copy(joystickDeadzone = it.coerceIn(0.05f, 0.45f))) }
+
+                                HudSectionLabel("MOVEMENT")
+                                HudToggleRow("Joystick movement", layoutConfig.useJoystick) {
+                                    onUpdateLayout(layoutConfig.copy(useJoystick = !layoutConfig.useJoystick))
+                                }
+                                HudToggleRow("Auto-jump", layoutConfig.autoJump) {
+                                    onUpdateLayout(layoutConfig.copy(autoJump = !layoutConfig.autoJump))
+                                }
+                                HudToggleRow("Left-handed layout", layoutConfig.leftHanded) {
+                                    onUpdateLayout(layoutConfig.copy(leftHanded = !layoutConfig.leftHanded))
+                                }
+                                HudSegmentedRow(
+                                    label = "Sprint button",
+                                    options = listOf(
+                                        "Hold" to ToggleMode.HOLD,
+                                        "Toggle" to ToggleMode.TOGGLE,
+                                        "Double-tap" to ToggleMode.DOUBLE_TAP_FORWARD
+                                    ),
+                                    selected = layoutConfig.sprintMode
+                                ) { onUpdateLayout(layoutConfig.copy(sprintMode = it)) }
+                                HudSegmentedRow(
+                                    label = "Sneak button",
+                                    options = listOf(
+                                        "Hold" to ToggleMode.HOLD,
+                                        "Toggle" to ToggleMode.TOGGLE
+                                    ),
+                                    selected = layoutConfig.sneakMode
+                                ) { onUpdateLayout(layoutConfig.copy(sneakMode = it)) }
+
+                                HudSectionLabel("ON-SCREEN INFO")
+                                HudToggleRow("Show FPS chip", layoutConfig.showFps) {
+                                    onUpdateLayout(layoutConfig.copy(showFps = !layoutConfig.showFps))
+                                }
+                                HudToggleRow("Show button labels", layoutConfig.showButtonLabels) {
+                                    onUpdateLayout(layoutConfig.copy(showButtonLabels = !layoutConfig.showButtonLabels))
+                                }
+                            }
+
+                            HudEditorTab.PRESETS -> {
+                                HudSectionLabel("ONE-TAP LAYOUTS")
+                                Text(
+                                    text = "A preset changes size, opacity and handedness only — the button positions you dragged stay exactly where they are.",
+                                    color = HudPalette.TextSoft,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ControlLayoutConfig.Preset.entries.forEach { preset ->
+                                        HudPresetCard(
+                                            label = preset.label,
+                                            description = preset.description,
+                                            onClick = { onUpdateLayout(layoutConfig.withPreset(preset)) }
+                                        )
+                                    }
+                                }
+                                HudSectionLabel("RESET")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SmallHudPill("Reset all controls") {
+                                        onUpdateLayout(ControlLayoutConfig())
+                                        onSelectHudId("joystick")
+                                    }
+                                }
+                                Text(
+                                    text = "Resetting puts every control back to its default place and size. Your Minecraft settings, worlds and mods are not touched.",
+                                    color = HudPalette.Slate500,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
                         Text(
@@ -1659,6 +1678,126 @@ fun BoxScope.BedrockHudEditorPanel(
             }
         }
     }
+}
+
+/** The three jobs of the HUD editor, one per pane. */
+private enum class HudEditorTab(val label: String) {
+    CONTROLS("Controls"),
+    FEEL("Feel"),
+    PRESETS("Presets")
+}
+
+/**
+ * Underlined tab rail (44 dp targets) instead of dumping every setting into one
+ * scroll: the sheet is capped at 42% of the screen, so anything below the fold used
+ * to be effectively invisible.
+ */
+@Composable
+private fun HudEditorTabRail(
+    selected: HudEditorTab,
+    onSelect: (HudEditorTab) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(HudPalette.SlateBlue70055)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        HudEditorTab.entries.forEach { tab ->
+            val active = tab == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (active) HudPalette.Sky else Color.Transparent)
+                    .clickable { onSelect(tab) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = tab.label,
+                    color = if (active) Color.Black else HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+/** One preset: label, what it changes, and a tap target the size of a list row. */
+@Composable
+private fun HudPresetCard(
+    label: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(HudPalette.SlateBlue70055)
+            .border(1.dp, HudPalette.Slate800, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = HudPalette.TextPrimary,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = description,
+                color = HudPalette.TextSoft,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Icon(
+            Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = HudPalette.Sky,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+/** Label above a segmented control, used by the sprint/sneak mode rows. */
+@Composable
+private fun HudSegmentedRow(
+    label: String,
+    options: List<Pair<String, ToggleMode>>,
+    selected: ToggleMode,
+    onSelect: (ToggleMode) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            color = HudPalette.TextPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        HudSegmentedControl(options = options, selected = selected, onSelect = onSelect)
+    }
+}
+
+/** Global size slider kept next to the per-control sliders it multiplies. */
+@Composable
+private fun HudButtonScaleRow(
+    layoutConfig: ControlLayoutConfig,
+    onUpdateLayout: (ControlLayoutConfig) -> Unit
+) {
+    HudSliderRow(
+        label = "All buttons",
+        valueText = "${(layoutConfig.buttonScale * 100).roundToInt()}%",
+        value = layoutConfig.buttonScale,
+        range = 0.6f..1.35f
+    ) { onUpdateLayout(layoutConfig.copy(buttonScale = it)) }
 }
 
 private data class HudElementDef(val id: String, val label: String, val icon: ImageVector)

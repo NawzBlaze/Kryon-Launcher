@@ -94,7 +94,7 @@ fun OnboardingScreen(
     var step by rememberSaveable { mutableIntStateOf(0) }
     val reducedAnimations = LocalReducedAnimations.current
     val recommendedTier = optimizationPlan?.tier ?: PerformanceTier.BALANCED
-    val recommendedVersion = optimizationPlan?.suggestedMcVersion ?: "1.21.1"
+    val recommendedVersion = optimizationPlan?.suggestedMcVersion ?: "1.21.4"
     var playerName by rememberSaveable { mutableStateOf("") }
     var instanceName by rememberSaveable { mutableStateOf("") }
     var selectedVersion by rememberSaveable { mutableStateOf(recommendedVersion) }
