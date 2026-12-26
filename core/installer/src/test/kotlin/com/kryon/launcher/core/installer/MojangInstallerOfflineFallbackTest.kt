@@ -120,4 +120,33 @@ class MojangInstallerOfflineFallbackTest {
         assertTrue(content!!.contains("1.21.4"))
         assertTrue(content.contains("25w02a"))
     }
+
+    /**
+     * Storage preflight must scale with work actually left to do.
+     *
+     * The old code demanded 650 MB on every call, so a fully downloaded and
+     * verified profile refused to launch on a phone with a few hundred MB free —
+     * the "it worked for weeks, now it says not enough storage" report. A verified
+     * install only needs room for logs, saves and a crash report.
+     */
+    @Test
+    fun `storage preflight asks for a working set when the install is already verified`() {
+        assertEquals(
+            MojangInstaller.FRESH_INSTALL_BYTES,
+            MojangInstaller.requiredFreeBytes(alreadyInstalled = false)
+        )
+        assertEquals(
+            MojangInstaller.VERIFIED_INSTALL_BYTES,
+            MojangInstaller.requiredFreeBytes(alreadyInstalled = true)
+        )
+        assertTrue(
+            "a verified install must not be asked for the full download budget",
+            MojangInstaller.requiredFreeBytes(alreadyInstalled = true) <
+                MojangInstaller.requiredFreeBytes(alreadyInstalled = false)
+        )
+        assertTrue(
+            "logs, saves and a crash report need real headroom",
+            MojangInstaller.VERIFIED_INSTALL_BYTES >= 32L * 1024L * 1024L
+        )
+    }
 }

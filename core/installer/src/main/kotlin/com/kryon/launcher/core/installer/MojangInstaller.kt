@@ -104,7 +104,6 @@ class MojangInstaller(
                 error(parsedVersion.unsupportedReason() ?: "Unsupported Minecraft version $minecraftVersion")
             }
 
-            ensureFreeSpace(gameDataRoot, 650L * 1024L * 1024L)
             onProgress(InstallProgress("Fetching Mojang manifest...", 0, 1))
             val manifest = fetchVersionManifest().getOrThrow()
             val summary = manifest.versions.find { it.id == minecraftVersion }
@@ -125,6 +124,14 @@ class MojangInstaller(
             val expectedVerifyStamp = summary.sha1.ifBlank { "verified" }
             val fastVerifyExisting = verifiedMarkerFile.isFile &&
                 runCatching { verifiedMarkerFile.readText().trim() == expectedVerifyStamp }.getOrDefault(false)
+
+            // Space preflight, sized to reality. 650 MB is the worst case: a fresh
+            // install has to pull the client jar, every library and thousands of
+            // assets. A profile that is already downloaded and verified needs only a
+            // working set for logs, saves and a crash report — and demanding 650 MB
+            // from it made a complete install refuse to start on a nearly-full
+            // phone ("it worked for weeks, now it says not enough storage").
+            ensureFreeSpace(gameDataRoot, requiredFreeBytes(fastVerifyExisting))
 
             val details = json.decodeFromString<MojangVersionDetails>(versionJsonText)
 
@@ -396,6 +403,19 @@ class MojangInstaller(
         /** No byte received for this long during a batch means the socket is dead. */
         const val STALL_TIMEOUT_MS = 45_000L
         const val STALL_CHECK_INTERVAL_MS = 5_000L
+
+        /** Worst-case download budget for a fresh vanilla install (client + libraries + assets). */
+        const val FRESH_INSTALL_BYTES = 650L * 1024L * 1024L
+
+        /**
+         * Working set a fully downloaded, already-verified install needs: logs,
+         * saves, the crash report and the JVM's own scratch files.
+         */
+        const val VERIFIED_INSTALL_BYTES = 64L * 1024L * 1024L
+
+        /** Free space [installVanilla] insists on before touching the disk. */
+        fun requiredFreeBytes(alreadyInstalled: Boolean): Long =
+            if (alreadyInstalled) VERIFIED_INSTALL_BYTES else FRESH_INSTALL_BYTES
         private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
 
         const val MANIFEST_V2_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"

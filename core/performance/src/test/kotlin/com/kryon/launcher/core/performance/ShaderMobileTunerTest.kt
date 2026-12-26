@@ -312,4 +312,56 @@ class ShaderMobileTunerTest {
             upgradedPack.contains("shadowMapResolution=128"))
         assertTrue(File(upgraded, "options.txt").readText().contains("renderDistance:4"))
     }
+
+    // --- OptiFine profiles (optionsshaders.txt) -----------------------------
+    // Before this, only Iris-owned shader state was recognised, so a sideloaded
+    // OptiFine profile ran the shader pass with none of the shader-session guards.
+
+    private fun optifineInstance(pack: String): File {
+        val dir = tempFolder.newFolder("of-" + pack.replace(Regex("[^A-Za-z0-9]"), "_"))
+        File(dir, "optionsshaders.txt").writeText("shaderPack=$pack\noldLighting=false\n")
+        return dir
+    }
+
+    @Test
+    fun `optifine shader pack counts as an active shader session`() {
+        val dir = optifineInstance("ComplementaryShaders_v4.7.zip")
+        assertTrue(ShaderMobileTuner.hasActiveShaderPack(dir))
+        assertEquals("ComplementaryShaders_v4.7.zip", ShaderMobileTuner.optifineActiveShaderPack(dir))
+    }
+
+    @Test
+    fun `optifine with shaders off is not a shader session`() {
+        assertFalse(ShaderMobileTuner.hasActiveShaderPack(optifineInstance("OFF")))
+        assertFalse(ShaderMobileTuner.hasActiveShaderPack(optifineInstance("(internal)")))
+    }
+
+    @Test
+    fun `iris properties stay authoritative when present`() {
+        val dir = tempFolder.newFolder("iris-off-of-on")
+        File(dir, "config").mkdirs()
+        File(dir, "config/iris.properties").writeText("shaderPack=Complementary.zip\nenableShaders=false\n")
+        File(dir, "optionsshaders.txt").writeText("shaderPack=Complementary.zip\n")
+        // Iris says off: the leftover OptiFine file must not resurrect the session.
+        assertFalse(ShaderMobileTuner.hasActiveShaderPack(dir))
+    }
+
+    @Test
+    fun `optifine tuning never invents an iris config`() {
+        val dir = optifineInstance("BSL_v8.2.zip")
+        File(dir, "shaderpacks").mkdirs()
+        File(dir, "shaderpacks/BSL_v8.2.zip").mkdirs()
+        // The options patch only edits an options.txt the game already wrote.
+        File(dir, "options.txt").writeText("renderDistance:12\ngraphicsMode:fancy\n")
+        // 08 = 6 GB phone: a mid-range shader session.
+        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores = 8, totalRamMb = 6000)
+        assertFalse(
+            "config/iris.properties must not be written for an OptiFine-only profile",
+            File(dir, "config/iris.properties").exists()
+        )
+        // The pack-independent part still applies: the world budget is clamped.
+        val options = File(dir, "options.txt").readText()
+        assertTrue(options.contains("renderDistance:"))
+        assertTrue(options.lines().first { it.startsWith("renderDistance:") }.substringAfter(':').trim().toInt() <= 6)
+    }
 }
