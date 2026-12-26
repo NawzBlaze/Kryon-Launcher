@@ -237,10 +237,9 @@ object ShaderMobileTuner {
         val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
         return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
             ?.substringAfter("=")?.trim()
-            ?.takeIf {
-                it.isNotBlank() &&
-                    !it.equals("OFF", ignoreCase = true) &&
-                    !it.equals("(internal)", ignoreCase = true)
+            ?.takeIf { value ->
+                val off = setOf("off", "none", "internal", "(internal)")
+                value.isNotBlank() && value.lowercase() !in off
             }
     }
 

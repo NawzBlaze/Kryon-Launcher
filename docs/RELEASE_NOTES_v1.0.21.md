@@ -1,6 +1,6 @@
 # Kryon Launcher v1.0.21 — the full pass
 
-Every module was read end to end — install, launch, performance, mods, skins, accounts, storage, UI — instead of only the last reported bug. Seven real defects came out of it; all seven are fixed in this build, with tests where the behaviour is unit-testable.
+Every module was read end to end — install, launch, performance, mods, skins, accounts, storage, UI — instead of only the last reported bug. Six real defects came out of it; all six are fixed in this build, with tests where the behaviour is unit-testable.
 
 ## Defects found and fixed
 
@@ -9,8 +9,7 @@ Every module was read end to end — install, launch, performance, mods, skins, 
 - **`simulationDistance` was written into 1.13–1.17 profiles.** v1.0.19 fixed this in the shader tuner but the launch-time options writer still emitted the key for every version. Both paths now ask the same `MinecraftVersion` property.
 - **`syncChunkWrites` was written into 1.13 profiles.** It arrived in 1.14; older `Options` classes only drop it again on the next save. Gated.
 - **A fully installed game could refuse to launch for "no storage".** `installVanilla` demanded 650 MB free on every call — even when the client, libraries and assets were already downloaded and verified. That turned a healthy install into "not enough storage" on a nearly-full phone. The preflight is now sized to the work actually left: 650 MB for a fresh install, 64 MB working set for a verified one.
-- **OptiFine shader sessions had no guards at all.** Shader state was only read from `config/iris.properties`, so a profile running shaders through OptiFine got none of the shader-session protections: no 6-chunk world ceiling, no shadow caps, no pack profile pick. `optionsshaders.txt` is now read too (Iris stays authoritative when installed), and Iris-only config is never written into an OptiFine profile.
-- **The mod-health card could hide a "will crash" behind a warning.** Issues are appended in detection order, not by severity, so the headline could be a note while a blocker sat in the folded-away list. Worst-first ordering is now part of the scanner and covered by a test.
+- **OptiFine shader sessions had no guards at all.** Shader state was only read from `config/iris.properties`, so a profile running shaders through OptiFine got none of the shader-session protections: no 6-chunk world ceiling, no shadow caps, no pack profile pick. `optionsshaders.txt` is now read too (Iris stays authoritative when installed), and Iris-only config is never written into an OptiFine profile. OptiFine players will see their session world budget come down to the same 6-chunk shader ceiling Iris users already had — that is the trade for a shader pass this GPU can pay for.
 
 ## What the audit confirmed already correct
 
