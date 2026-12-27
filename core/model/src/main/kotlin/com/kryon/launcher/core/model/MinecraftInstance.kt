@@ -74,12 +74,14 @@ data class InstanceSettings(
      */
     val useSfpew: Boolean = false,
     /**
-     * Frame pacing: "peak" (default) lets the game render ahead of the panel
-     * so the frame counter reaches the 70-120 band and touch-to-photon
-     * latency drops a frame; "sync" pins maxFps to the refresh rate for the
-     * coolest, most power-efficient run. Applied at every launch, so a
-     * setting change takes effect on the next start without touching the
-     * rest of options.txt.
+     * Frame-rate ceiling and pacing, chosen per profile:
+     *  - `"peak"` (default) caps at the panel rate with vsync off — lowest touch latency;
+     *  - `"sync"` caps at the panel rate with vsync on — coolest, tear-free;
+     *  - `"uncapped"` writes the engine ceiling (`maxFps:260`, vsync off) so the game
+     *    renders as fast as the device can and the FPS counter may exceed the panel rate.
+     *
+     * Applied at every launch, so a change takes effect on the next start without touching
+     * the rest of options.txt. Uncapped is opt-in: it costs heat and battery.
      */
     val framePacing: String = "peak"
 ) {

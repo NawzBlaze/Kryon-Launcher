@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
+import com.kryon.launcher.core.performance.FrameStability
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
@@ -782,22 +783,40 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     val panelHz = state.deviceProfile?.refreshRateHz
-                    val panelLabel = if (panelHz != null && panelHz in 30..240) "$panelHz Hz" else "your screen's rate"
+                    val hasPanel = panelHz != null && panelHz in 30..240
+                    val pacingId = activeInstance?.settings?.framePacing ?: "peak"
+                    val uncapped = pacingId == "uncapped"
                     Text(
-                        "Frame cap: ${panelHz ?: "screen rate"} FPS · ${if ((activeInstance?.settings?.framePacing ?: "peak") == "sync") "Match display" else "Peak FPS"}",
+                        "Frame cap: " + when {
+                            uncapped -> "Uncapped · up to ${FrameStability.MAX_CAP} FPS"
+                            hasPanel -> "${panelHz} FPS · your screen's rate"
+                            else -> "your screen's rate"
+                        } + when {
+                            uncapped -> ""
+                            pacingId == "sync" -> " · Match display"
+                            else -> " · Peak FPS"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "The cap is your display's own refresh rate — 60, 90 or 120 FPS on a $panelLabel panel, " +
-                            "never a fraction of it. Peak FPS leaves vsync off for the snappiest touch response; " +
-                            "Match display vsyncs for the coolest, tear-free run. Both reach the same frame rate.",
+                        "By default the cap is your display's own refresh rate" +
+                            (if (hasPanel) " — $panelHz FPS here" else "") +
+                            " — never a fraction of it. Peak FPS leaves vsync off for the snappiest touch " +
+                            "response; Match display vsyncs for the coolest, tear-free run. Uncapped removes the " +
+                            "ceiling entirely: the game renders as fast as this phone can, so the FPS counter can " +
+                            "go above the refresh rate. That is how you find out how much headroom you have — " +
+                            "and it costs heat and battery, so it is off unless you choose it.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("peak" to "Peak FPS", "sync" to "Match display").forEach { (id, label) ->
-                            if ((activeInstance?.settings?.framePacing ?: "peak") == id) {
+                        listOf(
+                            "peak" to "Peak FPS",
+                            "sync" to "Match display",
+                            "uncapped" to "Uncapped"
+                        ).forEach { (id, label) ->
+                            if (pacingId == id) {
                                 Button(onClick = { onSetFramePacing(id) }) { Text(label) }
                             } else {
                                 OutlinedButton(onClick = { onSetFramePacing(id) }) { Text(label) }

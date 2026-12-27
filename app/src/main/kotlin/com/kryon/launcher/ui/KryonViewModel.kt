@@ -1161,9 +1161,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         instances = app.instanceManager.listInstances(),
                         statusBanner = when (pacing) {
                             PotatoMinecraftOptionsTuner.FramePacing.PEAK ->
-                                "Peak FPS on — the game renders ahead of the display for the highest frame rate and lowest touch latency."
+                                "Peak FPS on — capped at the screen's refresh rate with vsync off for the lowest touch latency."
                             PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC ->
-                                "Display-synced — frame rate pinned to the panel refresh for the coolest, most power-efficient run."
+                                "Display-synced — capped at the screen's refresh rate with vsync on for the coolest, most power-efficient run."
+                            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED ->
+                                "Uncapped — the FPS counter can now go above the screen's refresh rate. More heat and battery use; that is the trade for seeing real headroom."
                         }
                     )
                 }
@@ -1426,21 +1428,21 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val panelHz = FrameStability.panelTarget(panelHzOr(), session?.panelHz ?: 0)
         val tier = _uiState.value.optimizationPlan?.tier
         val weakDevice = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
-        val pacing = FrameStability.effectivePacing(
-            requested = settings.framePacing,
-            panelHz = panelHz,
-            sustainedFps = session?.sustainedFps ?: 0,
-            weakDevice = weakDevice
-        )
-        val panelCap = FrameStability.recommendCap(panelHz)
-        // A profile that asked for "uncapped" (260) gets the panel rate — nothing above
-        // it can be displayed. An explicit lower choice (45, a battery profile) is the
-        // player's own ceiling and is honoured. 60/120 are pre-uncap legacy values.
-        val userCap = when (settings.targetFpsCap) {
-            60, 120 -> FrameStability.MAX_CAP
-            else -> settings.targetFpsCap.coerceIn(FrameStability.MIN_CAP, FrameStability.MAX_CAP)
+        // "Uncapped" is the player asking for the engine's ceiling: it is not collapsed to
+        // display-sync on a weak device and its vsync stays off, because the whole point is
+        // to see what the phone can do — heat and battery are their choice to spend.
+        val uncapped = settings.framePacing.equals("uncapped", ignoreCase = true)
+        val pacing = if (uncapped) {
+            "uncapped"
+        } else {
+            FrameStability.effectivePacing(
+                requested = settings.framePacing,
+                panelHz = panelHz,
+                sustainedFps = session?.sustainedFps ?: 0,
+                weakDevice = weakDevice
+            )
         }
-        val cap = if (userCap >= FrameStability.MAX_CAP) panelCap else minOf(panelCap, userCap)
+        val cap = FrameStability.capFor(panelHz, settings.targetFpsCap, uncapped)
         return Pacing(pacing, cap, panelHz)
     }
 
@@ -1583,6 +1585,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 instanceDir = instanceDir,
                 pacingId = pacing.mode,
                 refreshRateHz = pacing.panelHz,
+                // In uncapped mode `cap` *is* the engine ceiling; passing it as an override
+                // is harmless because maxFpsFor returns the ceiling before looking at it.
                 maxFpsOverride = pacing.cap
             )
         }

@@ -44,6 +44,32 @@ class PotatoOptionsTunerTest {
     }
 
     @Test
+    fun `uncapped writes the engine ceiling instead of the panel rate`() {
+        // The opt-in "let it run" mode: 260 is Minecraft's own ceiling, so the game is
+        // effectively unthrottled and the counter may exceed the panel refresh.
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED, 90, null))
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED, 120, 90))
+        // Unknown panel: still the ceiling, never a guess at the refresh rate.
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED, null, null))
+
+        val dir = tempFolder.newFolder("uncapped")
+        File(dir, "options.txt").writeText("maxFps:90\nenableVsync:true\n")
+        assertTrue(PotatoMinecraftOptionsTuner.applyFramePacing(
+            dir, "uncapped", refreshRateHz = 90
+        ))
+        val text = File(dir, "options.txt").readText()
+        assertTrue(text.contains("maxFps:260"))
+        // Uncapped with vsync on would be clamped to the panel all over again.
+        assertTrue(text.contains("enableVsync:false"))
+        // Switching back to the panel rate is a normal rewrite, not a no-op.
+        assertTrue(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "peak", 90))
+        assertTrue(File(dir, "options.txt").readText().contains("maxFps:90"))
+    }
+
+    @Test
     fun `launch-time pacing patch rewrites only maxFps and vsync`() {
         val dir = tempFolder.newFolder("pacing")
         File(dir, "options.txt").writeText(

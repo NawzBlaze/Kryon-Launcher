@@ -41,6 +41,26 @@ class FrameStabilityTest {
     }
 
     @Test
+    fun `the cap follows the player choice and the panel, uncapped only when asked`() {
+        // Default: the panel rate, whatever the profile's stored number says.
+        assertEquals(90, FrameStability.capFor(90, FrameStability.MAX_CAP))
+        assertEquals(120, FrameStability.capFor(120, FrameStability.MAX_CAP))
+        // A profile's own lower ceiling is honoured (a 45 FPS battery profile).
+        assertEquals(45, FrameStability.capFor(120, 45))
+        // Pre-uncap legacy values meant "leave it alone", not "cap at 120".
+        assertEquals(90, FrameStability.capFor(90, 60))
+        assertEquals(144, FrameStability.capFor(144, 120))
+
+        // Uncapped: the engine ceiling, even on a 60 Hz panel — this is the mode where the
+        // FPS counter is allowed to read above the refresh rate, because the player asked
+        // to see how much headroom the phone has.
+        assertEquals(FrameStability.MAX_CAP, FrameStability.capFor(60, FrameStability.MAX_CAP, uncapped = true))
+        assertEquals(FrameStability.MAX_CAP, FrameStability.capFor(90, 45, uncapped = true))
+        // An unknown panel with no choice still resolves to the engine ceiling.
+        assertEquals(FrameStability.MAX_CAP, FrameStability.capFor(0, FrameStability.MAX_CAP))
+    }
+
+    @Test
     fun `the panel target is the largest rate any source reported`() {
         // Probe said 60 (taken before the window asked for a fast mode), the session
         // measured 120: the session is the truth and must not be throttled.
