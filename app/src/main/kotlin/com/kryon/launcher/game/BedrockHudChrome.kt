@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1905,17 +1906,11 @@ private fun HudRailButton(
 }
 
 /**
- * A value you can change without aiming at a slider: -/value/+ in one row, 36 dp targets.
- * Sliders are precise but fiddly on glass; the two things people adjust constantly —
- * size and opacity — deserve buttons.
- */
-/**
- * A ± pair that repeats while held.
+ * A ± pair for fine steps, which repeats while held.
  *
  * Five-percent steps are right for fine tuning and wrong for big changes: crossing
  * "small button" to "big button" is 22 separate taps. Holding here walks the range at
- * 12 steps a second after a short 400 ms delay, which is faster than tapping but never
- * overshoots because the first step only fires on release of the delay.
+ * ~11 steps a second after a short pause, and a single tap still means exactly one step.
  */
 @Composable
 private fun HudRepeatRow(
@@ -1949,6 +1944,20 @@ private fun HoldRepeatButton(
 ) {
     val latestStep by rememberUpdatedState(onStep)
     val haptics = LocalHapticFeedback.current
+    // Held state drives the repeat from a LaunchedEffect, NOT from inside the gesture:
+    // AwaitPointerEventScope is a restricted coroutine scope, where delay() is a compile
+    // error, and blocking that queue would stall the other pointers on the HUD anyway.
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(held) {
+        if (!held) return@LaunchedEffect
+        latestStep()
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        delay(320)
+        while (true) {
+            latestStep()
+            delay(90)
+        }
+    }
     Surface(
         color = HudPalette.SlateBlue70066,
         shape = RoundedCornerShape(10.dp),
@@ -1958,21 +1967,9 @@ private fun HoldRepeatButton(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    // One immediate step, then keep stepping while the finger stays down:
-                    // the hold is the accelerator, so a single tap still means one step.
-                    latestStep()
-                    var heldMs = 0L
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.none { it.pressed }) break
-                        delay(90)
-                        heldMs += 90
-                        if (heldMs >= 260) {
-                            latestStep()
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                    }
+                    held = true
+                    waitForUpOrCancellation()
+                    held = false
                 }
             },
         content = {

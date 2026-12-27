@@ -83,8 +83,10 @@ import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.LaunchPhase
 import com.kryon.launcher.core.runtime.LaunchTimeline
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
+import com.kryon.launcher.core.runtime.WorldJoinDetector
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
+import com.kryon.launcher.game.WorldSettleNotice
 import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
 import com.kryon.launcher.game.ConsoleLogsDrawer
@@ -1887,7 +1889,7 @@ class GameActivity : ComponentActivity() {
                             delay(1000)
                         }
                     }
-                    com.kryon.launcher.game.WorldSettleNotice(
+                    WorldSettleNotice(
                         sinceWorldJoinMs = sinceWorldJoinMs,
                         suppressed = settleNoticeDismissed || editMode || showHudMenu || guiOpen,
                         onDismiss = { settleNoticeDismissed = true }
