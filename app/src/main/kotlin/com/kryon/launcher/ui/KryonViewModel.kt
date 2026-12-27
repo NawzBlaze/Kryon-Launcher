@@ -1245,16 +1245,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 scale
             )
             put("guiScale", guiPlan.guiScale.toString())
-            if (guiPlan.surfacePercent > settings.resolutionScalePercent) {
-                // Say it out loud: the render scale went up for the interface.
-                _uiState.update {
-                    it.copy(
-                        statusBanner = "Interface size needs a ${guiPlan.surfacePercent}% render scale " +
-                            "(profile was ${settings.resolutionScalePercent}%). That is what keeps the " +
-                            "inventory the same size for the whole session."
-                    )
-                }
-            }
+            // No banner for the interface raise. The plan already reports this scale
+            // (planForInstance) and the profile card prints it, so the old "profile was
+            // 50%" pop-up was the launcher arguing with its own UI about a number the
+            // player never chose in the first place.
             // 26.x picks Vulkan by default, which would skip the profile's renderer.
             val backendKey = "preferredGraphicsBackend"
             PotatoMinecraftOptionsTuner.graphicsBackendOverride(
@@ -1624,14 +1618,23 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Disable the duplicate/foreign jars the scanner nominated (its only safe auto-fix). */
+    /**
+     * The Play screen's one repair button. Mod issues carry either jars to disable
+     * or projects to install (Fabric API, Sodium), and this does both in one pass:
+     * an issue the launcher can fix itself should never be a dead end.
+     */
     fun fixModIssues() {
-        val targets = _uiState.value.modIssues.flatMap { it.disableFileNames }.distinct()
-        if (targets.isEmpty()) return
+        val state = _uiState.value
+        val slugs = state.modIssues.flatMap { it.installSlugs }.distinct()
+        val targets = state.modIssues.flatMap { it.disableFileNames }.distinct()
+        if (slugs.isEmpty() && targets.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 _uiState.update { it.copy(isBusyOperation = true) }
                 try {
                     val instance = _uiState.value.activeInstance ?: return@withLock
+                    val depOutcome = installDependencySlugs(instance, slugs)
+                    val installedCount = depOutcome.installed.size
                     var fixed = 0
                     targets.forEach { fileName ->
                         val mod = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
@@ -1646,14 +1649,28 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
-                            statusBanner = if (fixed > 0) {
-                                "Disabled $fixed conflicting mod file(s). Launch again to verify."
-                            } else {
-                                "Nothing to disable — the mod list changed. Pull to refresh."
+                            installedSlugs = app.instanceManager.loadTrackedRecords(instance.id)
+                                .map { record -> record.slug }.filter { slug -> slug.isNotBlank() }.toSet()
+                        )
+                    }
+                    // Rescan first: it rebuilds modIssues from the folder, which is the
+                    // only thing that can say whether the repair worked.
+                    refreshModHealth()
+                    val reason = depOutcome.failures.values.firstOrNull { it.isNotBlank() }?.take(120)
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = when {
+                                installedCount > 0 && fixed > 0 ->
+                                    "Installed $installedCount project(s) and disabled $fixed conflicting file(s)."
+                                installedCount > 0 ->
+                                    "Installed ${depOutcome.installed.joinToString()}."
+                                fixed > 0 ->
+                                    "Disabled $fixed conflicting mod file(s). Launch again to verify."
+                                reason != null -> "Install failed: $reason"
+                                else -> "Nothing changed — the mod list moved on. Pull to refresh."
                             }
                         )
                     }
-                    refreshModHealth()
                 } finally {
                     _uiState.update { it.copy(isBusyOperation = false) }
                 }
@@ -1902,21 +1919,36 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // running fine. A guess must never be stronger than the
                     // loader's own verdict, and the crash report now explains a
                     // real failure anyway.
-                    val stillMissing = repairMissingModDependencies(instance)
-                    if (stillMissing.isNotEmpty()) {
-                        val wanted = ModDependencyResolver.installSlugs(stillMissing).joinToString()
+                    val repair = repairMissingModDependencies(instance)
+                    if (repair.remaining.isNotEmpty()) {
+                        // One message, one button, and the actual reason. The old flow
+                        // raised a banner ("could not be installed") *and* a card with no
+                        // action, and threw away the failure text the installer had already
+                        // produced — so the same fact was reported twice and explained
+                        // zero times. The card is the message now: it names the project,
+                        // carries the reason Modrinth gave, and its button retries the
+                        // download on the spot.
+                        val wanted = ModDependencyResolver.installSlugs(repair.remaining).joinToString()
+                        val reason = repair.failures.values
+                            .firstOrNull { it.isNotBlank() }
+                            ?.take(140)
+                            ?.trimEnd()
+                        val attempts = dependencyInstallBackoffMs.size
                         _uiState.update {
                             it.copy(
-                                statusBanner = "Heads-up: $wanted could not be installed. " +
-                                    "If the game exits with \"Incompatible mods found\", install it from Discover.",
                                 modIssues = listOf(
                                     ModHealthScanner.Issue(
                                         severity = ModHealthScanner.Severity.WARNING,
                                         title = "Missing dependency: $wanted",
-                                        detail = "An installed mod lists $wanted as required and it could not be " +
-                                            "installed automatically. Kryon still lets this launch: Fabric only " +
-                                            "stops if the dependency is genuinely missing for this version. " +
-                                            "Install it from Discover, or disable the mod that needs it."
+                                        detail = buildString {
+                                            append("$wanted did not download after $attempts attempts")
+                                            if (reason != null) append(" ($reason)")
+                                            append(". Tap Install now, or press Play again — the download is retried on ")
+                                            append("every launch and also whenever you open this profile. Fabric only ")
+                                            append("refuses to start if the dependency is genuinely missing for this version.")
+                                        },
+                                        actionLabel = "Install now",
+                                        installSlugs = ModDependencyResolver.installSlugs(repair.remaining)
                                     )
                                 ) + _uiState.value.modIssues.filterNot { issue -> issue.title.startsWith("Missing dependency") }
                             )
@@ -2002,44 +2034,138 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * @return the mod ids still missing afterwards (empty when the stack is
      *   complete or nothing could be read).
      */
-    private suspend fun repairMissingModDependencies(instance: MinecraftInstance): List<String> {
-        if (instance.modLoader != ModLoader.FABRIC) return emptyList()
+    /**
+     * How many times an automatic dependency download is attempted, and how long
+     * to wait before each retry.
+     *
+     * The Play flow gets exactly one chance at installing a missing dependency,
+     * and a phone on mobile data drops a request far more often than the desktop
+     * numbers Modrinth publishes assume (timeouts, 429s, a Wi-Fi/cellular handoff
+     * mid-download). One attempt turned every one of those into a permanent
+     * "fabric-api could not be installed" until the user pressed Play again, so
+     * the attempt is cheap and the retry is free: 0 ms, ~1 s, ~2.4 s.
+     */
+    private val dependencyInstallBackoffMs = listOf(0L, 900L, 2_400L)
+
+    /**
+     * What the dependency sweep left behind, so the caller can say something true.
+     *
+     * @param remaining mod ids that are still required and still unsatisfied.
+     * @param failures slug → the reason it did not land (empty when it did).
+     */
+    private data class DependencyRepair(
+        val remaining: List<String>,
+        val failures: Map<String, String>
+    )
+
+    /**
+     * Outcome of [installDependencySlugs], kept apart because the three cases read
+     * differently to a player: "downloaded", "it was already there" and "it did not
+     * arrive" must not collapse into one boolean.
+     */
+    private data class DependencyInstallResult(
+        val installed: List<String> = emptyList(),
+        val alreadyPresent: List<String> = emptyList(),
+        val failures: Map<String, String> = emptyMap()
+    )
+
+    /**
+     * Installs [slugs] from Modrinth into this instance's mods folder, retrying a
+     * failure a bounded number of times (see [dependencyInstallBackoffMs]).
+     *
+     * A deterministic answer is never retried: "no build for this Minecraft version"
+     * and a declared conflict are decisions the server will repeat, and "already
+     * installed" means the jar is on disk already — only a transport failure (or a
+     * thrown exception) is worth another attempt.
+     */
+    private suspend fun installDependencySlugs(
+        instance: MinecraftInstance,
+        slugs: List<String>
+    ): DependencyInstallResult {
+        if (slugs.isEmpty()) return DependencyInstallResult()
+        val modsDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
+        val installed = mutableListOf<String>()
+        val alreadyPresent = mutableListOf<String>()
+        val failures = linkedMapOf<String, String>()
+        slugs.distinct().forEach { slug ->
+            var reason = "no attempt ran"
+            var outcomeKind = 0 // 0 = not settled, 1 = downloaded, 2 = already present
+            for ((attempt, pauseMs) in dependencyInstallBackoffMs.withIndex()) {
+                if (pauseMs > 0) delay(pauseMs)
+                val outcome = try {
+                    modCoordinator.installBatch(
+                        targets = listOf(slug to slug),
+                        minecraftVersion = instance.minecraftVersion,
+                        modLoader = instance.modLoader,
+                        resourceKind = ResourceKind.MOD,
+                        destinationDir = modsDir,
+                        existingByProjectOrSlug = buildExistingMap(instance.id)
+                    )
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (err: Exception) {
+                    reason = err.message ?: err::class.simpleName ?: "exception"
+                    android.util.Log.w("KryonLauncher", "dependency $slug attempt ${attempt + 1} threw: $reason", err)
+                    continue
+                }
+                // A skip is an answer, not a failure: check it before `failed`, because
+                // installBatch reports "no release for this version" as a skip with an
+                // empty failure list, which would otherwise read as success.
+                val skipReason = outcome.skipped.firstOrNull { it.first == slug }?.second
+                if (skipReason != null) {
+                    if (skipReason.startsWith("Already installed")) outcomeKind = 2 else reason = skipReason
+                    break
+                }
+                if (outcome.failed.isEmpty()) {
+                    outcomeKind = 1
+                    break
+                }
+                reason = outcome.failed.firstOrNull { it.first == slug }?.second
+                    ?: outcome.failed.first().second
+                android.util.Log.w("KryonLauncher", "dependency $slug attempt ${attempt + 1} failed: $reason")
+            }
+            when (outcomeKind) {
+                1 -> installed += slug
+                2 -> alreadyPresent += slug
+                else -> failures[slug] = reason
+            }
+        }
+        return DependencyInstallResult(installed, alreadyPresent, failures)
+    }
+
+    /**
+     * Hard-dependency repair. The jar's own `fabric.mod.json` is authoritative —
+     * Modrinth's project metadata marks some of these optional — so a profile can
+     * be missing a dependency the installer never knew about.
+     *
+     * Never gates the launch: a mod may declare a module that ships inside the
+     * loader itself (`mixinextras`), and a guess must never be stronger than the
+     * loader's own verdict.
+     */
+    private suspend fun repairMissingModDependencies(instance: MinecraftInstance): DependencyRepair {
+        val nothing = DependencyRepair(emptyList(), emptyMap())
+        if (instance.modLoader != ModLoader.FABRIC) return nothing
         val modsDir = app.instanceManager.resourceDir(instance.id, ResourceKind.MOD)
         val enabledJars = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
             .filter { it.enabled }
             .map { File(modsDir, it.fileName) }
             .filter { it.isFile }
-        if (enabledJars.isEmpty()) return emptyList()
+        if (enabledJars.isEmpty()) return nothing
         val metadata = enabledJars.mapNotNull { FabricModMetadataReader.read(it) }
-        if (metadata.isEmpty()) return emptyList()
+        if (metadata.isEmpty()) return nothing
         val missing = ModDependencyResolver.missing(metadata)
-        if (missing.isEmpty()) return emptyList()
+        if (missing.isEmpty()) return nothing
 
         val slugs = ModDependencyResolver.installSlugs(missing)
+        if (slugs.isEmpty()) return DependencyRepair(missing, emptyMap())
         _uiState.update {
-            it.copy(statusBanner = "Installing missing mod ${if (slugs.size == 1) "dependency" else "dependencies"}: ${slugs.joinToString()}")
+            it.copy(
+                statusBanner = "Installing missing mod ${if (slugs.size == 1) "dependency" else "dependencies"}: " +
+                    slugs.joinToString()
+            )
         }
-        // One request per dependency: a single unobtainable id (a loader-internal
-        // module, a renamed project) used to fail the whole batch and make every
-        // other dependency look uninstallable too.
-        var installedCount = 0
-        slugs.forEach { slug ->
-            val outcome = runCatching {
-                modCoordinator.installBatch(
-                    targets = listOf(slug to slug),
-                    minecraftVersion = instance.minecraftVersion,
-                    modLoader = instance.modLoader,
-                    resourceKind = ResourceKind.MOD,
-                    destinationDir = modsDir,
-                    existingByProjectOrSlug = buildExistingMap(instance.id)
-                )
-            }.getOrNull()
-            // A failure here is not fatal: whatever is still unsatisfied is
-            // reported after the sweep, and the launch is only warned about.
-            if (outcome != null && outcome.failed.isEmpty()) {
-                installedCount += outcome.installed.size
-            }
-        }
+        val outcome = installDependencySlugs(instance, slugs)
+        val installedCount = outcome.installed.size
 
         _uiState.update {
             it.copy(
@@ -2053,14 +2179,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     statusBanner = if (installedCount > 0) {
-                        "Installed $installedCount missing dependency(ies): ${slugs.joinToString()}."
+                        "Installed $installedCount missing dependency(ies) automatically: ${slugs.joinToString()}."
                     } else {
                         "Mod dependencies are already satisfied."
                     }
                 )
             }
+            // The scanner's own "Fabric API is missing" card is derived from file
+            // names, so it is stale the moment the download lands.
+            refreshModHealth()
         }
-        return stillMissing
+        return DependencyRepair(stillMissing, outcome.failures)
     }
 
     /**
@@ -2252,9 +2381,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             overrideMaxMemoryMb = settings.maxMemoryMb,
             instanceVersion = instance.minecraftVersion
         )
+        // The interface cannot shrink with the world. Minecraft clamps even an explicit
+        // GUI scale to the window it is handed, so a 50% surface on a 1080p panel can
+        // only host GU 1 — the "tiny inventory" report. GuiScaleResolver names the
+        // smallest render scale that still keeps the interface at panel density, and
+        // that is what the session actually runs at (see applyInstanceOptions), so the
+        // plan must advertise the same number: the profile card claiming "50%" while the
+        // game ran at 60% was the other half of the "why is it warning me" confusion.
+        val metrics = app.resources.displayMetrics
+        val interfaceSafeScale = GuiScaleResolver.plan(
+            metrics.widthPixels,
+            metrics.heightPixels,
+            settings.resolutionScalePercent,
+            settings.guiScale
+        ).surfacePercent
         return plan.copy(
             recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
-            resolutionScalePercent = settings.resolutionScalePercent.coerceIn(35, 100),
+            resolutionScalePercent = maxOf(settings.resolutionScalePercent, interfaceSafeScale)
+                .coerceIn(35, 100),
             // Never below 30 and never "capped at 120": the legacy 60/120 instance
             // values are lifted to the 260 engine ceiling (see applyInstanceOptions).
             targetFpsCap = when (settings.targetFpsCap) {

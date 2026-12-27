@@ -36,7 +36,11 @@ fun ModHealthCard(
 ) {
     if (issues.isEmpty()) return
     val worst = issues.first()
-    val fixable = issues.any { it.disableFileNames.isNotEmpty() }
+    // An issue is fixable when there is something to *do*: disable a jar, or
+    // install the dependency it is asking for. The Fabric API warning used to ship
+    // without either, so the card explained a crash that could actually — see the
+    // Play flow — be repaired in one tap, and offered no button at all.
+    val fixable = issues.any { it.disableFileNames.isNotEmpty() || it.installSlugs.isNotEmpty() }
     val accent = when (worst.severity) {
         ModHealthScanner.Severity.BLOCKER -> MaterialTheme.colorScheme.error
         ModHealthScanner.Severity.WARNING -> Color(0xFFE8B44A)
