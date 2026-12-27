@@ -2127,7 +2127,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             throw IOException(
                                 "Not enough storage to launch: ${usable / (1024 * 1024)} MB free, " +
                                     "need at least ${MIN_FREE_BYTES_FOR_LAUNCH / (1024 * 1024)} MB. " +
-                                    "Delete an old profile or a download, then press Play again."
+                                    "Use Settings → Storage → Free up space (it clears old backups " +
+                                    "and crash logs), or delete an old profile, then press Play again."
                             )
                         }
                     }.onFailure { err ->
