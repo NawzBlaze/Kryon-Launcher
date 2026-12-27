@@ -181,18 +181,28 @@ still replaces only that world.
 
 | Suite | Result |
 |---|---|
-| `core:model` | 98 passed, 0 failed, plus 4 new for `HudLabel` |
+| `core:model` (15 classes) | 108 passed, 0 failed, including 4 for `HudLabel` and 6 for `ProfileNaming` |
 | `core:instances` (`LevelDatCheatsTest`) | 10 passed, 0 failed |
 | `core:runtime` (`AbiUtilsTest`, `BootProgressTest`, `UiLogCoalescerTest`, `WorldJoinDetectorTest`) | 28 passed, 0 failed |
 | `core:instances` (`WorldBackupManagerTest`) | 12 passed, 0 failed (8 new: atomicity, empty/truncated archives, single-world restore, legacy zips) |
-| `core:model` (`ProfileNamingTest`, new) | 6 passed, 0 failed |
 | `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
 | `core:instances` (`StorageCleanerTest`, new) | 9 passed, 0 failed (keeps the newest backups, dumps, reports and logs; never touches saves/mods/config; refuses a traversal id) |
 
 A combined run of the ten test classes covering this release — **65 passed, 0 failed**.
 
-The `app` module cannot be built in this sandbox (no Android SDK, no Compose artifacts), so
-every touched UI file was syntax-gated with `kotlinc` and read line by line. No FPS
+Then the real gate: **CI green on the whole project** — `./gradlew test` (every module),
+`assembleDebug`, `assembleRelease` and the advisory lint, 7m35s on PR #139.
+
+That run — plus a local harness rebuilt to behave like JUnit — caught **six tests that only
+passed inside this sandbox**, because the harness reused one test instance per class and
+counted a thrown exception as a pass. Six? The audit's "What CI caught that the local harness
+did not" table lists each one: three backup tests, one writer test, a log-coalescer bound and
+a GUI-scale expectation. All six are fixed, and nothing in these notes claims a test that CI
+has not seen pass.
+
+This sandbox has no Android SDK or Compose artifacts, so every touched UI file was
+syntax-gated with `kotlinc` and read line by line there; the CI run above is what actually
+compiled the `app` module end to end. No FPS
 number is claimed anywhere in this release: the only real frame-rate figures are the ones
 `session_perf.txt` writes on your device. The vivo v2031 report is still open and still
 needs that file plus the session's Share text.
