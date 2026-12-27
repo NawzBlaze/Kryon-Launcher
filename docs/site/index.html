@@ -26,10 +26,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet" />
 
-  <link rel="stylesheet" href="styles/base.css?v=16" />
-  <link rel="stylesheet" href="styles/components.css?v=16" />
-  <link rel="stylesheet" href="styles/responsive.css?v=16" />
-  <link rel="stylesheet" href="styles/reviews.css?v=16" />
+  <link rel="stylesheet" href="styles/base.css?v=17" />
+  <link rel="stylesheet" href="styles/components.css?v=17" />
+  <link rel="stylesheet" href="styles/responsive.css?v=17" />
+  <link rel="stylesheet" href="styles/reviews.css?v=17" />
 </head>
 
 <body>
@@ -82,6 +82,13 @@
               <span class="hero-rating-score mono" id="hero-rating-score">—</span>
               <span class="hero-rating-count" id="hero-rating-count">Loading ratings…</span>
               <span class="hero-rating-arrow" aria-hidden="true">→</span>
+            </a>
+            <a class="hero-rating-pill hero-dl-pill" id="hero-dl-pill" href="#downloads">
+              <span class="hero-dl-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              </span>
+              <span class="hero-rating-score mono" id="hero-dl-total">—</span>
+              <span class="hero-rating-count" id="hero-dl-meta">downloads</span>
             </a>
           </div>
           <dl class="proof">
@@ -180,6 +187,68 @@
             <p>Browse actual captures of the home profile, Modrinth mod browser, Ely skin manager, and runtime settings, plus the FAQ.</p>
             <div class="tag-row"><a class="btn btn-ghost" href="screenshots.html">Screenshots &amp; FAQ →</a></div>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE RELEASE DOWNLOADS -->
+    <section class="section section-tight" id="downloads">
+      <div class="shell">
+        <header class="section-head">
+          <h2>Downloads across every release.</h2>
+          <p>Live cumulative GitHub Release download counts — including direct APKs across all published versions.</p>
+        </header>
+
+        <div class="dl-panel">
+          <div class="dl-stats">
+            <div class="dl-stat">
+              <span class="mono">Total downloads</span>
+              <strong class="mono" id="dl-total">—</strong>
+            </div>
+            <div class="dl-stat">
+              <span class="mono">APK downloads</span>
+              <strong class="mono" id="dl-apk-total">—</strong>
+            </div>
+            <div class="dl-stat">
+              <span class="mono">Published releases</span>
+              <strong class="mono" id="dl-release-count">—</strong>
+            </div>
+            <div class="dl-stat">
+              <span class="mono" id="dl-latest-label">Latest release</span>
+              <strong class="mono" id="dl-latest-count">—</strong>
+            </div>
+          </div>
+
+          <div class="dl-top-wrap">
+            <div class="dl-top-head">
+              <span class="mono">Most downloaded versions</span>
+              <span class="mono dl-updated" id="dl-updated">Live via GitHub Releases</span>
+            </div>
+            <div class="dl-top-list" id="dl-top-list">
+              <p class="dl-empty">Loading release breakdown…</p>
+            </div>
+          </div>
+
+          <div class="dl-toggle-bar">
+            <button type="button" class="btn btn-ghost" id="dl-toggle-all" aria-expanded="false" aria-controls="dl-all-wrap">
+              Show all releases
+            </button>
+            <input type="search" class="dl-search" id="dl-search" placeholder="Search version (e.g. v1.3.3)" aria-label="Search release version" hidden />
+          </div>
+
+          <div class="dl-all-wrap" id="dl-all-wrap" hidden>
+            <table class="dl-table">
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>Released</th>
+                  <th class="num">APK</th>
+                  <th class="num">Total</th>
+                </tr>
+              </thead>
+              <tbody id="dl-all-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -306,7 +375,7 @@
     <div class="shell footer-bottom mono"><span>© 2026 KRYON LAUNCHER</span><span>Minecraft is a trademark of Mojang Studios. Kryon is not affiliated with Mojang.</span><a href="#top">BACK TO TOP ↑</a></div>
   </footer>
 
-  <script src="app.js?v=14"></script>
-  <script src="app-review.js?v=14"></script>
+  <script src="app.js?v=17"></script>
+  <script src="app-review.js?v=17"></script>
 </body>
 </html>

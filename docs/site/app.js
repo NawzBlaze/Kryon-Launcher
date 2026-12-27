@@ -211,4 +211,135 @@
       }
     })
     .catch(function () {});
+
+  /* ---------- live all-time downloads across all releases ---------- */
+  var dlApiBase = /(^|\.)github\.io$/i.test(window.location.hostname)
+    ? "https://kryonlauncher.pages.dev"
+    : "";
+  var dlToggle = document.getElementById("dl-toggle-all");
+  var dlAllWrap = document.getElementById("dl-all-wrap");
+  var dlSearch = document.getElementById("dl-search");
+  var dlTbody = document.getElementById("dl-all-tbody");
+  var dlTopList = document.getElementById("dl-top-list");
+  var allReleases = [];
+
+  var renderDlTable = function (query) {
+    if (!dlTbody) return;
+    dlTbody.innerHTML = "";
+    var q = (query || "").trim().toLowerCase();
+    var filtered = allReleases.filter(function (rel) {
+      return !q || String(rel.tag || "").toLowerCase().indexOf(q) !== -1;
+    });
+    if (!filtered.length) {
+      var trEmpty = document.createElement("tr");
+      var tdEmpty = document.createElement("td");
+      tdEmpty.colSpan = 4;
+      tdEmpty.className = "dl-empty";
+      tdEmpty.textContent = "No matching release versions.";
+      trEmpty.appendChild(tdEmpty);
+      dlTbody.appendChild(trEmpty);
+      return;
+    }
+    filtered.forEach(function (rel) {
+      var tr = document.createElement("tr");
+      var tdTag = document.createElement("td");
+      if (rel.url) {
+        var a = document.createElement("a");
+        a.href = rel.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.className = "mono";
+        a.textContent = rel.tag;
+        tdTag.appendChild(a);
+      } else {
+        tdTag.className = "mono";
+        tdTag.textContent = rel.tag;
+      }
+      var tdDate = document.createElement("td");
+      tdDate.className = "dl-date";
+      tdDate.textContent = rel.publishedAt ? new Date(rel.publishedAt).toLocaleDateString() : "—";
+      var tdApk = document.createElement("td");
+      tdApk.className = "num";
+      tdApk.textContent = Number(rel.apkDownloads || 0).toLocaleString();
+      var tdTotal = document.createElement("td");
+      tdTotal.className = "num";
+      tdTotal.textContent = Number(rel.downloads || 0).toLocaleString();
+      tr.appendChild(tdTag);
+      tr.appendChild(tdDate);
+      tr.appendChild(tdApk);
+      tr.appendChild(tdTotal);
+      dlTbody.appendChild(tr);
+    });
+  };
+
+  if (dlToggle && dlAllWrap) {
+    dlToggle.addEventListener("click", function () {
+      var opening = dlAllWrap.hidden;
+      dlAllWrap.hidden = !opening;
+      if (dlSearch) dlSearch.hidden = !opening;
+      dlToggle.setAttribute("aria-expanded", String(opening));
+      dlToggle.textContent = opening
+        ? "Hide all releases"
+        : "Show all " + (allReleases.length || "") + " releases";
+    });
+  }
+  if (dlSearch) {
+    dlSearch.addEventListener("input", function () {
+      renderDlTable(dlSearch.value);
+    });
+  }
+
+  if (dlTopList || document.getElementById("hero-dl-total")) {
+    fetch(dlApiBase + "/api/downloads", { headers: { Accept: "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.total) return;
+        allReleases = Array.isArray(d.releases) ? d.releases : [];
+
+        put("hero-dl-total", Number(d.total).toLocaleString());
+        put("hero-dl-meta", "downloads · " + (d.releaseCount || allReleases.length) + " releases");
+        put("dl-total", Number(d.total).toLocaleString());
+        put("dl-apk-total", Number(d.apkTotal || 0).toLocaleString());
+        put("dl-release-count", String(d.releaseCount || allReleases.length));
+        if (d.latestTag) {
+          put("dl-latest-label", "Latest (" + d.latestTag + ")");
+          put("dl-latest-count", Number(d.latestDownloads || 0).toLocaleString());
+        }
+        if (dlToggle && allReleases.length) {
+          dlToggle.textContent = "Show all " + allReleases.length + " releases";
+        }
+        if (dlTopList) {
+          dlTopList.innerHTML = "";
+          var top5 = allReleases.slice().sort(function (a, b) {
+            return (Number(b.downloads) || 0) - (Number(a.downloads) || 0);
+          }).slice(0, 5);
+          var max = top5.length ? Math.max(1, Number(top5[0].downloads) || 1) : 1;
+          top5.forEach(function (rel) {
+            var row = document.createElement("a");
+            row.className = "dl-bar-row";
+            row.href = rel.url || "https://github.com/NawzBlaze/Kryon-Launcher/releases";
+            row.target = "_blank";
+            row.rel = "noopener noreferrer";
+            var tag = document.createElement("span");
+            tag.className = "dl-bar-tag";
+            tag.textContent = rel.tag;
+            var track = document.createElement("span");
+            track.className = "dl-bar-track";
+            var fill = document.createElement("span");
+            fill.className = "dl-bar-fill";
+            fill.style.width = Math.max(3, Math.round(((Number(rel.downloads) || 0) / max) * 100)) + "%";
+            track.appendChild(fill);
+            var num = document.createElement("span");
+            num.className = "dl-bar-num";
+            num.textContent = Number(rel.downloads || 0).toLocaleString();
+            row.appendChild(tag);
+            row.appendChild(track);
+            row.appendChild(num);
+            dlTopList.appendChild(row);
+          });
+        }
+        renderDlTable("");
+      })
+      .catch(function () {});
+  }
 })();
