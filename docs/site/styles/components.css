@@ -130,7 +130,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
   grid-template-columns: repeat(4, 1fr);
   gap: 24px;
 }
-.spec-strip > div span {
+.spec-strip > div > span {
   display: block;
   font-family: var(--mono);
   font-size: 10.5px;
