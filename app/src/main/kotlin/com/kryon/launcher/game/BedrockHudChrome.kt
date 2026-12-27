@@ -129,10 +129,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.HudGeometry
+import com.kryon.launcher.core.model.ExtraKeyBinding
+import com.kryon.launcher.core.model.KeyNames
+import com.kryon.launcher.core.model.withExtraKey
+import com.kryon.launcher.core.model.withoutExtraKey
 import com.kryon.launcher.core.model.resetSlot
 import com.kryon.launcher.core.runtime.InputMath
 import com.kryon.launcher.core.model.HudButtonSlot
@@ -1372,7 +1377,7 @@ fun BoxScope.BedrockHudEditorPanel(
         setOf("crouch", "attack", "use", "offhand", "sprint", "voice", "hotbar", "topbar")
     }
 
-    val hudElements = remember {
+    val hudElements = remember(layoutConfig.extraKeys) {
         listOf(
             HudElementDef("joystick", "Move Pad", Icons.Default.Gamepad),
             HudElementDef("jump", "Jump", Icons.Default.KeyboardArrowUp),
@@ -1384,7 +1389,11 @@ fun BoxScope.BedrockHudEditorPanel(
             HudElementDef("voice", "Voice", Icons.Default.Mic),
             HudElementDef("hotbar", "Hotbar", Icons.Default.MoreHoriz),
             HudElementDef("topbar", "Top Bar", Icons.Default.Tune)
-        )
+        ) + layoutConfig.extraKeys.map { binding ->
+            // Mod and custom keys join the same grid: selecting one lets the existing
+            // drag / size / opacity / reset machinery work on it with no special case.
+            HudElementDef(binding.id, "${binding.label} key", Icons.Default.Keyboard)
+        }
     }
     val selectedDef = hudElements.firstOrNull { it.id == selectedHudId }
     val selectedSlotCfg = layoutConfig.slotFor(selectedHudId)
@@ -1602,6 +1611,72 @@ fun BoxScope.BedrockHudEditorPanel(
                             onDecrease = { updateSelectedSlot { it.copy(opacity = (it.opacity - 0.05f).coerceIn(0.10f, 1.0f)) } },
                             onIncrease = { updateSelectedSlot { it.copy(opacity = (it.opacity + 0.05f).coerceIn(0.10f, 1.0f)) } }
                         )
+                        HudSectionLabel("MOD & CUSTOM KEYS")
+                        // Keys are added automatically for installed mods (Cobblemon's
+                        // R/M/O, Voice Chat's V, …) and removed with them; anything else
+                        // the player wants can be added by hand, from the full PC
+                        // keyboard, not from a shortlist.
+                        var pickerOpen by remember { mutableStateOf(false) }
+                        if (layoutConfig.extraKeys.isEmpty()) {
+                            Text(
+                                text = "No mod keys yet. Install a mod that has its own keybind " +
+                                    "(Cobblemon, Simple Voice Chat…) and its key appears here; " +
+                                    "or add any key you want below.",
+                                color = HudPalette.TextSoft,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                layoutConfig.extraKeys.forEach { binding ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = KeyNames.of(binding.glfwKey),
+                                            color = HudPalette.Mint,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (binding.isManual) "added by you" else binding.source,
+                                            color = HudPalette.TextSoft,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        SmallHudPill("Edit", HudPalette.Sky33) { onSelectHudId(binding.id) }
+                                        SmallHudPill("Remove", HudPalette.Sky33) {
+                                            onUpdateLayout(layoutConfig.withoutExtraKey(binding.id))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        SmallHudPill("Add a key…", HudPalette.Sky33) { pickerOpen = true }
+                        if (pickerOpen) {
+                            HudKeyPicker(
+                                onPick = { key ->
+                                    val label = KeyNames.of(key)
+                                    // Same code twice is the same button: re-adding just
+                                    // selects the existing one instead of stacking copies.
+                                    val existing = layoutConfig.extraKeys.firstOrNull { it.glfwKey == key }
+                                    if (existing != null) {
+                                        onSelectHudId(existing.id)
+                                    } else {
+                                        onUpdateLayout(
+                                            layoutConfig.withExtraKey(ExtraKeyBinding.manual(key, label))
+                                        )
+                                    }
+                                    pickerOpen = false
+                                },
+                                onDismiss = { pickerOpen = false }
+                            )
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SmallHudPill("Reset this control", HudPalette.Sky33) {
                                 // Drops the override entirely: position, size, opacity and
@@ -1906,7 +1981,74 @@ private fun HudRailButton(
 }
 
 /**
- * A ± pair for fine steps, which repeats while held.
+ * The full PC keyboard, as a picker.
+ *
+ * "Add any key you want" is the request, so this is not a curated shortlist: digits,
+ * A–Z, F1–F12, arrows, Space/Enter/Tab/Esc/Delete and the modifiers. The rows come
+ * from [KeyNames.PICKER_ROWS] so the model is the single source of which keys exist.
+ */
+@Composable
+private fun HudKeyPicker(
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = HudPalette.InkPanelAltF2,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.widthIn(max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Add a key",
+                    color = HudPalette.TextPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Tap a key to put it on the HUD. It presses that key in the game, " +
+                        "the same as a keyboard.",
+                    color = HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                KeyNames.PICKER_ROWS.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.forEach { cap ->
+                            Surface(
+                                color = HudPalette.SlateBlue70066,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clickable { onPick(cap.glfwKey) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = cap.label,
+                                        color = HudPalette.TextPrimary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        // Keep the last row of a shorter group the same width as the rest.
+                        repeat(12 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                SmallHudPill("Close", HudPalette.Sky33) { onDismiss() }
+            }
+        }
+    }
+}
+
+/** A ± pair for fine steps, which repeats while held.
  *
  * Five-percent steps are right for fine tuning and wrong for big changes: crossing
  * "small button" to "big button" is 22 separate taps. Holding here walks the range at

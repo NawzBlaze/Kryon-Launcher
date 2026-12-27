@@ -259,8 +259,18 @@ data class ControlLayoutConfig(
      */
     val snapToGrid: Boolean = true,
     /** Per-button individual position, size and opacity (0.10..1.0) for Customize HUD mode. */
-    val buttonSlots: Map<String, HudButtonSlot> = emptyMap()
+    val buttonSlots: Map<String, HudButtonSlot> = emptyMap(),
+    /**
+     * Extra keyboard keys on the HUD: one button per key a mod needs, plus anything
+     * the player added by hand (see [ExtraKeyBinding] and [ModKeyCatalog]).
+     *
+     * Empty for a vanilla profile: a phone that runs no mods never grows a keyboard.
+     */
+    val extraKeys: List<ExtraKeyBinding> = emptyList()
 ) {
+    /** The HUD key button that presses [glfwKey], if one exists. */
+    fun extraKeyFor(glfwKey: Int): ExtraKeyBinding? = extraKeys.firstOrNull { it.glfwKey == glfwKey }
+
     fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(
         opacity = opacity,
         visible = id !in setOf("voice", "offhand")
