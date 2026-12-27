@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.model.HudLabel
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.model.HudGeometry
 import com.kryon.launcher.core.model.ToggleMode
@@ -1260,13 +1261,6 @@ private fun BedrockCrouchAction(
     }
 }
 
-/**
- * The button's word, not an abbreviation. Players scanning the HUD at a
- * glance should read "Attack" and "Use", not guess what ATK/USE mean.
- * Multi-word labels ("Attack / Mine") show their first word.
- */
-private fun shortHudLabel(label: String): String =
-    label.substringBefore('/').substringBefore('(').trim().ifBlank { label }
 
 @Composable
 private fun BedrockHoldAction(
@@ -1346,7 +1340,7 @@ private fun BedrockHoldAction(
                 modifier = Modifier.size(size * 0.40f)
             )
             Text(
-                text = shortHudLabel(label),
+                text = HudLabel.short(label),
                 color = if (pressed) Color.Black else HudPalette.TextMuted,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
@@ -1451,7 +1445,7 @@ private fun BedrockSquareAction(
                 modifier = Modifier.size(size * 0.38f)
             )
             Text(
-                text = shortHudLabel(label),
+                text = HudLabel.short(label),
                 color = if (active) Color.Black else HudPalette.TextMuted,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,

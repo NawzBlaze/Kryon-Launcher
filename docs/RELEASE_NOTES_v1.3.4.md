@@ -71,7 +71,7 @@ the activity emits, verbatim.
 
 | Suite | Result |
 |---|---|
-| `core:model` | 98 passed, 0 failed |
+| `core:model` | 98 passed, 0 failed, plus 4 new for `HudLabel` |
 | `core:instances` (`LevelDatCheatsTest`) | 10 passed, 0 failed |
 | `core:runtime` (`AbiUtilsTest`, `BootProgressTest`) | 14 passed, 0 failed |
 | `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
