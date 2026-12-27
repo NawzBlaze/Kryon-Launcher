@@ -1,8 +1,23 @@
-# Kryon Launcher v1.3.4 — you can swim again
+# Kryon Launcher v1.3.4 — you can swim again, and your storage is back
 
 Field report, verbatim in spirit: *"game mein ab bhi problems hai like tum swimming nahi
 kar paa rahe"*. That one sentence pointed at a bug that made three separate controls feel
 broken, and it was not a Minecraft problem at all.
+
+**In this release**
+
+- **Holds hold.** Jump/Sprint/Sneak no longer release under your thumb — swimming, sprinting
+  and diving work again, and a key can never stick down after you leave the game.
+- **Backups cannot eat a world any more**, and a restore that fails rolls your world back
+  instead of parking the only copy on disk. `level.dat` is never replaced by an unverified file.
+- **You can see and reclaim your storage.** Settings → Storage shows each profile's size and
+  frees the junk (old backups, crash dumps, old reports, rotated logs) — and never touches
+  saves, mods, configs or packs.
+- **Back up one world**, not all of them — the picker lists your worlds, newest first.
+- **`.mrpack` import builds the profile the pack asks for** instead of dumping mods into
+  whichever profile was selected.
+- **Less work on the frame thread**: log lines coalesce, on-resume scans run on IO, sliders
+  no longer fsync per step, and the boot screen's progress is a tested model.
 
 ## 1. Holding a button now actually holds it
 
