@@ -62,6 +62,7 @@ import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
+import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.SodiumMobileProfile
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
@@ -4873,6 +4874,41 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 ?.let { PerformanceFeedback.summary(it) }
             if (_feedbackPreview.value == null && _feedbackSendState.value !is FeedbackSendState.Sent) {
                 _feedbackSendState.value = FeedbackSendState.NothingMeasured
+            }
+        }
+    }
+
+    /**
+     * The "make it move" preset for weak phones: fewer pixels, fewer chunks, same cap.
+     *
+     * Field ask 2026-12 (Realme C1 class, 2 GB): 60 FPS. The honest lever there is render
+     * load — the FPS cap is not lowered and no frame rate is promised, because what the
+     * device actually holds is measured, not asserted. Everything else about the profile
+     * (heap, renderer, GUI scale, mods) is left untouched.
+     */
+    fun applyMaxSpeedPreset() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val values = SpeedPreset.maxSpeed(_uiState.value.deviceProfile?.totalRamMb ?: 0)
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        resolutionScalePercent = values.scalePercent,
+                        renderDistance = values.renderDistance
+                    ).sanitized()
+                )
+                app.instanceManager.saveInstance(updated)
+                // Writes options.txt immediately (scale/GUI plan, render + simulation
+                // distance, maxFps/vsync) so the change is in place before the next launch.
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Max speed mode: ${values.scalePercent}% scale and " +
+                            "${values.renderDistance} chunks. Launch the profile once and the " +
+                            "Performance check will show what this phone actually holds."
+                    )
+                }
             }
         }
     }

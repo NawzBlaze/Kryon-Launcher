@@ -393,7 +393,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         ),
                         onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
                         onSendPerformanceFeedback = { viewModel.sendPerformanceFeedback() },
-                        onSharePerformanceFeedback = viewModel::sharePerformanceFeedback
+                        onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
+                        onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset
                     )
                     }
                 }

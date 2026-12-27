@@ -67,6 +67,7 @@ import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.FrameStability
 import com.kryon.launcher.core.performance.PerformanceDiagnosis
+import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
@@ -113,7 +114,8 @@ fun SettingsScreen(
     performanceFeedback: PerformanceFeedbackUi = PerformanceFeedbackUi(),
     onRefreshPerformanceFeedback: () -> Unit = {},
     onSendPerformanceFeedback: () -> Unit = {},
-    onSharePerformanceFeedback: () -> Unit = {}
+    onSharePerformanceFeedback: () -> Unit = {},
+    onApplyMaxSpeedPreset: () -> Unit = {}
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -1079,7 +1081,30 @@ fun SettingsScreen(
         item {
             // Same refresh as the report below — one read of the profile feeds both.
             LaunchedEffect(state.selectedInstanceId) { onRefreshPerformanceFeedback() }
-            PerformanceCheckCard(findings = performanceCheck)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PerformanceCheckCard(findings = performanceCheck)
+                // Offered when the diagnosis asks for it, and on a low-tier profile that is
+                // still rendering more than the preset — a potato phone should not have to
+                // measure a bad session first to find the one lever that matters.
+                val lowTier = state.optimizationPlan?.tier?.name in setOf("POTATO", "LOW")
+                val stillHeavy = (activeInstance?.settings?.resolutionScalePercent ?: 100) >
+                    SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0).scalePercent
+                val offer = performanceCheck.any { it.title.startsWith("Max speed mode") } ||
+                    (lowTier && stillHeavy)
+                if (offer) {
+                    Button(onClick = onApplyMaxSpeedPreset, modifier = Modifier.fillMaxWidth()) {
+                        Text("Apply max speed mode")
+                    }
+                    Text(
+                        "Sets the render scale to ${SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0).scalePercent}% " +
+                            "and the render distance to ${SpeedPreset.RENDER_DISTANCE} chunks for this profile. " +
+                            "The FPS cap stays at your screen's rate, and what the phone actually holds is " +
+                            "measured after you play — not assumed here.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
         // ── Performance feedback: the numbers the phone already measured ──
