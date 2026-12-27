@@ -11,9 +11,16 @@ package com.kryon.launcher.core.model
  *
  * To release: bump both constants, add `.github/releases/v<name>.json` whose `version`
  * matches [VERSION_NAME], and write `docs/RELEASE_NOTES_v<name>.md`. Nothing else.
+ *
+ * **Versioning rule (set by the project owner, 2026-12):** releases step the PATCH
+ * number — 1.3.0 → 1.3.1 → 1.3.2 — not the minor. A minor bump (1.3 → 1.4) is
+ * reserved for a change that breaks compatibility with existing profiles, saves or
+ * runtime packs; everything else ships as a small increment so users can adopt each
+ * step without waiting for one large release. [VERSION_CODE] increments by one for
+ * every release, whatever the name.
  */
 object KryonVersion {
-    const val VERSION_NAME = "1.3.0"
-    const val VERSION_CODE = 131
+    const val VERSION_NAME = "1.3.1"
+    const val VERSION_CODE = 132
     const val USER_AGENT = "KryonLauncher/$VERSION_NAME"
 }

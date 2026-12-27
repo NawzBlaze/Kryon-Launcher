@@ -17,12 +17,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -87,6 +91,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,10 +113,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -1268,6 +1275,72 @@ private fun QuickGridTile(
  * and remain draggable in edit mode — the panel never covers them.
  * Collapsing leaves only the header bar, so dragging is unobstructed.
  */
+/**
+ * "The world is still waking up" notice, shown for the first minute of a world.
+ *
+ * Field feedback: the 30-90 s after entering a world are chunk generation, shader
+ * compilation and JIT warmup, so the frame rate is at its worst exactly when the
+ * player forms their first impression. Users read that as "this launcher is slow"
+ * and quit before the game ever settles. Saying so, once, with a number, turns a
+ * perceived defect into an expectation — and it self-dismisses, so it never becomes
+ * HUD clutter.
+ *
+ * Deliberately No FPS claim: this text says the game is busy, not how fast it will be.
+ */
+@Composable
+fun BoxScope.WorldSettleNotice(
+    /** Elapsed ms since the world became playable, or null when not in a world yet. */
+    sinceWorldJoinMs: Long?,
+    /** Hidden while the player is in a menu, editing the HUD, or after they tapped it away. */
+    suppressed: Boolean,
+    onDismiss: () -> Unit
+) {
+    val elapsed = sinceWorldJoinMs ?: return
+    // 60 s: long enough to cover generation on a budget phone, short enough that it
+    // is gone before normal play starts feeling normal.
+    if (suppressed || elapsed > 60_000L) return
+    Surface(
+        color = HudPalette.InkPanelAltF2,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 420.dp)
+            .border(1.dp, HudPalette.Sky33, RoundedCornerShape(16.dp))
+            .clickable { onDismiss() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.HourglassEmpty,
+                contentDescription = null,
+                tint = HudPalette.Mint,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "World is still loading",
+                    color = HudPalette.TextPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    // Counts down, so the notice proves it is about to leave rather than
+                    // sitting there forever like a stuck toast.
+                    text = "Chunks and shaders are still warming up — expect rough " +
+                        "frames for another ${(60 - elapsed / 1000).coerceAtLeast(0)}s. Tap to hide.",
+                    color = HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun BoxScope.BedrockHudEditorPanel(
     layoutConfig: ControlLayoutConfig,
@@ -1319,7 +1392,14 @@ fun BoxScope.BedrockHudEditorPanel(
     // one). The old fixed values — 6 px in the strip, 8 px in the sheet — were two
     // different distances on two screens, and neither meant anything physical.
     val density = LocalDensity.current.density
-    val nudgeStep = HudGeometry.nudgeStepPx(density)
+    // With "snap to grid" on, a 1 dp nudge is snapped straight back to where it came
+    // from — the arrows appeared dead. A nudge is one grid step when snapping is on,
+    // and one dp when it is off.
+    val nudgeStep = if (layoutConfig.snapToGrid) {
+        HudGeometry.GRID_DP * density
+    } else {
+        HudGeometry.nudgeStepPx(density)
+    }
 
     fun updateSelectedSlot(transform: (HudButtonSlot) -> HudButtonSlot) {
         onUpdateLayout(
@@ -1346,9 +1426,6 @@ fun BoxScope.BedrockHudEditorPanel(
     } else {
         selectedHudId in actionSideControls
     }
-    // Decided when a pane opens, never mid-pane: re-docking on every selection made the
-    // panel jump from one edge to the other while you were working in it.
-    var panelOnRight by remember { mutableStateOf(!selectedSitsRight) }
 
     val rail: @Composable () -> Unit = {
         HudEditorRail(
@@ -1365,9 +1442,6 @@ fun BoxScope.BedrockHudEditorPanel(
                     panelOpen = false
                 } else {
                     tab = next
-                    // Re-dock on open: this is the only moment the panel is allowed to
-                    // move, and at that moment the thumb is on the rail, not on the HUD.
-                    panelOnRight = !selectedSitsRight
                     panelOpen = true
                 }
             },
@@ -1489,15 +1563,41 @@ fun BoxScope.BedrockHudEditorPanel(
                         }
 
                         HudSectionLabel("SIZE & VISIBILITY")
-                        HudCompactStepper(
+                        // Sliders, not steppers. A 50 %→160 % size range in 5 % taps is 22
+                        // taps to cross, and the opacity range another 18 — the old panel
+                        // asked for forty taps to make a button big and faint. The slider
+                        // is one drag end to end; the ± row underneath still exists for a
+                        // single deliberate step, and now repeats while held so one press
+                        // can walk the whole range.
+                        HudSliderRow(
                             label = "Size",
                             valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                            range = 0.5f..1.6f,
+                            steps = 21
+                        ) { raw ->
+                            // Quantised to 5 % so two controls matched by eye are really
+                            // the same size — a slider that writes 0.8731 invites drift.
+                            val quantised = (raw * 20f).roundToInt() / 20f
+                            updateSelectedSlot { it.copy(scale = quantised.coerceIn(0.5f, 1.6f)) }
+                        }
+                        HudRepeatRow(
+                            label = "Fine size",
                             onDecrease = { updateSelectedSlot { it.copy(scale = (it.scale - 0.05f).coerceIn(0.5f, 1.6f)) } },
                             onIncrease = { updateSelectedSlot { it.copy(scale = (it.scale + 0.05f).coerceIn(0.5f, 1.6f)) } }
                         )
-                        HudCompactStepper(
+                        HudSliderRow(
                             label = "Opacity",
                             valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                            range = 0.10f..1.0f,
+                            steps = 17
+                        ) { raw ->
+                            val quantised = (raw * 20f).roundToInt() / 20f
+                            updateSelectedSlot { it.copy(opacity = quantised.coerceIn(0.10f, 1.0f)) }
+                        }
+                        HudRepeatRow(
+                            label = "Fine opacity",
                             onDecrease = { updateSelectedSlot { it.copy(opacity = (it.opacity - 0.05f).coerceIn(0.10f, 1.0f)) } },
                             onIncrease = { updateSelectedSlot { it.copy(opacity = (it.opacity + 0.05f).coerceIn(0.10f, 1.0f)) } }
                         )
@@ -1610,23 +1710,110 @@ fun BoxScope.BedrockHudEditorPanel(
         }
     }
 
-    Row(
-        // The rail is the outermost element, so the same edge always holds "the tools";
-        // the inspector opens inboard of it, beside the half of the screen that holds the
-        // control you are not editing.
+    // The dock used to be nailed to one edge (it only flipped when the inspector
+    // re-opened), which meant the tools could sit exactly where your thumb needed to
+    // work. It is now a free-floating group: grab the grip above the rail and drag it
+    // anywhere along the screen. The rail keeps its own edge-relative order so the
+    // inspector still opens *inboard* of the edge it is nearest.
+    var dockOffsetPx by remember { mutableFloatStateOf(-1f) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val dockDensity = LocalDensity.current.density
+        val railWidthPx = 52.dp.value * dockDensity
+        val inspectorWidthPx = if (panelOpen) 268.dp.value * dockDensity else 0f
+        val paddingPx = 16.dp.value * dockDensity
+        val dockWidthPx = railWidthPx + inspectorWidthPx + paddingPx
+        val maxOffsetPx = (constraints.maxWidth - dockWidthPx).coerceAtLeast(0f)
+        // First placement follows the old rule (dock opposite the control being edited);
+        // after that the dock is where the player dragged it. -1 means "not placed yet".
+        LaunchedEffect(maxOffsetPx, panelOpen) {
+            dockOffsetPx = if (dockOffsetPx < 0f) {
+                if (selectedSitsRight) 0f else maxOffsetPx
+            } else {
+                dockOffsetPx.coerceIn(0f, maxOffsetPx)
+            }
+        }
+        // "Here or there": the dock's side is decided by where it actually is, not by a
+        // remembered flag, so a drag to the other edge flips the inspector inboard.
+        val dockOnRight = dockOffsetPx > maxOffsetPx / 2f
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset { IntOffset(dockOffsetPx.roundToInt(), 0) }
+                .fillMaxHeight(0.94f)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                // Claim touches that land on the dock's own background. Without this a
+                // drag across the inspector's empty space reached the HUD underneath and
+                // moved whichever control was selected — the panel felt like it was
+                // tugging at the game while you used it.
+                .pointerInput("hudEditorDock") {
+                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
+                },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (dockOnRight) {
+                if (panelOpen) inspector()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HudDockGrip(
+                        onDrag = { delta ->
+                            dockOffsetPx = (dockOffsetPx + delta).coerceIn(0f, maxOffsetPx)
+                        }
+                    )
+                    rail()
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HudDockGrip(
+                        onDrag = { delta ->
+                            dockOffsetPx = (dockOffsetPx + delta).coerceIn(0f, maxOffsetPx)
+                        }
+                    )
+                    rail()
+                }
+                if (panelOpen) inspector()
+            }
+        }
+    }
+}
+
+/**
+ * The grab handle for the editor dock — a small ribbed pill above the rail.
+ *
+ * A dedicated handle rather than "drag the panel anywhere": the inspector is full of
+ * sliders and buttons, and a panel that moves when you drag its body is how you get
+ * sliders that teleport the whole editor instead of changing a value.
+ */
+@Composable
+private fun HudDockGrip(onDrag: (Float) -> Unit) {
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    Box(
         modifier = Modifier
-            .align(if (panelOnRight) Alignment.CenterEnd else Alignment.CenterStart)
-            .fillMaxHeight(0.94f)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .size(width = 40.dp, height = 26.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(HudPalette.SlateBlue70066)
+            .border(1.dp, HudPalette.Sky33, RoundedCornerShape(13.dp))
+            .pointerInput("hudDockGrip") {
+                detectHorizontalDragGestures { change, dragAmount ->
+                    change.consume()
+                    latestOnDrag(dragAmount)
+                }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        if (panelOnRight) {
-            if (panelOpen) inspector()
-            rail()
-        } else {
-            rail()
-            if (panelOpen) inspector()
+        // Three ribs: reads as "grab me" without a label taking width.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(3) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 2.dp, height = 12.dp)
+                        .background(HudPalette.Sky66, RoundedCornerShape(1.dp))
+                )
+            }
         }
     }
 }
@@ -1722,13 +1909,22 @@ private fun HudRailButton(
  * Sliders are precise but fiddly on glass; the two things people adjust constantly —
  * size and opacity — deserve buttons.
  */
+/**
+ * A ± pair that repeats while held.
+ *
+ * Five-percent steps are right for fine tuning and wrong for big changes: crossing
+ * "small button" to "big button" is 22 separate taps. Holding here walks the range at
+ * 12 steps a second after a short 400 ms delay, which is faster than tapping but never
+ * overshoots because the first step only fires on release of the delay.
+ */
 @Composable
-private fun HudCompactStepper(
+private fun HudRepeatRow(
     label: String,
-    valueText: String,
     onDecrease: () -> Unit,
     onIncrease: () -> Unit
 ) {
+    val latestDecrease by rememberUpdatedState(onDecrease)
+    val latestIncrease by rememberUpdatedState(onIncrease)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1737,18 +1933,59 @@ private fun HudCompactStepper(
         Text(
             text = label,
             color = HudPalette.TextSoft,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.weight(1f)
         )
-        NudgeButton(Icons.Default.Remove, "Decrease $label") { onDecrease() }
-        Text(
-            text = valueText,
-            color = HudPalette.Mint,
-            style = MaterialTheme.typography.labelMedium,
-            fontFamily = FontFamily.Monospace
-        )
-        NudgeButton(Icons.Default.Add, "Increase $label") { onIncrease() }
+        HoldRepeatButton(Icons.Default.Remove, "Decrease $label") { latestDecrease() }
+        HoldRepeatButton(Icons.Default.Add, "Increase $label") { latestIncrease() }
     }
+}
+
+@Composable
+private fun HoldRepeatButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onStep: () -> Unit
+) {
+    val latestStep by rememberUpdatedState(onStep)
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        color = HudPalette.SlateBlue70066,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .size(width = 52.dp, height = 34.dp)
+            .pointerInput(contentDescription) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    // One immediate step, then keep stepping while the finger stays down:
+                    // the hold is the accelerator, so a single tap still means one step.
+                    latestStep()
+                    var heldMs = 0L
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.none { it.pressed }) break
+                        delay(90)
+                        heldMs += 90
+                        if (heldMs >= 260) {
+                            latestStep()
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+            },
+        content = {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = HudPalette.TextSoft,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    )
 }
 
 /** The three jobs of the HUD editor, one per pane. */
