@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.ModKeyCatalog
+import com.kryon.launcher.core.model.syncedModKeys
 import com.kryon.launcher.core.model.resetAllSlots
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.performance.GpuProbe
