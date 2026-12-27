@@ -71,7 +71,9 @@ class AtomicFileWriterTest {
         assertEquals("original", target.readText())
         // The target itself still holds its content even if the caller ignored the error.
         assertEquals("x", File(blockingDirectory, "keep").readText())
-        assertEquals(listOf("blocked", "accounts.json"), leftoversIn(dir))
+        // leftoversIn() sorts, so the expectation is alphabetical — the point of this
+        // assertion is "nothing new appeared and nothing was lost", not listing order.
+        assertEquals(listOf("accounts.json", "blocked"), leftoversIn(dir))
     }
 
     @Test
