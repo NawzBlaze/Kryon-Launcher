@@ -54,6 +54,11 @@ Deleted: the entire unused native input path (256-slot C ring buffer + three JNI
 label flag no caller ever set, a stage-icon table no layout ever drew, six unused key
 constants, 33 unused imports and two orphaned doc blocks.
 
+And `libkryon_bridge.so` itself: 519 lines of C down to 127. Everything deleted had zero
+callers — a second hand-rolled JVM launcher, an EGL surface prober, RAM/CPU/version
+getters, an env setter and a native-log pipe that was never started. The one thing left is
+the part that is actually used: pinning Minecraft's main thread to the SoC's big cluster.
+
 ## 6. The boot screen's progress is now a tested model, not string matching in a UI file
 
 The boot bar decided which stage it was in by substring-matching the English stage text
