@@ -240,4 +240,54 @@ class DynamicScaleControllerTest {
         assertEquals(75, c.currentPercent)
         assertFalse(c.currentPercent > 75)
     }
+
+    // ---- flap guard -------------------------------------------------------
+
+    /**
+     * Feed [slowFrames] slow samples then [fastFrames] fast ones, with a step
+     * cooldown of 0 so every evaluation is free to step.
+     */
+    private fun flap(c: DynamicScaleController, slowFrames: Int, fastFrames: Int, now: Long): Long {
+        var t = now
+        repeat(slowFrames) { c.onSample(30.0, t); t += 100 }
+        repeat(fastFrames) { c.onSample(10.0, t); t += 100 }
+        return t
+    }
+
+    @Test
+    fun `a device that straddles two steps is pinned instead of breathing`() {
+        // 3 flaps: down, up, down, up, down, up. The third up-step is refused.
+        // emaAlpha = 1 makes every sample land immediately, so the guard decides the
+        // outcome instead of the EMA's 30-sample ramp.
+        val c = DynamicScaleController(ceilingPercent = 60, minPercent = 30, flapGuardLimit = 2, emaAlpha = 1f)
+        var t = 0L
+        t = flap(c, 2, 4, t)   // flap 1 (down, then up)
+        assertFalse(c.isPinned)
+        t = flap(c, 2, 4, t)   // flap 2
+        t = flap(c, 2, 4, t)   // flap 3 -> pin
+        assertTrue("expected a pin after two tolerated flaps", c.isPinned)
+        val pinnedAt = c.currentPercent
+        // Once pinned the scale may still fall, but never climbs back.
+        repeat(4) { c.onSample(10.0, t); t += 100 }
+        assertEquals(pinnedAt, c.currentPercent)
+    }
+
+    @Test
+    fun `a steady session is never pinned`() {
+        // emaAlpha = 1 makes every sample land immediately, so the guard decides the
+        // outcome instead of the EMA's 30-sample ramp.
+        val c = DynamicScaleController(ceilingPercent = 60, minPercent = 30, flapGuardLimit = 2, emaAlpha = 1f)
+        repeat(20) { c.onSample(16.0, it * 100L) }
+        assertFalse(c.isPinned)
+        assertEquals(60, c.currentPercent)
+    }
+
+    @Test
+    fun `a guard limit of zero keeps the legacy behaviour`() {
+        val c = DynamicScaleController(ceilingPercent = 60, minPercent = 30, flapGuardLimit = 0, emaAlpha = 1f)
+        var t = 0L
+        repeat(6) { t = flap(c, 2, 4, t) }
+        assertFalse(c.isPinned)
+    }
+
 }

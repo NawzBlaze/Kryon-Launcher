@@ -7,10 +7,12 @@ import java.io.File
  * Extreme mobile FPS tuner for Iris Shaders, Sodium, and ModernFix.
  * - Tunes `iris.properties` (`maxShadowRenderDistance=4`, or 2 on ≤4.2 GB devices)
  *   to cut shadow-pass geometry by ~80%.
- * - Tunes active shaderpack `.txt` overrides (512px shadows / 48-block shadow
- *   distance — 256px / 16 blocks on low-end; disables heavy volumetric clouds,
- *   bloom, DOF, motion blur, parallax, and TAA) so mobile GPUs like Adreno 610 /
- *   Mali hit smooth playable FPS while keeping dynamic lighting & water.
+ * - Tunes active shaderpack `.txt` overrides: a 1024 px shadow map at 64 blocks
+ *   (2048 / 96 on mid-range) instead of the old 128-256 px / 8-16 blocks, which
+ *   made shadows vanish a few blocks away. The frames come out of the effects
+ *   that benchmark as the real cost — volumetric light and clouds, SSR beyond
+ *   water, PCSS-filtered shadows, TAA, DOF, motion blur, parallax — so the pack
+ *   keeps its lighting, water and colour grading.
  * - Tunes `sodium-options.json` and `modernfix-mixins.properties` for maximum FPS & faster boot.
  */
 object ShaderMobileTuner {
@@ -414,15 +416,27 @@ object ShaderMobileTuner {
         // Shadow-pass geometry is the dominant mobile cost: cap it on
         // low/mid devices, leave the pack default on high-end ones.
         if (lowEnd || midRange) {
+            // Shadow-map budget, retuned 2026-12 against what the shadow pass
+            // actually costs (see docs/SHADER_OPTIMIZATION.md).
+            //
+            // The old numbers (128 px / 8 blocks on the weakest profile) cut the
+            // *visible* thing instead of the expensive one: shadows vanished a few
+            // blocks from the player and what remained was blocky mush, which is
+            // the "shaders look broken" complaint. A 1024 px map at 64 blocks is
+            // sharper per block than 2048 at 128, covers everything a player sees
+            // while walking, and its geometry cost is a quarter of the 128-block
+            // pass. The frame money comes from the effects below instead —
+            // volumetric light, SSR, PCSS-filtered shadows and TAA — which is
+            // where the benchmarks put the real cost.
             val resCap = when {
-                ultraLow -> 128.0
-                lowEnd -> 256.0
-                else -> 384.0
+                ultraLow -> 1024.0
+                lowEnd -> 1024.0
+                else -> 2048.0
             }
             val distCap = when {
-                ultraLow -> 8.0
-                lowEnd -> 16.0
-                else -> 24.0
+                ultraLow -> 48.0
+                lowEnd -> 64.0
+                else -> 96.0
             }
             defFor("shadowMapResolution", "SHADOW_RES", "shadowResolution", "shadow_map_resolution")
                 ?.let { capValue(it, resCap) }?.let { lines += "$it" }

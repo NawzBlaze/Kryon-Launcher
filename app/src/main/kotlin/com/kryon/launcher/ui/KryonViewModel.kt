@@ -47,6 +47,7 @@ import com.kryon.launcher.core.modplatform.MrpackInstaller
 import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
+import com.kryon.launcher.core.performance.FrameStability
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.modplatform.ModHealthScanner
@@ -1166,6 +1167,55 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * simulationDistance) into options.txt while preserving every other in-game
      * setting. Called on every launch so launcher choices always win over stale files.
      */
+    /**
+     * Frame-rate stability, not peak — the decision both the options writer and the
+     * launch config must agree on.
+     *
+     * Three facts decide the cadence:
+     *  - the panel rate is the highest cadence the display can actually show;
+     *  - the previous session measured what this device sustains ([FrameStability]);
+     *  - and the profile may only over-render where it has real headroom.
+     *
+     * Pacing to `max(120, 2 x panel)` on a phone that sustains 45 FPS is just
+     * "unlimited": the SoC runs flat out, heats, and the frame rate wanders — the
+     * "60, then 30, then 1" field report. A steady, holdable cap is the fix.
+     *
+     * @return pacing mode id ("peak"/"sync") and the `maxFps` to write.
+     */
+    private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pair<String, Int> {
+        val panelHz = panelHzOr()
+        val session = FrameStability.parseRecord(
+            File(instanceDir, "session_perf.txt")
+                .takeIf { it.isFile }
+                ?.let { runCatching { it.readText() }.getOrNull() }
+        )
+        val tier = _uiState.value.optimizationPlan?.tier
+        val weakDevice = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
+        val sustained = session?.sustainedFps ?: 0
+        val stabilityCap = FrameStability.recommendCap(
+            panelHz = panelHz,
+            sustainedFps = sustained,
+            drsHitFloor = session?.drsHitFloor ?: false
+        )
+        val pacing = FrameStability.effectivePacing(settings.framePacing, panelHz, sustained, weakDevice)
+        val userCap = when (settings.targetFpsCap) {
+            60, 120 -> 260
+            else -> settings.targetFpsCap.coerceIn(30, 260)
+        }
+        // A profile that asked for "uncapped" still gets the panel rate — nothing
+        // above it can be displayed — unless the device is strong enough that PEAK's
+        // deliberate over-render is a real latency win.
+        val pacedCap = if (pacing.equals("peak", ignoreCase = true) && !weakDevice) {
+            maxOf(stabilityCap, panelHz)
+        } else {
+            stabilityCap
+        }
+        return pacing to if (userCap >= 260) pacedCap else minOf(pacedCap, userCap)
+    }
+
+    /** Panel refresh rate, or 60 when the probe has not reported one yet. */
+    private fun panelHzOr(): Int = _uiState.value.deviceProfile?.refreshRateHz?.coerceIn(30, 240) ?: 60
+
     private fun applyInstanceOptions(source: MinecraftInstance) {
         val sourceDir = app.instanceManager.instanceDir(source.id)
         val shadersActive = ShaderMobileTuner.hasActiveShaderPack(sourceDir)
@@ -1294,15 +1344,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // rewrites maxFps/enableVsync — the player's other options are untouched.
         // 60/120 are pre-uncap legacy caps: 260 means "no user cap".
         runCatching {
-            PotatoMinecraftOptionsTuner.applyFramePacing(
-                instanceDir,
-                settings.framePacing,
-                _uiState.value.deviceProfile?.refreshRateHz,
-                when (settings.targetFpsCap) {
-                    60, 120 -> 260
-                    else -> settings.targetFpsCap.coerceIn(30, 260)
-                }
-            )
+            val (pacing, cap) = pacingFor(instanceDir, settings)
+            PotatoMinecraftOptionsTuner.applyFramePacing(instanceDir, pacing, panelHzOr(), cap)
         }
     }
 
@@ -2995,7 +3038,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // The session now holds one scale; the profile slider (or
                     // its GUI-floor raise) is the FPS lever.
                     dynamicResolution = false,
-                    drsFloorPercent = state.optimizationPlan?.drsFloorPercent
+                    drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
+                    // The cadence options.txt was paced to, so the surface can vote it
+                    // to SurfaceFlinger instead of voting the panel rate it cannot hold.
+                    targetFpsCap = pacingFor(spec.workingDir, active.settings).second
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {

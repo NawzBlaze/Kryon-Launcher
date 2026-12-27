@@ -143,7 +143,15 @@ data class PendingLaunchConfig(
      * Lowest DRS floor for this device (SoC prior, e.g. 35% on Unisoc
      * T606/Mali-G52). Null keeps the legacy floor min(50, ceiling-10).
      */
-    val drsFloorPercent: Int? = null
+    val drsFloorPercent: Int? = null,
+    /**
+     * The cadence `options.txt` was paced to for this session (30..260, 0 when
+     * unknown). Voted to SurfaceFlinger via `Surface.setFrameRate` so the
+     * compositor knows which vsync boundaries to expect; without a vote it
+     * guesses from present timestamps, mis-detects the layer's rate, and buffers
+     * frames ahead of vsync ("buffer stuffing") — visible as judder at any FPS.
+     */
+    val targetFpsCap: Int = 0
 )
 
 class GameActivity : ComponentActivity() {
@@ -348,21 +356,62 @@ class GameActivity : ComponentActivity() {
     }
 
     /**
+     * Persists what this session actually sustained, so the next launch can pace to
+     * a cadence the device provably holds (FrameStability.recommendCap).
+     *
+     * Refreshed every 30 s of gameplay, in the profile folder a support report
+     * already asks for, so a session that ends abruptly (low-memory kill, force
+     * stop, dead battery) still leaves the next launch a usable measurement.
+     */
+    private fun writeSessionPerformance(
+        samples: List<Int>,
+        drsHitFloor: Boolean,
+        instanceDir: File,
+        panelHz: Int
+    ) {
+        if (samples.isEmpty()) return
+        val sustained = com.kryon.launcher.core.performance.FrameStability.sustainedFps(samples)
+        if (sustained <= 0) return
+        val record = com.kryon.launcher.core.performance.FrameStability.formatRecord(
+            sustainedFps = sustained,
+            drsHitFloor = drsHitFloor,
+            panelHz = panelHz,
+            atMs = System.currentTimeMillis()
+        )
+        runCatching { File(instanceDir, "session_perf.txt").writeText(record) }
+    }
+
+    /**
      * The same request on the game's own surface. Android 15 and later can cap apps
      * in the game category at 60 FPS unless their surface states a frame rate.
+     *
+     * Tell SurfaceFlinger the cadence this surface will actually produce.
+     *
+     * The panel's fastest rate is only the right answer when the game can hold it.
+     * A surface that is paced to 30 fps but votes 90 Hz is asking the compositor to
+     * expect three frames per present — the layer's rate never resolves, frames get
+     * buffered ahead of vsync, and the result is judder at *any* frame rate. Voting
+     * the paced cap lets the compositor latch whole vsync intervals instead.
      */
-    private fun voteHighestFrameRate(surface: android.view.Surface) {
+    private fun voteHighestFrameRate(surface: android.view.Surface, pacedCap: Int) {
         if (Build.VERSION.SDK_INT < 30 || !surface.isValid) return
-        val rate = fastestDisplayMode()?.refreshRate ?: return
+        val panelRate = fastestDisplayMode()?.refreshRate ?: return
+        // No pace known (an old pending config) → vote the panel rate, which is what
+        // the previous behaviour did and is right whenever the cap is the panel.
+        val rate = if (pacedCap in 24..260) {
+            pacedCap.toFloat().coerceAtMost(panelRate)
+        } else {
+            panelRate
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= 31) {
                 surface.setFrameRate(
                     rate,
-                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     android.view.Surface.CHANGE_FRAME_RATE_ALWAYS
                 )
             } else {
-                surface.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                surface.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
             }
         }
     }
@@ -1170,6 +1219,45 @@ class GameActivity : ComponentActivity() {
                     view.holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                 }
 
+                // Session measurement, always on. It used to sit inside the DRS
+                // loop, but DRS is off by design since 1.0.11 (each resize re-derived
+                // the GUI scale), so that loop never runs and the launcher was pacing
+                // every launch from a guess. What the device actually sustained is the
+                // one input the next launch cannot do without: it decides between the
+                // panel rate and a holdable divisor (FrameStability.recommendCap).
+                LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
+                    if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                    val samples = mutableListOf<Int>()
+                    while (true) {
+                        delay(1_000)
+                        val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
+                        // 0-1 FPS is a stall (world load, shader compile, GC), and an
+                        // unfocused game is not a frame-rate measurement either.
+                        if (fps <= 1 || !isGrabbed) continue
+                        val idleMs = android.os.SystemClock.elapsedRealtime() - lastInputAtMs
+                        if (idleMs > 45_000L) continue
+                        samples += fps
+                        // Refresh the record every 30 s so a session that ends abruptly
+                        // (LMK, force stop) still leaves a usable measurement.
+                        if (samples.size >= 60) {
+                            // "No cheaper picture left" is the input that decides
+                            // whether a miss means "buy frames with pixels" or "the
+                            // cadence is simply too high for this device".
+                            val panelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
+                                .getOrNull() ?: 60
+                            val exhausted = !config.dynamicResolution ||
+                                config.scalePercent <= (config.drsFloorPercent ?: 50)
+                            writeSessionPerformance(
+                                samples = samples,
+                                drsHitFloor = exhausted,
+                                instanceDir = File(config.workingDir),
+                                panelHz = panelHz
+                            )
+                            while (samples.size > 30) samples.removeAt(0)
+                        }
+                    }
+                }
+
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!config.dynamicResolution || !firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     // System Battery Game Mode: start the session at 50% too,
@@ -1249,6 +1337,7 @@ class GameActivity : ComponentActivity() {
                     val thermalTracker = com.kryon.launcher.core.performance.ThermalTracker()
                     var drsDisabled = false
                     var gameplaySamples = 0
+
                     var stallTicks = 0
                     var lastAppliedStepAtMs = Long.MIN_VALUE / 2
                     while (!drsDisabled) {
@@ -1279,6 +1368,7 @@ class GameActivity : ComponentActivity() {
                         // (Was 4, then 20 — every extra sample is a second of
                         // 15 FPS DRS should already be fixing.)
                         if (++gameplaySamples <= 4) continue
+
                         val thermalNewScale = runCatching {
                             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                 (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
@@ -1388,7 +1478,7 @@ class GameActivity : ComponentActivity() {
                                         lastSetGameH = scaled.gameHeight
                                         holder.setFixedSize(scaled.gameWidth, scaled.gameHeight)
                                     }
-                                    voteHighestFrameRate(holder.surface)
+                                    voteHighestFrameRate(holder.surface, config.targetFpsCap)
 
                                     var surfaceAttached = false
                                     if (hostBridgeLoaded) {

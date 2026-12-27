@@ -86,13 +86,39 @@ class DynamicScaleController(
      * the storm away while DRS still reacts in seconds, not a minute.
      */
     val minStepIntervalMs: Long = 0,
-    emaAlpha: Float = 1f / 30f
+    emaAlpha: Float = 1f / 30f,
+    /**
+     * Flap guard: how many down→up round trips are tolerated before the scale is
+     * pinned at the last low point for the rest of the session.
+     *
+     * A controller that steps down, recovers, steps down again reads as the
+     * picture breathing — field report (Galaxy A14): "quality keeps changing".
+     * The cause is real but unavoidable: the frame budget sits exactly between
+     * two scale steps, so any controller with hysteresis will oscillate there.
+     * Two flaps prove the device lives on that edge, and pinning is the honest
+     * answer: pick the lower scale, keep it, and stop spending frames on resizes.
+     * 0 disables the guard (the unit tests' legacy behaviour).
+     */
+    private val flapGuardLimit: Int = 2
 ) {
     private val alpha = emaAlpha.toDouble()
     private var emaFrameMs: Double? = null
     private var slowStreak = 0
     private var fastStreak = 0
     private var lastStepAtMs = Long.MIN_VALUE / 2
+
+    /** Number of down→up round trips seen this session (see [flapGuardLimit]). */
+    private var flaps = 0
+
+    /** Last scale a down-step landed on, so a pin has a sane target. */
+    private var lastDownStepPercent: Int? = null
+
+    /**
+     * True once the controller has proved the device sits on the boundary between
+     * two steps: DRS then holds the lower scale instead of breathing.
+     */
+    var isPinned = false
+        private set
 
     /** Current scale step; starts at the ceiling (the pinned slider value). */
     var currentPercent = ceilingPercent.coerceAtLeast(minPercent)
@@ -198,6 +224,12 @@ class DynamicScaleController(
     fun resumeAt(percent: Int): Int {
         val bounded = percent.coerceIn(minPercent, ceilingPercent)
         currentPercent = bounded
+        // An explicit resume (a reverted step that killed the surface, or a new
+        // shader profile) starts the flap count over — but a pinned controller
+        // stays pinned: it was pinned because the device cannot hold the ceiling,
+        // and the ceiling is what just got re-applied.
+        flaps = 0
+        lastDownStepPercent = null
         return bounded
     }
 
@@ -225,11 +257,25 @@ class DynamicScaleController(
         if (size <= 0 || currentPercent <= floor) return null
         currentPercent = (currentPercent - size).coerceAtLeast(floor)
         lastStepAtMs = nowMs
+        lastDownStepPercent = currentPercent
         return currentPercent
     }
 
     private fun stepUp(nowMs: Long): Int? {
         if (currentPercent >= effectiveCeilingPercent) return null
+        // A pinned controller has already proved the device straddles two steps;
+        // climbing back is exactly the oscillation the pin exists to stop.
+        if (isPinned) return null
+        // Recovering from a down-step is the second half of a flap. Count it
+        // before applying, and pin once the device has shown the pattern.
+        if (lastDownStepPercent != null) {
+            flaps++
+            lastDownStepPercent = null
+            if (flapGuardLimit > 0 && flaps > flapGuardLimit) {
+                isPinned = true
+                return null
+            }
+        }
         currentPercent = (currentPercent + stepPercent).coerceAtMost(effectiveCeilingPercent)
         lastStepAtMs = nowMs
         return currentPercent
