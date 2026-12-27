@@ -133,6 +133,31 @@ frozen the bar at "Preparing runtime" on a screen people stare at for minutes. T
 now lives in `:core:runtime` as `BootProgress`, with a test that lists the exact messages
 the activity emits, verbatim.
 
+## 11. You can finally see — and reclaim — the space a profile uses
+
+Nothing in the launcher ever told you how big a profile was, and nothing ever cleaned up after
+it. A modded profile quietly grows: world backups (kept ten deep), `hs_err_pid*.log` dumps from
+killed JVMs, crash reports, rotated logs, and leftovers from a restore that was interrupted.
+On a phone with 40 GB, that is the difference between playing and not.
+
+**Settings → Storage** now shows the active profile's footprint, every other profile's size,
+and one **Free up space** button. What it removes is deliberately boring and listed in the app:
+backups beyond the newest two, crash dumps, old crash reports, old rotated logs, and restore
+leftovers. What it never touches: `saves/`, `mods/`, `config/`, resource packs, shader packs,
+datapacks and `kryon.json`. Afterwards the banner says exactly what went — "Freed 412 MB (37
+files) — old backups (398 MB), crash dumps (14 MB)" — or "Already tidy — nothing to remove."
+
+The rules live in `StorageCleaner` in `:core:instances` with 7 tests, including one that a
+`../..` instance id is refused outright.
+
+## 12. Back up one world, not all of them
+
+Backups have been able to hold a single world since the last release, but no screen could pick
+one, so protecting a 3 GB survival world also copied every throwaway test world with it.
+**Settings → Worlds → Back up one world** lists the profile's worlds, newest first, and backs
+up just the one you tap. Restores know which kind they are restoring, so a single-world backup
+still replaces only that world.
+
 ## Verification, stated honestly
 
 | Suite | Result |
@@ -143,9 +168,12 @@ the activity emits, verbatim.
 | `core:instances` (`WorldBackupManagerTest`) | 12 passed, 0 failed (8 new: atomicity, empty/truncated archives, single-world restore, legacy zips) |
 | `core:model` (`ProfileNamingTest`, new) | 6 passed, 0 failed |
 | `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
+| `core:instances` (`StorageCleanerTest`, new) | 7 passed, 0 failed (keeps the newest backups, dumps, reports and logs; never touches saves/mods/config; refuses a traversal id) |
+
+A combined run of the ten test classes covering this release — **63 passed, 0 failed**.
 
 The `app` module cannot be built in this sandbox (no Android SDK, no Compose artifacts), so
-the two touched UI files were syntax-gated with `kotlinc` and read line by line. No FPS
+every touched UI file was syntax-gated with `kotlinc` and read line by line. No FPS
 number is claimed anywhere in this release: the only real frame-rate figures are the ones
 `session_perf.txt` writes on your device. The vivo v2031 report is still open and still
 needs that file plus the session's Share text.

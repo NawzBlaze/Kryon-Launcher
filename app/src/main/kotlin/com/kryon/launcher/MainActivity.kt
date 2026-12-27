@@ -372,9 +372,13 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onImportLwjglZipUri = viewModel::importLwjglZipUri,
                         onImportWorld = viewModel::importWorldFromTree,
                         onExportWorld = viewModel::exportWorldToTree,
-                        onBackupWorld = viewModel::backupActiveWorld,
+                        onBackupWorld = { viewModel.backupActiveWorld() },
                         onRestoreBackup = viewModel::restoreWorldBackup,
-                        onDeleteBackup = viewModel::deleteWorldBackup
+                        onDeleteBackup = viewModel::deleteWorldBackup,
+                        onRefreshStorage = viewModel::refreshStorageUsage,
+                        onCleanUpStorage = viewModel::cleanUpStorage,
+                        onRefreshWorlds = viewModel::refreshProfileWorlds,
+                        onBackupWorldNamed = { name -> viewModel.backupActiveWorld(name) }
                     )
                     }
                 }

@@ -97,6 +97,7 @@ import com.kryon.launcher.game.MinecraftConfirmDialog
 import com.kryon.launcher.game.GameKeyboardBar
 import com.kryon.launcher.game.bedrockGameTouchInput
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import com.kryon.launcher.ui.ControlLayoutStore
 import com.movtery.zalithlauncher.bridge.LoggerBridge
 import com.movtery.zalithlauncher.bridge.NativeLibraryLoader
@@ -104,6 +105,7 @@ import com.movtery.zalithlauncher.bridge.ZLBridge
 import com.movtery.zalithlauncher.bridge.ZLNativeInvoker
 import com.oracle.dalvik.VMLauncher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.lwjgl.glfw.CallbackBridge
@@ -619,10 +621,12 @@ class GameActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
         val requiredModKeys = ModKeyCatalog.forInstalled(installedModNames)
         val loadedLayout = ControlLayoutStore.load(filesDir)
-        val initialLayout = loadedLayout.syncedModKeys(requiredModKeys).also { synced ->
-            // Persist the sync so the launcher-side cards and the next session agree.
-            if (synced != loadedLayout) runCatching { ControlLayoutStore.save(filesDir, synced) }
-        }
+        val initialLayout = loadedLayout.syncedModKeys(requiredModKeys)
+        // Persist that sync so the launcher-side cards and the next session agree — but not
+        // here: this save is a temp write, an fsync and a rename, and it used to sit between
+        // onCreate and the first frame. It still runs before anything can edit the layout, so
+        // a later edit always wins, it just no longer delays the frame.
+        val layoutNeedsModKeySync = initialLayout != loadedLayout
         val isPreviewOnly = config.libJliPath.isBlank()
         val configuredGuiScale = rememberConfiguredGuiScale(config.workingDir)
 
@@ -649,6 +653,13 @@ class GameActivity : ComponentActivity() {
             val layoutDirty = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
             fun saveLayoutIfDirty() {
                 if (layoutDirty.compareAndSet(true, false)) ControlLayoutStore.save(filesDir, layoutConfig)
+            }
+            LaunchedEffect(Unit) {
+                if (layoutNeedsModKeySync) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { ControlLayoutStore.save(filesDir, initialLayout) }
+                    }
+                }
             }
             LaunchedEffect(layoutConfig.lookSensitivity, layoutConfig.keyboardScale) {
                 if (!layoutSavePrimed.getAndSet(true)) return@LaunchedEffect

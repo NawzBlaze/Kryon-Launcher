@@ -125,6 +125,16 @@ data class ModDependencyPrompt(
     fun lines(): List<String> = offers.map { ModDependencyPlanner.describe(it) }
 }
 
+/** One profile's footprint on disk, for Settings → Storage. */
+data class ProfileStorageRow(
+    val instanceId: String,
+    val name: String,
+    val bytes: Long,
+    val isActive: Boolean
+) {
+    val megabytes: Long get() = bytes / (1024 * 1024)
+}
+
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.AMOLED_POTATO,
     val reducedAnimations: Boolean = false,
@@ -140,6 +150,15 @@ data class KryonUiState(
     val socTuning: SocTuning? = null,
     /** Wave 2: backups of the active instance, refreshed on demand (Settings → Worlds). */
     val worldBackups: List<WorldBackupInfo> = emptyList(),
+    /** World folder names of the active profile, newest first (one-world backup picker). */
+    val profileWorlds: List<String> = emptyList(),
+    /**
+     * On-disk size of every profile, largest first, plus the totals. Filled on resume and
+     * after a cleanup — a phone with a full disk is the most common "the launcher is broken"
+     * report, and until now nothing in the app said how much space a profile was using.
+     */
+    val profileStorage: List<ProfileStorageRow> = emptyList(),
+    val storageTotalBytes: Long = 0L,
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
     /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
     val pendingShaderInstall: ModProject? = null,
@@ -680,6 +699,73 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     autoQualityLine = ladderLine,
                     modIssues = issues
                 )
+            }
+        }
+    }
+
+    /**
+     * Fill [KryonUiState.profileStorage] with each profile's footprint, largest first.
+     *
+     * Walking every instance directory is real disk work, so it runs on IO and is never on the
+     * path that draws a screen. Called on resume (the session that just ended wrote gigabytes)
+     * and after a cleanup.
+     */
+    fun refreshStorageUsage() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val activeId = _uiState.value.selectedInstanceId
+            val names = app.instanceManager.listInstances().associate { it.id to it.name }
+            val rows = app.instanceManager.allStorageUsage().map { (id, bytes) ->
+                ProfileStorageRow(
+                    instanceId = id,
+                    name = names[id] ?: id,
+                    bytes = bytes,
+                    isActive = id == activeId
+                )
+            }
+            _uiState.update {
+                it.copy(profileStorage = rows, storageTotalBytes = rows.sumOf { row -> row.bytes })
+            }
+        }
+    }
+
+    /**
+     * Remove what a profile accumulates and nobody needs: old backups, `hs_err` crash dumps,
+     * old crash reports, rotated logs and interrupted-restore leftovers.
+     *
+     * The rules live in `StorageCleaner` (`:core:instances`) with tests, because a "cleanup"
+     * that can delete a save
+     * is worse than a full disk. Saves, mods, configs and the profile file are never touched.
+     */
+    fun cleanUpStorage() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val active = _uiState.value.activeInstance
+                if (active == null) {
+                    _uiState.update { it.copy(statusBanner = "Pick a profile first.") }
+                    return@withLock
+                }
+                val report = runCatching { app.storageCleaner.clean(active.id) }.getOrNull()
+                android.util.Log.i(
+                    "KryonLauncher",
+                    "Storage cleanup ${active.name}: ${report?.summary() ?: "failed"}"
+                )
+                val names = app.instanceManager.listInstances().associate { it.id to it.name }
+                val rows = app.instanceManager.allStorageUsage().map { (id, bytes) ->
+                    ProfileStorageRow(
+                        instanceId = id,
+                        name = names[id] ?: id,
+                        bytes = bytes,
+                        isActive = id == active.id
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        profileStorage = rows,
+                        storageTotalBytes = rows.sumOf { row -> row.bytes },
+                        worldBackups = app.worldBackupManager.listBackups(active.id),
+                        statusBanner = report?.summary() ?: "Cleanup failed — nothing was removed."
+                    )
+                }
             }
         }
     }
@@ -1580,8 +1666,35 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Wave 2: snapshot every world of the active instance into a timestamped zip. */
-    fun backupActiveWorld() {
+    /**
+     * List the active profile's worlds (folders under `saves/` that hold a `level.dat`),
+     * newest first, so the one-world backup picker has something to show.
+     */
+    fun refreshProfileWorlds() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instanceId = _uiState.value.selectedInstanceId
+            val names: List<String> = if (instanceId == null) {
+                emptyList()
+            } else {
+                File(app.instanceManager.instanceDir(instanceId), "saves")
+                    .listFiles()
+                    ?.filter { it.isDirectory && File(it, "level.dat").isFile }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.map { it.name }
+                    .orEmpty()
+            }
+            _uiState.update { it.copy(profileWorlds = names) }
+        }
+    }
+
+    /**
+     * Snapshot the active instance's worlds into a timestamped zip — all of them, or just
+     * [worldName] when the player picked one from the list.
+     *
+     * Per-world matters on a full phone: one 3 GB survival world should not mean copying
+     * every creative test world along with it.
+     */
+    fun backupActiveWorld(worldName: String? = null) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val instance = _uiState.value.activeInstance
@@ -1589,14 +1702,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(statusBanner = "Pick a profile on the Play screen first.") }
                     return@withLock
                 }
-                val backup = runCatching { app.worldBackupManager.createBackup(instance.id) }.getOrNull()
+                val backup = runCatching {
+                    app.worldBackupManager.createBackup(instance.id, worldName)
+                }.getOrNull()
                 _uiState.update {
                     it.copy(
                         worldBackups = app.worldBackupManager.listBackups(instance.id),
-                        statusBanner = if (backup != null) {
-                            "Backed up all worlds of '${instance.name}'."
-                        } else {
-                            "Nothing to back up yet — play this profile first."
+                        statusBanner = when {
+                            backup != null && worldName != null -> "Backed up '$worldName'."
+                            backup != null -> "Backed up all worlds of '${instance.name}'."
+                            worldName != null -> "Could not back up '$worldName' — it is no longer there."
+                            else -> "Nothing to back up yet — play this profile first."
                         }
                     )
                 }

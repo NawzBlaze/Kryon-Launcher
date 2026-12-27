@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +99,11 @@ fun SettingsScreen(
     onExportWorld: (Uri, String) -> Unit,
     onBackupWorld: () -> Unit = {},
     onRestoreBackup: (String) -> Unit = {},
-    onDeleteBackup: (String) -> Unit = {}
+    onDeleteBackup: (String) -> Unit = {},
+    onRefreshStorage: () -> Unit = {},
+    onCleanUpStorage: () -> Unit = {},
+    onRefreshWorlds: () -> Unit = {},
+    onBackupWorldNamed: (String) -> Unit = {}
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -108,6 +116,8 @@ fun SettingsScreen(
     // lose their place in Settings to read a version number.
     var showAboutDialog by remember { mutableStateOf(false) }
     var worldExportTargetId by remember { mutableStateOf<String?>(null) }
+    // One-world backups: the list comes from the ViewModel (it owns the profile folder).
+    var showWorldBackupPicker by remember { mutableStateOf(false) }
     val worldImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -122,6 +132,10 @@ fun SettingsScreen(
         if (uri != null && targetId != null) onExportWorld(uri, targetId)
         worldExportTargetId = null
     }
+    // Profile sizes are walked on IO in the ViewModel; scan when Settings opens (the only
+    // screen that shows them) instead of on every resume, which would cost a full walk of
+    // every profile's mods folder after each game session.
+    LaunchedEffect(Unit) { onRefreshStorage() }
     val lwjglPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLwjglZipUri(uri)
     }
@@ -553,6 +567,52 @@ fun SettingsScreen(
             }
         }
 
+        item {
+            val activeWorld = state.activeInstance
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(enabled = activeWorld != null) {
+                        onRefreshWorlds()
+                        showWorldBackupPicker = true
+                    }
+                    .animateItem()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Backup,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Back up one world", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (activeWorld != null) {
+                                "Pick a single world of ${activeWorld.name} — cheaper than all of them"
+                            } else {
+                                "Pick a profile on the Play screen first"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         if (state.worldBackups.isNotEmpty()) {
             items(state.worldBackups, key = { it.fileName }) { backup ->
                 Surface(
@@ -577,6 +637,78 @@ fun SettingsScreen(
                         }
                         TextButton(onClick = { onDeleteBackup(backup.fileName) }) {
                             Text("Delete")
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Storage: the profile's footprint, and one button for the junk ──
+        item {
+            SectionHeader("Storage")
+        }
+
+        item {
+            val activeProfile = state.activeInstance
+            val usedMb = state.storageTotalBytes / (1024 * 1024)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().animateItem()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (activeProfile != null) {
+                            "${activeProfile.name} uses $usedMb MB"
+                        } else {
+                            "Pick a profile on the Play screen first"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Old backups, crash dumps, crash reports and rotated logs pile up over a " +
+                            "few weeks and are safe to delete. Worlds, mods, configs and play " +
+                            "settings are never touched.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onCleanUpStorage,
+                        enabled = activeProfile != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Free up space")
+                    }
+                }
+            }
+        }
+
+        // Every profile's size, biggest first — one row each, no screen of its own.
+        if (state.profileStorage.size > 1) {
+            items(state.profileStorage, key = { "storage-" + it.instanceId }) { row ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().animateItem()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (row.isActive) "${row.name} (playing)" else row.name,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${row.megabytes} MB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -965,6 +1097,40 @@ fun SettingsScreen(
 
     if (showAboutDialog) {
         AboutKryonDialog(onDismiss = { showAboutDialog = false })
+    }
+
+    if (showWorldBackupPicker) {
+        AlertDialog(
+            onDismissRequest = { showWorldBackupPicker = false },
+            title = { Text("Back up one world", fontWeight = FontWeight.Bold) },
+            text = {
+                if (state.profileWorlds.isEmpty()) {
+                    Text("No worlds yet — play this profile or import a world first.")
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        state.profileWorlds.forEach { worldName ->
+                            TextButton(
+                                onClick = {
+                                    showWorldBackupPicker = false
+                                    onBackupWorldNamed(worldName)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(worldName, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showWorldBackupPicker = false }) { Text("Cancel") }
+            }
+        )
     }
 
     pendingRemoveAccountId?.let { accId ->
