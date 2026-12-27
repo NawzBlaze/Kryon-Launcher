@@ -490,8 +490,10 @@ fun InstancesScreen(
             }
         }
 
-        // Mod packs (Phase 1): curated one-tap installs + .mrpack import —
-        // the pack page from docs/ROADMAP.md, in the instance flow.
+        // Mod packs: browse, create a plain profile, or import a .mrpack file.
+        // Every one of these builds its own profile from the pack's index, so none of them
+        // needs a profile to be selected first — the old import installed into whatever was
+        // active and then complained that the loader was wrong.
         item(key = "packs", contentType = "packs") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -509,52 +511,52 @@ fun InstancesScreen(
                     )
                 }
                 Text(
-                    text = "Download modpacks from Modrinth or install a new client for this " +
-                        "profile — nothing is suggested or installed for you automatically.",
+                    text = "A pack always becomes its own profile, with the Minecraft version " +
+                        "and loader it asks for — nothing is installed into a profile you " +
+                        "already play.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (active == null) {
                     Text(
-                        text = "Pick a profile on the Play screen first.",
+                        text = "You do not need a profile first — the pack brings its own.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    OutlinedButton(
-                        onClick = onBrowseModpacks,
-                        enabled = !actionsLocked,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Browse modpacks to download", fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = { showCreateDialog = true },
-                        enabled = !actionsLocked,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Install client (new profile)", fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            mrpackPicker.launch(
-                                arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")
-                            )
-                        },
-                        enabled = !actionsLocked,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Import .mrpack file...", fontWeight = FontWeight.SemiBold)
-                    }
+                }
+                OutlinedButton(
+                    onClick = onBrowseModpacks,
+                    enabled = !actionsLocked,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Browse mod packs", fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = { showCreateDialog = true },
+                    enabled = !actionsLocked,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create a profile", fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        mrpackPicker.launch(
+                            arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")
+                        )
+                    },
+                    enabled = !actionsLocked,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import a pack file (.mrpack)", fontWeight = FontWeight.SemiBold)
                 }
             }
         }

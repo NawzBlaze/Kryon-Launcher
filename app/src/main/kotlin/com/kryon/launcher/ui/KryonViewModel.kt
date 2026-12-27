@@ -26,6 +26,7 @@ import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.InstanceSettings
+import com.kryon.launcher.core.model.ProfileNaming
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
@@ -1107,59 +1108,123 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * readable reason, never a silent no-op).
      */
     /**
-     * Phase 1 .mrpack import into the ACTIVE profile: read the Modrinth pack
-     * (hash-verified downloads + overrides), then report loader mismatches
-     * explicitly — a Fabric pack on a Vanilla profile installs its files but
-     * says so, instead of failing at launch with a cryptic loader error.
+     * Import a `.mrpack` file the player already has, as its own profile.
+     *
+     * This used to install the pack into whichever profile happened to be selected and then
+     * warn if that profile's loader was wrong — a dead end disguised as a feature: the pack's
+     * mods landed in someone's vanilla 1.21 world profile, and the fix was "go create a Fabric
+     * profile and import again". The pack's index already declares the Minecraft version and
+     * the loader, so the launcher can build the profile that fits it, which is also how every
+     * desktop launcher behaves. Anything it cannot honour (a Forge/NeoForge/Quilt pack) fails
+     * before a single file is written.
      */
     fun importMrpack(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            val instance = _uiState.value.activeInstance
-            if (instance == null) {
-                _uiState.update { it.copy(statusBanner = "Pick a profile first — the pack installs into it.") }
+            if (operationMutex.isLocked) {
+                notifyBusy()
                 return@launch
             }
-            _installProgress.value = InstallProgress("Reading pack...", 0, 1)
-            val tmp = File(app.cacheDir, "import-${System.currentTimeMillis()}.mrpack")
-            try {
-                val copied = app.contentResolver.openInputStream(uri)?.use { input ->
-                    tmp.outputStream().use { out -> input.copyTo(out) }
-                } != null
-                if (!copied) error("Could not read the selected file")
+            operationMutex.withLock {
+                _uiState.update { it.copy(isBusyOperation = true, statusBanner = "Reading pack...") }
+                _installProgress.value = InstallProgress("Reading pack...", 0, 1)
+                val tmp = File(app.cacheDir, "import-${System.currentTimeMillis()}.mrpack")
+                var createdInstanceId: String? = null
+                try {
+                    val copied = app.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { out -> input.copyTo(out) }
+                    } != null
+                    if (!copied) error("Could not read the selected file")
 
-                val installer = MrpackInstaller()
-                val instanceDir = app.instanceManager.instanceDir(instance.id)
-                val summary = installer.install(tmp, instanceDir) { done, total ->
-                    _installProgress.value = InstallProgress("Installing pack files...", done, total.coerceAtLeast(1))
-                }
+                    val index = readPackIndex(tmp)
+                    val packName = index.name.ifBlank { tmp.nameWithoutExtension }
+                    val mcVersion = index.dependencies["minecraft"]
+                        ?.substringBefore('-')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: error("this pack does not say which Minecraft version it is for")
+                    val loaderKey = index.dependencies.keys
+                        .firstOrNull { !it.equals("minecraft", ignoreCase = true) }
+                    val loader = MrpackInstaller.loaderForPackKey(loaderKey) ?: error(
+                        "this pack needs ${(loaderKey ?: "an unknown loader").replace('-', ' ')} — " +
+                            "Kryon runs Fabric and Vanilla packs"
+                    )
 
-                val loaderNeeded = summary.requiredLoader == "fabric-loader"
-                val loaderMismatch = loaderNeeded && instance.modLoader != ModLoader.FABRIC
-                val base = when {
-                    summary.failed.isEmpty() && summary.installedFiles > 0 ->
-                        "${summary.packName} installed — ${summary.installedFiles} files."
-                    summary.failed.isEmpty() ->
-                        "${summary.packName}: nothing new to install."
-                    else ->
-                        "${summary.packName}: ${summary.failed.size} file(s) failed " +
-                            "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }})."
+                    val name = ProfileNaming.unique(packName, _uiState.value.instances.map { it.name })
+                    _uiState.update { it.copy(statusBanner = "Creating profile for $name...") }
+                    val instance = app.instanceManager.createInstance(
+                        name = name,
+                        minecraftVersion = mcVersion,
+                        modLoader = loader,
+                        settings = deviceInstanceSettings()
+                    )
+                    createdInstanceId = instance.id
+
+                    val summary = MrpackInstaller()
+                        .install(tmp, app.instanceManager.instanceDir(instance.id)) { done, total ->
+                            _installProgress.value = InstallProgress(
+                                "Installing pack files...", done, total.coerceAtLeast(1)
+                            )
+                        }
+
+                    val base = when {
+                        summary.failed.isEmpty() && summary.installedFiles > 0 ->
+                            "$name created — ${summary.installedFiles} files, Minecraft $mcVersion."
+                        summary.failed.isEmpty() ->
+                            "$name created, but the pack had no files to install."
+                        else ->
+                            "$name created with ${summary.failed.size} file(s) missing " +
+                                "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }}) — " +
+                                "the profile still launches."
+                    }
+                    _uiState.update {
+                        it.copy(instances = app.instanceManager.listInstances(), statusBanner = base)
+                    }
+                    selectInstance(instance.id)
+                } catch (err: Throwable) {
+                    // Roll the half-made profile back: an unbootable row in the list is worse
+                    // than no row at all, and the player can simply import again.
+                    createdInstanceId?.let { id -> runCatching { app.instanceManager.deleteInstance(id) } }
+                    _uiState.update {
+                        it.copy(statusBanner = "Pack import failed: ${err.message ?: "unreadable file"}")
+                    }
+                } finally {
+                    tmp.delete()
+                    _installProgress.value = null
+                    _uiState.update { it.copy(isBusyOperation = false) }
                 }
-                val loaderNote = if (loaderMismatch) {
-                    " This pack needs Fabric — this profile is ${instance.modLoader.displayName}; " +
-                        "create a Fabric profile to play it."
-                } else {
-                    ""
-                }
-                _uiState.update { it.copy(statusBanner = base + loaderNote) }
-            } catch (err: Throwable) {
-                _uiState.update {
-                    it.copy(statusBanner = "Pack import failed: ${err.message ?: "unreadable file"}")
-                }
-            } finally {
-                tmp.delete()
-                _installProgress.value = null
             }
         }
+    }
+
+    /** The `modrinth.index.json` inside a `.mrpack`, read without unpacking the whole file. */
+    private fun readPackIndex(packFile: File): MrpackIndex =
+        java.util.zip.ZipFile(packFile).use { zip ->
+            val entry = zip.getEntry(MrpackInstaller.INDEX_PATH)
+                ?: error("not a Modrinth pack (no modrinth.index.json inside)")
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString(
+                    MrpackIndex.serializer(),
+                    zip.getInputStream(entry).readBytes().decodeToString()
+                )
+        }
+
+    /**
+     * Defaults for a launcher-created profile, sized to this device.
+     *
+     * `InstanceSettings()` alone gives a modpack 1 GB of heap, which a content pack outgrows
+     * during the first world load; these are the same numbers the new-profile flow uses.
+     */
+    private fun deviceInstanceSettings(): InstanceSettings {
+        val plan = _uiState.value.optimizationPlan
+        return InstanceSettings(
+            maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
+            renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
+            resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
+            targetFpsCap = plan?.targetFpsCap ?: 260,
+            renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                plan?.tier ?: PerformanceTier.POTATO,
+                _uiState.value.deviceProfile?.totalRamMb
+            )
+        )
     }
 
     fun updateInstanceSfpew(enabled: Boolean) {
@@ -1587,7 +1652,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         statusBanner = if (ok) {
                             "Worlds restored from backup."
                         } else {
-                            "Restore failed — your current worlds were left untouched."
+                            // Say why: "restore failed" with no reason is the kind of dead end
+                            // this project keeps removing. The live worlds are untouched either
+                            // way, and lastRestoreError comes from the manager that refused.
+                            val why = app.worldBackupManager.lastRestoreError
+                            if (why.isNullOrBlank()) {
+                                "Restore failed — your current worlds were left untouched."
+                            } else {
+                                "Restore failed: $why — your current worlds were left untouched."
+                            }
                         }
                     )
                 }
@@ -3764,15 +3837,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // Read the pack index FIRST: it decides the new profile's
                     // Minecraft version and loader — the installer needs the
                     // instance to already exist.
-                    val index = java.util.zip.ZipFile(packFile).use { zip ->
-                        val entry = zip.getEntry("modrinth.index.json")
-                            ?: error("Not a Modrinth pack: missing modrinth.index.json")
-                        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                            .decodeFromString(
-                                MrpackIndex.serializer(),
-                                zip.getInputStream(entry).readBytes().decodeToString()
-                            )
-                    }
+                    val index = readPackIndex(packFile)
                     val mcVersion = index.dependencies["minecraft"]
                         ?.substringBefore('-')
                         ?.takeIf { it.isNotBlank() }
@@ -3793,23 +3858,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     _uiState.update { it.copy(statusBanner = "Creating profile for ${project.title}...") }
-                    // Same device-sized defaults as any other new profile; the bare
-                    // InstanceSettings() defaults give a modpack only 1 GB of heap.
-                    val plan = _uiState.value.optimizationPlan
+                    // Same device-sized defaults as any other profile the launcher creates.
                     val instance = app.instanceManager.createInstance(
                         name = project.title,
                         minecraftVersion = mcVersion,
                         modLoader = loader,
-                        settings = InstanceSettings(
-                            maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
-                            renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
-                            resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
-                            targetFpsCap = plan?.targetFpsCap ?: 260,
-                            renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
-                                plan?.tier ?: PerformanceTier.POTATO,
-                                _uiState.value.deviceProfile?.totalRamMb
-                            )
-                        )
+                        settings = deviceInstanceSettings()
                     )
                     createdInstanceId = instance.id
 

@@ -218,7 +218,8 @@ class MrpackInstaller(
     }
 
     companion object {
-        internal const val INDEX_PATH = "modrinth.index.json"
+        /** The open pack spec's index file name; public so callers can pre-read a pack. */
+        const val INDEX_PATH = "modrinth.index.json"
         internal const val OVERRIDES_PREFIX = "overrides/"
         internal const val ENV_UNSUPPORTED = "unsupported"
 

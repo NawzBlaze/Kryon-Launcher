@@ -64,7 +64,40 @@ the HUD, which is the thread a phone runs out of first.
 No frame rate is claimed for any of this. What is claimed is that the work is gone: fewer
 heap allocations per log line, fewer posts to the UI thread, no `fsync` inside a gesture.
 
-## 6. Less code, and none of it earning its place
+## 6. Importing a `.mrpack` file now builds the profile that fits it
+
+It used to install the pack into **whichever profile was selected**, then warn you if that
+profile's loader was wrong. The pack's mods landed in someone's vanilla world profile, and
+the fix was "go make a Fabric profile and import it again" — a dead end wearing a feature's
+clothes.
+
+Now the pack's own `modrinth.index.json` decides: its Minecraft version becomes the new
+profile's version, its loader becomes the profile's loader, and the pack installs into that.
+Importing twice gives you two profiles (`Cobbleverse`, `Cobbleverse (2)`) instead of a
+refusal, and a pack this launcher cannot run (Forge/NeoForge/Quilt) fails **before** a single
+file is written, with the loader it needs named. The Mod packs section no longer requires a
+profile to be selected first, and its buttons say what they do: *Browse mod packs*, *Create a
+profile*, *Import a pack file (.mrpack)*.
+
+## 7. A backup can no longer eat a world
+
+Three data-safety holes, all in the code that is supposed to be the last line of defence:
+
+| Hole | What could happen |
+|---|---|
+| backups were written straight to their final file name | a crash or full disk mid-write left a truncated `.zip` that looked like a real backup — and restoring it replaced the live world with half a world |
+| restore never checked that the archive contained anything | an empty or truncated archive "restored" by replacing every world with nothing |
+| backup archives carried no record of what they held | a single-world backup would have been restored as if it were an all-worlds one: its files dropped into `saves/` and every other world deleted |
+
+Now: a backup is written to a temporary file, read back, and only then moved into place with
+an atomic rename (a backup that cannot be verified is not a backup); restore refuses an
+archive with no files and leaves the live saves untouched; and every new backup starts with a
+`kryon-backup.json` manifest naming its kind (and the world, for single-world backups), so a
+single-world restore replaces **only that world's folder**. Older backups without a manifest
+are still restorable — they are treated as all-worlds, which is all this launcher ever made —
+and a failed restore now tells you why instead of saying "restore failed".
+
+## 8. Less code, and none of it earning its place
 
 Deleted: the entire unused native input path (256-slot C ring buffer + three JNI exports,
 110 lines that could never run), an unused enum, an unreferenced composable, a per-button
@@ -76,7 +109,7 @@ callers — a second hand-rolled JVM launcher, an EGL surface prober, RAM/CPU/ve
 getters, an env setter and a native-log pipe that was never started. The one thing left is
 the part that is actually used: pinning Minecraft's main thread to the SoC's big cluster.
 
-## 7. The boot screen's progress is now a tested model, not string matching in a UI file
+## 9. The boot screen's progress is now a tested model, not string matching in a UI file
 
 The boot bar decided which stage it was in by substring-matching the English stage text
 that `GameActivity` produces. Nothing tested that pair, so rewording one message would have
@@ -91,6 +124,8 @@ the activity emits, verbatim.
 | `core:model` | 98 passed, 0 failed, plus 4 new for `HudLabel` |
 | `core:instances` (`LevelDatCheatsTest`) | 10 passed, 0 failed |
 | `core:runtime` (`AbiUtilsTest`, `BootProgressTest`, `UiLogCoalescerTest`, `WorldJoinDetectorTest`) | 28 passed, 0 failed |
+| `core:instances` (`WorldBackupManagerTest`) | 12 passed, 0 failed (8 new: atomicity, empty/truncated archives, single-world restore, legacy zips) |
+| `core:model` (`ProfileNamingTest`, new) | 6 passed, 0 failed |
 | `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
 
 The `app` module cannot be built in this sandbox (no Android SDK, no Compose artifacts), so
