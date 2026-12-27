@@ -1409,6 +1409,7 @@ private fun BedrockKeyAction(
     }
 }
 
+@Composable
 private fun BedrockSquareAction(
     icon: ImageVector,
     label: String,
