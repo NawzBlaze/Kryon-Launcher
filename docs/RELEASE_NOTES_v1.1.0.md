@@ -27,10 +27,10 @@ fully current, and centralizes the in-game look.
 
 - **Animated tab transitions** — directional slide + fade between
   Play / Discover / Skins / Settings, respecting reduced animations.
-- **`HudPalette`** — all 159 hardcoded overlay colors (80 entries) in
-  the controls, HUD chrome, keyboard and boot overlay now live in one
-  palette file with unchanged values, so the in-game look can be retuned
-  in one place.
+- **`HudPalette`** — all hardcoded overlay colors in the controls, HUD
+  chrome, keyboard and boot overlay now live in one palette file with
+  unchanged values, so the in-game look can be retuned in one place. The
+  23 entries nothing referenced any more were deleted in this release.
 - Error-banner heuristic deduplicated.
 
 ## Performance (unchanged, verified)
@@ -48,3 +48,51 @@ are made here — field verification on device is still the gate
 - Runtime packs: Zalith 2.9.2, SHA-256-pinned, immutable commit.
 - 26.4 made Vulkan the default on desktop; the mobile tuner keeps the
   OpenGL backend override for 26.1+ so the chosen renderer is used.
+
+## In-game HUD editor, rebuilt
+
+The old editor was a status strip on top plus a sheet underneath: on a
+landscape phone that is ~60 % of the height gone, and the sheet covered
+the bottom third — where every control actually lives.
+
+- **A rail and one inspector.** Six icon buttons (Done, Undo, Redo,
+  Element, Feel, Presets) live in a vertical rail; the inspector opens
+  beside it and shows one job at a time. Tapping the active pane collapses
+  the inspector, leaving the whole HUD visible for placing controls.
+- **Docked opposite what you are editing.** Edit the attack cluster and
+  the panel goes left; edit the move pad and it goes right. The control
+  you are adjusting is never behind the panel. It re-docks only when a
+  pane opens, so it cannot jump under your thumb mid-edit.
+- **Undo and redo.** Every edit — a drag, a slider, a preset — is
+  reversible, 40 steps deep. A whole drag collapses into one undo step
+  instead of forty, and a spent Undo dims instead of doing nothing.
+- **Reset that resets the right thing.** "Reset this control" drops its
+  override; "Reset all controls" moves controls back but keeps look
+  sensitivity, deadzone, sneak/sprint mode and keyboard scale. The old
+  reset silently replaced the entire config, wiping settings nobody asked
+  to lose.
+- **Distance that means something.** Snapping was 8 *pixels* (≈2.7 dp on
+  a 3× phone — a grid you cannot feel) and nudging was 6 px in one place
+  and 8 px in another. Both are dp now, and the position readout is in dp.
+- **Drag anywhere.** With a control selected, dragging empty space moves
+  it, so you no longer have to hit a small button precisely.
+
+## About, licences and housekeeping
+
+- **About & licences** (Settings → Developer & Credits): version, build,
+  package, architectures, supported Minecraft versions, Java targets,
+  engine version, credits, and all 23 third-party components with their
+  licences and source links — the GPL-3.0 notice this app owes its users.
+- **Text no longer clips at large font scales.** The primary action button
+  pinned a fixed 52 dp height around its label; it now uses a floor, so it
+  grows with the system font.
+- **Dead code removed** — retired boot-stage/tip tables, an unused HUD
+  slot helper duplicated by the layout model, ~90 unused imports, 23
+  unused palette entries, the unused CPS state, two unused strings, and
+  the unused spacing/motion tokens.
+- **Conflicting JVM flag fixed.** The potato profile appended
+  `-XX:SurvivorRatio=8` after the G1 profile had already set
+  `SurvivorRatio=32`; the JVM silently took the last value and cancelled
+  the young-gen tuning. Only the SerialGC path states it now.
+- **Lint gate.** `lint {}` is configured for the app module and CI runs
+  `:app:lintDebug`, publishing the report on every build.

@@ -48,7 +48,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -318,7 +317,3 @@ fun KryonEmptyState(
         }
     }
 }
-
-/** Hairline used between chrome and content, so the split reads as a seam. */
-@Composable
-fun kryonHairlineColor(): Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)

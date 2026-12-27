@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.model.HudGeometry
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
 import kotlin.math.abs
@@ -266,9 +267,36 @@ fun BedrockControlsOverlay(
     // (near) its original spot — the "HUD positions never change" bug.
     // rememberUpdatedState keeps the live values flowing in; this is the same
     // pattern already used for currentSneakLocked/currentLocked below.
+    // Snapping is a physical distance, so it has to be converted with the real
+    // density: the old code snapped to an absolute 8 *pixels*, which is 2.7 dp on a
+    // 3x phone (a grid you cannot feel) and 8 dp on a 1x tablet (a grid that fights
+    // you). HudGeometry.GRID_DP is 8 dp on every device.
+    val overlayDensity = LocalDensity.current.density
     val currentLayoutConfig by rememberUpdatedState(layoutConfig)
     val currentOnUpdateLayout by rememberUpdatedState(onUpdateLayout)
     val currentSelectedHotbarSlot by rememberUpdatedState(selectedHotbarSlot)
+
+    /**
+     * Moves [id] by a drag delta, snapped in dp. Shared by the control's own drag and
+     * by the empty-space drag below so both obey exactly the same rules.
+     */
+    fun moveHudSlotBy(id: String, deltaX: Float, deltaY: Float) {
+        val cur = currentLayoutConfig.slotFor(id)
+        var nextX = cur.offsetX + deltaX
+        var nextY = cur.offsetY + deltaY
+        if (currentLayoutConfig.snapToGrid) {
+            // Absolute multiples, not deltas: every control lands on the same grid, so
+            // a hand-built cluster lines up instead of sitting a couple of dp apart.
+            nextX = HudGeometry.snapToGrid(nextX, HudGeometry.GRID_DP, overlayDensity)
+            nextY = HudGeometry.snapToGrid(nextY, HudGeometry.GRID_DP, overlayDensity)
+        }
+        currentOnUpdateLayout(
+            currentLayoutConfig.copy(
+                buttonSlots = currentLayoutConfig.buttonSlots +
+                    (id to cur.copy(offsetX = nextX, offsetY = nextY))
+            )
+        )
+    }
 
     fun hudDragModifier(id: String): Modifier = if (editMode) {
         Modifier
@@ -280,29 +308,25 @@ fun BedrockControlsOverlay(
             .pointerInput("drag_$id") {
                 detectDragGestures(
                     onDragStart = { onSelectHudId(id) },
-                    onDrag = { _, dragAmount ->
-                        val cur = currentLayoutConfig.slotFor(id)
-                        var nextX = cur.offsetX + dragAmount.x
-                        var nextY = cur.offsetY + dragAmount.y
-                        if (currentLayoutConfig.snapToGrid) {
-                            //8 px grid: positions snap to absolute multiples so
-                            // elements line up with each other while dragging.
-                            nextX = (nextX / 8f).roundToInt() * 8f
-                            nextY = (nextY / 8f).roundToInt() * 8f
-                        }
-                        val updated = cur.copy(offsetX = nextX, offsetY = nextY)
-                        currentOnUpdateLayout(
-                            currentLayoutConfig.copy(
-                                buttonSlots = currentLayoutConfig.buttonSlots + (id to updated)
-                            )
-                        )
-                    }
+                    onDrag = { _, dragAmount -> moveHudSlotBy(id, dragAmount.x, dragAmount.y) }
                 )
             }
             .clickable { onSelectHudId(id) }
     } else Modifier
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // In edit mode a drag that starts on empty space moves the SELECTED control. The
+    // HUD buttons are 40-56 dp targets; hunting for the exact one you meant, on a
+    // screen full of them, is most of what made placement feel fiddly. Controls keep
+    // their own drag handlers, so dragging a control still moves that control.
+    val emptySpaceDrag = if (editMode) {
+        Modifier.pointerInput("hudEditSurface") {
+            detectDragGestures { _, dragAmount -> moveHudSlotBy(selectedHudId, dragAmount.x, dragAmount.y) }
+        }
+    } else {
+        Modifier
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().then(emptySpaceDrag)) {
         val overlayWidthDp = maxWidth
         val overlayHeightDp = maxHeight
         val density = LocalDensity.current

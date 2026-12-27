@@ -5,7 +5,8 @@ import android.opengl.EGL14
 import android.opengl.GLES20
 import android.os.Build
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
 /**
@@ -42,7 +43,18 @@ object GpuProbe {
 
     private const val FILE_NAME = "gpu_probe.json"
     private const val PROBE_DEADLINE_MS = 2_000L
-    private val probeArmed = AtomicBoolean(false)
+
+    /**
+     * How long [awaitResult] waits for the one-shot probe: the probe's own 2 s
+     * deadline plus a second of slack for thread start-up and file I/O.
+     */
+    const val AWAIT_TIMEOUT_MS = 3_000L
+
+    private val probeLock = Any()
+
+    /** Completed once the in-flight probe has finished, whether it stored a result or not. */
+    @Volatile
+    private var probeCompletion: CountDownLatch? = null
 
     /**
      * Returns the fresh cached probe (fingerprint match) or null, and arms a
@@ -51,17 +63,60 @@ object GpuProbe {
      */
     fun obtain(context: Context): Result? {
         val appContext = context.applicationContext
-        val cached = readCache(appContext)
-        if (cached != null && cached.fingerprint == Build.FINGERPRINT) {
-            return cached
-        }
-        if (probeArmed.compareAndSet(false, true)) {
-            Thread({
-                runCatching { probeAndStore(appContext) }
-                    .onFailure { android.util.Log.d("KryonGpuProbe", "probe failed: ${it.message}") }
-            }, "KryonGpuProbe").apply { isDaemon = true }.start()
-        }
+        readFresh(appContext)?.let { return it }
+        startProbe(appContext)
         return null
+    }
+
+    /**
+     * Blocking counterpart of [obtain], for the one caller that cannot proceed on a
+     * guess: the launch plan.
+     *
+     * The probe is asynchronous, so on a cold install (or right after an OTA) the
+     * first [obtain] returns null and `DeviceProfile.gpuGlEsVersion` stays 0, which
+     * leaves the renderer gate inactive. That let a GLES-2-class phone be handed
+     * MobileGlues on its very first launch — a black screen or a driver crash that
+     * "fixed itself" on the second start, once the probe had written its cache.
+     * Waiting here (bounded by [timeoutMs]) means the first plan is built from
+     * measured hardware instead of a guess.
+     *
+     * Never call this from the main thread: it blocks for up to [timeoutMs].
+     * Returns the fresh result, or null when the probe could not produce one in
+     * time (the caller then falls back to the SoC hints, as before).
+     */
+    fun awaitResult(context: Context, timeoutMs: Long = AWAIT_TIMEOUT_MS): Result? {
+        val appContext = context.applicationContext
+        readFresh(appContext)?.let { return it }
+        val latch = startProbe(appContext)
+        runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+        return readFresh(appContext)
+    }
+
+    /** Cached result that belongs to this exact device build (OTA invalidates it). */
+    private fun readFresh(context: Context): Result? =
+        readCache(context)?.takeIf { it.fingerprint == Build.FINGERPRINT }
+
+    /**
+     * Starts the one-shot probe if it has not run yet and returns the latch that
+     * completes when it does. A second caller gets the same latch instead of
+     * starting a competing EGL context (two probes at once is a real crash risk on
+     * broken drivers).
+     */
+    private fun startProbe(appContext: Context): CountDownLatch {
+        synchronized(probeLock) {
+            probeCompletion?.let { return it }
+            val latch = CountDownLatch(1)
+            probeCompletion = latch
+            Thread({
+                try {
+                    runCatching { probeAndStore(appContext) }
+                        .onFailure { android.util.Log.d("KryonGpuProbe", "probe failed: ${it.message}") }
+                } finally {
+                    latch.countDown()
+                }
+            }, "KryonGpuProbe").apply { isDaemon = true }.start()
+            return latch
+        }
     }
 
     fun readCache(context: Context): Result? = runCatching {

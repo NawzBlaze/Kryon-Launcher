@@ -21,6 +21,30 @@ val releaseKeyAlias = System.getenv("KRYON_KEY_ALIAS")
     ?: keystoreProperties.getProperty("keyAlias")
 val releaseKeyPassword = System.getenv("KRYON_KEY_PASSWORD")
     ?: keystoreProperties.getProperty("keyPassword")
+/**
+ * Version numbers are read out of `KryonVersion.kt` instead of being typed here as well.
+ * A regex over a source file is crude, but the alternative — two hand-maintained copies —
+ * is exactly the drift that let an APK claim one version while the User-Agent core
+ * modules send claimed another.
+ */
+val kryonVersionSource = rootProject.file(
+    "core/model/src/main/kotlin/com/kryon/launcher/core/model/KryonVersion.kt"
+)
+require(kryonVersionSource.isFile) { "KryonVersion.kt not found at $kryonVersionSource" }
+val kryonVersionText = kryonVersionSource.readText()
+
+fun kryonVersionField(name: String): String {
+    val pattern = Regex("const val " + name + " = \"([^\"]+)\"")
+    val match = pattern.find(kryonVersionText)
+    requireNotNull(match) { "KryonVersion.$name is missing from KryonVersion.kt" }
+    return match.groupValues[1]
+}
+
+val kryonVersionName: String = kryonVersionField("VERSION_NAME")
+val kryonVersionCode: Int = Regex("const val VERSION_CODE = (\\d+)")
+    .find(kryonVersionText)?.groupValues?.get(1)?.toInt()
+    ?: error("KryonVersion.VERSION_CODE is missing from KryonVersion.kt")
+
 val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
@@ -35,8 +59,11 @@ android {
         applicationId = "com.kryon.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 124
-        versionName = "1.0.24"
+        // One source of truth for the version (see KryonVersion): the APK metadata, the
+        // User-Agent core modules send, and the release workflow's marker check all
+        // read the same two constants.
+        versionCode = kryonVersionCode
+        versionName = kryonVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -98,6 +125,22 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+
+    // Lint is the cheapest source of real Android bugs (NewApi on minSdk 26, missing
+    // permissions, unused resources, broken Parcelables) and until now it was never
+    // run. It stays blocking for release builds — the artefact users install — while
+    // CI runs it in advisory mode until the first report comes back clean.
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        checkTestSources = true
+        // Version-bump advice is not a defect; dependency upgrades are a deliberate,
+        // separate change (see the toolchain finding in docs/PRODUCTION_READINESS.md).
+        disable += listOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
+        textReport = true
+        htmlReport = true
+        xmlReport = true
     }
 }
 

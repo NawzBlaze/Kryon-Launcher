@@ -2,12 +2,38 @@ package com.kryon.launcher.core.performance
 
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.GpuVendor
+import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.OptimizationPlan
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
 
 object PotatoOptimizer {
+
+    /**
+     * Supported builds to fall back to, newest first, when the tier's preferred
+     * version needs more heap than this device can actually be given.
+     *
+     * Every entry is 1.13+ (LWJGL 3, the only path the engine pack ships) and the
+     * ladder stops at 1.16.5: the oldest line with a real optimization story
+     * (Sodium/Fabric support) and the community standard for low-end phones.
+     * Recommending anything older would trade "this may be tight" for "there are
+     * no performance mods for it".
+     */
+    private val VERSION_LADDER = listOf(
+        "1.21.1", "1.20.4", "1.19.4", "1.18.2", "1.16.5"
+    )
+
+    /**
+     * How much of a version's memory floor this plan must be able to meet before
+     * that version is worth recommending.
+     *
+     * Deliberately the same 0.65 that `LaunchViability` uses to refuse a launch:
+     * a suggestion must never be something the launcher's own memory verdict will
+     * veto. A strict `floor <= heap` rule would downgrade a healthy 4 GB phone
+     * (1382 MB planned vs. 1.21.4's 1400 MB floor) for a rounding error.
+     */
+    private const val VERSION_FIT_RATIO = 0.65f
 
     fun buildPlan(
         device: DeviceProfile,
@@ -82,6 +108,44 @@ object PotatoOptimizer {
         "mali-g51", "mali-g52"
     )
 
+    /**
+     * The newest supported version whose [MinecraftVersion.recommendedHeapFloorMb]
+     * this plan can actually meet — using the heap that is really going to be
+     * passed to the JVM, after the 32-bit ceiling, the live free-RAM budget and the
+     * renderer's native reserve have all had their say.
+     *
+     * The tier's preferred build wins when it fits. Otherwise the suggestion walks
+     * [VERSION_LADDER] down to the first build that does, so a low-end phone is
+     * never pointed at a version the launcher would then refuse to launch: on a
+     * 2 GB phone the plan is ~512 MB, 1.21.x wants ~1400 MB, and "1.21.1" used to
+     * be recommended anyway — leaving the player with a veto dialog or a JVM that
+     * died before the title screen. If nothing in the ladder fits, the lightest
+     * supported build is returned and the memory verdict explains the rest.
+     */
+    internal fun suggestVersionFor(tier: PerformanceTier, heapMb: Int): String {
+        val preferred = when (tier) {
+            PerformanceTier.POTATO, PerformanceTier.LOW -> "1.21.1"
+            PerformanceTier.BALANCED, PerformanceTier.HIGH -> "1.21.4"
+        }
+        if (fitsWithinHeap(preferred, heapMb)) return preferred
+        val preferredVersion = MinecraftVersion.parseOrNull(preferred)
+        return VERSION_LADDER.firstOrNull { candidate ->
+            val parsed = MinecraftVersion.parseOrNull(candidate) ?: return@firstOrNull false
+            fitsWithinHeap(candidate, heapMb) && (preferredVersion == null || parsed <= preferredVersion)
+        } ?: VERSION_LADDER.last()
+    }
+
+    /**
+     * Whether [heapMb] is enough to start this build at all, by the same ratio the
+     * launch veto uses. Kept in sync with `LaunchViability.BLOCK_RATIO` (that lives
+     * in `:core:runtime`, which this module cannot depend on); the cross-module
+     * test in `LaunchViabilityTest` fails if the two ever drift apart.
+     */
+    private fun fitsWithinHeap(version: String, heapMb: Int): Boolean {
+        val floor = MinecraftVersion.parseOrNull(version)?.recommendedHeapFloorMb ?: return false
+        return heapMb >= floor * VERSION_FIT_RATIO
+    }
+
     fun buildPlanForTier(
         device: DeviceProfile,
         tier: PerformanceTier,
@@ -126,9 +190,18 @@ object PotatoOptimizer {
             // P2 GPU probe: a measured GLES < 3.1 stack cannot host the
             // core-profile backends (MobileGlues' EGL contract needs 3.1+) —
             // route to the GL4ES compatibility wrapper regardless of tier.
-            // 0 = probe not run yet → rule inactive, zero behavior change
-            // until the device has actually been probed.
+            // 0 = probe not run yet (the launch path now waits for it via
+            // GpuProbe.awaitResult), so this rule only fires on a real measurement.
             device.gpuGlEsVersion in 1..30 -> RendererBackend.GL4ES
+            // No probe result (0) AND no vendor could be resolved from the SoC
+            // hints: this launcher knows nothing about the GL stack. MobileGlues
+            // needs GLES 3.1+ to create its context, and picking it blind is how a
+            // first launch ends on a black screen that "fixes itself" after a
+            // restart (by then the one-shot probe has written gpu_probe.json).
+            // GL4ES runs on every driver, and RendererAutoPick can still A/B it up
+            // to the modern backend once the probe lands.
+            device.gpuGlEsVersion == 0 && device.gpuVendor == GpuVendor.UNKNOWN ->
+                RendererBackend.GL4ES
             device.gpuVendor == GpuVendor.POWERVR -> RendererBackend.GL4ES
             // Mali on the weak tiers: GL4ES has well-known Mali quirks and MobileGlues
             // costs more than it wins below Balanced. NG-GL4ES reports GL 3.1 over the
@@ -222,22 +295,26 @@ object PotatoOptimizer {
         // mid-end phones (e.g. a Vivo V2031 in Potato) well below their real peak.
         val fpsCap = 260
 
-        // Recommended starting version, per tier.
+        // Recommended starting version, per tier — filtered by what this device can
+        // actually be given.
         //
         // 1.16.5 and 1.20.1 used to be the Potato/Low suggestions because they are
         // cheap to run. They are also years behind: the interface, the world
         // generation, the mod ecosystem and every screenshot the player sees online
         // are 1.21.x. Getting dropped into an old build reads as "this launcher is
-        // broken", not as "this is optimised for my phone". The floor is now 1.21.1
-        // for the weak tiers and 1.21.4 for the strong ones; the render distance,
-        // scale and heap still do the performance work, and the player can pick any
-        // version from the list.
-        val suggestedMc = when (tier) {
-            PerformanceTier.POTATO -> "1.21.1"
-            PerformanceTier.LOW -> "1.21.1"
-            PerformanceTier.BALANCED -> "1.21.4"
-            PerformanceTier.HIGH -> "1.21.4"
-        }
+        // broken", not as "this is optimised for my phone". The floor is 1.21.1 for
+        // the weak tiers and 1.21.4 for the strong ones.
+        //
+        // But recommending a version the phone cannot host is worse than
+        // recommending an older one: a 2 GB phone plans to a 448-512 MB heap, and
+        // 1.21.x needs ~1400 MB. It used to be told "1.21.1", then refused by
+        // LaunchViability (or, with "start anyway", killed by the JVM before the
+        // title screen) — which reads as "the launcher won't launch anything".
+        // The suggestion now walks down [VERSION_LADDER] until the build fits the
+        // heap in this very plan, so Play starts something that can actually boot.
+        // The render distance, scale and heap still do the performance work, and
+        // the player can pick any version from the list.
+        val suggestedMc = suggestVersionFor(tier, finalHeapMb)
 
         val jvmArgs = buildJvmArgs(
             heapMb = finalHeapMb,
@@ -292,7 +369,15 @@ object PotatoOptimizer {
             enableReducedLauncherAnimations = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW,
             jvmArgs = jvmArgs,
             tips = tips,
+            // Potato keeps a deeper DRS floor than the legacy min(50, ceiling-10) = 40.
+            // On the weakest GPU class a 50% ceiling still blows the frame budget in
+            // dense terrain, and the floor is the only room dynamic resolution has to
+            // trade pixels for frames when the scene is heavy. 35% is the floor this
+            // project already trusts for weak Mali silicon (SocTuningDatabase), and the
+            // quality-first rule still holds: DRS only binds under proven load, and
+            // resolution is the first rung of the ladder.
             drsFloorPercent = socTuning?.drsFloorPercent
+                ?: if (tier == PerformanceTier.POTATO) 35 else null
         )
     }
 
@@ -331,20 +416,35 @@ object PotatoOptimizer {
             "-Xshare:auto",
             "-XX:-UsePerfData",
             "-XX:+ReduceSignalUsage",
-            "-XX:+ExitOnOutOfMemoryError",
             // Zalith parity: pin UTF-8 for the JVM and both streams so log
             // lines (and the boot screen's live output) never mojibake on
             // devices whose default charset is not UTF-8.
             "-Dfile.encoding=UTF-8",
             "-Dsun.stdout.encoding=UTF-8",
             "-Dsun.stderr.encoding=UTF-8",
-            "-XX:+UseFastUnorderedAccesses",
+            // (There used to be a "-XX:+UseFastUnorderedAccesses" here. It is not a
+            // HotSpot flag — IgnoreUnrecognizedVMOptions swallowed it silently — so
+            // it never did anything. Removed rather than left in as decoration.)
             // Minecraft and several mods call System.gc() expecting a best-effort hint, but on
             // Android's compact G1/SerialGC this triggers a full stop-the-world collection that
             // can stall the render loop for 50-200 ms. Disabling explicit GC lets the collector
             // decide when to run, eliminating the most common cause of mid-session frame spikes.
             "-XX:+DisableExplicitGC"
         )
+
+        // Heap-wall policy. Every tier used to exit the process on the first
+        // OutOfMemoryError. On Potato that is the opposite of helpful: its heap is
+        // 448-768 MB, so a heap failure is the *most likely* failure there, and
+        // ExitOnOutOfMemoryError turns it into "process died, exit code 1, no Java
+        // exception" — which the crash dialog can only report as an opaque native
+        // death. With the flag off, the OutOfMemoryError is thrown inside Minecraft,
+        // lands in the log, and CrashCauseClassifier reads it as OUT_OF_MEMORY so
+        // the player is told the instance ran out of heap. Balanced/High keep the
+        // hard exit: their heaps are large enough that a wall means something is
+        // genuinely wrong, and a limping JVM is worse than a clean restart.
+        val oomExitArgs =
+            if (tier == PerformanceTier.POTATO) emptyList()
+            else listOf("-XX:+ExitOnOutOfMemoryError")
 
         // GC by HEAP SIZE, not by tier. SerialGC's young collection copies the
         // whole eden — with the fixed1.4-2 GB heap that modern Minecraft needs
@@ -438,8 +538,8 @@ object PotatoOptimizer {
             )
         }
 
-        return when (tier) {
-            PerformanceTier.POTATO -> base + buildList {
+        val tierArgs: List<String> = when (tier) {
+            PerformanceTier.POTATO -> buildList {
                 if (serialGc) add("-XX:+UseSerialGC")
                 else if (heapMb <= 1024) addAll(g1TinyArgs())
                 else addAll(g1LeanArgs())
@@ -460,7 +560,12 @@ object PotatoOptimizer {
                 add("-XX:CICompilerCount=${compilerThreads(cpuCores)}")
                 add("-XX:MaxMetaspaceSize=256m")
                 add("-XX:MaxTenuringThreshold=15")
-                add("-XX:SurvivorRatio=8")
+                // g1TinyArgs()/g1LeanArgs() already set SurvivorRatio=32 for the G1
+                // tiers; appending 8 as well shipped two conflicting values on the
+                // same command line (the JVM silently takes the last one, which
+                // cancelled the young-gen tuning those flags exist for). Only the
+                // SerialGC path needs to state it.
+                if (serialGc) add("-XX:SurvivorRatio=8")
             }
             PerformanceTier.LOW -> {
                 val lowGcArgs = when {
@@ -479,7 +584,7 @@ object PotatoOptimizer {
                 val lowBase = lowGcArgs + listOf(
                     "-XX:MaxMetaspaceSize=320m"
                 )
-                base + lowBase + listOf(
+                lowBase + listOf(
                     "-XX:CICompilerCount=${compilerThreads(cpuCores)}",
                     "-XX:Tier3CompileThreshold=2000",
                     "-XX:Tier4InvocationThreshold=5000"
@@ -487,7 +592,7 @@ object PotatoOptimizer {
             }
             PerformanceTier.BALANCED, PerformanceTier.HIGH -> {
                 val gcThreads = (cpuCores / 2).coerceIn(2, 4)
-                base + listOf(
+                listOf(
                     "-XX:+UseG1GC",
                     "-XX:+ParallelRefProcEnabled",
                     "-XX:ParallelGCThreads=$gcThreads",
@@ -522,6 +627,8 @@ object PotatoOptimizer {
                 )
             }
         }
+        // Base flags first, then the tier's heap-wall policy, then the collector.
+        return base + oomExitArgs + tierArgs
     }
 
     /**

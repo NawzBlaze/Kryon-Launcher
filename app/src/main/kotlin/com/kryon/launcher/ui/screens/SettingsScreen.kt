@@ -105,6 +105,9 @@ fun SettingsScreen(
     // World import/export pickers — these live in Settings → Worlds (moved off the
     // Play hero card so every action has one sensible home).
     var worldImportTargetId by remember { mutableStateOf<String?>(null) }
+    // Reference material lives in a dialog, not a seventh tab: nobody should
+    // lose their place in Settings to read a version number.
+    var showAboutDialog by remember { mutableStateOf(false) }
     var worldExportTargetId by remember { mutableStateOf<String?>(null) }
     val worldImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -950,33 +953,17 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Text(
-                        text = "Created & Developed by Shahnawaz Hussain (NawzBlaze)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Built with Kotlin & Jetpack Compose. Powered by ZalithLauncher 2, PojavLauncher, GL4ES, MobileGlues, and authlib-injector (GPL-3.0).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = {
-                            val intent = android.content.Intent(
-                                android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://github.com/NawzBlaze/Kryon-Launcher")
-                            )
-                            runCatching { ctx.startActivity(intent) }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("GitHub · NawzBlaze/Kryon-Launcher")
-                    }
+                    // One entry, not four: the version chip above says which build this
+                    // is, and everything else (author, credits, licences, source link)
+                    // lives in the About dialog so the two can never disagree.
+                    AboutKryonRow(onOpen = { showAboutDialog = true })
                 }
             }
         }
+    }
+
+    if (showAboutDialog) {
+        AboutKryonDialog(onDismiss = { showAboutDialog = false })
     }
 
     pendingRemoveAccountId?.let { accId ->

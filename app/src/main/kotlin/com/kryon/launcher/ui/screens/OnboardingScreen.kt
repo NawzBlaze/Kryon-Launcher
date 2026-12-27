@@ -430,7 +430,11 @@ private fun VersionStep(
         )
         Spacer(Modifier.height(24.dp))
 
-        val versions = availableVersions.ifEmpty { listOf(selectedVersion) }
+        // Always offer the pre-selected version as a chip. The plan can now recommend
+        // a build the offline list does not carry (e.g. 1.18.2 on a 2 GB phone), and a
+        // selected version with no visible chip reads as a broken step. If the list is
+        // empty the selection is still the only choice.
+        val versions = (listOf(selectedVersion) + availableVersions).distinct()
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
