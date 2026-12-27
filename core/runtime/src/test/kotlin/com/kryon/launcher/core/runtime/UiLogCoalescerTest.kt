@@ -15,7 +15,9 @@ class UiLogCoalescerTest {
 
     @Test
     fun `a flood costs one delivery instead of one per line`() {
-        val coalescer = UiLogCoalescer()
+        // Sized for 1000 lines: the default 400-line bound would (correctly) drop the
+        // oldest, and that rule has its own test below.
+        val coalescer = UiLogCoalescer(maxPending = 1000)
         assertTrue("first line must post the drain", coalescer.offer("line 1"))
         repeat(999) { index ->
             assertFalse("line ${index + 2} must ride the pending drain", coalescer.offer("line ${index + 2}"))

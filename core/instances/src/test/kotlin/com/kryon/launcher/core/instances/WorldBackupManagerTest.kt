@@ -66,7 +66,12 @@ class WorldBackupManagerTest {
             while (entries.hasMoreElements()) result += entries.nextElement().name
             result
         }
-        assertEquals(setOf("MyWorld/level.dat", "MyWorld/playerdata/p.dat"), names.toSet())
+        // The archive carries its own manifest (audit A26) plus world files relative to
+        // saves/ — never absolute paths, and never the profile folder itself.
+        assertEquals(
+            setOf("kryon-backup.json", "MyWorld/level.dat", "MyWorld/playerdata/p.dat"),
+            names.toSet()
+        )
     }
 
     @Test
@@ -113,7 +118,7 @@ class WorldBackupManagerTest {
     fun `a truncated archive cannot wipe the worlds folder`() {
         val id = instanceWithWorld()
         val manager = WorldBackupManager(temp.root)
-        val truncated = File(temp.root, "inst1/backups/truncated.zip")
+        val truncated = File(temp.root, "inst1/backups/truncated.zip").apply { parentFile.mkdirs() }
         truncated.writeBytes(byteArrayOf(0x50, 0x4b, 0x03, 0x04, 0x00))
         assertFalse(manager.restoreBackup(id, "truncated.zip"))
         assertEquals("v1", File(temp.root, "inst1/saves/MyWorld/level.dat").readText())
@@ -172,7 +177,7 @@ class WorldBackupManagerTest {
     fun `a backup zip from before the manifest is treated as all-worlds`() {
         val id = instanceWithWorld()
         val manager = WorldBackupManager(temp.root)
-        val legacy = File(temp.root, "inst1/backups/all-worlds_1.zip")
+        val legacy = File(temp.root, "inst1/backups/all-worlds_1.zip").apply { parentFile.mkdirs() }
         ZipOutputStream(legacy.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("MyWorld/level.dat"))
             zip.write("legacy".toByteArray())

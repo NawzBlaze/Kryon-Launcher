@@ -134,6 +134,8 @@ class GuiScaleVanillaTest {
     fun `nonsense windows and options never crash the HUD`() {
         assertEquals(1, GuiScaleResolver.vanillaScale(0, 0, GuiScaleResolver.AUTO))
         assertEquals(1, GuiScaleResolver.vanillaScale(-720, 1600, 2))
-        assertEquals(1, GuiScaleResolver.vanillaScale(1600, 720, -3))
+        // A negative option is not a size the game can apply, so it is treated exactly
+        // like auto (0) — the HUD must land on the density the game will really draw at.
+        assertEquals(3, GuiScaleResolver.vanillaScale(1600, 720, -3))
     }
 }
