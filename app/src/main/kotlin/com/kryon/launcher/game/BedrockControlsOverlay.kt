@@ -1367,7 +1367,6 @@ private fun BedrockHoldAction(
     }
 }
 
-@Composable
 /**
  * A HUD button that presses one key and prints its name — "R", "M", "Voice".
  *
