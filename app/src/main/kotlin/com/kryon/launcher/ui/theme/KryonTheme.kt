@@ -1,9 +1,7 @@
 package com.kryon.launcher.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -15,7 +13,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
@@ -230,12 +227,9 @@ val LocalReducedAnimations = staticCompositionLocalOf { false }
  * rhythm without rewriting each one.
  */
 object KryonSpacing {
-    val xs = 4.dp
     val sm = 8.dp
     val md = 12.dp
     val lg = 16.dp
-    val xl = 22.dp
-    val xxl = 32.dp
     val screenGutter = 18.dp
 }
 
@@ -284,9 +278,7 @@ val KryonShapes = Shapes(
 data class KryonMotion(val reduced: Boolean = false) {
     val fastMillis: Int get() = if (reduced) 0 else 150
     val standardMillis: Int get() = if (reduced) 0 else 300
-    val slowMillis: Int get() = if (reduced) 0 else 450
     val easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-    val pressSpring = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
     fun <T> tween(durationMillis: Int = if (reduced) 0 else 300): TweenSpec<T> =
         // Fully qualified: the unqualified name would resolve to this member
         // and recurse forever.
@@ -294,16 +286,6 @@ data class KryonMotion(val reduced: Boolean = false) {
 }
 
 val LocalKryonMotion = staticCompositionLocalOf { KryonMotion() }
-
-/** Signature gradients: primary → secondary, used by heroes and accent bars. */
-object KryonGradients {
-    fun accent(colorScheme: ColorScheme): Brush = Brush.horizontalGradient(
-        listOf(colorScheme.primary, colorScheme.secondary)
-    )
-    fun hero(colorScheme: ColorScheme): Brush = Brush.linearGradient(
-        listOf(colorScheme.primaryContainer, colorScheme.secondaryContainer)
-    )
-}
 
 @Composable
 fun KryonTheme(

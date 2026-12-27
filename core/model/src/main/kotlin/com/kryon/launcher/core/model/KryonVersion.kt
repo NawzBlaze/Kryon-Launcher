@@ -1,14 +1,19 @@
 package com.kryon.launcher.core.model
 
 /**
- * Single source of truth for the launcher's own version string, used for
- * User-Agent headers and diagnostics. Keep in sync with `versionName` in
- * `app/build.gradle.kts` (core modules have no BuildConfig).
+ * The launcher's own version, and the only place it is written down.
  *
- * Bump together with the app versionCode and a new release marker file;
- * the release workflow only fires for a marker matching versionName.
+ * Core modules have no `BuildConfig`, so this object is the source: `app/build.gradle.kts`
+ * parses [VERSION_NAME] and [VERSION_CODE] out of this file at build time, and the release
+ * workflow reads [VERSION_NAME] to match a release marker. That direction matters — the
+ * version used to be typed in two places, so an APK could claim one version while the
+ * User-Agent core modules send claimed another.
+ *
+ * To release: bump both constants, add `.github/releases/v<name>.json` whose `version`
+ * matches [VERSION_NAME], and write `docs/RELEASE_NOTES_v<name>.md`. Nothing else.
  */
 object KryonVersion {
-    const val VERSION_NAME = "1.0.24"
+    const val VERSION_NAME = "1.1.0"
+    const val VERSION_CODE = 125
     const val USER_AGENT = "KryonLauncher/$VERSION_NAME"
 }

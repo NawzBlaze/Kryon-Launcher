@@ -7,40 +7,90 @@ import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PotatoOptimizerTest {
 
     @Test
-    fun `no tier recommends a version older than 1-21-1`() {
-        // 1.16.5 and 1.20.1 used to be the Potato/Low suggestions. They read as a
-        // broken launcher next to the 1.21.x screenshots everyone sees online, so the
-        // recommended starting version is now 1.21.1 at the floor.
-        val device = DeviceProfile(
-            deviceName = "Test Phone",
-            totalRamMb = 4096,
-            availableRamMb = 2048,
-            cpuCores = 8,
-            is64Bit = true,
-            primaryAbi = "arm64-v8a",
-            androidApiLevel = 31,
-            gpuVendor = GpuVendor.ADRENO,
-            gpuRendererName = "Adreno 618"
+    fun `suggested version always fits the heap the plan can actually hand out`() {
+        // The regression this guards: Potato/Low used to recommend a fixed "1.21.1"
+        // no matter what the device could be given. A 2 GB phone plans to ~448-512 MB,
+        // 1.21.x wants ~1400 MB, so the recommendation was a version LaunchViability
+        // then refused (or the JVM died on before the title screen). Every tier must
+        // now suggest something this very plan can start, on every device shape.
+        val devices = listOf(
+            DeviceProfile(
+                deviceName = "2GB 32-bit", totalRamMb = 2048, availableRamMb = 800,
+                cpuCores = 4, is64Bit = false, primaryAbi = "armeabi-v7a",
+                androidApiLevel = 29, gpuVendor = GpuVendor.UNKNOWN, gpuRendererName = "mt6762"
+            ),
+            DeviceProfile(
+                deviceName = "2GB 64-bit", totalRamMb = 2048, availableRamMb = 900,
+                cpuCores = 4, is64Bit = true, primaryAbi = "arm64-v8a",
+                androidApiLevel = 29, gpuVendor = GpuVendor.MALI, gpuRendererName = "mali-g52"
+            ),
+            DeviceProfile(
+                deviceName = "3GB", totalRamMb = 3072, availableRamMb = 1200,
+                cpuCores = 8, is64Bit = true, primaryAbi = "arm64-v8a",
+                androidApiLevel = 33, gpuVendor = GpuVendor.MALI, gpuRendererName = "ums9230 t606"
+            ),
+            DeviceProfile(
+                deviceName = "4GB", totalRamMb = 4096, availableRamMb = 2048,
+                cpuCores = 8, is64Bit = true, primaryAbi = "arm64-v8a",
+                androidApiLevel = 31, gpuVendor = GpuVendor.ADRENO, gpuRendererName = "Adreno 618"
+            ),
+            DeviceProfile(
+                deviceName = "8GB flagship", totalRamMb = 8192, availableRamMb = 5000,
+                cpuCores = 8, is64Bit = true, primaryAbi = "arm64-v8a",
+                androidApiLevel = 34, gpuVendor = GpuVendor.ADRENO, gpuRendererName = "Adreno 740"
+            )
         )
-        PerformanceTier.entries.forEach { tier ->
-            val plan = PotatoOptimizer.buildPlanForTier(device, tier)
-            val suggested = com.kryon.launcher.core.model.MinecraftVersion.parseOrNull(plan.suggestedMcVersion)
-            val floor = com.kryon.launcher.core.model.MinecraftVersion.parse("1.21.1")
-            assertTrue(
-                "${tier.name} must suggest a parseable version, got ${plan.suggestedMcVersion}",
-                suggested != null
-            )
-            assertTrue(
-                "${tier.name} suggests ${plan.suggestedMcVersion}, which is older than 1.21.1",
-                suggested!!.compareTo(floor) >= 0
-            )
+        val fitRatio = 0.65f
+        devices.forEach { device ->
+            PerformanceTier.entries.forEach { tier ->
+                val plan = PotatoOptimizer.buildPlanForTier(device, tier)
+                val suggested = com.kryon.launcher.core.model.MinecraftVersion
+                    .parseOrNull(plan.suggestedMcVersion)
+                assertTrue(
+                    "${device.deviceName}/${tier.name} must suggest a parseable version, " +
+                        "got ${plan.suggestedMcVersion}",
+                    suggested != null
+                )
+                val floor = suggested!!.recommendedHeapFloorMb
+                val heap = plan.recommendedMaxMemoryMb
+                assertTrue(
+                    "${device.deviceName}/${tier.name} suggests ${plan.suggestedMcVersion} " +
+                        "(needs $floor MB) with a $heap MB heap — the launcher's own memory " +
+                        "verdict would refuse this launch",
+                    heap >= (floor * fitRatio).toInt()
+                )
+            }
         }
+    }
+
+    @Test
+    fun `capable devices still get a modern suggested version`() {
+        // The fit filter must not quietly downgrade phones that can run current builds:
+        // a healthy 4 GB Balanced plan can land a few MB under 1.21.4's 1400 MB floor,
+        // which is a rounding error, not a reason to recommend an older game.
+        assertEquals("1.21.4", PotatoOptimizer.suggestVersionFor(PerformanceTier.BALANCED, 1382))
+        assertEquals("1.21.4", PotatoOptimizer.suggestVersionFor(PerformanceTier.HIGH, 2560))
+        assertEquals("1.21.1", PotatoOptimizer.suggestVersionFor(PerformanceTier.POTATO, 1400))
+    }
+
+    @Test
+    fun `weak heaps walk the ladder down instead of recommending an unlaunchable build`() {
+        // 2 GB phone, 32-bit: the live budget leaves ~448 MB.
+        assertEquals("1.16.5", PotatoOptimizer.suggestVersionFor(PerformanceTier.POTATO, 448))
+        // 2 GB phone, 64-bit: ~512 MB, which can host 1.18.2 but not 1.21.x.
+        assertEquals("1.18.2", PotatoOptimizer.suggestVersionFor(PerformanceTier.POTATO, 512))
+        // 3 GB phone, Low tier: 768 MB fits 1.20.4.
+        assertEquals("1.20.4", PotatoOptimizer.suggestVersionFor(PerformanceTier.LOW, 768))
+        // Nothing in the ladder fits a 384 MB budget: return the lightest build and let
+        // LaunchViability explain the numbers rather than suggesting something newer.
+        assertEquals("1.16.5", PotatoOptimizer.suggestVersionFor(PerformanceTier.POTATO, 384))
     }
 
     @Test
@@ -93,10 +143,14 @@ class PotatoOptimizerTest {
         assertFalse(plan.jvmArgs.any { it.startsWith("-XX:MaxHeapFreeRatio") })
         assertTrue(plan.jvmArgs.contains("-XX:MaxMetaspaceSize=256m"))
         assertTrue(plan.jvmArgs.none { it.contains("AlwaysPreTouch") })
-        // New: explicit-GC disable + tenuring/survivor tuning for SerialGC.
+        // Explicit-GC disable + tenuring tuning; the survivor ratio comes from the G1
+        // profile this device selects (tiny-G1), and must appear exactly once.
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
-        assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
+        assertEquals(
+            listOf("-XX:SurvivorRatio=32"),
+            plan.jvmArgs.filter { it.startsWith("-XX:SurvivorRatio") }
+        )
     }
 
     @Test
@@ -733,11 +787,169 @@ class PotatoOptimizerTest {
 
         val plan = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.POTATO, ModLoader.FABRIC)
 
-        // 64-bit tiny heap → tiny G1; potato keeps tenuring/survivor tuning
-        // (harmless under G1, essential on the 32-bit Serial path).
+        // 64-bit tiny heap → tiny G1, which sets SurvivorRatio=32 as part of the G1
+        // shape. Adding a second, different value on top (the old behaviour) meant the
+        // JVM silently took the last one and cancelled the tuning above it.
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
         assertTrue(plan.jvmArgs.contains("-XX:MaxTenuringThreshold=15"))
-        assertTrue(plan.jvmArgs.contains("-XX:SurvivorRatio=8"))
+        assertEquals(
+            listOf("-XX:SurvivorRatio=32"),
+            plan.jvmArgs.filter { it.startsWith("-XX:SurvivorRatio") }
+        )
         assertTrue(plan.jvmArgs.contains("-XX:+DisableExplicitGC"))
+
+        // The 32-bit sibling takes SerialGC, which is where SurvivorRatio=8 belongs.
+        val serial = PotatoOptimizer.buildPlanForTier(
+            phone.copy(is64Bit = false, primaryAbi = "armeabi-v7a", totalRamMb = 2048),
+            PerformanceTier.POTATO,
+            ModLoader.FABRIC
+        )
+        assertTrue(serial.jvmArgs.contains("-XX:+UseSerialGC"))
+        assertEquals(
+            listOf("-XX:SurvivorRatio=8"),
+            serial.jvmArgs.filter { it.startsWith("-XX:SurvivorRatio") }
+        )
+    }
+
+    @Test
+    fun `no tier ever passes the same -XX flag twice`() {
+        // A duplicate flag does not fail: the JVM takes the last value and the earlier
+        // tuning is silently cancelled. The potato profile shipped exactly that
+        // (SurvivorRatio=32 from the G1 block, then 8), so this walks every tier on
+        // both word sizes and fails on any repeated -XX name.
+        val devices = listOf(
+            DeviceProfile(
+                deviceName = "2 GB 64-bit",
+                totalRamMb = 2048, availableRamMb = 900, cpuCores = 4, is64Bit = true,
+                primaryAbi = "arm64-v8a", androidApiLevel = 29,
+                gpuVendor = GpuVendor.POWERVR, gpuRendererName = "mt6762"
+            ),
+            DeviceProfile(
+                deviceName = "2 GB 32-bit",
+                totalRamMb = 2048, availableRamMb = 700, cpuCores = 4, is64Bit = false,
+                primaryAbi = "armeabi-v7a", androidApiLevel = 29,
+                gpuVendor = GpuVendor.POWERVR, gpuRendererName = "mt6762"
+            ),
+            DeviceProfile(
+                deviceName = "4 GB mid",
+                totalRamMb = 4096, availableRamMb = 2400, cpuCores = 8, is64Bit = true,
+                primaryAbi = "arm64-v8a", androidApiLevel = 33,
+                gpuVendor = GpuVendor.ADRENO, gpuRendererName = "Adreno (TM) 610"
+            ),
+            DeviceProfile(
+                deviceName = "8 GB flagship",
+                totalRamMb = 8192, availableRamMb = 5200, cpuCores = 8, is64Bit = true,
+                primaryAbi = "arm64-v8a", androidApiLevel = 34,
+                gpuVendor = GpuVendor.ADRENO, gpuRendererName = "Adreno (TM) 730"
+            )
+        )
+        for (device in devices) {
+            for (tier in PerformanceTier.entries) {
+                val plan = PotatoOptimizer.buildPlanForTier(device, tier, ModLoader.FABRIC)
+                val flags = plan.jvmArgs.filter { it.startsWith("-XX:") }
+                    .map { it.substringBefore('=') }
+                val duplicated = flags.groupingBy { it }.eachCount().filterValues { it > 1 }
+                assertTrue(
+                    "${device.deviceName} / $tier passes the same flag twice: $duplicated",
+                    duplicated.isEmpty()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `unprobed device with no resolvable vendor gets the compatibility renderer`() {
+        // Cold install: the GPU probe has not written its cache yet, so
+        // gpuGlEsVersion is 0 and the "measured GLES < 3.1" gate is inactive. When the
+        // SoC hints also resolve no vendor there is nothing to route on, and MobileGlues
+        // (which needs GLES 3.1+ for its context) is a coin flip that lands on a black
+        // screen. GL4ES runs everywhere.
+        val unknown = DeviceProfile(
+            deviceName = "Unknown stack",
+            totalRamMb = 3072,
+            availableRamMb = 1500,
+            cpuCores = 8,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 33,
+            gpuVendor = GpuVendor.UNKNOWN,
+            gpuRendererName = ""
+        )
+        assertEquals(RendererBackend.GL4ES,
+            PotatoOptimizer.buildPlanForTier(unknown, PerformanceTier.BALANCED, ModLoader.FABRIC).recommendedRenderer)
+
+        // A probed stack keeps the modern backend even with the same hint, because the
+        // measurement is real (this is the state after GpuProbe.awaitResult).
+        assertEquals(RendererBackend.MOBILE_GLUES,
+            PotatoOptimizer.buildPlanForTier(unknown.copy(gpuGlEsVersion = 32), PerformanceTier.BALANCED, ModLoader.FABRIC).recommendedRenderer)
+    }
+
+    @Test
+    fun `potato tier keeps the JVM alive on a heap wall so OOM stays diagnosable`() {
+        // ExitOnOutOfMemoryError turns the most likely Potato failure into "process
+        // died, exit 1, no exception" — unclassifiable. With the flag off, Minecraft
+        // throws the OutOfMemoryError and CrashCauseClassifier can say OUT_OF_MEMORY.
+        val phone = DeviceProfile(
+            deviceName = "Potato Phone",
+            totalRamMb = 2048,
+            availableRamMb = 800,
+            cpuCores = 4,
+            is64Bit = false,
+            primaryAbi = "armeabi-v7a",
+            androidApiLevel = 29,
+            gpuVendor = GpuVendor.UNKNOWN,
+            gpuRendererName = "mt6762"
+        )
+        val potato = PotatoOptimizer.buildPlanForTier(phone, PerformanceTier.POTATO, ModLoader.FABRIC)
+        assertFalse(
+            "Potato must not hard-exit on OOM",
+            potato.jvmArgs.contains("-XX:+ExitOnOutOfMemoryError")
+        )
+        // Bigger tiers keep the clean exit: their heaps are large enough that a wall
+        // means something is genuinely wrong, and a limping JVM is worse.
+        PerformanceTier.entries
+            .filter { it != PerformanceTier.POTATO }
+            .forEach { tier ->
+                val args = PotatoOptimizer.buildPlanForTier(phone.copy(is64Bit = true), tier, ModLoader.FABRIC).jvmArgs
+                assertTrue("$tier should keep the hard OOM exit", args.contains("-XX:+ExitOnOutOfMemoryError"))
+            }
+    }
+
+    @Test
+    fun `potato tier keeps a deeper DRS floor for weak GPUs`() {
+        // With no SoC rule to override it, Potato gets the 35% floor this project
+        // already trusts for weak Mali silicon: at a 50% ceiling a weak GPU still blows
+        // the frame budget in dense terrain, and the floor is DRS's only room to trade
+        // pixels for frames. Higher tiers keep the legacy floor (quality-first).
+        val plain = DeviceProfile(
+            deviceName = "No SoC rule",
+            totalRamMb = 2048,
+            availableRamMb = 900,
+            cpuCores = 4,
+            is64Bit = true,
+            primaryAbi = "arm64-v8a",
+            androidApiLevel = 29,
+            gpuVendor = GpuVendor.POWERVR,
+            gpuRendererName = "unknown-gpu"
+        )
+        assertEquals(
+            35,
+            PotatoOptimizer.buildPlanForTier(plain, PerformanceTier.POTATO, ModLoader.FABRIC).drsFloorPercent
+        )
+        assertNull(
+            PotatoOptimizer.buildPlanForTier(plain, PerformanceTier.BALANCED, ModLoader.FABRIC).drsFloorPercent
+        )
+    }
+
+    @Test
+    fun `dead JVM flags are not shipped`() {
+        // UseFastUnorderedAccesses is not a HotSpot flag; IgnoreUnrecognizedVMOptions
+        // swallowed it silently, so it was pure decoration in every tier's arg list.
+        DeviceProfile().let { device ->
+            PerformanceTier.entries.forEach { tier ->
+                val args = PotatoOptimizer.buildPlanForTier(device, tier, ModLoader.FABRIC).jvmArgs
+                assertFalse("$tier ships a non-existent JVM flag", args.contains("-XX:+UseFastUnorderedAccesses"))
+            }
+        }
     }
 }

@@ -47,6 +47,7 @@ import com.kryon.launcher.core.modplatform.MrpackInstaller
 import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
+import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.modplatform.ModHealthScanner
 import com.kryon.launcher.core.modplatform.FabricModMetadataReader
@@ -63,6 +64,7 @@ import com.kryon.launcher.core.performance.SocTuningDatabase
 import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
+import com.kryon.launcher.core.runtime.RendererFallbackPolicy
 import com.kryon.launcher.core.runtime.LaunchViability
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.LaunchSpec
@@ -271,6 +273,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // KR-02: Remove any stale launch config left behind by a crashed/killed launcher session.
         runCatching { File(app.filesDir, "pending_launch.json").delete() }
         runCatching { File(app.filesDir, "pending_launch.json.tmp").delete() }
+        // GPU truth before the first plan is built. The one-shot probe is asynchronous,
+        // so on a cold install (or right after an OTA invalidates the cache) the first
+        // inspect() sees gpuGlEsVersion = 0 and the renderer gate in PotatoOptimizer is
+        // inactive — which is how a GLES-2-class phone ended up on MobileGlues on its
+        // very first launch and showed a black screen until the app was restarted. The
+        // wait is bounded (≤3 s) and only happens when there is no fresh cache; a probe
+        // that still cannot finish leaves the old SoC-hint routing exactly as it was.
+        withContext(Dispatchers.IO) { runCatching { GpuProbe.awaitResult(app) } }
         val device = DeviceProfiler.inspect(app)
         val savedTierName = prefs.getString("perf_tier", null)
         val savedTier = savedTierName?.let { name -> PerformanceTier.entries.find { it.name == name } }
@@ -2268,12 +2278,36 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     mod.fileName.contains("iris", ignoreCase = true)
                 )
         }
+        // Sodium/Iris translate desktop GL 3.3+, i.e. they only run on MobileGlues.
+        // Forcing MobileGlues for them is correct — EXCEPT when the GPU probe has
+        // proved this stack is below GLES 3.2, in which case MobileGlues cannot even
+        // create its context: a guaranteed death before the first frame. Worse, the
+        // renderer self-heal below is deliberately skipped whenever a GL3 mod is
+        // present, so that profile would crash on every single Play with no way out.
+        // When the measurement says the stack cannot host it, launch GL4ES and say why.
+        val launchProbe = runCatching { GpuProbe.readCache(app) }.getOrNull()
+        val gl3Hostable = launchProbe == null || RendererFallbackPolicy.isSupportedByProbe(
+            RendererBackend.MOBILE_GLUES,
+            launchProbe.esMajor,
+            launchProbe.esMinor
+        )
+        val forceGl3Renderer = hasGl3Mod && gl3Hostable
+        if (hasGl3Mod && !gl3Hostable) {
+            _uiState.update {
+                it.copy(
+                    statusBanner = "Sodium/Iris cannot run on this GPU (measured OpenGL ES " +
+                        "${launchProbe?.esMajor}.${launchProbe?.esMinor}, needs 3.2+). " +
+                        "Launching with GL4ES and without the GL 3.3 mods — disable Sodium or " +
+                        "use Minecraft 1.16.5 for the best speed on this phone."
+                )
+            }
+        }
         // P3 renderer A/B (renderer_ab.txt): flip_pending launches the B leg,
-        // done launches the measured winner. Applied ONLY when hasGl3Mod did
+        // done launches the measured winner. Applied ONLY when a GL3 mod did
         // not force MobileGlues — Sodium/Iris hard-require it and a performance
         // pick must never break the shader stack.
         val requestedRenderer = when {
-            hasGl3Mod -> RendererBackend.MOBILE_GLUES
+            forceGl3Renderer -> RendererBackend.MOBILE_GLUES
             else -> RendererAutoPick.effectiveRenderer(
                 dir,
                 if (instance.settings.renderer == RendererBackend.AUTO) {
@@ -2293,15 +2327,40 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val pendingFlip = prefs.getString("renderer_fallback_pending", "").orEmpty()
         val flipRenderer = if (
             pendingFlip.isNotEmpty() &&
-            !hasGl3Mod &&
+            !forceGl3Renderer &&
             pendingFlip.substringBefore('|') == instance.id &&
             pendingFlip.substringAfter('|', "") == requestedRenderer.id
         ) {
+            // DOWNWARD-ONLY, and remembered. This used to flip to "the other one":
+            // a GL4ES death — GL4ES is the safest backend in the pack — was answered
+            // with MobileGlues, which needs GLES 3.2+, so the next launch died the
+            // same way on exactly the weak phones that needed the wrapper. The policy
+            // only ever steps down the capability ladder and never retries a backend
+            // that already failed for this instance (see RendererFallbackPolicy).
+            val triedKey = "renderer_fallback_tried_${instance.id}"
+            val tried = prefs.getString(triedKey, "").orEmpty()
+                .split(',')
+                .mapNotNull { name -> RendererBackend.entries.firstOrNull { it.name == name.trim() } }
+                .toSet() + requestedRenderer
+            val flipProbe = runCatching { GpuProbe.readCache(app) }.getOrNull()
+            val next = RendererFallbackPolicy.nextAfter(
+                failed = requestedRenderer,
+                tried = tried,
+                probeEsMajor = flipProbe?.esMajor ?: 0,
+                probeEsMinor = flipProbe?.esMinor ?: 0
+            )
             prefs.edit()
                 .remove("renderer_fallback_pending")
-                .putString("renderer_fallback_done", instance.id)
+                .putString(triedKey, tried.joinToString(",") { it.name })
                 .apply()
-            if (requestedRenderer == RendererBackend.MOBILE_GLUES) RendererBackend.GL4ES else RendererBackend.MOBILE_GLUES
+            if (next == null) {
+                // Nothing safer left: say so instead of silently relaunching the
+                // backend that just died (the old behaviour re-armed every time).
+                _uiState.update {
+                    it.copy(statusBanner = RendererFallbackPolicy.exhaustedMessage(requestedRenderer))
+                }
+            }
+            next
         } else null
         val chosenRenderer = flipRenderer?.takeIf { app.rendererPackManager.findRendererLib(it) != null }
             ?: requestedRenderer
@@ -4027,8 +4086,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             } else if (!activeSession.isFile) {
                 // Checkpoint cleared = the last session reached its first frame, so the
                 // renderer choice proved itself: allow a future one-shot flip again and
-                // stop the safe-launch restriction.
-                prefs.edit().remove("renderer_fallback_done").remove(SAFE_LAUNCH_PENDING).apply()
+                // stop the safe-launch restriction. The fallback trial history is reset
+                // too — the backend that just rendered has earned a clean slate. Every
+                // instance's history is dropped: only one can have been running, and the
+                // checkpoint that names it is already gone here.
+                val cleared = prefs.edit()
+                    .remove("renderer_fallback_done")
+                    .remove(SAFE_LAUNCH_PENDING)
+                prefs.all.keys
+                    .filter { it.startsWith("renderer_fallback_tried_") }
+                    .forEach { cleared.remove(it) }
+                cleared.apply()
             }
 
             val legacyCrash = File(app.filesDir, "last_game_crash.txt")

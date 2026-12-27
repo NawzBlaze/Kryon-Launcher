@@ -98,6 +98,22 @@ jobs:
       - name: Build Release APK (unsigned check)
         run: ./gradlew assembleRelease --no-daemon
 
+      # Advisory lint gate (docs/PRODUCTION_READINESS.md, Wave 0). This module has
+      # never been linted, so the first report is an unknown baseline: run it, publish
+      # it, and do not block on it. Once a run comes back clean, delete
+      # `continue-on-error` and it becomes a real gate.
+      - name: Lint (advisory)
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:

@@ -64,8 +64,11 @@ jobs:
         id: marker
         run: |
           set -euo pipefail
-          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-          echo "versionName in app/build.gradle.kts: $VERSION"
+          # The version lives in exactly one place (core/model .../KryonVersion.kt);
+          # app/build.gradle.kts parses it from there, so this reads it from there too.
+          VERSION=$(grep -oP 'const val VERSION_NAME\s*=\s*"\K[^"]+' \
+            core/model/src/main/kotlin/com/kryon/launcher/core/model/KryonVersion.kt)
+          echo "KryonVersion.VERSION_NAME: $VERSION"
           marker=""
           for f in .github/releases/*.json; do
             [ -e "$f" ] || continue

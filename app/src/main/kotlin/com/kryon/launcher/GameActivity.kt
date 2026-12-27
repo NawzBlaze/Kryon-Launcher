@@ -27,74 +27,27 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ControlCamera
-import androidx.compose.material.icons.filled.DoubleArrow
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,29 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
-import com.kryon.launcher.core.model.HudButtonSlot
+import com.kryon.launcher.core.model.resetAllSlots
 import com.kryon.launcher.core.model.RendererBackend
-import com.kryon.launcher.core.model.ToggleMode
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.RendererAutoPick
@@ -168,8 +105,6 @@ import org.lwjgl.glfw.CallbackBridge
 import java.io.File
 import java.nio.file.Files
 import kotlin.concurrent.thread
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 
 @Serializable
@@ -614,6 +549,36 @@ class GameActivity : ComponentActivity() {
             var layoutConfig by remember { mutableStateOf(initialLayout) }
             var editMode by remember { mutableStateOf(false) }
             var selectedHudId by remember { mutableStateOf("joystick") }
+            // Undo/redo for HUD editing. Every path that moves, resizes or resets a
+            // control goes through applyHudEdit, including the drag handlers inside
+            // the overlay, so a drag and a slider press produce equally undoable
+            // steps. HudEditHistory coalesces a burst of updates into one step.
+            val hudHistory = remember { com.kryon.launcher.core.model.HudEditHistory() }
+            var hudUndoDepth by remember { mutableStateOf(0) }
+            var hudRedoDepth by remember { mutableStateOf(0) }
+
+            fun syncHudHistoryDepth() {
+                hudUndoDepth = hudHistory.undoDepth
+                hudRedoDepth = hudHistory.redoDepth
+            }
+
+            fun applyHudEdit(next: ControlLayoutConfig) {
+                // A no-op edit must not become an undo step the player cannot explain.
+                if (next == layoutConfig) return
+                hudHistory.record(layoutConfig, android.os.SystemClock.elapsedRealtime())
+                layoutConfig = next
+                syncHudHistoryDepth()
+            }
+
+            fun undoHudEdit() {
+                hudHistory.undo(layoutConfig)?.let { layoutConfig = it }
+                syncHudHistoryDepth()
+            }
+
+            fun redoHudEdit() {
+                hudHistory.redo(layoutConfig)?.let { layoutConfig = it }
+                syncHudHistoryDepth()
+            }
             var showControls by remember { mutableStateOf(true) }
             var isGrabbed by remember { mutableStateOf(false) }
 
@@ -767,24 +732,6 @@ class GameActivity : ComponentActivity() {
                 lastPointerButtons = 0
                 sneakLocked = false
                 sprintLocked = false
-            }
-
-            // Short label for a GLFW key code, used by the custom "Key" HUD button.
-            fun glfwKeyLabel(code: Int): String = when {
-                code == GLFW_KEY_TAB -> "Tab"
-                code == GLFW_KEY_ENTER -> "Enter"
-                code in GLFW_KEY_A..(GLFW_KEY_A + 25) -> ('A' + (code - GLFW_KEY_A)).toString()
-                else -> "Key"
-            }
-
-            // Optional buttons start hidden so the default HUD stays clean. The mic/key
-            // button only matters with a voice-chat (or other key-driven) mod installed,
-            // and the user enables it from Customize HUD when needed.
-            val optionalHudIds = setOf("offhand", "voice")
-            fun hudSlot(id: String): HudButtonSlot {
-                layoutConfig.buttonSlots[id]?.let { return it }
-                val base = layoutConfig.slotFor(id)
-                return if (id in optionalHudIds) base.copy(visible = false) else base
             }
 
             DisposableEffect(Unit) {
@@ -1602,7 +1549,9 @@ class GameActivity : ComponentActivity() {
                             ControlLayoutStore.save(filesDir, layoutConfig)
                             editMode = false
                         },
-                        onUpdateLayout = { layoutConfig = it }
+                        // Presets from the top bar are layout edits like any other, so
+                        // picking the wrong one is one undo away from the old layout.
+                        onUpdateLayout = { applyHudEdit(it) }
                     )
 
                     // Top-Left Status Chip: only visible while booting (disappears once first frame renders!)
@@ -1784,7 +1733,7 @@ class GameActivity : ComponentActivity() {
                             configuredGuiScale = configuredGuiScale,
                             hasVoiceMod = config.hasVoiceMod,
                             onSelectHudId = { selectedHudId = it },
-                            onUpdateLayout = { layoutConfig = it },
+                            onUpdateLayout = { applyHudEdit(it) },
                             onSneakLockChanged = { sneakLocked = it },
                             onSprintLockChanged = { sprintLocked = it },
                             onSelectedSlotChanged = { selectedSlot = it }
@@ -1802,11 +1751,16 @@ class GameActivity : ComponentActivity() {
                             layoutConfig = layoutConfig,
                             selectedHudId = selectedHudId,
                             onSelectHudId = { selectedHudId = it },
-                            onUpdateLayout = { layoutConfig = it },
+                            onUpdateLayout = { applyHudEdit(it) },
                             onSaveAndClose = {
                                 ControlLayoutStore.save(filesDir, layoutConfig)
                                 editMode = false
-                            }
+                            },
+                            canUndo = hudUndoDepth > 0,
+                            canRedo = hudRedoDepth > 0,
+                            onUndo = { undoHudEdit() },
+                            onRedo = { redoHudEdit() },
+                            onResetLayout = { applyHudEdit(layoutConfig.resetAllSlots()) }
                         )
                     }
 
