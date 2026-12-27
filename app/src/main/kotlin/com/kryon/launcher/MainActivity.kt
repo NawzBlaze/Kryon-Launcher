@@ -161,6 +161,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val crashSendState by viewModel.crashSendState.collectAsState()
     val feedbackSendState by viewModel.feedbackSendState.collectAsState()
     val feedbackPreview by viewModel.feedbackPreview.collectAsState()
+    val performanceCheck by viewModel.performanceCheck.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
 
@@ -382,6 +383,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onCleanUpStorage = viewModel::cleanUpStorage,
                         onRefreshWorlds = viewModel::refreshProfileWorlds,
                         onBackupWorldNamed = { name -> viewModel.backupActiveWorld(name) },
+                        performanceCheck = performanceCheck,
                         performanceFeedback = PerformanceFeedbackUi(
                             preview = feedbackPreview,
                             sending = feedbackSendState is KryonViewModel.FeedbackSendState.Sending,

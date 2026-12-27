@@ -66,9 +66,11 @@ import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.FrameStability
+import com.kryon.launcher.core.performance.PerformanceDiagnosis
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
+import com.kryon.launcher.ui.components.PerformanceCheckCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackUi
 import com.kryon.launcher.ui.components.SectionHeader
@@ -107,6 +109,7 @@ fun SettingsScreen(
     onCleanUpStorage: () -> Unit = {},
     onRefreshWorlds: () -> Unit = {},
     onBackupWorldNamed: (String) -> Unit = {},
+    performanceCheck: List<PerformanceDiagnosis.Finding> = emptyList(),
     performanceFeedback: PerformanceFeedbackUi = PerformanceFeedbackUi(),
     onRefreshPerformanceFeedback: () -> Unit = {},
     onSendPerformanceFeedback: () -> Unit = {},
@@ -1068,15 +1071,23 @@ fun SettingsScreen(
             }
         }
 
+        // ── Performance check: why the number is what it is ──
+        item {
+            SectionHeader("Performance Check")
+        }
+
+        item {
+            // Same refresh as the report below — one read of the profile feeds both.
+            LaunchedEffect(state.selectedInstanceId) { onRefreshPerformanceFeedback() }
+            PerformanceCheckCard(findings = performanceCheck)
+        }
+
         // ── Performance feedback: the numbers the phone already measured ──
         item {
             SectionHeader("Performance Feedback")
         }
 
         item {
-            // Read the last session whenever the selected profile changes; the report is
-            // rebuilt from disk, so it is always a real session and never a stale copy.
-            LaunchedEffect(state.selectedInstanceId) { onRefreshPerformanceFeedback() }
             PerformanceFeedbackCard(
                 ui = performanceFeedback,
                 onRefresh = onRefreshPerformanceFeedback,

@@ -35,6 +35,27 @@ off, and the FPS counter free to read above the refresh rate. The performance re
 (`Settings → Performance Feedback`) records `framePacing` alongside the measured numbers, so
 an uncapped session and a capped one are never confused when they reach the team.
 
+## Settings → Performance check: why the number is what it is
+
+"FPS bohot kam aa raha hai" is not actionable on its own, and on entry-level hardware
+(Helio G80 / Snapdragon 460 class) two very different things get reported the same way:
+
+- **physics** — a 60 Hz panel cannot present 80–120 frames, and a translated Java renderer
+  on a low-fill-rate GPU cannot fill even that panel in a busy world;
+- **configuration** — a `maxFps:30` left in `options.txt` from an old build, Sodium never
+  installed because a download failed, GL4ES chosen while the driver reports OpenGL ES 3.2
+  and could run MobileGlues, a 3 GB heap on a 3 GB phone, 10 chunks of render distance.
+
+The new **Performance check** card lists what this profile actually has, in priority order,
+each line with the one action that changes it — and it only uses numbers the launcher has
+measured: the panel rate, the last session's sustained/average/worst FPS, the exact `maxFps`
+written to `options.txt`, the resolved renderer, the GLES level from the GPU probe, heap,
+render distance, scale and which FPS mods are present. A 60 Hz panel is stated as the ceiling
+it is ("this screen shows at most 60 FPS"), so nobody is sold a setting that cannot exist.
+
+It runs off the same profile read as the performance report, so the two cards can never
+disagree, and the findings ride along with the report when you send it.
+
 ## What changed underneath
 
 - `PotatoMinecraftOptionsTuner.FramePacing` gained `UNCAPPED("uncapped")`; `maxFpsFor` returns
@@ -53,4 +74,6 @@ an uncapped session and a capped one are never confused when they reach the team
 - Updating from 1.3.5: nothing changes until you pick Uncapped. Existing profiles keep Peak.
 - A switch applies on the next launch (the launcher rewrites `maxFps`/`enableVsync` at launch
   and keeps `options.txt.bak`).
-- Unit tests for the new ceiling rule and the uncapped patch run in `core:performance`.
+- Unit tests run in `core:performance`: the ceiling rule, the uncapped patch, and every
+  Performance check rule (stale cap, missing Sodium, GL4ES-vs-MobileGlues, heap, render
+  distance, 60 Hz ceiling, and "no verdict without a measured session").
