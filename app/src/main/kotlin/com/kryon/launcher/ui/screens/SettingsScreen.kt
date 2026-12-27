@@ -650,7 +650,10 @@ fun SettingsScreen(
 
         item {
             val activeProfile = state.activeInstance
-            val usedMb = state.storageTotalBytes / (1024 * 1024)
+            // The footprint of THIS profile, not the sum: the rows below carry the sizes, so
+            // the headline must not silently report every profile's megabytes as one profile's.
+            val activeRow = state.profileStorage.firstOrNull { it.isActive }
+            val usedMb = activeRow?.megabytes ?: (state.storageTotalBytes / (1024 * 1024))
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -661,10 +664,11 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (activeProfile != null) {
-                            "${activeProfile.name} uses $usedMb MB"
-                        } else {
-                            "Pick a profile on the Play screen first"
+                        text = when {
+                            activeProfile == null -> "Pick a profile on the Play screen first"
+                            // Never print "0 MB" while the scan is still running.
+                            activeRow == null -> "Measuring ${activeProfile.name}…"
+                            else -> "${activeProfile.name} uses $usedMb MB"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
@@ -676,6 +680,13 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (state.profileStorage.size > 1) {
+                        Text(
+                            text = "All profiles together: ${state.storageTotalBytes / (1024 * 1024)} MB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Button(
                         onClick = onCleanUpStorage,
                         enabled = activeProfile != null,
