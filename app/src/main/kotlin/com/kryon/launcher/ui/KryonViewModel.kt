@@ -620,48 +620,67 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * The active profile's mod jars, read once.
+     *
+     * Both cards below want the same directory listing. They used to each do their own
+     * `listResources`, on whichever thread called them — and one of those callers is
+     * `onResume`, i.e. the main thread, right after the player comes back from a session,
+     * which is the one moment the launcher must feel instant.
+     */
+    private fun scanModJars(instanceId: String): List<ModHealthScanner.ModJar> = runCatching {
+        app.instanceManager.listResources(instanceId, ResourceKind.MOD)
+            .map { ModHealthScanner.ModJar(fileName = it.fileName, enabled = it.enabled) }
+    }.getOrDefault(emptyList())
+
+    /**
      * Read the active profile's last benchmark run and derive the next lever.
-     * Cheap (one small file) and safe to call on every resume, so the card
-     * reflects the session that just ended without any polling loop.
+     *
+     * Cheap (one small file and one directory listing) but *disk* work, so it runs on the IO
+     * dispatcher and publishes the result to the state flow: the card appears a moment later
+     * instead of the launcher stuttering on resume. Safe to call as often as you like.
      */
     fun refreshBenchmark() {
-        val instance = _uiState.value.activeInstance
-        val report = instance?.let { inst ->
-            val file = File(app.instanceManager.instanceDir(inst.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
-            if (!file.isFile) null
-            else SessionPerformanceReportParser.parse(
-                runCatching { file.readText() }.getOrNull().orEmpty()
-            )
-        }
-        val boostInstalled = instance?.let { inst ->
-            app.instanceManager.listResources(inst.id, ResourceKind.MOD).any { mod ->
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance
+            val jars = instance?.let { scanModJars(it.id) }.orEmpty()
+            val report = instance?.let { inst ->
+                val file = File(app.instanceManager.instanceDir(inst.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
+                if (!file.isFile) null
+                else SessionPerformanceReportParser.parse(
+                    runCatching { file.readText() }.getOrNull().orEmpty()
+                )
+            }
+            val boostInstalled = jars.any { mod ->
                 mod.enabled && mod.fileName.contains("sodium", ignoreCase = true) &&
                     !mod.fileName.contains("sodiumextra", ignoreCase = true)
             }
-        } ?: false
-        val advice = PerformanceAdvisor.advise(
-            report = report,
-            boostInstalled = boostInstalled,
-            rendererId = report?.renderer?.takeIf { it.isNotBlank() }
-                ?: instance?.settings?.renderer?.id.orEmpty(),
-            scalePercent = report?.scalePercent?.takeIf { it > 0 }
-                ?: instance?.settings?.resolutionScalePercent ?: 0,
-            renderDistance = instance?.settings?.renderDistance ?: 0
-        )
-        val ladderLine = instance?.let { inst ->
-            QualityAutoPick.readState(app.instanceManager.instanceDir(inst.id))?.let { ladder ->
-                "Auto quality: ${ladder.scalePercent}% scale, ${ladder.renderDistance} chunks " +
-                    "(${ladder.measurements} measured session(s), step ${ladder.step})"
+            val advice = PerformanceAdvisor.advise(
+                report = report,
+                boostInstalled = boostInstalled,
+                rendererId = report?.renderer?.takeIf { it.isNotBlank() }
+                    ?: instance?.settings?.renderer?.id.orEmpty(),
+                scalePercent = report?.scalePercent?.takeIf { it > 0 }
+                    ?: instance?.settings?.resolutionScalePercent ?: 0,
+                renderDistance = instance?.settings?.renderDistance ?: 0
+            )
+            val ladderLine = instance?.let { inst ->
+                QualityAutoPick.readState(app.instanceManager.instanceDir(inst.id))?.let { ladder ->
+                    "Auto quality: ${ladder.scalePercent}% scale, ${ladder.renderDistance} chunks " +
+                        "(${ladder.measurements} measured session(s), step ${ladder.step})"
+                }
+            }
+            // One state write for both cards: the health scan reuses the listing above
+            // instead of walking the mods folder a second time.
+            val issues = instance?.let { inst -> ModHealthScanner.scan(jars, inst.modLoader) }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    activeBenchmark = report,
+                    performanceAdvice = if (instance == null) null else advice,
+                    autoQualityLine = ladderLine,
+                    modIssues = issues
+                )
             }
         }
-        _uiState.update {
-            it.copy(
-                activeBenchmark = report,
-                performanceAdvice = if (instance == null) null else advice,
-                autoQualityLine = ladderLine
-            )
-        }
-        refreshModHealth()
     }
 
     /**
@@ -670,14 +689,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * Sodium, Forge jars in a Fabric profile, disabled Sodium).
      */
     fun refreshModHealth() {
-        val instance = _uiState.value.activeInstance
-        val issues = instance?.let { inst ->
-            val jars = app.instanceManager.listResources(inst.id, ResourceKind.MOD).map {
-                ModHealthScanner.ModJar(fileName = it.fileName, enabled = it.enabled)
-            }
-            ModHealthScanner.scan(jars, inst.modLoader)
-        }.orEmpty()
-        _uiState.update { it.copy(modIssues = issues) }
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance
+            val issues = instance?.let { inst ->
+                ModHealthScanner.scan(scanModJars(inst.id), inst.modLoader)
+            }.orEmpty()
+            _uiState.update { it.copy(modIssues = issues) }
+        }
     }
 
     /**
@@ -1764,26 +1782,36 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val depOutcome = installDependencySlugs(instance, slugs)
                     val installedCount = depOutcome.installed.size
                     var fixed = 0
-                    targets.forEach { fileName ->
-                        val mod = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
-                            .firstOrNull { it.fileName == fileName && it.enabled }
-                        if (mod != null) {
+                    if (targets.isNotEmpty()) {
+                        // One listing decides what still needs disabling; the loop used to
+                        // re-list the whole mods folder once per target file.
+                        val enabledNow = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+                            .asSequence()
+                            .filter { it.enabled }
+                            .map { it.fileName }
+                            .toSet()
+                        targets.filter { it in enabledNow }.forEach { fileName ->
                             val toggled = runCatching {
                                 app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
                             }.getOrDefault(false)
                             if (toggled) fixed++
                         }
                     }
+                    // One fresh listing after the repair feeds all three readers — the mod
+                    // list, the health rescan (the only thing that can say whether it worked)
+                    // and the tracking records — instead of three more folder walks.
+                    val repairedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+                    val repairedJars = repairedMods.map { mod ->
+                        ModHealthScanner.ModJar(fileName = mod.fileName, enabled = mod.enabled)
+                    }
                     _uiState.update {
                         it.copy(
-                            instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
+                            instanceMods = repairedMods,
                             installedSlugs = app.instanceManager.loadTrackedRecords(instance.id)
-                                .map { record -> record.slug }.filter { slug -> slug.isNotBlank() }.toSet()
+                                .map { record -> record.slug }.filter { slug -> slug.isNotBlank() }.toSet(),
+                            modIssues = ModHealthScanner.scan(repairedJars, instance.modLoader)
                         )
                     }
-                    // Rescan first: it rebuilds modIssues from the folder, which is the
-                    // only thing that can say whether the repair worked.
-                    refreshModHealth()
                     val reason = depOutcome.failures.values.firstOrNull { it.isNotBlank() }?.take(120)
                     _uiState.update {
                         it.copy(

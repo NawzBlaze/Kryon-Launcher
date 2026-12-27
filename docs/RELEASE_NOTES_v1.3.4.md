@@ -58,6 +58,8 @@ the HUD, which is the thread a phone runs out of first.
 | the world-join check lowercased every log line and compiled a regex when it matched | case-insensitive matching, regex precompiled once |
 | dragging the sensitivity or keyboard-size slider wrote + `fsync`ed the layout file **per step** | value updates instantly, the file is written once the drag stops (and on pause, so nothing is lost) |
 | every JVM log line mirrored into logcat, forever | first 2 000 lines mirrored, then one closing note — `latest_kryon.log` still has every line |
+| coming back from a session scanned the mods folder twice and read three files **on the main thread** | done on the IO dispatcher, one scan for both cards |
+| repairing mod issues walked the mods folder once per file it was fixing (N + 3 scans) | two scans, whatever N is |
 
 No frame rate is claimed for any of this. What is claimed is that the work is gone: fewer
 heap allocations per log line, fewer posts to the UI thread, no `fsync` inside a gesture.
