@@ -1116,7 +1116,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         name = name,
                         minecraftVersion = mcVersion,
                         modLoader = loader,
-                        settings = deviceInstanceSettings()
+                        settings = deviceInstanceSettings(),
+                        // The pack's own loader pin: the version its mods were tested
+                        // against, worth recording even while the launch path resolves
+                        // the loader on its own.
+                        loaderVersion = index.dependencies[loaderKey].orEmpty()
                     )
                     createdInstanceId = instance.id
 
@@ -3825,7 +3829,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         name = project.title,
                         minecraftVersion = mcVersion,
                         modLoader = loader,
-                        settings = deviceInstanceSettings()
+                        settings = deviceInstanceSettings(),
+                        loaderVersion = index.dependencies[loaderKey].orEmpty()
                     )
                     createdInstanceId = instance.id
 

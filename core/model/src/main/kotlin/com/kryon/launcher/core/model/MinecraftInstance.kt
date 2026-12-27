@@ -105,8 +105,16 @@ data class MinecraftInstance(
     val name: String,
     val minecraftVersion: String,
     val modLoader: ModLoader,
+    /**
+     * The loader version the player (or an imported pack) asked for, e.g. `0.16.5`.
+     *
+     * Recorded, not yet enforced: the launch path still resolves the loader itself, so a
+     * profile carrying a pinned version runs whatever that resolution picks. Kept because a
+     * modpack's `fabric-loader` pin is the version its mods were tested against — dropping
+     * the number on import would throw away the only record of it. See open work in
+     * docs/AUDIT_2026-12.md.
+     */
     val loaderVersion: String = "",
-    val iconName: String = "kryon",
     val lastPlayedEpochMs: Long = 0L,
     val settings: InstanceSettings = InstanceSettings()
 )

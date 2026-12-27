@@ -109,6 +109,10 @@ Settings also stopped speaking engine at the player: **"Profile Max Heap (-Xmx):
 now **"Memory for Minecraft: 1024 MB"**, with one line on what more memory buys, what it
 costs, and the safe ceiling for this device.
 
+A modpack's pinned loader version is no longer dropped on import: the profile records the
+`fabric-loader` build the pack was tested against (the launch path still resolves its own for
+now, and the audit says so rather than pretending otherwise).
+
 ## 9. Less code, and none of it earning its place
 
 Deleted: the entire unused native input path (256-slot C ring buffer + three JNI exports,

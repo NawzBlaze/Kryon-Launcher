@@ -46,7 +46,9 @@ class InstanceManager(private val instancesRootDir: File) {
         name: String,
         minecraftVersion: String,
         modLoader: ModLoader,
-        settings: InstanceSettings = InstanceSettings()
+        settings: InstanceSettings = InstanceSettings(),
+        /** Loader version to record (a pack's pin); the launch path resolves its own today. */
+        loaderVersion: String = ""
     ): MinecraftInstance {
         instancesRootDir.mkdirs()
         val safeSlug = name.lowercase()
@@ -66,6 +68,7 @@ class InstanceManager(private val instancesRootDir: File) {
             name = name.trim().ifEmpty { "Minecraft $minecraftVersion" },
             minecraftVersion = minecraftVersion,
             modLoader = modLoader,
+            loaderVersion = loaderVersion.trim(),
             settings = settings
         )
         saveInstance(instance)
