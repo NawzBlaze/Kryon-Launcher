@@ -13,7 +13,7 @@ package com.kryon.launcher.core.model
  * matches [VERSION_NAME], and write `docs/RELEASE_NOTES_v<name>.md`. Nothing else.
  */
 object KryonVersion {
-    const val VERSION_NAME = "1.2.0"
-    const val VERSION_CODE = 130
+    const val VERSION_NAME = "1.3.0"
+    const val VERSION_CODE = 131
     const val USER_AGENT = "KryonLauncher/$VERSION_NAME"
 }
