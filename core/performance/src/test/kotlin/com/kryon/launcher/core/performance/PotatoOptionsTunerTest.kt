@@ -12,42 +12,35 @@ import java.io.File
 class PotatoOptionsTunerTest {
 
     @Test
-    fun `peak pacing renders ahead of a 60 Hz panel instead of capping at it`() {
-        // The old rule pinned maxFps to the refresh rate, so a 60 Hz phone
-        // could never report more than 60 FPS. PEAK targets 2x the panel.
-        assertEquals(
-            120,
-            PotatoMinecraftOptionsTuner.maxFpsFor(
-                PotatoMinecraftOptionsTuner.FramePacing.PEAK, refreshRateHz = 60, maxFpsOverride = null
-            )
-        )
-        // Higher-refresh panels scale up, still under the 260 engine ceiling.
-        assertEquals(
-            240,
-            PotatoMinecraftOptionsTuner.maxFpsFor(
-                PotatoMinecraftOptionsTuner.FramePacing.PEAK, 120, null
-            )
-        )
-        assertEquals(
-            260,
-            PotatoMinecraftOptionsTuner.maxFpsFor(
-                PotatoMinecraftOptionsTuner.FramePacing.PEAK, 240, null
-            )
-        )
+    fun `maxFps is the panel rate, at every refresh rate`() {
+        // Field report 2026-12: the cap must be what the display can show — 60 Hz → 60,
+        // 90 → 90, 120 → 120 — not 2x the panel (the old PEAK maths rendered 240 on a
+        // 120 Hz phone and the counter reported frames the screen never showed).
+        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, refreshRateHz = 60, maxFpsOverride = null))
+        assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 90, null))
+        assertEquals(120, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 120, null))
+        assertEquals(144, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 144, null))
         // Unknown panel keeps the historical engine ceiling (no downgrade).
         assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, null, null))
-        // An explicit user cap always wins.
-        assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
+        // An explicit player cap can only lower the ceiling — 45 on a 120 Hz screen is
+        // the player's own choice; nothing may raise a session above its panel.
+        assertEquals(45, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 120, 45))
+        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, 60, 90))
     }
 
     @Test
-    fun `display sync pacing stays pinned to the panel refresh`() {
-        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
-            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 60, 260))
+    fun `display sync and peak reach the same cap, and differ in vsync`() {
         assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 90, null))
+        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 60, 260))
     }
 
     @Test
@@ -61,14 +54,19 @@ class PotatoOptionsTunerTest {
         )
         assertTrue(changed)
         val text = File(dir, "options.txt").readText()
-        assertTrue(text.contains("maxFps:120"))
-        assertFalse(text.contains("maxFps:60"))
+        assertTrue(text.contains("maxFps:60"))
         assertTrue(text.contains("enableVsync:false"))
         // The player's own settings must survive the patch untouched.
         assertTrue(text.contains("renderDistance:6"))
         assertTrue(text.contains("fooBar:keep-me"))
         // Idempotent: a second launch rewrites nothing.
         assertFalse(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "peak", 60))
+
+        // "Match display" is the same cadence with vsync on — the coolest run.
+        assertTrue(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "sync", 60))
+        val synced = File(dir, "options.txt").readText()
+        assertTrue(synced.contains("enableVsync:true"))
+        assertTrue("the cadence does not change with the mode", synced.contains("maxFps:60"))
     }
 
     @get:Rule

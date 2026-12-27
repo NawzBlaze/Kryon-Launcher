@@ -12,6 +12,12 @@ import java.io.File
  */
 object PotatoMinecraftOptionsTuner {
 
+    /** Lowest `maxFps` the game accepts without behaving like a stall. */
+    private const val MIN_FPS = 30
+
+    /** The engine's own ceiling: `maxFps:260` is effectively "no cap" in Minecraft. */
+    private const val MAX_FPS_CEILING = 260
+
     /** "Prioritize Chunk Updates" was added in 1.16.2; older versions must not receive the key. */
     private const val CHUNK_PRIORITY_SINCE = "1.16.2"
 
@@ -99,21 +105,25 @@ object PotatoMinecraftOptionsTuner {
     }
 
     /**
-     * `maxFps` for the pacing mode. PEAK targets at least 120 (2x a 60 Hz
-     * panel) and scales with the refresh rate so a 120 Hz panel still sees
-     * 240; never above the 260 engine ceiling, never below the user
-     * override when one is set.
+     * `maxFps` for this session: **the panel's own refresh rate**.
+     *
+     * This used to render PEAK at 2x the panel (240 on a 120 Hz phone): the counter
+     * read 240 while the screen could only ever show 120, the GPU burned the
+     * difference, and on a throttling phone the extra work is exactly what turns a
+     * steady 120 into a stuttering 80. A cap is the rate the display can present —
+     * 60 Hz panel → 60, 90 → 90, 120 → 120, 144 → 144 — and the pacing *mode* is now
+     * what differs: PEAK leaves vsync off for latency, DISPLAY_SYNC turns it on for
+     * the coolest, tear-free run. Both reach the panel rate; neither pretends to more.
+     *
+     * An explicit player cap (`maxFpsOverride`) can only ever *lower* this — a 45 FPS
+     * battery profile on a 120 Hz screen is the player's call — and a pre-probe device
+     * with no known panel keeps the historical engine ceiling rather than guessing.
      */
     fun maxFpsFor(pacing: FramePacing, refreshRateHz: Int?, maxFpsOverride: Int?): Int {
-        val refresh = refreshRateHz?.coerceIn(30, 240)
-        val paced = when (pacing) {
-            FramePacing.DISPLAY_SYNC -> minOf(refresh ?: 260, maxFpsOverride ?: 260)
-            // Unknown panel (pre-probe device): the engine ceiling, exactly the
-            // historical no-cap behaviour — never a downgrade on old hardware.
-            FramePacing.PEAK -> maxFpsOverride
-                ?: refresh?.let { minOf(260, maxOf(120, it * 2)) } ?: 260
-        }
-        return paced.coerceIn(30, 260)
+        val refresh = refreshRateHz?.coerceIn(MIN_FPS, 240)
+            ?: return (maxFpsOverride ?: MAX_FPS_CEILING).coerceIn(MIN_FPS, MAX_FPS_CEILING)
+        val target = minOf(maxFpsOverride ?: refresh, refresh)
+        return target.coerceIn(MIN_FPS, MAX_FPS_CEILING)
     }
 
     /**
@@ -149,14 +159,17 @@ object PotatoMinecraftOptionsTuner {
                 }
                 line.startsWith("enableVsync:") -> {
                     sawVsync = true
-                    // VSync on would clamp rendering to the panel and undo the mode.
-                    if (line.substringAfter(':').trim() == "false") line else "enableVsync:false"
+                    // DISPLAY_SYNC wants vsync on (tear-free, coolest); PEAK leaves it
+                    // off so the compositor latches the newest frame instead of the
+                    // engine waiting on the previous one — that is the latency win.
+                    val wanted = if (pacing == FramePacing.DISPLAY_SYNC) "true" else "false"
+                    if (line.substringAfter(':').trim() == wanted) line else "enableVsync:$wanted"
                 }
                 else -> line
             }
         }.toMutableList()
         if (!sawFps) rewritten.add("maxFps:$target")
-        if (!sawVsync) rewritten.add("enableVsync:false")
+        if (!sawVsync) rewritten.add(if (pacing == FramePacing.DISPLAY_SYNC) "enableVsync:true" else "enableVsync:false")
         if (rewritten == lines) return false
         return runCatching {
             optionsFile.copyTo(File(instanceDir, "options.txt.bak"), overwrite = true)

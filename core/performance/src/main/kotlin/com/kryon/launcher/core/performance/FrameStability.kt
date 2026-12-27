@@ -3,28 +3,34 @@ package com.kryon.launcher.core.performance
 /**
  * Frame-rate **stability**, as opposed to frame-rate peak.
  *
- * The field report this exists for (2026-12, Galaxy A14 / Vivo V2031): "FPS is
- * never stable — sometimes 60, sometimes 30, sometimes 1". Three separate
- * mechanisms produce that on Android, and none of them is fixed by rendering
- * harder:
+ * The field report this object was born from (2026-12, Galaxy A14 / Vivo V2031): "FPS is
+ * never stable — sometimes 60, sometimes 30, sometimes 1". Three mechanisms produce that on
+ * Android, and none of them is fixed by rendering harder:
  *
- * 1. **An uncapped render loop cannot be steady.** The launcher used to pace
- *    `maxFps` to `max(120, 2 × panel)` ("PEAK") on every device. On a phone that
- *    sustains 45 FPS that is simply "unlimited": the GPU runs flat out, heats up,
- *    and the frame rate wanders with scene load and thermals. A cap the device
- *    can actually hold turns a wandering 30–60 into a flat line.
- * 2. **A cap that is not a whole fraction of the panel judders.** Android's
- *    compositor presents on the panel's vsync. 45 FPS on a 60 Hz panel alternates
- *    16.7 ms and 33.3 ms frames — visibly uneven even though the average is fine.
- *    The caps worth offering are the panel rate and its integer divisors
- *    (60 → 60/30, 90 → 90/45/30, 120 → 120/60/40/30).
- * 3. **A cap above what the device holds means every frame is a missed deadline.**
- *    One missed vsync costs a whole extra refresh interval, so the *perceived*
- *    rate collapses to fractions of the panel rate.
+ * 1. **An uncapped render loop cannot be steady.** The launcher used to pace `maxFps` to
+ *    `max(120, 2 × panel)` ("PEAK") on every device. On a phone that sustains 45 FPS that is
+ *    simply "unlimited": the GPU runs flat out, heats up, and the frame rate wanders with
+ *    scene load and thermals.
+ * 2. **A cap above what the device holds means every frame is a missed deadline**, so the
+ *    *perceived* rate collapses to fractions of the panel rate.
+ * 3. **A cap that is not the panel rate shows fewer frames than the screen can present**,
+ *    and the FPS counter reads lower than the display's own limit.
  *
- * So: measure what the device actually sustained last session, and only then
- * pick the cadence. This object is the arithmetic half — pure, no Android, no
- * IO — and [SessionPerformance] is the little record it reads and writes.
+ * The fix landed in two steps, and the second one reversed part of the first. Step one
+ * capped the session at a divisor of the panel rate the device had *measured* it could hold.
+ * That quietly punished good hardware: a 120 Hz phone with one bad session (a busy world, a
+ * hot afternoon) was locked to 60 FPS for every session after it. Field report 2026-12:
+ * *"fps ko true karo, display 120 Hz support karta hai to 120 tak aana chahiye"* — and the
+ * player is right.
+ *
+ * What the cap is now: **the panel's own rate** ([recommendCap]). What the measurement is
+ * for: telling the player and the team what the device actually sustained ([sustainedFps],
+ * `session_perf.txt`, the opt-in performance report) — never for lowering the ceiling. If a
+ * phone cannot hold 120, that shows up as frame *time*, which the thermal governor and
+ * dynamic resolution trade pixels to fix.
+ *
+ * This object is the arithmetic half — pure, no Android, no IO — and [SessionPerformance] is
+ * the little record it reads and writes.
  */
 object FrameStability {
 
@@ -35,44 +41,24 @@ object FrameStability {
     const val MAX_CAP = 260
 
     /**
-     * How close to the panel rate counts as "held it".
+     * How close to the panel rate counts as "held it" — used by the performance report's
+     * summary, not by the cap (the cap is the panel rate).
      *
-     * 85 %: a device averaging 80 on a 90 Hz panel is not a device that failed —
-     * one drop in ten is normal play. Halving its cadence to the next divisor
-     * would throw away most of the frames it *can* show. Below 85 % the misses are
-     * frequent enough that the frame-time pattern flips between two vsync
-     * intervals, which is the judder a cap is meant to remove.
+     * 85 %: a device averaging 80 on a 90 Hz panel is not a device that failed — one drop in
+     * ten is normal play — so the report says "close to the panel" instead of inventing a
+     * failure. Below that, "under the panel" is the honest description.
      */
     const val NEAR_PANEL_PERCENT = 85
-
-    /**
-     * Caps that land on whole vsync intervals of [panelHz], highest first.
-     *
-     * Divisors only: 45 on a 60 Hz panel is *not* here, because SurfaceFlinger
-     * can only present on vsync boundaries and a non-divisor cadence alternates
-     * between two frame intervals forever.
-     */
-    fun alignedCaps(panelHz: Int): List<Int> {
-        val panel = panelHz.coerceIn(MIN_CAP, 240)
-        val caps = linkedSetOf<Int>()
-        for (divisor in 1..4) {
-            val candidate = panel / divisor
-            if (candidate >= MIN_CAP) caps += candidate
-        }
-        // An odd panel (e.g. 90 Hz) may offer nothing for divisor 4; the panel
-        // rate itself is always a legal cadence.
-        caps += panel
-        return caps.sortedDescending()
-    }
 
     /**
      * The sustained rate implied by a session's per-second FPS samples.
      *
      * Uses the 20th percentile rather than the mean: the mean of "60, 60, 60, 30,
      * 12" is 44 and describes nothing a player felt, while p20 says "one in five
-     * seconds ran at or below this" — which is the number that decides whether a
-     * cap is holdable. Samples of 0 or below are stalls (world load, shader
-     * compile) and are dropped; a session made only of stalls returns 0.
+     * seconds ran at or below this" — which is what the player experienced in the slow
+     * parts of the session, and what the report compares to the panel rate. Samples of
+     * 0 or below are stalls (world load, shader compile) and are dropped; a session made
+     * only of stalls returns 0.
      */
     fun sustainedFps(samples: List<Int>): Int {
         val usable = samples.filter { it > 1 }.sorted()
@@ -82,40 +68,41 @@ object FrameStability {
     }
 
     /**
-     * The `maxFps` this device should run at next session.
+     * The `maxFps` this profile should run at: **the panel's own rate.**
+     *
+     * A cap is a ceiling, not a prediction. This used to halve the cadence after a
+     * session that measured short of the panel rate while dynamic resolution sat at
+     * its floor — which meant a 120 Hz phone that had one bad session (a busy world,
+     * a hot afternoon) silently ran at 60 FPS for every session after it. Field
+     * report 2026-12: *"fps ko true karo, display 120 Hz support karta hai to 120 tak
+     * aana chahiye"*. The player is right: the cap must not hide headroom, and a cap
+     * below the panel makes the FPS counter read lower than the screen can show.
+     *
+     * The measurement is still recorded and still shown (`session_perf.txt`, the HUD
+     * chip, the performance report); it just no longer rewrites the ceiling. If the
+     * device cannot hold the panel rate, that is visible as frame time, not disguised
+     * as a 30/60 cap — and the thermal governor and dynamic resolution still trade
+     * pixels for frames.
      *
      * @param panelHz the panel's fastest refresh rate (30..240).
-     * @param sustainedFps [sustainedFps] of the previous session, 0 when unknown.
-     * @param drsHitFloor true when dynamic resolution spent its whole range and
-     *   still could not hold the frame budget — the only case in which lowering
-     *   the cadence is better than lowering the picture.
-     * @return a cap from [alignedCaps], or [MAX_CAP] when the panel is unknown.
-     *
-     * The rules, in order:
-     * - No measurement yet, or the device held the panel rate: cap at the panel
-     *   rate. Capping at the panel rate (not 2× it) is the whole point: the extra
-     *   frames cannot be shown, they only cost heat.
-     * - Resolution was still available: keep the panel rate. Resolution exists to
-     *   buy frames with pixels; the cadence is the last lever to touch.
-     * - Resolution is exhausted and the device is short of the panel rate by more
-     *   than [NEAR_PANEL_PERCENT]: drop to the highest aligned cap it holds. That
-     *   is what turns "30–60 wandering" into a steady number.
-     * - Nothing holds: the lowest aligned cap — a steady slow cadence still beats
-     *   a lurching one.
+     * @return the panel rate, or [MAX_CAP] when the panel rate is unknown.
      */
-    fun recommendCap(panelHz: Int, sustainedFps: Int, drsHitFloor: Boolean): Int {
+    fun recommendCap(panelHz: Int): Int {
         if (panelHz < MIN_CAP) return MAX_CAP
-        val panel = panelHz.coerceIn(MIN_CAP, 240)
-        val caps = alignedCaps(panel)
-        val measured = sustainedFps.coerceAtMost(MAX_CAP)
-        // No measurement, or the device held the panel rate.
-        if (measured <= 0 || measured >= panel) return panel
-        // Close enough: dropping to the next divisor would cost more than the
-        // occasional missed vsync this device actually shows.
-        if (measured * 100 >= panel * NEAR_PANEL_PERCENT) return panel
-        // Resolution range left: that lever is cheaper than halving the cadence.
-        if (!drsHitFloor) return panel
-        return caps.firstOrNull { it <= measured && it < panel } ?: caps.last()
+        return panelHz.coerceIn(MIN_CAP, 240)
+    }
+
+    /**
+     * The refresh rate to pace to when more than one source reported one.
+     *
+     * The launcher's device probe and the game session disagree in the field: a probe
+     * taken before the window asked for a fast display mode often says 60, while the
+     * session (which requested the fastest mode, then measured) says 120. Taking the
+     * largest is the only choice that cannot silently throttle a 120 Hz phone.
+     */
+    fun panelTarget(vararg reportedHz: Int): Int {
+        val best = reportedHz.filter { it >= MIN_CAP }.maxOrNull() ?: return 0
+        return best.coerceAtMost(240)
     }
 
     /**
@@ -140,13 +127,32 @@ object FrameStability {
      * `dynamic_scale_v3.txt` in the instance folder and the support flow already
      * asks players to paste that folder.
      *
-     * Format: `sustained=<fps>;drsFloor=<0|1>;panel=<hz>;at=<epochMs>`
+     * Format: `sustained=<fps>;drsFloor=<0|1>;panel=<hz>;at=<epochMs>` plus the optional
+     * session statistics (`avg`, `worst`, `n`, `secs`). They are optional so a record
+     * written by an older build still parses; the performance report reads them to say
+     * more than "one number" about the session.
      */
-    fun formatRecord(sustainedFps: Int, drsHitFloor: Boolean, panelHz: Int, atMs: Long): String =
-        "sustained=${sustainedFps.coerceIn(0, MAX_CAP)};" +
-            "drsFloor=${if (drsHitFloor) 1 else 0};" +
-            "panel=${panelHz.coerceIn(0, 240)};" +
-            "at=$atMs"
+    fun formatRecord(
+        sustainedFps: Int,
+        drsHitFloor: Boolean,
+        panelHz: Int,
+        atMs: Long,
+        averageFps: Int = 0,
+        worstFps: Int = 0,
+        sampleCount: Int = 0,
+        durationSeconds: Int = 0
+    ): String = buildString {
+        append("sustained=").append(sustainedFps.coerceIn(0, MAX_CAP))
+        append(";drsFloor=").append(if (drsHitFloor) 1 else 0)
+        append(";panel=").append(panelHz.coerceIn(0, 240))
+        append(";at=").append(atMs)
+        if (sampleCount > 0) {
+            append(";avg=").append(averageFps.coerceIn(0, MAX_CAP))
+            append(";worst=").append(worstFps.coerceIn(0, MAX_CAP))
+            append(";n=").append(sampleCount)
+            append(";secs=").append(durationSeconds.coerceIn(0, 24 * 3600))
+        }
+    }
 
     /** Parses [formatRecord]; null when the text is missing or malformed. */
     fun parseRecord(text: String?): SessionPerformance? {
@@ -164,7 +170,11 @@ object FrameStability {
             sustainedFps = sustained.coerceIn(0, MAX_CAP),
             drsHitFloor = fields["drsfloor"] == "1",
             panelHz = panel,
-            measuredAtMs = fields["at"]?.toLongOrNull() ?: 0L
+            measuredAtMs = fields["at"]?.toLongOrNull() ?: 0L,
+            averageFps = (fields["avg"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_CAP),
+            worstFps = (fields["worst"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_CAP),
+            sampleCount = (fields["n"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
+            durationSeconds = (fields["secs"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 3600)
         )
     }
 }
@@ -174,5 +184,12 @@ data class SessionPerformance(
     val sustainedFps: Int,
     val drsHitFloor: Boolean,
     val panelHz: Int,
-    val measuredAtMs: Long
+    val measuredAtMs: Long,
+    /** Mean FPS of the samples, or 0 when the record predates the statistic. */
+    val averageFps: Int = 0,
+    /** Lowest sample, i.e. the worst second of the session. */
+    val worstFps: Int = 0,
+    /** One-second samples behind [sustainedFps]: how much of a session this is. */
+    val sampleCount: Int = 0,
+    val durationSeconds: Int = 0
 )

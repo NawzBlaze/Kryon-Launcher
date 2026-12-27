@@ -206,22 +206,37 @@
 
       ["nav-version", "app-version", "nav-download-version", "cta-version", "footer-version"].forEach(function (id) { put(id, tag); });
       put("hero-size", size ? tag + " · " + size : tag);
+      // The release ledger states the build, its size and where the checksum lives — the
+      // three things a sideloader checks before trusting a file.
+      put("dl-latest-tag", tag);
+      put("dl-latest-size", size);
+      put("dl-btn-meta", size ? ".apk · " + size : ".apk");
       if (dl) {
-        ["hero-download"].forEach(function (id) { var el = document.getElementById(id); if (el) el.href = dl; });
+        ["hero-download", "dl-apk-btn"].forEach(function (id) { var el = document.getElementById(id); if (el) el.href = dl; });
+      }
+      var sha = (rel.assets || []).find(function (a) { return a.name && /sha256|\\.sha/i.test(a.name); });
+      if (sha && sha.browser_download_url) {
+        var shaEl = document.getElementById("dl-sha");
+        if (shaEl) shaEl.href = sha.browser_download_url;
       }
     })
     .catch(function () {});
 
-  /* ---------- live all-time downloads across all releases ---------- */
+  /* ---------- release ledger: APK installs only, no tallies of releases ---------- */
+  /*
+   * Two deliberate rules, both from the project owner:
+   *   1. never print how many releases exist — the history is a table, not a score;
+   *   2. the headline number is APK downloads, not "total assets" (which counts the
+   *      checksums and metadata files as if someone had installed them).
+   * A version row shows its own APK count so the table stays honest per build.
+   */
   var dlApiBase = /(^|\.)github\.io$/i.test(window.location.hostname)
     ? "https://kryonlauncher.pages.dev"
     : "";
-  var dlToggle = document.getElementById("dl-toggle-all");
-  var dlAllWrap = document.getElementById("dl-all-wrap");
   var dlSearch = document.getElementById("dl-search");
   var dlTbody = document.getElementById("dl-all-tbody");
-  var dlTopList = document.getElementById("dl-top-list");
   var allReleases = [];
+  var fmt = function (n) { return Number(n || 0).toLocaleString(); };
 
   var renderDlTable = function (query) {
     if (!dlTbody) return;
@@ -233,9 +248,9 @@
     if (!filtered.length) {
       var trEmpty = document.createElement("tr");
       var tdEmpty = document.createElement("td");
-      tdEmpty.colSpan = 4;
+      tdEmpty.colSpan = 3;
       tdEmpty.className = "dl-empty";
-      tdEmpty.textContent = "No matching release versions.";
+      tdEmpty.textContent = allReleases.length ? "No version matches that filter." : "Release data is unavailable right now.";
       trEmpty.appendChild(tdEmpty);
       dlTbody.appendChild(trEmpty);
       return;
@@ -260,86 +275,53 @@
       tdDate.textContent = rel.publishedAt ? new Date(rel.publishedAt).toLocaleDateString() : "—";
       var tdApk = document.createElement("td");
       tdApk.className = "num";
-      tdApk.textContent = Number(rel.apkDownloads || 0).toLocaleString();
-      var tdTotal = document.createElement("td");
-      tdTotal.className = "num";
-      tdTotal.textContent = Number(rel.downloads || 0).toLocaleString();
+      tdApk.textContent = fmt(rel.apkDownloads);
       tr.appendChild(tdTag);
       tr.appendChild(tdDate);
       tr.appendChild(tdApk);
-      tr.appendChild(tdTotal);
       dlTbody.appendChild(tr);
     });
   };
 
-  if (dlToggle && dlAllWrap) {
-    dlToggle.addEventListener("click", function () {
-      var opening = dlAllWrap.hidden;
-      dlAllWrap.hidden = !opening;
-      if (dlSearch) dlSearch.hidden = !opening;
-      dlToggle.setAttribute("aria-expanded", String(opening));
-      dlToggle.textContent = opening
-        ? "Hide all releases"
-        : "Show all " + (allReleases.length || "") + " releases";
-    });
-  }
   if (dlSearch) {
-    dlSearch.addEventListener("input", function () {
-      renderDlTable(dlSearch.value);
-    });
+    dlSearch.addEventListener("input", function () { renderDlTable(dlSearch.value); });
   }
 
-  if (dlTopList || document.getElementById("hero-dl-total")) {
-    fetch(dlApiBase + "/api/downloads", { headers: { Accept: "application/json" } })
+  var dlFetch = function (url) {
+    return fetch(url, { headers: { Accept: "application/json" } })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (!d || !d.total) return;
-        allReleases = Array.isArray(d.releases) ? d.releases : [];
+      .catch(function () { return null; });
+  };
 
-        put("hero-dl-total", Number(d.total).toLocaleString());
-        put("hero-dl-meta", "downloads · " + (d.releaseCount || allReleases.length) + " releases");
-        put("dl-total", Number(d.total).toLocaleString());
-        put("dl-apk-total", Number(d.apkTotal || 0).toLocaleString());
-        put("dl-release-count", String(d.releaseCount || allReleases.length));
-        if (d.latestTag) {
-          put("dl-latest-label", "Latest (" + d.latestTag + ")");
-          put("dl-latest-count", Number(d.latestDownloads || 0).toLocaleString());
-        }
-        if (dlToggle && allReleases.length) {
-          dlToggle.textContent = "Show all " + allReleases.length + " releases";
-        }
-        if (dlTopList) {
-          dlTopList.innerHTML = "";
-          var top5 = allReleases.slice().sort(function (a, b) {
-            return (Number(b.downloads) || 0) - (Number(a.downloads) || 0);
-          }).slice(0, 5);
-          var max = top5.length ? Math.max(1, Number(top5[0].downloads) || 1) : 1;
-          top5.forEach(function (rel) {
-            var row = document.createElement("a");
-            row.className = "dl-bar-row";
-            row.href = rel.url || "https://github.com/NawzBlaze/Kryon-Launcher/releases";
-            row.target = "_blank";
-            row.rel = "noopener noreferrer";
-            var tag = document.createElement("span");
-            tag.className = "dl-bar-tag";
-            tag.textContent = rel.tag;
-            var track = document.createElement("span");
-            track.className = "dl-bar-track";
-            var fill = document.createElement("span");
-            fill.className = "dl-bar-fill";
-            fill.style.width = Math.max(3, Math.round(((Number(rel.downloads) || 0) / max) * 100)) + "%";
-            track.appendChild(fill);
-            var num = document.createElement("span");
-            num.className = "dl-bar-num";
-            num.textContent = Number(rel.downloads || 0).toLocaleString();
-            row.appendChild(tag);
-            row.appendChild(track);
-            row.appendChild(num);
-            dlTopList.appendChild(row);
-          });
-        }
-        renderDlTable("");
+  if (dlTbody || document.getElementById("dl-apk-total") || document.getElementById("hero-dl-total")) {
+    var dlRequest = dlApiBase
+      ? dlFetch(dlApiBase + "/api/downloads")
+      // Same-origin first: on Pages the Functions are right there.
+      : dlFetch("/api/downloads");
+    dlRequest
+      .then(function (d) {
+        // A plain static host (a local preview, for example) has no /api; the production
+        // endpoint serves the same data and answers with CORS enabled, so fall back to it
+        // instead of leaving the ledger empty.
+        if (d || dlApiBase) return d;
+        return dlFetch("https://kryonlauncher.pages.dev/api/downloads");
       })
-      .catch(function () {});
+      .then(function (d) {
+        if (!d) return;
+        allReleases = Array.isArray(d.releases) ? d.releases : [];
+        // APK installs only: `apkTotal` is the sum of the .apk assets, so a version page
+        // view or a checksum download never inflates it.
+        var apk = Number(d.apkTotal || 0);
+        put("dl-apk-total", fmt(apk));
+        put("hero-dl-total", fmt(apk));
+        // The GitHub metadata call wins when it has a tag; this is the fallback for a
+        // page that renders before (or without) that request.
+        var tagEl = document.getElementById("dl-latest-tag");
+        if (d.latestTag && tagEl && !tagEl.dataset.filled) put("dl-latest-tag", d.latestTag);
+        renderDlTable(dlSearch ? dlSearch.value : "");
+      })
+      .catch(function () {
+        if (dlTbody) renderDlTable("");
+      });
   }
 })();

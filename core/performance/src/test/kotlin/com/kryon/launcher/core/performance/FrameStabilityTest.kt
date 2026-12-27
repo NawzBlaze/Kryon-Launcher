@@ -9,16 +9,6 @@ import org.junit.Test
 class FrameStabilityTest {
 
     @Test
-    fun `aligned caps are the panel rate and its whole divisors`() {
-        assertEquals(listOf(60, 30), FrameStability.alignedCaps(60))
-        assertEquals(listOf(90, 45, 30), FrameStability.alignedCaps(90))
-        // 120 / 3 = 40 and 120 / 4 = 30 both land on vsync; 45 does not.
-        assertEquals(listOf(120, 60, 40, 30), FrameStability.alignedCaps(120))
-        // A non-divisor (45 fps on a 60 Hz panel) must never be offered.
-        assertFalse(FrameStability.alignedCaps(60).contains(45))
-    }
-
-    @Test
     fun `sustained rate is a low percentile, not the mean`() {
         // 60, 60, 60, 30, 12 → the mean (44) describes nothing anyone felt.
         // With five samples p20 *is* the worst one, which is the conservative
@@ -36,50 +26,32 @@ class FrameStabilityTest {
     }
 
     @Test
-    fun `a device that held the panel rate is capped at the panel rate`() {
-        // The old default paced 2x the panel (180 on a 90 Hz A14). Frames nobody
-        // can see still cost heat, so the answer is the panel rate itself.
-        assertEquals(90, FrameStability.recommendCap(panelHz = 90, sustainedFps = 88, drsHitFloor = false))
-        assertEquals(60, FrameStability.recommendCap(panelHz = 60, sustainedFps = 60, drsHitFloor = false))
+    fun `the cap is the panel rate, at every common refresh rate`() {
+        // Field report 2026-12: "agar display 120 Hz support karta hai to 120 tak aana
+        // chahiye". 60 Hz → 60, 90 → 90, 120 → 120, 144 → 144.
+        assertEquals(60, FrameStability.recommendCap(60))
+        assertEquals(90, FrameStability.recommendCap(90))
+        assertEquals(120, FrameStability.recommendCap(120))
+        assertEquals(144, FrameStability.recommendCap(144))
+        // 30 Hz panels are the floor; the engine ceiling is the answer when no panel
+        // rate is known at all (old configs, pre-probe launches).
+        assertEquals(30, FrameStability.recommendCap(30))
+        assertEquals(FrameStability.MAX_CAP, FrameStability.recommendCap(0))
+        assertEquals(FrameStability.MAX_CAP, FrameStability.recommendCap(-1))
     }
 
     @Test
-    fun `an unmeasured panel keeps the engine ceiling`() {
-        assertEquals(FrameStability.MAX_CAP, FrameStability.recommendCap(panelHz = 0, sustainedFps = 0, drsHitFloor = false))
-        // Unknown measurement on a known panel: aim for the panel rate.
-        assertEquals(60, FrameStability.recommendCap(panelHz = 60, sustainedFps = 0, drsHitFloor = true))
-    }
-
-    @Test
-    fun `resolution range left means keep the panel rate`() {
-        assertEquals(
-            90,
-            FrameStability.recommendCap(panelHz = 90, sustainedFps = 55, drsHitFloor = false)
-        )
-    }
-
-    @Test
-    fun `drs exhausted and short of the panel rate drops to a holdable cadence`() {
-        // A14-class: 90 Hz panel, measured 40, resolution already at its floor.
-        // 40 is under 85% of 90, so the highest aligned cap it holds is 30.
-        assertEquals(30, FrameStability.recommendCap(panelHz = 90, sustainedFps = 40, drsHitFloor = true))
-        // Half the panel is a legal cadence and a device measured there gets it.
-        assertEquals(45, FrameStability.recommendCap(panelHz = 90, sustainedFps = 45, drsHitFloor = true))
-        // 60 Hz panel: 45 is not a divisor of 60, so 50 FPS settles on 30 rather
-        // than a cadence that alternates 16.7/33.3 ms forever.
-        assertEquals(30, FrameStability.recommendCap(panelHz = 60, sustainedFps = 50, drsHitFloor = true))
-        // 120 Hz panel measuring 70 → 60 (the next divisor down).
-        assertEquals(60, FrameStability.recommendCap(panelHz = 120, sustainedFps = 70, drsHitFloor = true))
-    }
-
-    @Test
-    fun `a device one drop short of the panel rate keeps the panel rate`() {
-        // 80 on a 90 Hz panel is 89% of it: halving that would throw away frames the
-        // device demonstrably shows.
-        assertEquals(90, FrameStability.recommendCap(panelHz = 90, sustainedFps = 80, drsHitFloor = true))
-        assertEquals(120, FrameStability.recommendCap(panelHz = 120, sustainedFps = 105, drsHitFloor = true))
-        // Just under the band flips it.
-        assertEquals(60, FrameStability.recommendCap(panelHz = 120, sustainedFps = 100, drsHitFloor = true))
+    fun `the panel target is the largest rate any source reported`() {
+        // Probe said 60 (taken before the window asked for a fast mode), the session
+        // measured 120: the session is the truth and must not be throttled.
+        assertEquals(120, FrameStability.panelTarget(60, 120))
+        assertEquals(120, FrameStability.panelTarget(120, 60))
+        assertEquals(90, FrameStability.panelTarget(0, 90, 60))
+        // Nothing usable reported → 0 means "unknown panel", handled by recommendCap.
+        assertEquals(0, FrameStability.panelTarget(0, 0))
+        assertEquals(0, FrameStability.panelTarget())
+        // Absurd reports are clamped, never trusted past a phone panel.
+        assertEquals(240, FrameStability.panelTarget(60, 1000))
     }
 
     @Test
@@ -110,5 +82,37 @@ class FrameStabilityTest {
         // Out-of-range values are clamped, never trusted blindly.
         val clamped = FrameStability.parseRecord("sustained=9999;drsFloor=0;panel=90;at=1")!!
         assertEquals(FrameStability.MAX_CAP, clamped.sustainedFps)
+    }
+
+    @Test
+    fun `the session record carries the statistics the report needs`() {
+        val text = FrameStability.formatRecord(
+            sustainedFps = 96,
+            drsHitFloor = false,
+            panelHz = 120,
+            atMs = 1_700_000_000_000L,
+            averageFps = 104,
+            worstFps = 41,
+            sampleCount = 240,
+            durationSeconds = 240
+        )
+        val parsed = FrameStability.parseRecord(text)!!
+        assertEquals(104, parsed.averageFps)
+        assertEquals(41, parsed.worstFps)
+        assertEquals(240, parsed.sampleCount)
+        assertEquals(240, parsed.durationSeconds)
+
+        // A record written before these fields existed still parses — the launcher must not
+        // forget a session just because it was measured by an older build.
+        val legacy = FrameStability.parseRecord("sustained=43;drsFloor=1;panel=90;at=5")!!
+        assertEquals(43, legacy.sustainedFps)
+        assertEquals(0, legacy.sampleCount)
+        assertEquals(0, legacy.averageFps)
+
+        // No statistics line when there is nothing to say: a zero sample count must not
+        // produce `avg=0;n=0`, which would read as "measured zero FPS".
+        val bare = FrameStability.formatRecord(43, false, 90, 5L)
+        assertFalse(bare.contains("avg="))
+        assertFalse(bare.contains("n="))
     }
 }
