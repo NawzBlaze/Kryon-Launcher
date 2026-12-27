@@ -80,23 +80,24 @@ object PotatoMinecraftOptionsTuner {
     }
 
     /**
-     * How `maxFps` is paced.
+     * How `maxFps` is paced — the player's choice, on every profile.
      *
-     * [PEAK] (default) lets the game render ahead of the panel: `maxFps` is
-     * set to the 120-240 band instead of the refresh rate. Minecraft's own
-     * frame counter (CallbackBridge.getCurrentFps) then reports 70-120 on
-     * light scenes, and the touched-to-photon latency drops by up to a
-     * frame because a fresh frame is always ready when the compositor asks.
-     * This is exactly what the high-FPS launcher builds ship
-     * (`maxFps 120`, VSync off) — the panel still shows 60 distinct frames.
+     * [PEAK] (default) caps at the panel rate with vsync off: the compositor latches the
+     * newest finished frame instead of the engine waiting on the previous one, so the
+     * touched-to-photon latency drops by up to a frame at the same cadence.
      *
-     * [DISPLAY_SYNC] pins `maxFps` to the refresh rate: coolest and most
-     * power-efficient, with identical visible smoothness on a fixed-refresh
-     * panel, but the counter can never exceed the panel rate.
+     * [DISPLAY_SYNC] caps at the panel rate with vsync on: coolest and most
+     * power-efficient, no tearing.
+     *
+     * [UNCAPPED] writes the engine's own ceiling (`maxFps:260`, vsync off) and lets the
+     * game render as fast as the device can — the frame counter can then go *above* the
+     * panel rate, which is exactly what it is for: seeing how much headroom a phone has.
+     * It costs heat and battery, so it is a deliberate choice and never the default.
      */
     enum class FramePacing(val id: String, val label: String) {
-        PEAK("peak", "Peak FPS (render ahead, 70-120)"),
-        DISPLAY_SYNC("sync", "Match display refresh (coolest)");
+        PEAK("peak", "Peak FPS (panel rate, vsync off)"),
+        DISPLAY_SYNC("sync", "Match display (panel rate, vsync on)"),
+        UNCAPPED("uncapped", "Uncapped (as fast as the device can)");
 
         companion object {
             fun fromId(id: String?): FramePacing =
@@ -118,8 +119,14 @@ object PotatoMinecraftOptionsTuner {
      * An explicit player cap (`maxFpsOverride`) can only ever *lower* this — a 45 FPS
      * battery profile on a 120 Hz screen is the player's call — and a pre-probe device
      * with no known panel keeps the historical engine ceiling rather than guessing.
+     *
+     * [FramePacing.UNCAPPED] is the exception, by design: the player asked for the
+     * engine's ceiling, so the panel rate is not a ceiling any more. The frame counter can
+     * then read above the refresh rate, which is the point — it is how you find out what
+     * the phone can actually do.
      */
     fun maxFpsFor(pacing: FramePacing, refreshRateHz: Int?, maxFpsOverride: Int?): Int {
+        if (pacing == FramePacing.UNCAPPED) return MAX_FPS_CEILING
         val refresh = refreshRateHz?.coerceIn(MIN_FPS, 240)
             ?: return (maxFpsOverride ?: MAX_FPS_CEILING).coerceIn(MIN_FPS, MAX_FPS_CEILING)
         val target = minOf(maxFpsOverride ?: refresh, refresh)

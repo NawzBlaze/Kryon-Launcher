@@ -93,6 +93,33 @@ object FrameStability {
     }
 
     /**
+     * The `maxFps` ceiling a launch gets, from the panel and the player's choice.
+     *
+     * Default ([uncapped] false): the panel rate, or a lower number the player picked
+     * for a specific profile (a 45 FPS battery profile on a 120 Hz screen). A profile
+     * that carries the historical "no cap" values (60/120 were old defaults before
+     * `maxFps:260` meant uncapped) is read as "no numeric cap", not as a 60 FPS wish —
+     * that is why those two are mapped here instead of being taken literally.
+     *
+     * [uncapped] true: the engine ceiling, whatever the panel says. That is the one
+     * mode where the frame counter may exceed the refresh rate, because the player
+     * asked to see how fast the device can actually go — heat and battery are theirs
+     * to spend. It is opt-in per profile, never a default.
+     *
+     * @return a value in [MIN_CAP]..[MAX_CAP].
+     */
+    fun capFor(panelHz: Int, userCap: Int, uncapped: Boolean = false): Int {
+        if (uncapped) return MAX_CAP
+        val panelCap = recommendCap(panelHz)
+        val requested = when (userCap) {
+            // Pre-uncap legacy values: 60/120 used to mean "leave it alone".
+            60, 120 -> MAX_CAP
+            else -> userCap.coerceIn(MIN_CAP, MAX_CAP)
+        }
+        return if (requested >= MAX_CAP) panelCap else minOf(panelCap, requested)
+    }
+
+    /**
      * The refresh rate to pace to when more than one source reported one.
      *
      * The launcher's device probe and the game session disagree in the field: a probe
