@@ -78,14 +78,11 @@ import com.kryon.launcher.core.runtime.PerformanceAdvisor
 import com.kryon.launcher.core.runtime.SessionPerformanceReport
 import com.kryon.launcher.core.runtime.SessionPerformanceReportParser
 import com.kryon.launcher.core.runtime.RendererPackStatus
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1867,8 +1864,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        val account = state.activeAccount!!
-        val plan = state.optimizationPlan!!
+        // Both are non-null here because of the guards above; re-reading them as
+        // nullable locals keeps this honest if the guards ever change (a `!!` on
+        // state would crash the launcher from a coroutine, where nobody catches it).
+        val account = state.activeAccount ?: return
+        val plan = state.optimizationPlan ?: return
 
         launchNotes = ""
         // Game-mode switcher needs cheats; level.dat is only read when a world

@@ -649,8 +649,6 @@ fun GameBootOverlay(
     }
 }
 
-private enum class BootStageState { DONE, ACTIVE, PENDING }
-
 /**
  * Minecraft-styled confirmation dialog for leaving a running game: a
  * beveled stone panel, a clear warning, and two chunky Minecraft buttons

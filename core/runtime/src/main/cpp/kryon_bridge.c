@@ -25,22 +25,6 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
-#define INPUT_QUEUE_CAPACITY 256
-
-typedef enum {
-    KRYON_EVT_KEY = 1,
-    KRYON_EVT_MOUSE_BUTTON = 2,
-    KRYON_EVT_CURSOR_DELTA = 3
-} KryonEventType;
-
-typedef struct {
-    int type;
-    int code;
-    int action;
-    float dx;
-    float dy;
-} KryonInputEvent;
-
 static pthread_mutex_t g_windowMutex = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow* g_gameWindow = NULL;
 static int g_surfaceWidth = 0;
@@ -49,11 +33,6 @@ static int g_surfaceHeight = 0;
 static EGLDisplay g_eglDisplay = EGL_NO_DISPLAY;
 static EGLSurface g_eglSurface = EGL_NO_SURFACE;
 static EGLContext g_eglContext = EGL_NO_CONTEXT;
-
-static pthread_mutex_t g_inputMutex = PTHREAD_MUTEX_INITIALIZER;
-static KryonInputEvent g_inputQueue[INPUT_QUEUE_CAPACITY];
-static int g_inputHead = 0;
-static int g_inputTail = 0;
 
 static JavaVM* g_javaVm = NULL;
 static jclass g_bridgeClass = NULL;
@@ -79,17 +58,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     (void)reserved;
     g_javaVm = vm;
     return JNI_VERSION_1_6;
-}
-
-static void enqueue_input_event(KryonInputEvent evt) {
-    pthread_mutex_lock(&g_inputMutex);
-    int nextTail = (g_inputTail + 1) % INPUT_QUEUE_CAPACITY;
-    if (nextTail == g_inputHead) {
-        g_inputHead = (g_inputHead + 1) % INPUT_QUEUE_CAPACITY; // Drop oldest if full
-    }
-    g_inputQueue[g_inputTail] = evt;
-    g_inputTail = nextTail;
-    pthread_mutex_unlock(&g_inputMutex);
 }
 
 static void* pipe_reader_thread(void* arg) {
@@ -128,19 +96,6 @@ int kryon_get_surface_width(void) {
 
 int kryon_get_surface_height(void) {
     return g_surfaceHeight;
-}
-
-int kryon_poll_input_event(KryonInputEvent* outEvent) {
-    if (!outEvent) return 0;
-    pthread_mutex_lock(&g_inputMutex);
-    if (g_inputHead == g_inputTail) {
-        pthread_mutex_unlock(&g_inputMutex);
-        return 0;
-    }
-    *outEvent = g_inputQueue[g_inputHead];
-    g_inputHead = (g_inputHead + 1) % INPUT_QUEUE_CAPACITY;
-    pthread_mutex_unlock(&g_inputMutex);
-    return 1;
 }
 
 int kryon_egl_init(void) {
@@ -350,30 +305,6 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativeReleaseGameSurface(
     g_surfaceHeight = 0;
     pthread_mutex_unlock(&g_windowMutex);
     LOGI("Game surface released");
-}
-
-JNIEXPORT void JNICALL
-Java_com_kryon_launcher_core_runtime_NativeBridge_nativeSendKeyEvent(
-    JNIEnv* env, jobject thiz, jint keyCode, jint action) {
-    (void)env; (void)thiz;
-    KryonInputEvent evt = { KRYON_EVT_KEY, (int)keyCode, (int)action, 0.0f, 0.0f };
-    enqueue_input_event(evt);
-}
-
-JNIEXPORT void JNICALL
-Java_com_kryon_launcher_core_runtime_NativeBridge_nativeSendMouseButton(
-    JNIEnv* env, jobject thiz, jint button, jint action) {
-    (void)env; (void)thiz;
-    KryonInputEvent evt = { KRYON_EVT_MOUSE_BUTTON, (int)button, (int)action, 0.0f, 0.0f };
-    enqueue_input_event(evt);
-}
-
-JNIEXPORT void JNICALL
-Java_com_kryon_launcher_core_runtime_NativeBridge_nativeSendCursorDelta(
-    JNIEnv* env, jobject thiz, jfloat dx, jfloat dy) {
-    (void)env; (void)thiz;
-    KryonInputEvent evt = { KRYON_EVT_CURSOR_DELTA, 0, 0, (float)dx, (float)dy };
-    enqueue_input_event(evt);
 }
 
 static void preload_jre_libs(const char* jreRoot) {

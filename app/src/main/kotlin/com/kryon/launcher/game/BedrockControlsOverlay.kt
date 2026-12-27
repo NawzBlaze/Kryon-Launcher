@@ -6,9 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -483,6 +481,7 @@ fun BedrockControlsOverlay(
                             if (editMode || !inputEnabled) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                down.claimPointer()
                                 val stripWidth = size.width.toFloat().coerceAtLeast(1f)
                                 val downTime = System.currentTimeMillis()
                                 var totalDragX = 0f
@@ -917,10 +916,11 @@ private fun BedrockDPad(
                     Modifier.pointerInput("bedrockDpad") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             val startCol = (down.position.x / tileSizePx).toInt().coerceIn(0, 2)
                             val startRow = (down.position.y / tileSizePx).toInt().coerceIn(0, 2)
                             if (startCol == 1 && startRow == 1) {
-                                waitForUpOrCancellation()
+                                awaitPointerRelease(down.id)
                                 val next = !currentSneakLocked
                                 onSneakLockChanged(next)
                                 if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, next)
@@ -1114,6 +1114,7 @@ private fun BedrockJoystickPad(
                     Modifier.pointerInput("stick") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             updateFromPos(down.position)
                             try {
                                 while (true) {
@@ -1235,22 +1236,25 @@ private fun BedrockCrouchAction(
                 if (enabled) {
                     Modifier.pointerInput("crouch_btn") {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             val now = System.currentTimeMillis()
                             if (currentLocked) {
                                 onLockChanged(false)
-                                waitForUpOrCancellation()
+                                awaitPointerRelease(down.id)
                                 lastTapMs = 0L
                             } else if (now - lastTapMs <= 300L) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onLockChanged(true)
-                                waitForUpOrCancellation()
+                                awaitPointerRelease(down.id)
                                 lastTapMs = 0L
                             } else {
                                 pressed = true
                                 onStartHold()
                                 try {
-                                    waitForUpOrCancellation()
+                                    // Dive in water / sneak on land: held until release,
+                                    // even if the thumb slides off the button.
+                                    awaitPointerRelease(down.id)
                                 } finally {
                                     pressed = false
                                     onEndHold()
@@ -1285,7 +1289,6 @@ private fun BedrockHoldAction(
     label: String,
     size: Dp,
     enabled: Boolean,
-    showLabel: Boolean = true,
     onPress: () -> Unit,
     onRelease: () -> Unit
 ) {
@@ -1328,12 +1331,16 @@ private fun BedrockHoldAction(
                 if (enabled) {
                     Modifier.pointerInput(label) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             pressed = true
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPress()
                             try {
-                                waitForUpOrCancellation()
+                                // Held until THIS finger lifts — sliding off the button
+                                // must not release Jump, or you cannot swim up or keep
+                                // sprinting while your thumb drifts.
+                                awaitPointerRelease(down.id)
                             } finally {
                                 pressed = false
                                 onRelease()
@@ -1351,18 +1358,16 @@ private fun BedrockHoldAction(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (pressed) Color.Black else HudPalette.TextBright,
-                modifier = Modifier.size(size * if (showLabel) 0.40f else 0.48f)
+                modifier = Modifier.size(size * 0.40f)
             )
-            if (showLabel) {
-                Text(
-                    text = shortHudLabel(label),
-                    color = if (pressed) Color.Black else HudPalette.TextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp,
-                    lineHeight = 10.sp
-                )
-            }
+            Text(
+                text = shortHudLabel(label),
+                color = if (pressed) Color.Black else HudPalette.TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                lineHeight = 10.sp
+            )
         }
     }
 }
@@ -1416,7 +1421,6 @@ private fun BedrockSquareAction(
     size: Dp,
     active: Boolean,
     enabled: Boolean,
-    showLabel: Boolean = true,
     onTapToggle: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1459,18 +1463,16 @@ private fun BedrockSquareAction(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (active) Color.Black else HudPalette.TextBright,
-                modifier = Modifier.size(size * if (showLabel) 0.38f else 0.46f)
+                modifier = Modifier.size(size * 0.38f)
             )
-            if (showLabel) {
-                Text(
-                    text = shortHudLabel(label),
-                    color = if (active) Color.Black else HudPalette.TextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp,
-                    lineHeight = 10.sp
-                )
-            }
+            Text(
+                text = shortHudLabel(label),
+                color = if (active) Color.Black else HudPalette.TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                lineHeight = 10.sp
+            )
         }
     }
 }

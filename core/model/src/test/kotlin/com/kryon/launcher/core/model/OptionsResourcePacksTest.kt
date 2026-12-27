@@ -54,4 +54,35 @@ class OptionsResourcePacksTest {
     fun `removing the last entry drops the line`() {
         assertNull(OptionsResourcePacks.removeSkinPack("resourcePacks:[\"file/KryonSkinPack\"]"))
     }
+
+    @Test
+    fun `a pack name containing a comma stays one entry`() {
+        // The value is a JSON string array: commas inside a quoted name are data, not
+        // separators. Splitting on ',' used to turn this into two broken entries and the
+        // pack silently disappeared from the enabled list.
+        val line = "resourcePacks:[\"vanilla\",\"file/a,b.zip\"]"
+        assertEquals(listOf("vanilla", "file/a,b.zip"), OptionsResourcePacks.parseEntries(line))
+        // Enable/disable round-trips keep it intact.
+        val enabled = OptionsResourcePacks.enablePack(line, "Other.zip")
+        assertEquals(
+            listOf("vanilla", "file/a,b.zip", "file/Other.zip"),
+            OptionsResourcePacks.parseEntries(enabled)
+        )
+        val disabled = OptionsResourcePacks.disablePack(enabled, "a,b.zip")
+        assertEquals(listOf("vanilla", "file/Other.zip"), OptionsResourcePacks.parseEntries(disabled!!))
+    }
+
+    @Test
+    fun `quotes and backslashes in a name are escaped and read back`() {
+        val name = "odd\"name.zip"
+        val line = OptionsResourcePacks.enablePack(null, name)
+        assertEquals(listOf("vanilla", "file/$name"), OptionsResourcePacks.parseEntries(line))
+    }
+
+    @Test
+    fun `an empty or stripped value parses to no entries`() {
+        assertEquals(emptyList<String>(), OptionsResourcePacks.parseEntries("resourcePacks:[]"))
+        assertEquals(emptyList<String>(), OptionsResourcePacks.parseEntries("resourcePacks:[ ]"))
+        assertEquals(listOf("vanilla"), OptionsResourcePacks.parseEntries("resourcePacks:[\"vanilla\"]"))
+    }
 }

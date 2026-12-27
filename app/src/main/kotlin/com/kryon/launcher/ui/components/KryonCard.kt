@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
  * Kryon 1.0 shared surface. One radius (18 dp), one tonal elevation and
  * one padding rhythm for every card in the launcher, replacing the
  * per-screen mix of 16/18/24 dp cards that made Settings feel patched
- * together. Screens that need a hero use [KryonHeroCard] (gradient tint).
+ * together.
  */
 @Composable
 fun KryonCard(
@@ -47,34 +47,6 @@ fun KryonCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = { content() }
-        )
-    }
-}
-
-@Composable
-fun KryonHeroCard(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                RoundedCornerShape(24.dp)
-            ),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = { content() }
         )

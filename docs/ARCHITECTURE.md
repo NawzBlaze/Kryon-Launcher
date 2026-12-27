@@ -12,7 +12,15 @@ Pure Kotlin domain models and version comparator (`kotlinx.serialization`):
 - `MinecraftVersion`: Parses and compares both traditional (`1.16.5`, `1.21.4`) and year-based (`26.1`, `26.3`) versions, maps Java requirements (`8`, `17`, `21`, `25`), LWJGL version (`3.3.3` vs `3.4.1`), and blocks unsupported `< 1.13` LWJGL 2 versions.
 - `MinecraftInstance`, `ModLoader` (`VANILLA`, `FABRIC`)
 - `Account`, `SkinProfile`, `SkinModel` (`CLASSIC`, `SLIM`)
-- `RendererBackend` (`AUTO`, `GL4ES`, `MOBILE_GLUES`)
+- `RendererBackend` (`AUTO`, `GL4ES`, `NG_GL4ES`, `MOBILE_GLUES`, `ZINK`)
+- `ModKeys` (`ExtraKeyBinding`, `KeyNames`, `ModKeyCatalog`, `ControlLayoutConfig.extraKeys`):
+  the HUD's mod-key layer. `ModKeyCatalog` maps an installed jar name to the keybinds that
+  mod documents (Cobblemon → R/M/O/↑/↓/Alt, Voice Chat → V, Mod Menu → M, JourneyMap → J,
+  zoom mods → C), drops keys the HUD already sends, and de-duplicates across mods;
+  `syncedModKeys` reconciles a saved layout with the profile's current `mods` folder so a
+  key appears with its mod and disappears with it (manual keys are never touched).
+  `KeyNames.PICKER_ROWS` is the full PC keyboard the in-game picker renders, so "add any
+  key" is data, not a hand-written UI list.
 - `DeviceProfile`, `OptimizationPlan`, `PerformanceTier`, `ControlLayoutConfig`
 - `HudEditing` (`HudEditHistory`, `HudGeometry`, `resetSlot` / `resetAllSlots`): the
   in-game HUD editor's rules, kept out of Compose so they are unit-testable. Undo/redo
@@ -33,7 +41,7 @@ Pure Kotlin domain models and version comparator (`kotlinx.serialization`):
 - **`PotatoBoostCatalog`**: Version- and loader-filtered Modrinth optimization mod catalog.
 
 ### `:core:auth` & `:core:skins`
-- **`AccountRepository`**: Manages Offline and Ely.by Yggdrasil accounts with `TokenProtector` encryption (`AndroidKeystoreTokenProtector` AES-256-GCM on Android) and transparent legacy plaintext migration.
+- **`AccountRepository`**: Manages Offline, Microsoft (OAuth device-code flow in `MicrosoftAuthClient`), Ely.by and custom authlib Yggdrasil accounts with `TokenProtector` encryption (`AndroidKeystoreTokenProtector` AES-256-GCM on Android) and transparent legacy plaintext migration.
 - **`SkinRepository` & `SkinValidator`**: Validates `64x64` / `64x32` PNGs and fetches skins from web/Ely.by.
 
 ### `:core:modplatform` & `:core:instances`

@@ -2,6 +2,7 @@ package com.kryon.launcher.core.instances
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import com.kryon.launcher.core.model.AtomicFileWriter
 import java.io.File
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -59,20 +60,47 @@ object LevelDatCheats {
 
             val updated = root.withChild("Data", data.withChild("allowCommands", NbtTag.NbtByte(1)))
             val tmp = File(levelDat.parentFile, "level.dat.kryontmp")
-            tmp.outputStream().use { raw ->
-                GZIPOutputStream(raw).use { gzip ->
-                    Nbt.writeCompound(DataOutputStream(gzip), updated)
+            try {
+                tmp.outputStream().use { raw ->
+                    GZIPOutputStream(raw).use { gzip ->
+                        Nbt.writeCompound(DataOutputStream(gzip), updated)
+                    }
                 }
+                // Verify the *written* file before it can replace a world's level.dat:
+                // a half-flushed gzip would otherwise be swapped in and the world would
+                // refuse to open. Reading it back costs one small file.
+                if (!isPatchedLevelDat(tmp)) return false
+                // AtomicFileWriter renames atomically on Android/Linux and stages a copy
+                // first when the filesystem refuses — the target is never truncated.
+                AtomicFileWriter.moveReplacing(tmp, levelDat)
+                true
+            } finally {
+                if (tmp.exists()) tmp.delete()
             }
-            // rename(2) replaces the target atomically on Android/Linux.
-            if (!tmp.renameTo(levelDat)) {
-                tmp.copyTo(levelDat, overwrite = true)
-                tmp.delete()
-            }
-            true
         } catch (t: Throwable) {
             false
         }
+    }
+
+    /**
+     * True only when [file] is a readable gzip'd NBT root whose `Data.allowCommands` is on.
+     *
+     * This is the guard between "wrote a temporary file" and "replaced a world", and it
+     * doubles as a codec self-test: if the NBT writer ever emits something it cannot
+     * read back (a tag type it forgets to serialise, a truncated string), the world is
+     * left exactly as it was instead of being silently corrupted.
+     */
+    private fun isPatchedLevelDat(file: File): Boolean = try {
+        val root = file.inputStream().use { raw ->
+            GZIPInputStream(raw).use { gzip ->
+                Nbt.readCompound(DataInputStream(gzip))
+            }
+        }
+        val data = root["Data"] as? NbtTag.NbtCompound
+        val flag = data?.get("allowCommands") as? NbtTag.NbtByte
+        flag != null && flag.value.toInt() != 0
+    } catch (t: Throwable) {
+        false
     }
 }
 

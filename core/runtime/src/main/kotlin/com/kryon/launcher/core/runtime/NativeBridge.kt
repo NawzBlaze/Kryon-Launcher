@@ -47,18 +47,6 @@ object NativeBridge {
         if (loaded) nativeReleaseGameSurface()
     }
 
-    fun sendKeyEvent(glfwKeyCode: Int, isPressed: Boolean) {
-        if (loaded) nativeSendKeyEvent(glfwKeyCode, if (isPressed) 1 else 0)
-    }
-
-    fun sendMouseButton(glfwButton: Int, isPressed: Boolean) {
-        if (loaded) nativeSendMouseButton(glfwButton, if (isPressed) 1 else 0)
-    }
-
-    fun sendCursorDelta(dx: Float, dy: Float) {
-        if (loaded) nativeSendCursorDelta(dx, dy)
-    }
-
     fun launchJvm(workingDir: String, jreRoot: String, libJliPath: String, args: List<String>): Int {
         if (!loaded) return -1
         return nativeLaunchJvm(workingDir, jreRoot, libJliPath, args.toTypedArray())
@@ -92,9 +80,6 @@ object NativeBridge {
     private external fun nativeSetGameSurface(surface: Surface)
     private external fun nativeProbeEglSurface(): String
     private external fun nativeReleaseGameSurface()
-    private external fun nativeSendKeyEvent(keyCode: Int, action: Int)
-    private external fun nativeSendMouseButton(button: Int, action: Int)
-    private external fun nativeSendCursorDelta(dx: Float, dy: Float)
     private external fun nativeLaunchJvm(workingDir: String, jreRoot: String, libJliPath: String, args: Array<String>): Int
     private external fun nativePinCurrentThreadToBigCluster()
 }
