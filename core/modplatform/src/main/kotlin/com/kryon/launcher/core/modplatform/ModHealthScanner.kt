@@ -34,7 +34,14 @@ object ModHealthScanner {
         val detail: String,
         /** Files the user may want to disable; empty when there is no safe fix. */
         val disableFileNames: List<String> = emptyList(),
-        val actionLabel: String? = null
+        val actionLabel: String? = null,
+        /**
+         * Modrinth project slugs that make this issue go away by *installing*
+         * something — the other half of "there is a safe fix". The Play screen's
+         * one button does both: it installs these and disables [disableFileNames].
+         * Plain data (no network in here) keeps the scanner JVM-testable.
+         */
+        val installSlugs: List<String> = emptyList()
     )
 
     /** Minimal view of a mod jar; keeps this class free of Android/IO. */
@@ -114,9 +121,10 @@ object ModHealthScanner {
                 severity = Severity.BLOCKER,
                 title = "Iris needs Sodium",
                 detail = "Iris is a shader loader for Sodium and cannot start without it. " +
-                    "Install FPS Boost (or enable Sodium if it is simply disabled).",
+                    "Installing Sodium is the fix; it is also the biggest FPS win on Android.",
                 disableFileNames = emptyList(),
-                actionLabel = null
+                actionLabel = "Install Sodium",
+                installSlugs = listOf("sodium")
             )
         }
 
@@ -145,7 +153,9 @@ object ModHealthScanner {
                     title = "Fabric API is missing",
                     detail = "Most Fabric mods need Fabric API and will crash without it ($dependents mods installed).",
                     disableFileNames = emptyList(),
-                    actionLabel = null
+                    actionLabel = "Install Fabric API",
+                    // Fabric API is one Modrinth project; every module id maps to it.
+                    installSlugs = listOf("fabric-api")
                 )
             }
         }

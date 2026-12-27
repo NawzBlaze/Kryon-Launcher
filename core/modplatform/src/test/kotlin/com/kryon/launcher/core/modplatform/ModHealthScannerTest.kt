@@ -89,7 +89,11 @@ class ModHealthScannerTest {
             mods = listOf(jar("sodium-extra-0.6.0.jar"), jar("iris-1.8.0.jar"), jar("fabric-api-0.115.jar")),
             loader = ModLoader.FABRIC
         )
-        assertTrue(issues.any { it.title.contains("Iris needs Sodium") })
+        // A warning the launcher can repair must carry the repair: the Iris card used
+        // to be a message with no button, so the only way out was "go find Sodium
+        // yourself in Discover".
+        val iris = issues.first { it.title.contains("Iris needs Sodium") }
+        assertEquals(listOf("sodium"), iris.installSlugs)
     }
 
     @Test
@@ -141,7 +145,10 @@ class ModHealthScannerTest {
             mods = listOf(jar("sodium-fabric-0.6.13.jar"), jar("lithium-fabric-0.15.4.jar")),
             loader = ModLoader.FABRIC
         )
-        assertTrue(issues.any { it.title.contains("Fabric API is missing") })
+        // Same rule for the dependency case this launcher hits most often.
+        val api = issues.first { it.title.contains("Fabric API is missing") }
+        assertEquals(listOf("fabric-api"), api.installSlugs)
+        assertEquals("Install Fabric API", api.actionLabel)
 
         val single = ModHealthScanner.scan(
             mods = listOf(jar("sodium-fabric-0.6.13.jar")),

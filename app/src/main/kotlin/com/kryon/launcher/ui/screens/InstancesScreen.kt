@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -91,6 +92,7 @@ import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.KryonPrimaryButton
+import com.kryon.launcher.core.modplatform.ModHealthScanner
 import com.kryon.launcher.ui.components.ModHealthCard
 import com.kryon.launcher.ui.components.PerformanceCard
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
@@ -284,7 +286,11 @@ fun InstancesScreen(
                             )
                             Text(
                                 text = if (active != null) {
-                                    "${plan?.tier?.displayName ?: "Balanced"} settings  ·  ${active.settings.resolutionScalePercent}% render scale"
+                                    // The plan's scale, not the slider's: the interface can force
+                                    // the surface up (GuiScaleResolver), and printing the raw
+                                    // setting made the card disagree with the session it described.
+                                    "${plan?.tier?.displayName ?: "Balanced"} settings  ·  " +
+                                        "${plan?.resolutionScalePercent ?: active.settings.resolutionScalePercent}% render scale"
                                 } else {
                                     "Keep versions, mods and settings in their own place."
                                 },
@@ -905,6 +911,23 @@ fun InstancesScreen(
                     LaunchChecklistRow("Minecraft ${active?.minecraftVersion ?: ""} & Libraries", true)
                     LaunchChecklistRow("Java ${spec.requiredJavaMajor} Runtime (${state.deviceProfile?.primaryAbi ?: ""})", jliPath != null)
                     LaunchChecklistRow("LWJGL ${spec.lwjglVersion} & ${spec.activeRenderer.displayName}", engineReady)
+                    // The card under this dialog says "missing dependency" while the dialog
+                    // says "Ready to Play!", which is exactly how a warning stops being
+                    // read. Java/engine readiness is not the whole checklist: a missing
+                    // Fabric dependency can end the session after it starts.
+                    val pendingModIssues = state.modIssues.count {
+                        it.severity == ModHealthScanner.Severity.BLOCKER ||
+                            it.installSlugs.isNotEmpty() ||
+                            it.disableFileNames.isNotEmpty()
+                    }
+                    if (pendingModIssues > 0) {
+                        Text(
+                            text = "$pendingModIssues mod issue(s) below can end this session. " +
+                                "The Fix button on that card repairs them in one tap.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFE8B44A)
+                        )
+                    }
                     state.launchBlockedReason?.let { reason ->
                         Text(
                             text = reason,
