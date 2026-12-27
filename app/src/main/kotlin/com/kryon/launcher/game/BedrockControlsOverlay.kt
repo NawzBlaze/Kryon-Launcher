@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.model.HudGeometry
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
@@ -210,22 +211,6 @@ internal fun Modifier.minecraftBevel(
                 drawPath(full, Color.White.copy(alpha = if (pressed) 0.04f else 0.10f), style = Stroke(1.dp.toPx()))
             }
         }
-}
-
-/**
- * Computes Minecraft Java Edition's exact GUI scale factor for [gameW] x [gameH],
- * matching Minecraft's Window.calculateScale(guiScale, forceUnicode=false).
- */
-private fun computeMinecraftGuiScale(gameW: Int, gameH: Int, configuredScale: Int): Int {
-    var scale = 1
-    val target = if (configuredScale <= 0) Int.MAX_VALUE else configuredScale
-    while (scale < target &&
-        gameW / (scale + 1) >= 320 &&
-        gameH / (scale + 1) >= 240
-    ) {
-        scale++
-    }
-    return scale.coerceAtLeast(1)
 }
 
 @Composable
@@ -439,7 +424,7 @@ fun BedrockControlsOverlay(
         // 2. Pixel-accurate Native Hotbar Touch Strip + Bedrock Inventory ("...") button right beside it
         val gameW = runCatching { CallbackBridge.windowWidth }.getOrDefault(1280).coerceAtLeast(320)
         val gameH = runCatching { CallbackBridge.windowHeight }.getOrDefault(720).coerceAtLeast(240)
-        val guiScale = computeMinecraftGuiScale(gameW, gameH, configuredGuiScale)
+        val guiScale = GuiScaleResolver.vanillaScale(gameW, gameH, configuredGuiScale)
         val hotbarFraction = ((182f * guiScale) / gameW.toFloat()).coerceIn(0.22f, 0.72f)
         // This overlay sits inside the safe area, which a camera cutout makes narrower
         // than the game surface and off-centre. Minecraft's hotbar follows the surface.

@@ -178,6 +178,10 @@ class GameActivity : ComponentActivity() {
     private var hostBridgeLoaded = false
     /** Native engine directory actually used this session; falls back when the config value is blank. */
     private var resolvedEngineDir: String = ""
+    /** Console drawer keeps the newest lines only; see `appendLog`. */
+    private val CONSOLE_LOG_MAX_LINES = 200
+    /** How long a graceful JVM shutdown gets before the exit watchdog kills the process. */
+    private val EXIT_HARD_KILL_GRACE_MS = 4_000L
     private var releaseAllInputsAction: (() -> Unit)? = null
     private var backAction: (() -> Unit)? = null
     private var gamepadDirectEnabled = false
@@ -756,11 +760,12 @@ class GameActivity : ComponentActivity() {
             fun appendLog(line: String) {
                 lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
                 runOnUiThread {
-                    // Ring buffer: cap at 200 lines without O(n) shift + full recompose.
-                    // The old removeAt(0) on a mutableStateListOf is O(n) and triggers a
-                    // recompose of the whole LazyColumn on every log line under verbose JVM
-                    // logging, which can stutter the game HUD on low-end devices.
-                    if (consoleLines.size >= 200) {
+                    // Bounded log, oldest line dropped first. Dropping from the front IS a
+                    // shift, but at 200 strings it costs nothing, and the list is only read
+                    // by the console drawer — which exists only while the player has it open.
+                    // Never let this grow unbounded: a mod in a log loop would eventually
+                    // push the whole session into an OOM, and the HUD recomposes with it.
+                    if (consoleLines.size >= CONSOLE_LOG_MAX_LINES) {
                         consoleLines.removeAt(0)
                     }
                     consoleLines.add(line)
@@ -834,6 +839,12 @@ class GameActivity : ComponentActivity() {
                     }
                 }
                 onDispose {
+                    // The composition can go away while a finger is still on Jump/Sprint
+                    // (error screen replacing the game, activity finishing early). Nulling
+                    // the hook without releasing first left those keys down inside the game
+                    // with nothing left to send the key-up — the player then "walks on their
+                    // own" after getting back to the world. Release, then unhook.
+                    runCatching { releaseAllKeys() }
                     releaseAllInputsAction = null
                     backAction = null
                 }
@@ -2798,16 +2809,25 @@ class GameActivity : ComponentActivity() {
         if (jvmStarted || jvmStartedProcessWide) {
             // Ask the in-process JVM to shut down gracefully first: shutdown hooks flush
             // logs and give Minecraft/mods a chance to save. Hard-kill only if it hangs.
+            //
+            // Neither half may block the main thread. The old code slept four seconds on it
+            // after finishing the activity: the screen froze on the way out, the sleep sat
+            // right on the ANR threshold, and with relaunchOnExit the (already visible)
+            // launcher got a frozen game process on top of it for those four seconds.
             Thread {
                 runCatching { System.exit(0) }
-                runCatching { Process.killProcess(Process.myPid()) }
             }.start()
-            try {
-                Thread.sleep(4000)
-            } catch (_: InterruptedException) {
-            }
-            Process.killProcess(Process.myPid())
-            exitProcess(0)
+            Thread {
+                try {
+                    Thread.sleep(EXIT_HARD_KILL_GRACE_MS)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                // Only reached when System.exit(0) above never returned, i.e. a mod or
+                // shutdown hook is wedged: nothing will save, so take the process down.
+                runCatching { Process.killProcess(Process.myPid()) }
+                exitProcess(0)
+            }.start()
         }
     }
 

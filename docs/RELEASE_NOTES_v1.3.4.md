@@ -1,0 +1,78 @@
+# Kryon Launcher v1.3.4 — you can swim again
+
+Field report, verbatim in spirit: *"game mein ab bhi problems hai like tum swimming nahi
+kar paa rahe"*. That one sentence pointed at a bug that made three separate controls feel
+broken, and it was not a Minecraft problem at all.
+
+## 1. Holding a button now actually holds it
+
+Holding is how you swim: hold **Jump** to rise, hold **Sprint** to swim fast, hold
+**Sneak** to dive. All three released themselves mid-hold — the key went down, then up
+again under your thumb, so the player bobbed at the surface and sank back.
+
+| What you did | What the launcher did | What the game did |
+|---|---|---|
+| Hold Jump in water | sent key-down, then cancelled it a moment later | one weak hop, then nothing |
+| Hold Sprint in water | same | walk speed, never a swim |
+| Slide your thumb slightly on the button | released immediately | stopped sprinting / sneaking mid-swing |
+
+The cause: every HUD button waited for a release with `waitForUpOrCancellation()`, which
+treats *sliding off the button* and *any other handler consuming the event* as a release.
+The camera-look gesture underneath started on **every** finger, not only unclaimed ones,
+so the same thumb both held the button and dragged the camera — and the drag cancelled the
+button's hold. A tap on land still worked, which is exactly why this survived so long.
+
+Now a control claims the finger that pressed it (`HudGestures.kt`), keeps it until that
+finger lifts, and the look gesture only starts on a finger no control claimed. Holding
+Sneak underwater finally makes you descend; holding Sprint makes you swim.
+
+## 2. Keys can no longer be left "stuck down"
+
+Pause, Home, focus loss and exit all released held keys — but the game screen's teardown
+did not, so a finger on Jump during a teardown could leave the key down inside the game
+with nothing left to send the release. The player then "walks on their own". Fixed.
+
+## 3. Leaving a world no longer freezes for four seconds
+
+Exit finished the activity, asked the JVM to shut down gracefully, and then slept **four
+seconds on the main thread** before the hard kill. With "reopen the launcher" enabled the
+launcher appeared underneath a still-frozen game process. Both halves now run on their own
+threads: the graceful exit gets its four seconds, the UI thread gets none of it.
+
+## 4. The touch HUD now uses the same GUI scale the game is drawing at
+
+The overlay carried its own copy of Minecraft's `Window#calculateScale`. It had no upper
+bound, while the game's own option stops at 4 — on a 3840×2160 panel the HUD computed **9**
+and laid every button out at a density the game never used. The maths now lives next to the
+GUI-scale resolver that already owned it, capped at the game's real maximum, and is covered
+by tests.
+
+## 5. Less code, and none of it earning its place
+
+Deleted: the entire unused native input path (256-slot C ring buffer + three JNI exports,
+110 lines that could never run), an unused enum, an unreferenced composable, a per-button
+label flag no caller ever set, a stage-icon table no layout ever drew, six unused key
+constants, 33 unused imports and two orphaned doc blocks.
+
+## 6. The boot screen's progress is now a tested model, not string matching in a UI file
+
+The boot bar decided which stage it was in by substring-matching the English stage text
+that `GameActivity` produces. Nothing tested that pair, so rewording one message would have
+frozen the bar at "Preparing runtime" on a screen people stare at for minutes. That mapping
+now lives in `:core:runtime` as `BootProgress`, with a test that lists the exact messages
+the activity emits, verbatim.
+
+## Verification, stated honestly
+
+| Suite | Result |
+|---|---|
+| `core:model` | 98 passed, 0 failed |
+| `core:instances` (`LevelDatCheatsTest`) | 10 passed, 0 failed |
+| `core:runtime` (`AbiUtilsTest`, `BootProgressTest`) | 14 passed, 0 failed |
+| `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
+
+The `app` module cannot be built in this sandbox (no Android SDK, no Compose artifacts), so
+the two touched UI files were syntax-gated with `kotlinc` and read line by line. No FPS
+number is claimed anywhere in this release: the only real frame-rate figures are the ones
+`session_perf.txt` writes on your device. The vivo v2031 report is still open and still
+needs that file plus the session's Share text.
