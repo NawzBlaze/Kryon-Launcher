@@ -161,3 +161,89 @@ half its time at 30.
   that line — the next launch paces to exactly that number. If the sustained
   figure looks wrong for your phone, that file plus the FPS chip is the evidence
   needed to tune the policy for your hardware.
+
+---
+
+## 6. What 1.3.0 changes: shaders that survive contact with a phone
+
+1.2.0 made a running pack cheap enough to hold a frame rate. It did nothing about
+the two ways shaders still ruined a session: **the pack was never going to run**,
+and **the pack took the game down and nobody said why**. `ShaderSafety`
+(`core/performance`) is the policy for both, and this is what it promises.
+
+### 6.1 Diagnosis, not guessing
+
+The generic crash classifier has no shader branch at all — it cannot tell a
+shader-compile death from a random native kill. `ShaderSafety.diagnose()` reads
+the game log for a short list of phrases only Iris and the GL driver print:
+
+| Failure | Recognised from | What the player is told |
+|---|---|---|
+| `OUT_OF_MEMORY` | `GL_OUT_OF_MEMORY`, "out of memory (GL)" | The GPU ran out of memory building the pack's targets |
+| `COMPILE_ERROR` | "shader compilation failed", "error: 0(", GLSL compile errors | The pack's shaders do not compile on this driver |
+| `LINK_ERROR` | "failed to link", "program link failed" | Programs compiled but the driver refused to link them |
+| `PACK_INCOMPATIBLE` | "failed to load shaderpack", "shaderpack is not compatible" | The pack is not built for this Iris version |
+| `NO_FRAMES` | Kryon's own `kryon:zero-frames` marker | The window opened and never drew a frame |
+
+The words "iris", "shader" or "compiled" on their own never decide anything —
+a healthy launch prints all three. Every verdict quotes the log line it came from,
+and that line goes into the crash report, so a report says *what* failed instead
+of "the game closed".
+
+`NO_FRAMES` comes from the launcher's own 20-second zero-FPS fail-safe, which now
+writes `kryon:zero-frames` into `latest_kryon.log` before aborting. It ranks last:
+if the log also contains a compile error, that is the real story and it wins.
+
+### 6.2 Self-healing
+
+When a death is diagnosed as a shader failure **and** a pack is enabled, the
+recovery path turns shaders off for that profile (`enableShaders=false` in
+`iris.properties`) and keeps the pack selected. The banner names the pack and the
+reason, and the pack comes back with one tap in Settings.
+
+Before this, a pack that could not compile killed every launch of that profile.
+The player saw "the launcher is broken" and had to find the shader screen — which
+they could not reach without launching the game.
+
+### 6.3 Refusing the impossible, before the launch
+
+Some packs ask for hardware throughput no entry GPU has at *any* setting. These
+are refused at install time rather than applied and left to crash:
+
+| Pack class | Examples | LEGACY / WEAK | MID | STRONG |
+|---|---|---|---|---|
+| `PATH_TRACED` | SEUS PTGI, Continuum RT, Kappa, Solaris, Bliss RT | **refused** | runs, ~10–20 FPS at lowest profile | runs, at a cost |
+| `VOXEL_GI` | Rethinking Voxels, VoxelGI | **refused** | runs, ~15–25 FPS | runs |
+| `DEFERRED` / `UNKNOWN` | Complementary, BSL, Sildur's, MakeUp, Photon | runs, ~20–30 FPS at 1024 px | runs, ~40–60 FPS | runs, no FPS claim |
+
+Classification is a curated name list, not keyword guessing: "PTGI" means
+path-traced, "ultra" means nothing consistent. An unknown pack is treated as
+`DEFERRED` because a shadow-map pack is what most packs are, and the GPU class
+decides the profile rather than a guess about the name.
+
+Refusal wording says *not runnable on this device* and why; nothing is deleted,
+so moving the instance to a stronger phone keeps the pack.
+
+### 6.4 The profile has to match the promise
+
+The tuner used to pick the shader profile from **RAM**, which is the wrong input:
+a 6 GB phone with an Adreno 610 got the MID_END profile because it had memory,
+while the GPU paying for the shadow pass could not afford it. `gpuClass` and
+`packClass` are now inputs to `ShaderMobileTuner.tuneForExtremePerformance`:
+
+- WEAK/LEGACY GPU → cheapest profile regardless of RAM.
+- `PATH_TRACED`/`VOXEL_GI` pack on anything below STRONG → cheapest profile,
+  because that is exactly what the verdict promises ("runs at the lowest profile").
+- No classification passed → the old RAM-only behaviour, so nothing silently
+  changes for callers that have no probe data.
+
+### 6.5 What was verified, and what was not
+
+- **Verified here:** 183 JVM tests (the 173 of 1.2.0 plus 10 for this policy:
+  diagnosis precedence, evidence quoting, pack classification, per-GPU verdicts,
+  and the GPU-class-driven profile pick). The `:app` wiring is inspection plus
+  CI compilation — no Android SDK in this sandbox.
+- **Not verified here:** none of the FPS figures above were measured on a phone.
+  They are estimates from the sources in §3, and they are worded as estimates in
+  the UI ("roughly", "expect") on purpose. The measured numbers remain the ones in
+  `session_perf.txt` from your own device.

@@ -70,6 +70,7 @@ import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.RendererAutoPick
+import com.kryon.launcher.core.performance.ShaderSafety
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.BenchmarkRecorder
 import com.kryon.launcher.core.runtime.BenchmarkStats
@@ -1159,6 +1160,20 @@ class GameActivity : ComponentActivity() {
                     zeroStreak = if (fps <= 0) zeroStreak + 1 else 0
                     if (zeroStreak >= 20) {
                         appendLog("Fail-safe: no rendered frames for 20s while focused (fps=0) — aborting.")
+                        // Leave evidence for the *next* launch. A pack that hangs its
+                        // first frame prints nothing at all, so without this marker the
+                        // recovery path would only know "the process stopped" and would
+                        // re-launch the same pack forever.
+                        runCatching {
+                            val f = File(
+                                config.workingDir.ifBlank { filesDir.absolutePath },
+                                "latest_kryon.log"
+                            )
+                            f.appendText(
+                                "\n${ShaderSafety.ZERO_FRAME_MARKER} no frames for 20s while focused " +
+                                    "(fps=0), fail-safe aborted the session\n"
+                            )
+                        }
                         delay(500)
                         exitToLauncher(config)
                         return@LaunchedEffect

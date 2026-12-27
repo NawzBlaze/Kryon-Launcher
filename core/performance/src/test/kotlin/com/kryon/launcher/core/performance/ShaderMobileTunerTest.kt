@@ -369,4 +369,36 @@ class ShaderMobileTunerTest {
         assertTrue(options.contains("renderDistance:"))
         assertTrue(options.lines().first { it.startsWith("renderDistance:") }.substringAfter(':').trim().toInt() <= 6)
     }
+
+    @Test
+    fun `the GPU class picks the shader profile, not the phone's RAM`() {
+        // A 6 GB phone with an Adreno 610: RAM says "mid", the GPU says otherwise.
+        // maxShadowRenderDistance is the tuner's own cheap/expensive dial
+        // (1 ultra-low, 2 low-end, 3 mid, 4 high-end).
+        fun shadowCap(gpuClass: GpuClass?, packClass: ShaderSafety.RuntimeClass?): String {
+            val dir = tempFolder.newFolder("gpu-${gpuClass}-${packClass}")
+            File(File(dir, "config").apply { mkdirs() }, "iris.properties")
+                .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+            writeFastZip(dir)
+            ShaderMobileTuner.tuneForExtremePerformance(
+                dir,
+                cpuCores = 8,
+                minecraftVersion = "1.21.1",
+                totalRamMb = 6000,
+                gpuClass = gpuClass,
+                packClass = packClass
+            )
+            return File(dir, "config/iris.properties").readLines()
+                .first { it.startsWith("maxShadowRenderDistance=") }
+                .substringAfter('=')
+        }
+
+        assertEquals("a weak GPU gets the cheapest profile whatever the RAM", "2", shadowCap(GpuClass.WEAK, null))
+        assertEquals("a path-traced pack on a mid GPU gets the cheap profile", "2",
+            shadowCap(GpuClass.MID, ShaderSafety.RuntimeClass.PATH_TRACED))
+        assertEquals("a normal pack on the same mid GPU keeps the mid profile", "3",
+            shadowCap(GpuClass.MID, ShaderSafety.RuntimeClass.DEFERRED))
+        assertEquals("without a classification the old RAM-only behaviour stands", "3",
+            shadowCap(null, null))
+    }
 }

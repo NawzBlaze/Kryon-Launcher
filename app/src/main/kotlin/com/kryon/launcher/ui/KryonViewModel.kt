@@ -60,6 +60,8 @@ import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.SodiumMobileProfile
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
+import com.kryon.launcher.core.performance.ShaderSafety
+import com.kryon.launcher.core.performance.GpuClassifier
 import com.kryon.launcher.core.performance.SocTuning
 import com.kryon.launcher.core.performance.SocTuningDatabase
 import com.kryon.launcher.core.runtime.InstalledJre
@@ -1167,6 +1169,67 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * simulationDistance) into options.txt while preserving every other in-game
      * setting. Called on every launch so launcher choices always win over stale files.
      */
+    /**
+     * `key=value` properties as Iris writes them (comments and blanks dropped).
+     *
+     * The same merge-then-write dance used to be spelled out inline in three
+     * places, each of which could silently drop keys the other added.
+     */
+    private fun readProperties(file: File): LinkedHashMap<String, String> {
+        val props = linkedMapOf<String, String>()
+        if (!file.isFile) return props
+        runCatching {
+            file.readLines().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && '=' in trimmed) {
+                    props[trimmed.substringBefore('=').trim()] = trimmed.substringAfter('=').trim()
+                }
+            }
+        }
+        return props
+    }
+
+    private fun writeProperties(file: File, props: Map<String, String>): Boolean {
+        file.parentFile?.mkdirs()
+        return runCatching {
+            file.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
+        }.isSuccess
+    }
+
+    /**
+     * Name of the pack this profile has selected, or null when shaders are off or
+     * Iris has never written its properties.
+     */
+    private fun activeShaderPack(instanceId: String): String? {
+        val props = readProperties(File(app.instanceManager.instanceDir(instanceId), "config/iris.properties"))
+        if (props["enableShaders"]?.equals("true", ignoreCase = true) != true) return null
+        return props["shaderPack"]?.takeIf { it.isNotBlank() && it != "(internal)" }
+    }
+
+    /**
+     * Turns shaders off for one profile while keeping the pack selection, so one
+     * tap in Settings brings it back.
+     *
+     * @return the pack that was disabled, or null when nothing was active.
+     */
+    private fun disableShaderPack(instanceId: String, reason: String): String? {
+        val props = readProperties(File(app.instanceManager.instanceDir(instanceId), "config/iris.properties"))
+        val pack = props["shaderPack"]?.takeIf { it.isNotBlank() && it != "(internal)" } ?: return null
+        if (props["enableShaders"]?.equals("true", ignoreCase = true) != true) return null
+        props["enableShaders"] = "false"
+        val written = writeProperties(
+            File(app.instanceManager.instanceDir(instanceId), "config/iris.properties"),
+            props
+        )
+        if (written) {
+            android.util.Log.w(
+                "KryonLauncher",
+                "shaders disabled for $instanceId (pack=$pack): $reason"
+            )
+        }
+        return if (written) pack else null
+    }
+
     /**
      * Frame-rate stability, not peak — the decision both the options writer and the
      * launch config must agree on.
@@ -2675,7 +2738,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // 45% or lower is a frames-first choice: use the cheapest shader
                 // profile even on a 6 GB phone, because the GPU (not the RAM) is
                 // what a shader pass runs out of.
-                forceLowest = instance.settings.resolutionScalePercent <= 45
+                forceLowest = instance.settings.resolutionScalePercent <= 45,
+                // GPU class and pack class, so the profile matches what the shader
+                // browser promised: a heavy pack on a weak GPU gets the cheap profile
+                // even when the phone has RAM to spare.
+                gpuClass = _uiState.value.deviceProfile?.let { d ->
+                    GpuClassifier.classify(
+                        rendererName = d.gpuGlRendererName,
+                        socHint = d.gpuRendererName,
+                        esVersion = d.gpuGlEsVersion,
+                        vendor = d.gpuVendor
+                    ).gpuClass
+                },
+                packClass = activeShaderPack(instance.id)?.let { ShaderSafety.classifyPack(it) }
             )
         }
         runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
@@ -3754,6 +3829,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     var setupNote = ""
+                    // Set when the pack was written but deliberately left switched off.
+                    var shaderRefusal = ""
                     var latestInstance = instance
 
                     // Auto-activate installed resource packs in options.txt so they work immediately in-game.
@@ -3784,20 +3861,29 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         // Iris keys (maxShadowRenderDistance from the tuner, past
                         // in-game choices) — a wholesale write used to drop them.
                         val irisProps = File(configDir, "iris.properties")
-                        val props = linkedMapOf<String, String>()
-                        if (irisProps.isFile) {
-                            runCatching {
-                                irisProps.readLines().forEach { line ->
-                                    val t = line.trim()
-                                    if (t.isNotEmpty() && !t.startsWith("#") && '=' in t) {
-                                        props[t.substringBefore('=').trim()] = t.substringAfter('=').trim()
-                                    }
-                                }
-                            }
-                        }
+                        val props = readProperties(irisProps)
                         props["shaderPack"] = shaderFileName
-                        props["enableShaders"] = "true"
-                        irisProps.writeText(props.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n")
+                        // Before switching a pack on, ask whether this GPU can run
+                        // it at all. A path-traced or voxel-GI pack is not "slow"
+                        // here — it is impossible, and switching it on used to mean
+                        // a black screen, a shader-compile crash loop, or 2 FPS the
+                        // player would report as a launcher bug.
+                        val deviceNow = _uiState.value.deviceProfile ?: DeviceProfile()
+                        val gpuClass = GpuClassifier.classify(
+                            rendererName = deviceNow.gpuGlRendererName,
+                            socHint = deviceNow.gpuRendererName,
+                            esVersion = deviceNow.gpuGlEsVersion,
+                            vendor = deviceNow.gpuVendor
+                        ).gpuClass
+                        val verdict = ShaderSafety.verdict(
+                            ShaderSafety.classifyPack(shaderFileName),
+                            gpuClass
+                        )
+                        props["enableShaders"] = if (verdict.runs) "true" else "false"
+                        writeProperties(irisProps, props)
+                        if (!verdict.runs) {
+                            shaderRefusal = "${verdict.headline}. ${verdict.detail}"
+                        }
 
                         if (instance.modLoader != ModLoader.FABRIC) {
                             setupNote += " (requires Fabric + Iris to render)"
@@ -3843,8 +3929,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val msg = when {
                         outcome.installed.isNotEmpty() -> {
                             val deps = (outcome.installed.size - 1).coerceAtLeast(0)
-                            if (deps > 0) "Installed ${project.title} (+$deps dependency)$setupNote."
-                            else "Installed ${project.title}$setupNote!"
+                            if (shaderRefusal.isNotBlank()) {
+                                // Installed but not enabled: say both, so nobody thinks the
+                                // download failed *or* that shaders are on.
+                                "Installed ${project.title}. Shaders stay off for this profile — $shaderRefusal"
+                            } else if (deps > 0) {
+                                "Installed ${project.title} (+$deps dependency)$setupNote."
+                            } else {
+                                "Installed ${project.title}$setupNote!"
+                            }
                         }
                         outcome.skipped.isNotEmpty() -> "${project.title}: ${outcome.skipped.first().second}"
                         outcome.failed.isNotEmpty() -> "${project.title} failed: ${outcome.failed.first().second}"
@@ -4225,12 +4318,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             recovered + "\n" + logTail
                         )
                     }.getOrDefault("")
+                    // Shader pipeline check. The generic classifier has no shader
+                    // branch — a pack that cannot compile just looks like "the game
+                    // died" — so the log gets its own pass before anything is shown.
+                    val shaderFailure = ShaderSafety.diagnose(logTail)
                     val reportBody = buildString {
                         if (why.isNotBlank()) appendLine("=== Why: $why ===")
+                        if (shaderFailure.isShaderFailure) {
+                            appendLine("=== Shader check: ${shaderFailure.failure} ===")
+                            appendLine(ShaderSafety.explain(shaderFailure.failure))
+                            if (shaderFailure.evidence.isNotBlank()) {
+                                appendLine("Evidence: ${shaderFailure.evidence}")
+                            }
+                        }
                         append(recovered)
                     }
                     val dest = File(crashDir, "recovered_game_${System.currentTimeMillis()}.txt")
                     dest.writeText(LaunchArgsBuilder.redactCrashReport(reportBody))
+                    // A pack whose shaders do not compile would kill every launch
+                    // of this profile until the player finds the shader setting and
+                    // turns it off — the classic "launcher is broken" loop. Turn it
+                    // off here instead: the pack stays selected, the world launches.
+                    val disabledPack = if (shaderFailure.isShaderFailure && instanceId.isNotBlank()) {
+                        disableShaderPack(instanceId, shaderFailure.failure.name)
+                    } else {
+                        null
+                    }
                     _uiState.update {
                         it.copy(
                             statusBanner = buildString {
@@ -4240,7 +4353,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 field("Renderer").takeIf { r -> r.isNotBlank() }?.let { r ->
                                     append(" (renderer: $r)")
                                 }
-                                append(". The report is saved and the next Play tries a different renderer.")
+                                if (disabledPack != null) {
+                                    append(". Cause: the shader pack $disabledPack failed to ")
+                                    append(
+                                        when (shaderFailure.failure) {
+                                            ShaderSafety.Failure.OUT_OF_MEMORY -> "allocate its render targets"
+                                            ShaderSafety.Failure.LINK_ERROR -> "link its programs"
+                                            ShaderSafety.Failure.PACK_INCOMPATIBLE -> "load"
+                                            ShaderSafety.Failure.NO_FRAMES -> "draw a single frame"
+                                            else -> "compile"
+                                        }
+                                    )
+                                    append(", so Kryon turned shaders off for this profile. ")
+                                    append("Everything else is untouched — pick a lighter pack when you want them back.")
+                                } else {
+                                    append(". The report is saved and the next Play tries a different renderer.")
+                                }
                             }
                         )
                     }

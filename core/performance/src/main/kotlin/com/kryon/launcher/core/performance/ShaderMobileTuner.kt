@@ -38,7 +38,26 @@ object ShaderMobileTuner {
          * has. A 6 GB phone still cannot afford a full shadow pass on a
          * mid-range GPU — RAM is not the limit, the GPU is.
          */
-        forceLowest: Boolean = false
+        forceLowest: Boolean = false,
+        /**
+         * The device's measured GPU class, when known.
+         *
+         * RAM used to be the only input, and RAM is the wrong one: a 6 GB phone with
+         * an Adreno 610 was handed the MID_END shader profile because it had memory,
+         * while the GPU that actually pays for the shadow pass could not afford it.
+         * When the class is supplied, a WEAK/LEGACY GPU gets the cheapest profile
+         * regardless of RAM. Null keeps the old RAM-only behaviour for callers (and
+         * tests) that do not have a classification.
+         */
+        gpuClass: GpuClass? = null,
+        /**
+         * [ShaderSafety.classifyPack] of the active pack.
+         *
+         * Path-traced and voxel-GI packs are only ever signed off as "runs at the
+         * lowest profile" in [ShaderSafety.verdict]; this makes that true by putting
+         * them on the cheap profile even on a mid-range GPU with plenty of RAM.
+         */
+        packClass: ShaderSafety.RuntimeClass? = null
     ) {
         // Field report: shaders on 2-4 GB phones sat at 5-7 FPS. Every shader-pass
         // pixel and chunk has to be cut on those devices.
@@ -46,7 +65,11 @@ object ShaderMobileTuner {
         // the regular low-end profile, so world budget and shadow passes drop again.
         // 4.2-6 GB = mid: shadow-pass geometry is still the top cost, so shadows step
         // down one level while everything else keeps the default mobile profile.
-        val lowEnd = forceLowest || (totalRamMb != null && totalRamMb <= 4200)
+        val weakGpu = gpuClass == GpuClass.LEGACY || gpuClass == GpuClass.WEAK
+        val heavyPack = packClass == ShaderSafety.RuntimeClass.PATH_TRACED ||
+            packClass == ShaderSafety.RuntimeClass.VOXEL_GI
+        val lowEnd = forceLowest || weakGpu || (totalRamMb != null && totalRamMb <= 4200) ||
+            (heavyPack && gpuClass != null && gpuClass != GpuClass.STRONG)
         val ultraLow = forceLowest || (totalRamMb != null && totalRamMb <= 2600)
         val midRange = totalRamMb != null && totalRamMb <= 6000 && !lowEnd
         val configDir = File(instanceDir, "config").apply { mkdirs() }
