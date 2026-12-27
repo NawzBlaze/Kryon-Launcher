@@ -174,10 +174,11 @@ class ShaderMobileTunerTest {
 
     @Test
     fun `mid-range devices get the stepped-down shadow profile between low and high`() {
-        //4.2-6 GB phones: shadow-pass geometry is still the top shader cost, so
-        // shadows step down one level (3-chunk /384px /24-block) while the rest
-        // keeps the default mobile profile — peak shader FPS without the low-end
-        // quality cut.
+        // 4.2-6 GB phones: shadow-pass geometry is still the top shader cost, so
+        // shadows step down one level (3-chunk / 2048px / 96-block request) while
+        // the rest keeps the mobile profile — peak shader FPS without the low-end
+        // quality cut. The fixture pack only declares up to 1024 px / 64 blocks,
+        // and capValue never writes a value the pack did not advertise.
         val dir = tempFolder.newFolder("mid-shaders")
         File(File(dir, "config").apply { mkdirs() }, "iris.properties")
             .writeText("enableShaders=true\nshaderPack=fast.zip\n")
@@ -197,8 +198,8 @@ class ShaderMobileTunerTest {
         assertTrue("shadow pass capped at3 chunks on mid-range",
             iris.contains("maxShadowRenderDistance=3"))
         val pack = File(dir, "shaderpacks/fast.zip.txt").readText()
-        assertTrue("384px shadow maps on mid-range", pack.contains("shadowMapResolution=384"))
-        assertTrue("24-block shadow distance on mid-range", pack.contains("shadowDistance=24.0"))
+        assertTrue("1024px shadow maps on mid-range", pack.contains("shadowMapResolution=1024"))
+        assertTrue("64-block shadow distance on mid-range", pack.contains("shadowDistance=64.0"))
     }
 
     @Test
@@ -225,8 +226,12 @@ class ShaderMobileTunerTest {
             iris.contains("maxShadowRenderDistance=2"))
         val pack = File(dir, "shaderpacks/fast.zip.txt").readText()
         assertTrue(pack.contains("Kryon Mobile Extreme-FPS Shader Profile"))
-        assertTrue("256px shadow maps on low-end", pack.contains("shadowMapResolution=256"))
-        assertTrue("16-block shadow distance on low-end", pack.contains("shadowDistance=16.0"))
+        // Retuned 2026-12: 1024 px at 64 blocks reads as real shadows, whereas the
+        // old 256 px / 16 blocks made them vanish a few blocks away. The frame cost
+        // was moved onto the effects that actually benchmark as expensive
+        // (volumetrics, SSR, PCSS, TAA) — see docs/SHADER_OPTIMIZATION.md.
+        assertTrue("1024px shadow maps on low-end", pack.contains("shadowMapResolution=1024"))
+        assertTrue("64-block shadow distance on low-end", pack.contains("shadowDistance=64.0"))
 
         // A previously written default profile (512/48, same marker) must be
         // refreshed to the stronger low-end values on the next tune.
@@ -245,7 +250,7 @@ class ShaderMobileTunerTest {
         )
         val upgradedPack = File(upgraded, "shaderpacks/fast.zip.txt").readText()
         assertTrue("our own profile is refreshed to low-end values",
-            upgradedPack.contains("shadowMapResolution=256"))
+            upgradedPack.contains("shadowMapResolution=1024") && upgradedPack.contains("shadowDistance=64.0"))
 
         // High-end devices keep the default mobile profile (4 chunks / 512 / 48).
         val highEnd = tempFolder.newFolder("highend-shaders")
@@ -290,8 +295,8 @@ class ShaderMobileTunerTest {
         assertTrue("shadow pass capped at 1 chunk on ultra-low",
             iris.contains("maxShadowRenderDistance=1"))
         val pack = File(dir, "shaderpacks/fast.zip.txt").readText()
-        assertTrue(pack.contains("shadowMapResolution=128"))
-        assertTrue(pack.contains("shadowDistance=8.0"))
+        assertTrue(pack.contains("shadowMapResolution=1024"))
+        assertTrue("48-block shadows even on the weakest profile", pack.contains("shadowDistance=48.0"))
 
         // A previously written low-end profile (256/16, same marker) upgrades to ultra-low.
         val upgraded = tempFolder.newFolder("upgrade-to-ultra-low")
@@ -309,7 +314,7 @@ class ShaderMobileTunerTest {
         )
         val upgradedPack = File(upgraded, "shaderpacks/fast.zip.txt").readText()
         assertTrue("our own profile is refreshed to ultra-low values",
-            upgradedPack.contains("shadowMapResolution=128"))
+            upgradedPack.contains("shadowMapResolution=1024") && upgradedPack.contains("shadowDistance=48.0"))
         assertTrue(File(upgraded, "options.txt").readText().contains("renderDistance:4"))
     }
 
