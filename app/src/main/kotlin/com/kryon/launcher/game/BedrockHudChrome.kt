@@ -3,7 +3,9 @@ package com.kryon.launcher.game
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -12,6 +14,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1242,70 +1245,121 @@ private fun QuickGridTile(
  * Collapsing leaves only the header bar, so dragging is unobstructed.
  */
 /**
- * "The world is still waking up" notice, shown for the first minute of a world.
+ * The first minute of a world, said once and then gone.
  *
- * Field feedback: the 30-90 s after entering a world are chunk generation, shader
+ * Why it exists: the 30–90 s after entering a world are chunk generation, shader
  * compilation and JIT warmup, so the frame rate is at its worst exactly when the
- * player forms their first impression. Users read that as "this launcher is slow"
- * and quit before the game ever settles. Saying so, once, with a number, turns a
- * perceived defect into an expectation — and it self-dismisses, so it never becomes
- * HUD clutter.
+ * player forms their first impression. A short, calm note turns "this launcher is
+ * slow" into "the world is still being built" — and it removes itself, so it never
+ * becomes HUD clutter.
  *
- * Deliberately No FPS claim: this text says the game is busy, not how fast it will be.
+ * Said in four words and one line, with a hairline that fills as the world settles:
+ * no countdown, no apology, no instructions ("tap to hide" was the cheap part — the
+ * ✕ does that job without asking for attention). Deliberately no FPS claim: this says
+ * the game is busy, not how fast it will run.
  */
 @Composable
 fun BoxScope.WorldSettleNotice(
     /** Elapsed ms since the world became playable, or null when not in a world yet. */
     sinceWorldJoinMs: Long?,
-    /** Hidden while the player is in a menu, editing the HUD, or after they tapped it away. */
+    /** Hidden while the player is in a menu, editing the HUD, or after they dismissed it. */
     suppressed: Boolean,
     onDismiss: () -> Unit
 ) {
     val elapsed = sinceWorldJoinMs ?: return
-    // 60 s: long enough to cover generation on a budget phone, short enough that it
-    // is gone before normal play starts feeling normal.
-    if (suppressed || elapsed > 60_000L) return
+    if (suppressed || elapsed > SETTLE_NOTICE_MS) return
+    // The hairline glides instead of ticking: the value arrives once a second, and a bar
+    // that jumps in 60 steps reads as a stutter — which is the opposite of the message.
+    val progress by animateFloatAsState(
+        targetValue = (elapsed.toFloat() / SETTLE_NOTICE_MS).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 1000, easing = LinearEasing),
+        label = "settleProgress"
+    )
+    // Enters from just above with a short fade so it reads as a message arriving, not as a
+    // panel that was always there and is now in the way.
+    AnimatedVisibility(
+        visibleState = remember { MutableTransitionState(false).apply { targetState = true } },
+        enter = fadeIn(tween(260)) + slideInVertically(tween(260)) { -it / 3 },
+        modifier = Modifier.align(Alignment.TopCenter)
+    ) {
     Surface(
         color = HudPalette.InkPanelAltF2,
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 8.dp,
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 12.dp,
         modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 64.dp, start = 16.dp, end = 16.dp)
-            .widthIn(max = 420.dp)
-            .border(1.dp, HudPalette.Sky33, RoundedCornerShape(16.dp))
-            .clickable { onDismiss() }
+            .padding(top = 68.dp, start = 16.dp, end = 16.dp)
+            .widthIn(max = 380.dp)
+            .border(1.dp, HudPalette.Sky33, RoundedCornerShape(14.dp))
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.HourglassEmpty,
-                contentDescription = null,
-                tint = HudPalette.Mint,
-                modifier = Modifier.size(18.dp)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "World is still loading",
-                    color = HudPalette.TextPrimary,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
+        Column {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.HourglassEmpty,
+                    contentDescription = null,
+                    tint = HudPalette.Mint,
+                    modifier = Modifier.size(16.dp)
                 )
-                Text(
-                    // Counts down, so the notice proves it is about to leave rather than
-                    // sitting there forever like a stuck toast.
-                    text = "Chunks and shaders are still warming up — expect rough " +
-                        "frames for another ${(60 - elapsed / 1000).coerceAtLeast(0)}s. Tap to hide.",
-                    color = HudPalette.TextSoft,
-                    style = MaterialTheme.typography.labelSmall
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "Building the world",
+                        color = HudPalette.TextPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        // Present tense, one line, no numbers to argue with: the
+                        // progress bar already shows how far along this is.
+                        text = "Chunks and textures are still streaming in.",
+                        color = HudPalette.TextSoft,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable { onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss",
+                        tint = HudPalette.TextSoft,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            // Hairline progress: 2 dp, fills over the settle window, then the whole card
+            // leaves. Reads as "something is finishing", which is the entire message.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(HudPalette.Sky33)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(2.dp)
+                        .background(HudPalette.Mint)
                 )
             }
         }
     }
+    }
 }
+
+/** How long the settle note is willing to be on screen. */
+private const val SETTLE_NOTICE_MS = 60_000L
 
 @Composable
 fun BoxScope.BedrockHudEditorPanel(
@@ -1773,19 +1827,32 @@ fun BoxScope.BedrockHudEditorPanel(
         // remembered flag, so a drag to the other edge flips the inspector inboard.
         val dockOnRight = dockOffsetPx > maxOffsetPx / 2f
 
+        // Claim the touches that land on the dock's background. Without this a drag
+        // across the inspector's empty space reached the HUD underneath and moved
+        // whichever control was selected — the panel felt like it was tugging at the
+        // game while you used it.
+        //
+        // It is a sibling *behind* the dock, not a pointerInput on the dock itself: a
+        // parent that consumes the first down also swallows the taps meant for its own
+        // buttons, which is exactly why the rail's Done button did nothing when the
+        // editor was open (field report 2026-12, "edit HUD me Done kaam nahi kar raha").
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset { IntOffset(dockOffsetPx.roundToInt(), 0) }
+                .fillMaxHeight(0.94f)
+                .width(with(LocalDensity.current) { dockWidthPx.toDp() })
+                .pointerInput("hudEditorDock") {
+                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
+                }
+        )
+
         Row(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset { IntOffset(dockOffsetPx.roundToInt(), 0) }
                 .fillMaxHeight(0.94f)
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-                // Claim touches that land on the dock's own background. Without this a
-                // drag across the inspector's empty space reached the HUD underneath and
-                // moved whichever control was selected — the panel felt like it was
-                // tugging at the game while you used it.
-                .pointerInput("hudEditorDock") {
-                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
-                },
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1882,7 +1949,39 @@ private fun HudEditorRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        HudRailButton(Icons.Default.Check, "Done — save and close", HudPalette.Emerald) { onDone() }
+        // A labelled Done, not just a tick: it is the one control every edit session
+        // ends on, and an icon-only 36 dp tick was both ambiguous ("save? close?") and
+        // under the 44 dp touch minimum.
+        Surface(
+            onClick = onDone,
+            color = HudPalette.Emerald.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                // The rail is 52 dp wide with 8 dp padding: 36 dp is the full inner width,
+                // so the labelled button aligns with the icon buttons above it instead of
+                // widening the dock.
+                .width(36.dp)
+                .height(46.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Done — save and close the HUD editor",
+                    tint = HudPalette.Emerald,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Done",
+                    color = HudPalette.Emerald,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
         HudRailButton(Icons.Default.Undo, "Undo the last HUD change", HudPalette.TextSoft, enabled = canUndo) { onUndo() }
         HudRailButton(Icons.Default.Redo, "Redo the undone HUD change", HudPalette.TextSoft, enabled = canRedo) { onRedo() }
         Box(

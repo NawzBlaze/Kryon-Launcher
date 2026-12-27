@@ -255,6 +255,26 @@ object ShaderMobileTuner {
         return optifineActiveShaderPack(instanceDir) != null
     }
 
+    /**
+     * Name of the shader pack this profile will load, or null when shaders are off.
+     *
+     * Carrier for the performance report: "shaders drop me to 30" is only actionable if
+     * the report says *which* pack. Iris is asked first (it owns the setting when it is
+     * installed), OptiFine's file is the fallback — the same precedence
+     * [hasActiveShaderPack] applies.
+     */
+    fun activeShaderPack(instanceDir: File): String? {
+        val irisProps = File(instanceDir, "config/iris.properties")
+        if (irisProps.isFile) {
+            val lines = runCatching { irisProps.readLines() }.getOrDefault(emptyList())
+            if (!lines.any { it.trim().equals("enableShaders=true", ignoreCase = true) }) return null
+            return lines.firstOrNull { it.trim().startsWith("shaderPack=") }
+                ?.substringAfter("=")?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals("(internal)", ignoreCase = true) }
+        }
+        return optifineActiveShaderPack(instanceDir)
+    }
+
     /** Pack file name from an OptiFine `optionsshaders.txt`, or null when shaders are off. */
     fun optifineActiveShaderPack(instanceDir: File): String? {
         val file = File(instanceDir, "optionsshaders.txt")

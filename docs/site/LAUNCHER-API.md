@@ -146,6 +146,45 @@ lifecycleScope.launch {
 
 For ANRs / non-fatal errors, send `type = "error"` or `"anr"` with the same shape.
 
+### 4.1 Opt-in performance report (launcher 1.3.5+)
+
+The launcher's Settings → Performance Feedback card posts **one** report, only when the
+player taps *Send report*. The endpoint's `type` enum has no `performance` value, so the
+report travels as `type = "feedback"` with a fixed marker:
+
+- `message` starts with `Performance report — ` followed by the human summary
+  (`OnePlus CPH2385 · 96 FPS sustained (under the 120 Hz panel)` / `MC 1.21.1 · Fabric ·
+  BALANCED tier · 24 mods · Kryon 1.3.5`).
+- `logcat` carries the machine payload as JSON text:
+
+```json
+{
+  "schema": 1,
+  "appVersion": "1.3.5",
+  "device": { "model": "CPH2385", "manufacturer": "OnePlus", "android": "14",
+              "abi": "arm64-v8a", "cores": 8, "ramMb": 8192, "soc": "MT6789",
+              "gpu": "Mali-G57" },
+  "profile": { "minecraftVersion": "1.21.1", "loader": "Fabric", "renderer": "MOBILE_GLUES",
+               "tier": "BALANCED", "heapMb": 2048, "renderScalePercent": 70,
+               "modCount": 24, "shaderPack": "", "framePacing": "peak" },
+  "session": { "panelHz": 120, "sustainedFps": 96, "averageFps": 104, "worstFps": 41,
+               "samples": 240, "drsHitFloor": false, "durationSeconds": 240,
+               "maxFpsWritten": 120 }
+}
+```
+
+`device`/`instance` are also sent as top-level objects (same fields the crash flow uses), so
+a dashboard can group without parsing `logcat`. Nothing identifying is included: no account,
+no world name, no server address, no file paths, no install id. A session shorter than 10
+one-second samples is never sent — it says nothing about frame rate.
+
+The player can also use **Share instead**, which hands the same text to any app; that path
+needs no server.
+
+The card lives in `settings` (Compose) and is fed by `KryonViewModel.sendPerformanceFeedback`;
+the payload is built by `core/performance/PerformanceFeedback.kt`, which is unit-tested
+(JSON escaping, bounds, the "is this a real session" rule).
+
 ## 5. Reading the reports
 
 ```powershell

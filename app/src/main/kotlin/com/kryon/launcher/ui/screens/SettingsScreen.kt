@@ -68,6 +68,8 @@ import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
+import com.kryon.launcher.ui.components.PerformanceFeedbackCard
+import com.kryon.launcher.ui.components.PerformanceFeedbackUi
 import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
@@ -103,7 +105,11 @@ fun SettingsScreen(
     onRefreshStorage: () -> Unit = {},
     onCleanUpStorage: () -> Unit = {},
     onRefreshWorlds: () -> Unit = {},
-    onBackupWorldNamed: (String) -> Unit = {}
+    onBackupWorldNamed: (String) -> Unit = {},
+    performanceFeedback: PerformanceFeedbackUi = PerformanceFeedbackUi(),
+    onRefreshPerformanceFeedback: () -> Unit = {},
+    onSendPerformanceFeedback: () -> Unit = {},
+    onSharePerformanceFeedback: () -> Unit = {}
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -775,13 +781,17 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val panelHz = state.deviceProfile?.refreshRateHz
+                    val panelLabel = if (panelHz != null && panelHz in 30..240) "$panelHz Hz" else "your screen's rate"
                     Text(
-                        "Frame Pacing: ${if ((activeInstance?.settings?.framePacing ?: "peak") == "sync") "Match display" else "Peak FPS"}",
+                        "Frame cap: ${panelHz ?: "screen rate"} FPS · ${if ((activeInstance?.settings?.framePacing ?: "peak") == "sync") "Match display" else "Peak FPS"}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "Peak FPS lets the game render ahead of the display: the highest frame rate your phone can sustain and the snappiest touch response, at a little more heat. Match display pins the frame rate to the screen's refresh rate for the coolest, most battery-friendly run — the smoothest the panel can show either way.",
+                        "The cap is your display's own refresh rate — 60, 90 or 120 FPS on a $panelLabel panel, " +
+                            "never a fraction of it. Peak FPS leaves vsync off for the snappiest touch response; " +
+                            "Match display vsyncs for the coolest, tear-free run. Both reach the same frame rate.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1037,6 +1047,23 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // ── Performance feedback: the numbers the phone already measured ──
+        item {
+            SectionHeader("Performance Feedback")
+        }
+
+        item {
+            // Read the last session whenever the selected profile changes; the report is
+            // rebuilt from disk, so it is always a real session and never a stale copy.
+            LaunchedEffect(state.selectedInstanceId) { onRefreshPerformanceFeedback() }
+            PerformanceFeedbackCard(
+                ui = performanceFeedback,
+                onRefresh = onRefreshPerformanceFeedback,
+                onSend = onSendPerformanceFeedback,
+                onShare = onSharePerformanceFeedback
+            )
         }
 
         // Honest Compatibility & Support Matrix Note

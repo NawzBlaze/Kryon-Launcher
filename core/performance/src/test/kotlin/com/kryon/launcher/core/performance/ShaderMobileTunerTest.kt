@@ -2,6 +2,7 @@ package com.kryon.launcher.core.performance
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -349,6 +350,26 @@ class ShaderMobileTunerTest {
         File(dir, "optionsshaders.txt").writeText("shaderPack=Complementary.zip\n")
         // Iris says off: the leftover OptiFine file must not resurrect the session.
         assertFalse(ShaderMobileTuner.hasActiveShaderPack(dir))
+    }
+
+    @Test
+    fun `activeShaderPack names the pack both loaders would use`() {
+        // The performance report says which pack a session ran: "shaders cost me 40 FPS" is
+        // only actionable with the name attached.
+        val iris = tempFolder.newFolder("pack-iris")
+        File(iris, "config").mkdirs()
+        File(iris, "config/iris.properties").writeText("shaderPack=BSL_v8.2.zip\nenableShaders=true\n")
+        assertEquals("BSL_v8.2.zip", ShaderMobileTuner.activeShaderPack(iris))
+
+        // Iris authoritative and off: no name, even with an OptiFine leftover.
+        File(iris, "config/iris.properties").writeText("shaderPack=BSL_v8.2.zip\nenableShaders=false\n")
+        File(iris, "optionsshaders.txt").writeText("shaderPack=Complementary.zip\n")
+        assertNull(ShaderMobileTuner.activeShaderPack(iris))
+
+        // OptiFine-only profiles still report their pack.
+        assertEquals("ComplementaryShaders_v4.7.zip", ShaderMobileTuner.activeShaderPack(optifineInstance("ComplementaryShaders_v4.7.zip")))
+        // And a profile with no shader files at all reports nothing.
+        assertNull(ShaderMobileTuner.activeShaderPack(tempFolder.newFolder("pack-none")))
     }
 
     @Test

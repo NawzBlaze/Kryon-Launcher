@@ -81,6 +81,7 @@ import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.KryonViewModel
 import com.kryon.launcher.ui.components.KryonStatusHost
 import com.kryon.launcher.ui.components.KryonTopBar
+import com.kryon.launcher.ui.components.PerformanceFeedbackUi
 import com.kryon.launcher.ui.screens.DiscoverScreen
 import com.kryon.launcher.ui.screens.InstancesScreen
 import com.kryon.launcher.ui.screens.OnboardingScreen
@@ -158,6 +159,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val installProgress by viewModel.installProgress.collectAsState()
     val crashReport by viewModel.crashReportText.collectAsState()
     val crashSendState by viewModel.crashSendState.collectAsState()
+    val feedbackSendState by viewModel.feedbackSendState.collectAsState()
+    val feedbackPreview by viewModel.feedbackPreview.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
 
@@ -378,7 +381,17 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onRefreshStorage = viewModel::refreshStorageUsage,
                         onCleanUpStorage = viewModel::cleanUpStorage,
                         onRefreshWorlds = viewModel::refreshProfileWorlds,
-                        onBackupWorldNamed = { name -> viewModel.backupActiveWorld(name) }
+                        onBackupWorldNamed = { name -> viewModel.backupActiveWorld(name) },
+                        performanceFeedback = PerformanceFeedbackUi(
+                            preview = feedbackPreview,
+                            sending = feedbackSendState is KryonViewModel.FeedbackSendState.Sending,
+                            sent = feedbackSendState is KryonViewModel.FeedbackSendState.Sent,
+                            nothingMeasured = feedbackSendState is KryonViewModel.FeedbackSendState.NothingMeasured,
+                            error = (feedbackSendState as? KryonViewModel.FeedbackSendState.Error)?.message
+                        ),
+                        onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
+                        onSendPerformanceFeedback = { viewModel.sendPerformanceFeedback() },
+                        onSharePerformanceFeedback = viewModel::sharePerformanceFeedback
                     )
                     }
                 }

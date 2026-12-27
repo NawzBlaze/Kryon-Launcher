@@ -375,8 +375,12 @@ class GameActivity : ComponentActivity() {
     }
 
     /**
-     * Persists what this session actually sustained, so the next launch can pace to
-     * a cadence the device provably holds (FrameStability.recommendCap).
+     * Persists what this session actually sustained.
+     *
+     * The cap no longer depends on this number (the panel rate is the cap, see
+     * FrameStability.recommendCap), but the measurement is what the launcher shows the
+     * player and what the opt-in performance report sends — so it is still written, now
+     * with the average, the worst second and the sample count alongside it.
      *
      * Refreshed every 30 s of gameplay, in the profile folder a support report
      * already asks for, so a session that ends abruptly (low-memory kill, force
@@ -395,7 +399,11 @@ class GameActivity : ComponentActivity() {
             sustainedFps = sustained,
             drsHitFloor = drsHitFloor,
             panelHz = panelHz,
-            atMs = System.currentTimeMillis()
+            atMs = System.currentTimeMillis(),
+            averageFps = samples.average().toInt(),
+            worstFps = samples.minOrNull() ?: 0,
+            sampleCount = samples.size,
+            durationSeconds = samples.size
         )
         runCatching { File(instanceDir, "session_perf.txt").writeText(record) }
     }
@@ -876,7 +884,13 @@ class GameActivity : ComponentActivity() {
                         showChatIme -> showChatIme = false
                         showConsole -> showConsole = false
                         editMode -> {
+                            // Back out of the editor exactly like Done does, including the
+                            // debounce flush: otherwise a slider moved in the last second
+                            // is saved by the timer *after* the panel is gone.
+                            releaseAllKeys()
+                            layoutDirty.set(false)
                             ControlLayoutStore.save(filesDir, layoutConfig)
+                            showHudMenu = false
                             editMode = false
                         }
                         isPreviewOnly -> exitToLauncher(config)
@@ -1357,9 +1371,9 @@ class GameActivity : ComponentActivity() {
                 // Session measurement, always on. It used to sit inside the DRS
                 // loop, but DRS is off by design since 1.0.11 (each resize re-derived
                 // the GUI scale), so that loop never runs and the launcher was pacing
-                // every launch from a guess. What the device actually sustained is the
-                // one input the next launch cannot do without: it decides between the
-                // panel rate and a holdable divisor (FrameStability.recommendCap).
+                // every launch from a guess. What the device actually sustained no longer
+                // rewrites the cap (it is the panel rate), but it is the only honest source
+                // for the FPS history the player sees and for the opt-in performance report.
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     val samples = mutableListOf<Int>()
@@ -1771,7 +1785,11 @@ class GameActivity : ComponentActivity() {
                         onToggleMenu = { showHudMenu = !showHudMenu },
                         onDoneEditing = {
                             releaseAllKeys()
+                            // The debounced slider save is still armed; flush it now so the
+                            // layout on disk is exactly what the player just arranged.
+                            layoutDirty.set(false)
                             ControlLayoutStore.save(filesDir, layoutConfig)
+                            showHudMenu = false
                             editMode = false
                         },
                         // Presets from the top bar are layout edits like any other, so
@@ -2009,7 +2027,10 @@ class GameActivity : ComponentActivity() {
                             onSelectHudId = { selectedHudId = it },
                             onUpdateLayout = { applyHudEdit(it) },
                             onSaveAndClose = {
+                                releaseAllKeys()
+                                layoutDirty.set(false)
                                 ControlLayoutStore.save(filesDir, layoutConfig)
+                                showHudMenu = false
                                 editMode = false
                             },
                             canUndo = hudUndoDepth > 0,
@@ -2057,6 +2078,11 @@ class GameActivity : ComponentActivity() {
                             },
                             onEnterEditMode = {
                                 releaseAllKeys()
+                                // The menu and the editor are two different modes: leaving
+                                // the menu open meant that closing the editor (Done) put the
+                                // overlay straight back on screen, which reads as "Done did
+                                // nothing". The editor is entered from the menu, never with it.
+                                showHudMenu = false
                                 editMode = true
                             },
                             onToggleFps = {

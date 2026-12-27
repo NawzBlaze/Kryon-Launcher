@@ -54,10 +54,20 @@ object DeviceProfiler {
                 @Suppress("DEPRECATION") (context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay
             }
             val current = display?.mode
-            val best = display?.supportedModes
-                ?.filter { it.physicalWidth == current?.physicalWidth && it.physicalHeight == current?.physicalHeight }
-                ?.maxByOrNull { it.refreshRate }
-            (best?.refreshRate ?: current?.refreshRate ?: 60f).toInt().coerceIn(30, 240)
+            // Same-resolution modes first (they need no pixel-path change), then every
+            // mode the panel lists: many phones run 60 Hz at the native resolution and
+            // 120 Hz at a slightly smaller one, and filtering to the current resolution
+            // alone reported 60 on a 120 Hz screen. Reporting the *panel's* peak is what
+            // the frame cap is built on, so the largest number wins.
+            val modes = display?.supportedModes?.toList().orEmpty()
+            val sameRes = modes
+                .filter { it.physicalWidth == current?.physicalWidth && it.physicalHeight == current?.physicalHeight }
+                .maxOfOrNull { it.refreshRate }
+            val anyMode = modes.maxOfOrNull { it.refreshRate }
+            listOfNotNull(sameRes, anyMode, current?.refreshRate, 60f)
+                .max()
+                .toInt()
+                .coerceIn(30, 240)
         }.getOrDefault(60)
 
         val gpuVendor = detectGpuVendor(combinedHint)

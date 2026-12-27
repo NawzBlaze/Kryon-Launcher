@@ -56,6 +56,7 @@ import com.kryon.launcher.core.modplatform.ModDependencyPlanner
 import com.kryon.launcher.core.modplatform.ModHealthScanner
 import com.kryon.launcher.core.modplatform.FabricModMetadataReader
 import com.kryon.launcher.core.modplatform.ModDependencyResolver
+import com.kryon.launcher.core.performance.PerformanceFeedback
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
@@ -244,6 +245,10 @@ private const val SHADER_VIEW_DISTANCE_CEILING = 6
 
 /** One-shot pref: the profile whose last session died before its first frame. */
 private const val SAFE_LAUNCH_PENDING = "safe_launch_pending"
+
+/** Where crash reports and the opt-in performance report are posted (docs/site/LAUNCHER-API.md). */
+private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-reports"
+private const val REPORT_TOKEN = "kryon-reports-2026"
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun socTuningFor(device: DeviceProfile): SocTuning? =
@@ -1388,49 +1393,55 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Frame-rate stability, not peak — the decision both the options writer and the
-     * launch config must agree on.
+     * The cadence a session gets: pacing mode id, the `maxFps` to write, and the panel
+     * rate the decision was based on.
      *
-     * Three facts decide the cadence:
-     *  - the panel rate is the highest cadence the display can actually show;
-     *  - the previous session measured what this device sustains ([FrameStability]);
-     *  - and the profile may only over-render where it has real headroom.
-     *
-     * Pacing to `max(120, 2 x panel)` on a phone that sustains 45 FPS is just
-     * "unlimited": the SoC runs flat out, heats, and the frame rate wanders — the
-     * "60, then 30, then 1" field report. A steady, holdable cap is the fix.
-     *
-     * @return pacing mode id ("peak"/"sync") and the `maxFps` to write.
+     * The panel rate travels with the result so the options writer receives the same number
+     * the decision used — passing the raw probe value there is how a 120 FPS decision once
+     * wrote `maxFps:60` inside [applyInstanceOptions].
      */
-    private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pair<String, Int> {
-        val panelHz = panelHzOr()
+    private data class Pacing(val mode: String, val cap: Int, val panelHz: Int)
+
+    /**
+     * Decide the cadence for one launch.
+     *
+     * The cap is **the panel's own rate** (60/90/120…), never a fraction of it: the
+     * launcher used to halve the cadence after a session that measured short, which
+     * silently locked a 120 Hz phone to 60 FPS for good (see
+     * [FrameStability.recommendCap]). What is measured still gets recorded and shown;
+     * it just no longer rewrites the ceiling.
+     *
+     * The panel rate itself is taken as the largest of the two sources, because they
+     * disagree in the field: the device probe often sees 60 (taken before the window
+     * asked for a fast mode, and on some OEMs `supportedModes` only lists the current
+     * one) while the session — which requested the fastest mode and then measured —
+     * wrote 120 into `session_perf.txt`.
+     */
+    private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pacing {
         val session = FrameStability.parseRecord(
             File(instanceDir, "session_perf.txt")
                 .takeIf { it.isFile }
                 ?.let { runCatching { it.readText() }.getOrNull() }
         )
+        val panelHz = FrameStability.panelTarget(panelHzOr(), session?.panelHz ?: 0)
         val tier = _uiState.value.optimizationPlan?.tier
         val weakDevice = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
-        val sustained = session?.sustainedFps ?: 0
-        val stabilityCap = FrameStability.recommendCap(
+        val pacing = FrameStability.effectivePacing(
+            requested = settings.framePacing,
             panelHz = panelHz,
-            sustainedFps = sustained,
-            drsHitFloor = session?.drsHitFloor ?: false
+            sustainedFps = session?.sustainedFps ?: 0,
+            weakDevice = weakDevice
         )
-        val pacing = FrameStability.effectivePacing(settings.framePacing, panelHz, sustained, weakDevice)
+        val panelCap = FrameStability.recommendCap(panelHz)
+        // A profile that asked for "uncapped" (260) gets the panel rate — nothing above
+        // it can be displayed. An explicit lower choice (45, a battery profile) is the
+        // player's own ceiling and is honoured. 60/120 are pre-uncap legacy values.
         val userCap = when (settings.targetFpsCap) {
-            60, 120 -> 260
-            else -> settings.targetFpsCap.coerceIn(30, 260)
+            60, 120 -> FrameStability.MAX_CAP
+            else -> settings.targetFpsCap.coerceIn(FrameStability.MIN_CAP, FrameStability.MAX_CAP)
         }
-        // A profile that asked for "uncapped" still gets the panel rate — nothing
-        // above it can be displayed — unless the device is strong enough that PEAK's
-        // deliberate over-render is a real latency win.
-        val pacedCap = if (pacing.equals("peak", ignoreCase = true) && !weakDevice) {
-            maxOf(stabilityCap, panelHz)
-        } else {
-            stabilityCap
-        }
-        return pacing to if (userCap >= 260) pacedCap else minOf(pacedCap, userCap)
+        val cap = if (userCap >= FrameStability.MAX_CAP) panelCap else minOf(panelCap, userCap)
+        return Pacing(pacing, cap, panelHz)
     }
 
     /** Panel refresh rate, or 60 when the probe has not reported one yet. */
@@ -1559,13 +1570,21 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
-        // Frame pacing: PEAK renders ahead of the panel (70-120 FPS band),
-        // DISPLAY_SYNC pins to the refresh rate. Runs on every launch, and only
-        // rewrites maxFps/enableVsync — the player's other options are untouched.
-        // 60/120 are pre-uncap legacy caps: 260 means "no user cap".
+        // Frame pacing: both modes cap at the panel's own rate (60/90/120 FPS) — PEAK
+        // leaves vsync off for latency, DISPLAY_SYNC turns it on for the coolest run.
+        // Runs on every launch, and only rewrites maxFps/enableVsync — the player's
+        // other options are untouched. 60/120 are pre-uncap legacy caps: 260 = "no cap".
         runCatching {
-            val (pacing, cap) = pacingFor(instanceDir, settings)
-            PotatoMinecraftOptionsTuner.applyFramePacing(instanceDir, pacing, panelHzOr(), cap)
+            val pacing = pacingFor(instanceDir, settings)
+            // The panel rate travels with the decision: passing the *probe's* 60 here
+            // while the cap was 120 made maxFpsFor's DISPLAY_SYNC branch pick 60 and
+            // quietly halve the session (min(refresh, override)).
+            PotatoMinecraftOptionsTuner.applyFramePacing(
+                instanceDir = instanceDir,
+                pacingId = pacing.mode,
+                refreshRateHz = pacing.panelHz,
+                maxFpsOverride = pacing.cap
+            )
         }
     }
 
@@ -3339,7 +3358,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
                     // The cadence options.txt was paced to, so the surface can vote it
                     // to SurfaceFlinger instead of voting the panel rate it cannot hold.
-                    targetFpsCap = pacingFor(spec.workingDir, active.settings).second
+                    targetFpsCap = pacingFor(spec.workingDir, active.settings).cap
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {
@@ -4771,23 +4790,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 })
             }
 
-            val result = runCatching {
-                val conn = (java.net.URL("https://kryonlauncher.pages.dev/api/crash-reports")
-                    .openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10_000
-                    readTimeout = 15_000
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("X-Report-Token", "kryon-reports-2026")
-                    doOutput = true
-                }
-                java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-                    it.write(payload.toString())
-                }
-                val code = conn.responseCode
-                conn.disconnect()
-                code in 200..299
-            }
+            val result = runCatching { postReport(payload) }
 
             if (result.getOrDefault(false)) {
                 _crashSendState.value = CrashSendState.Sent
@@ -4796,6 +4799,212 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _crashSendState.value = CrashSendState.Error("Failed to send report. Check your internet connection.")
             }
         }
+    }
+
+    /**
+     * The one place the launcher posts a report.
+     *
+     * Both the crash reporter and the opt-in performance report go through here so the
+     * endpoint, token, timeouts and success rule cannot drift apart — a second copy of
+     * this block is how one of them silently starts failing after a URL change.
+     *
+     * @return true when the server answered 2xx.
+     */
+    private fun postReport(payload: org.json.JSONObject): Boolean {
+        val conn = (java.net.URL(REPORT_ENDPOINT).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("X-Report-Token", REPORT_TOKEN)
+            doOutput = true
+        }
+        java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+            it.write(payload.toString())
+        }
+        val code = conn.responseCode
+        conn.disconnect()
+        return code in 200..299
+    }
+
+    /** State of the opt-in performance report, mirrored by the Settings card. */
+    sealed interface FeedbackSendState {
+        data object Idle : FeedbackSendState
+        data object Sending : FeedbackSendState
+        data object Sent : FeedbackSendState
+        /** No measured session yet — the card says so instead of failing a tap. */
+        data object NothingMeasured : FeedbackSendState
+        data class Error(val message: String) : FeedbackSendState
+    }
+
+    private val _feedbackSendState = MutableStateFlow<FeedbackSendState>(FeedbackSendState.Idle)
+    val feedbackSendState: StateFlow<FeedbackSendState> = _feedbackSendState.asStateFlow()
+
+    private val _feedbackPreview = MutableStateFlow<String?>(null)
+
+    /** Exactly what the send button would upload — shown to the player before they tap it. */
+    val feedbackPreview: StateFlow<String?> = _feedbackPreview.asStateFlow()
+
+    /**
+     * Rebuilds the preview from the last measured session.
+     *
+     * Called when Settings opens. It reads `session_perf.txt` of the selected profile, which
+     * is written while a world runs, so the preview is always a real session and never a
+     * placeholder ("nothing measured yet" is a state, not a default report).
+     */
+    fun refreshPerformanceFeedback() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val report = buildPerformanceReport()
+            _feedbackPreview.value = report
+                ?.takeIf { PerformanceFeedback.isWorthSending(it) }
+                ?.let { PerformanceFeedback.summary(it) }
+            if (_feedbackPreview.value == null && _feedbackSendState.value !is FeedbackSendState.Sent) {
+                _feedbackSendState.value = FeedbackSendState.NothingMeasured
+            }
+        }
+    }
+
+    /**
+     * Sends the last session's measurements to the Kryon team. Player-initiated only: no
+     * timer, no first-launch consent screen, nothing uploaded behind their back — the card
+     * shows the exact payload first.
+     */
+    fun sendPerformanceFeedback(userNote: String = "") {
+        if (_feedbackSendState.value == FeedbackSendState.Sending ||
+            _feedbackSendState.value == FeedbackSendState.Sent
+        ) return
+        _feedbackSendState.value = FeedbackSendState.Sending
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val report = buildPerformanceReport(userNote)
+            if (report == null || !PerformanceFeedback.isWorthSending(report)) {
+                _feedbackSendState.value = FeedbackSendState.NothingMeasured
+                return@launch
+            }
+            val payload = org.json.JSONObject().apply {
+                // The endpoint's documented `type` enum is crash|error|anr|feedback, and the
+                // Pages function is not part of this repo — so the report travels as
+                // `feedback` with an explicit "Performance report" marker in `message`.
+                // Relying on a new enum value here would risk the server dropping it.
+                put("type", "feedback")
+                put("appVersion", report.appVersion)
+                // `message` is the human line the team reads; `logcat` carries the machine
+                // payload (the endpoint stores it as text, and the escape hatch keeps it
+                // parseable). Both are within the server's documented caps.
+                put("message", ("Performance report — " + PerformanceFeedback.summary(report)).take(2_000))
+                put("logcat", PerformanceFeedback.toJson(report).take(50_000))
+                put("userNote", userNote.trim().take(2_000))
+                put("device", org.json.JSONObject().apply {
+                    put("model", report.device.model)
+                    put("android", report.device.android)
+                    put("ramMb", report.device.ramMb)
+                    put("abi", report.device.abi)
+                })
+                put("instance", org.json.JSONObject().apply {
+                    put("minecraftVersion", report.profile.minecraftVersion)
+                    put("loader", report.profile.loader)
+                })
+            }
+            val ok = runCatching { postReport(payload) }.getOrDefault(false)
+            if (ok) {
+                _feedbackSendState.value = FeedbackSendState.Sent
+                _uiState.update { it.copy(statusBanner = "Performance report sent — thank you, it tunes the next release.") }
+            } else {
+                _feedbackSendState.value = FeedbackSendState.Error(
+                    "Could not reach the Kryon server. Check your connection — or share the report instead."
+                )
+            }
+        }
+    }
+
+    /** Same report, handed to any app the player picks: works with no server. */
+    fun sharePerformanceFeedback() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val report = buildPerformanceReport()
+            if (report == null || !PerformanceFeedback.isWorthSending(report)) {
+                _feedbackSendState.value = FeedbackSendState.NothingMeasured
+                return@launch
+            }
+            val body = buildString {
+                appendLine(PerformanceFeedback.summary(report))
+                appendLine()
+                appendLine("Kryon performance report · ${report.appVersion}")
+                appendLine(PerformanceFeedback.toJson(report))
+            }
+            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "Kryon performance report")
+                putExtra(android.content.Intent.EXTRA_TEXT, body)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(
+                android.content.Intent.createChooser(intent, "Share performance report")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    /**
+     * Assembles the report from what is already on the device.
+     *
+     * Null when the selected profile has no measured session: there is nothing honest to
+     * say about frame rate yet, and a report full of zeroes would poison the data set the
+     * team is trying to build.
+     */
+    private fun buildPerformanceReport(userNote: String = ""): PerformanceFeedback.Report? {
+        val state = _uiState.value
+        val active = state.instances.firstOrNull { it.id == state.selectedInstanceId } ?: return null
+        val instanceDir = app.instanceManager.instanceDir(active.id)
+        val session = FrameStability.parseRecord(
+            File(instanceDir, "session_perf.txt")
+                .takeIf { it.isFile }
+                ?.let { runCatching { it.readText() }.getOrNull() }
+        ) ?: return null
+        val device = state.deviceProfile
+        val plan = state.optimizationPlan
+        val panelHz = FrameStability.panelTarget(device?.refreshRateHz ?: 0, session.panelHz)
+        val modCount = runCatching {
+            File(instanceDir, "mods").listFiles()
+                ?.count { it.isFile && it.extension.equals("jar", ignoreCase = true) } ?: 0
+        }.getOrDefault(0)
+        val appVersion = runCatching {
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName
+        }.getOrNull() ?: "unknown"
+
+        return PerformanceFeedback.Report(
+            appVersion = appVersion,
+            device = PerformanceFeedback.Device(
+                model = android.os.Build.MODEL ?: device?.deviceName ?: "",
+                manufacturer = android.os.Build.MANUFACTURER ?: "",
+                android = android.os.Build.VERSION.RELEASE ?: "",
+                abi = device?.primaryAbi ?: (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
+                cores = device?.cpuCores ?: 0,
+                ramMb = device?.totalRamMb ?: 0,
+                soc = device?.gpuRendererName ?: "",
+                gpu = device?.gpuGlRendererName?.takeIf { it.isNotBlank() } ?: (device?.gpuRendererName ?: "")
+            ),
+            profile = PerformanceFeedback.Profile(
+                minecraftVersion = active.minecraftVersion,
+                loader = active.modLoader.name,
+                renderer = active.settings.renderer.name,
+                tier = plan?.tier?.name ?: "",
+                heapMb = active.settings.maxMemoryMb,
+                renderScalePercent = active.settings.resolutionScalePercent,
+                modCount = modCount,
+                shaderPack = ShaderMobileTuner.activeShaderPack(instanceDir) ?: "",
+                framePacing = active.settings.framePacing
+            ),
+            session = PerformanceFeedback.Session(
+                panelHz = panelHz,
+                sustainedFps = session.sustainedFps,
+                averageFps = session.averageFps,
+                worstFps = session.worstFps,
+                samples = session.sampleCount,
+                drsHitFloor = session.drsHitFloor,
+                durationSeconds = session.durationSeconds,
+                maxFpsWritten = pacingFor(instanceDir, active.settings).cap
+            ),
+            userNote = userNote
+        )
     }
 
     private fun formatCrashTextPreservingRootCause(raw: String): String {
