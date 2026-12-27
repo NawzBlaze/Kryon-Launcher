@@ -389,6 +389,47 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             }
         }
 
+        // Dependency pre-flight: shown BEFORE anything is downloaded, so the player
+        // knows the full download (Cobblemon needs Fabric API, GeckoLib, …) instead of
+        // finding extra jars afterwards and wondering what the launcher grabbed.
+        state.dependencyPrompt?.let { prompt ->
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissDependencyPrompt() },
+                title = { Text("${prompt.project.title} needs ${prompt.offers.size} more ${if (prompt.offers.size == 1) "mod" else "mods"}", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            "Without these, ${prompt.project.title} will crash or never enable. " +
+                                "They are not installed on this profile yet:"
+                        )
+                        prompt.lines().forEach { line ->
+                            // A bullet list, not a sentence: the count is the number of
+                            // downloads, so it has to be readable at a glance.
+                            Text("• $line", fontWeight = FontWeight.SemiBold)
+                        }
+                        Text(
+                            "Mods already in the profile are not listed. Tapping download installs " +
+                                "these and ${prompt.project.title} together.",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.confirmDependencyPrompt() }) {
+                        Text("Download all")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissDependencyPrompt() }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
         crashReport?.let { report ->
             var crashNote by remember(report) { mutableStateOf("") }
             AlertDialog(

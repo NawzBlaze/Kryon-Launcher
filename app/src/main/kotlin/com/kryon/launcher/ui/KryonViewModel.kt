@@ -50,6 +50,8 @@ import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.FrameStability
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
+import com.kryon.launcher.core.performance.ModMemoryBudget
+import com.kryon.launcher.core.modplatform.ModDependencyPlanner
 import com.kryon.launcher.core.modplatform.ModHealthScanner
 import com.kryon.launcher.core.modplatform.FabricModMetadataReader
 import com.kryon.launcher.core.modplatform.ModDependencyResolver
@@ -108,6 +110,22 @@ private val DEFAULT_MC_VERSIONS = listOf(
     "1.21.11", "1.21.4", "1.21.1", "1.20.4", "1.20.1",
     "1.19.4", "1.18.2", "1.16.5"
 )
+
+/**
+ * What a mod needs, shown before the install starts.
+ *
+ * @param offers required mods that are not already in the mods folder.
+ * @param pinned exact version ids the mod declared, handed to the installer so the
+ *   dependency lands at the version the mod was built against rather than "newest".
+ */
+data class ModDependencyPrompt(
+    val project: ModProject,
+    val offers: List<ModDependencyPlanner.Offer>,
+    val pinnedVersionIds: Map<String, String> = emptyMap()
+) {
+    /** One line per dependency, for the dialog body. */
+    fun lines(): List<String> = offers.map { ModDependencyPlanner.describe(it) }
+}
 
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.AMOLED_POTATO,
@@ -173,6 +191,13 @@ data class KryonUiState(
     val performanceAdvice: PerformanceAdvisor.Advice? = null,
     /** Crash-causing mod stacks (duplicates, OptiFine+Sodium, Forge in Fabric…). */
     val modIssues: List<ModHealthScanner.Issue> = emptyList(),
+    /**
+     * Set when the player taps install on a mod that needs other mods, BEFORE anything
+     * is downloaded. Rendered as a dialog: "Cobblemon needs Fabric API, GeckoLib —
+     * download them too?" Installing quietly was already correct and still wrong for
+     * the player, who saw extra jars appear with no explanation.
+     */
+    val dependencyPrompt: ModDependencyPrompt? = null,
     /**
      * True on first launch when the onboarding wizard should show instead of the main UI.
      * Set by [KryonViewModel.bootstrap] when `onboarding_completed` pref is false and no
@@ -2501,7 +2526,21 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             settings.resolutionScalePercent,
             settings.guiScale
         ).surfacePercent
+        // A modded profile needs a bigger heap than a vanilla one — and the vanilla
+        // number is what the tier planner produced. Without this, a content mod added
+        // to a potato-tier profile launches fine into the title screen and dies with
+        // OutOfMemoryError while the world generates ("the world didn't open, it
+        // crashed"). The device ceiling still wins: a heap Android cannot back is a
+        // process kill, which is worse.
+        val modFiles = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+            .map { it.fileName }
+        val modHeapMb = ModMemoryBudget.heapFor(
+            planHeapMb = plan.recommendedMaxMemoryMb,
+            modFileNames = modFiles,
+            deviceCeilingMb = PotatoOptimizer.safeDeviceHeapCeilingMb(device)
+        )
         return plan.copy(
+            recommendedMaxMemoryMb = modHeapMb,
             recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
             resolutionScalePercent = maxOf(settings.resolutionScalePercent, interfaceSafeScale)
                 .coerceIn(35, 100),
@@ -3779,7 +3818,78 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun installModrinthProject(project: ModProject) {
+    /**
+     * Pre-flight for a mod install: what else does this thing need?
+     *
+     * Runs before anything is downloaded, so the player sees the whole download
+     * before it happens instead of finding five unexpected jars afterwards. Returns
+     * null when there is nothing to announce (no required dependencies, or every one
+     * of them is already in the mods folder) — in that case the install proceeds
+     * exactly as before.
+     *
+     * A failure here never blocks an install: a Modrinth hiccup on the *check* must
+     * not stop a mod the player asked for. The installer is dependency-aware on its own.
+     */
+    private suspend fun resolveDependencyPrompt(
+        project: ModProject,
+        instance: MinecraftInstance
+    ): ModDependencyPrompt? = runCatching {
+        val versions = app.modrinthClient.getCompatibleVersions(
+            projectIdOrSlug = project.projectId,
+            minecraftVersion = instance.minecraftVersion,
+            modLoader = instance.modLoader,
+            resourceKind = project.resourceKind
+        ).getOrNull().orEmpty()
+        val chosen = versions.firstOrNull { v -> v.files.any { it.primary } } ?: versions.firstOrNull()
+            ?: return@runCatching null
+        val installedKeys = buildExistingMap(instance.id).keys
+            .map { ModDependencyPlanner.normalise(it) }
+            .toSet()
+        val offers = ModDependencyPlanner.required(
+            dependencies = chosen.dependencies,
+            installedKeys = installedKeys
+        )
+        if (offers.isEmpty()) return@runCatching null
+        // Labels come from Modrinth one by one (there are rarely more than a handful);
+        // a failed lookup falls back to the project id so the dialog never understates
+        // how many mods are coming.
+        val labelled = offers.map { offer ->
+            val title = app.modrinthClient.getProject(offer.projectId).getOrNull()?.title
+            if (title.isNullOrBlank()) offer else offer.copy(label = title)
+        }
+        ModDependencyPrompt(
+            project = project,
+            offers = labelled,
+            pinnedVersionIds = labelled.mapNotNull { o -> o.versionId?.let { o.projectId to it } }.toMap()
+        )
+    }.getOrNull()
+
+    /** The player said yes to the dependency list: install the mod and what it needs. */
+    fun confirmDependencyPrompt() {
+        val prompt = _uiState.value.dependencyPrompt ?: return
+        _uiState.update { it.copy(dependencyPrompt = null) }
+        installModrinthProject(
+            project = prompt.project,
+            skipDependencyPrompt = true,
+            pinnedVersionIds = prompt.pinnedVersionIds
+        )
+    }
+
+    fun dismissDependencyPrompt() {
+        _uiState.update { it.copy(dependencyPrompt = null) }
+    }
+
+    fun installModrinthProject(
+        project: ModProject,
+        /**
+         * True when the dependency list has already been shown and accepted (see
+         * [confirmDependencyPrompt]); the pre-flight is skipped so the player is not
+         * asked the same question twice.
+         */
+        skipDependencyPrompt: Boolean = false,
+        /** Version ids the mod declared for its dependencies (see [ModDependencyPrompt]). */
+        pinnedVersionIds: Map<String, String> = emptyMap()
+    ) {
         // Phase 2: modpacks create their OWN profile from the pack index and
         // never touch the active one (they don't even require it to exist).
         if (project.resourceKind == ResourceKind.MODPACK) {
@@ -3800,6 +3910,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 notifyBusy()
                 return@launch
             }
+            // Ask before downloading. Kept outside the mutex action so a long download
+            // in another tab cannot turn "install" into "nothing happened".
+            if (!skipDependencyPrompt && project.resourceKind == ResourceKind.MOD) {
+                val prompt = resolveDependencyPrompt(project, instance)
+                if (prompt != null) {
+                    _uiState.update { it.copy(dependencyPrompt = prompt) }
+                    return@launch
+                }
+            }
             operationMutex.withLock {
                 _uiState.update { it.copy(isInstallingItem = true, isBusyOperation = true, statusBanner = "Installing ${project.title}...") }
                 try {
@@ -3811,7 +3930,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         modLoader = instance.modLoader,
                         resourceKind = project.resourceKind,
                         destinationDir = destDir,
-                        existingByProjectOrSlug = existing
+                        existingByProjectOrSlug = existing,
+                        // Exact versions the mod declared for its dependencies, so the
+                        // pair that was tested together is what lands on disk.
+                        selectedVersionIds = pinnedVersionIds
                     )
 
                     outcome.installed.forEach { item ->
