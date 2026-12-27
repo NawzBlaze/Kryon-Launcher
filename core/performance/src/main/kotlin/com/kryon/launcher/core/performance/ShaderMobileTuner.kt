@@ -420,9 +420,17 @@ object ShaderMobileTuner {
         val zip = File(shaderpacksDir, packName).takeIf { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
         val folder = File(shaderpacksDir, packName).takeIf { it.isDirectory }
         if (zip == null && folder == null) return
-        val options = if (zip != null) ShaderOptionScanner.scanZip(zip) else ShaderOptionScanner.scanFolder(folder!!)
+        val options = when {
+            zip != null -> ShaderOptionScanner.scanZip(zip)
+            folder != null -> ShaderOptionScanner.scanFolder(folder)
+            else -> return
+        }
         if (options.isEmpty()) return // No discoverable options: leave the pack at its own defaults.
-        val profiles = if (zip != null) ShaderOptionScanner.profilesInZip(zip) else ShaderOptionScanner.profilesInFolder(folder!!)
+        val profiles = if (zip != null) {
+            ShaderOptionScanner.profilesInZip(zip)
+        } else {
+            ShaderOptionScanner.profilesInFolder(folder ?: return)
+        }
 
         // Only keys this pack actually defines, matched case-insensitively
         // against the heavy-feature catalogue. A value is written ONLY when it

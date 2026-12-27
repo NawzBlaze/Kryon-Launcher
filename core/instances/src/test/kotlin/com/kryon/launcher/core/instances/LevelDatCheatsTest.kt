@@ -116,6 +116,55 @@ class LevelDatCheatsTest {
     }
 
     @Test
+    fun `a patched world is left with no temporary files behind`() {
+        val world = tempFolder.newFolder("world")
+        val levelDat = File(world, "level.dat")
+        writeLevelDat(levelDat, allowCommands = 0)
+
+        assertTrue(LevelDatCheats.enableCheats(levelDat))
+
+        val names = world.listFiles()?.map { it.name }?.sorted().orEmpty()
+        assertEquals("only the world file and its one backup", listOf("level.dat", "level.dat.bak"), names)
+    }
+
+    @Test
+    fun `the patched file is valid gzip NBT - never a half-written world`() {
+        val levelDat = File(tempFolder.newFolder("world"), "level.dat")
+        writeLevelDat(levelDat, allowCommands = 0)
+
+        assertTrue(LevelDatCheats.enableCheats(levelDat))
+
+        // Reading it back is the same check the launcher performs before it swaps the
+        // file in: if this throws, a world would not open.
+        val data = readRoot(levelDat)["Data"] as NbtTag.NbtCompound
+        assertEquals(1.toByte(), (data["allowCommands"] as NbtTag.NbtByte).value)
+    }
+
+    @Test
+    fun `a world name outside ASCII survives the rewrite`() {
+        val levelDat = File(tempFolder.newFolder("world"), "level.dat")
+        writeLevelDat(levelDat, allowCommands = 0, levelName = "Pokémon 世界 — ümlaut")
+
+        assertTrue(LevelDatCheats.enableCheats(levelDat))
+
+        val data = readRoot(levelDat)["Data"] as NbtTag.NbtCompound
+        assertEquals("Pokémon 世界 — ümlaut", (data["LevelName"] as NbtTag.NbtString).value)
+    }
+
+    @Test
+    fun `an unreadable level dat is never replaced`() {
+        val world = tempFolder.newFolder("world")
+        val levelDat = File(world, "level.dat")
+        val original = "not gzip".toByteArray()
+        levelDat.writeBytes(original)
+
+        assertFalse(LevelDatCheats.enableCheats(levelDat))
+
+        assertTrue("bytes must be untouched", levelDat.readBytes().contentEquals(original))
+        assertEquals(listOf("level.dat"), world.listFiles()?.map { it.name }?.sorted().orEmpty())
+    }
+
+    @Test
     fun `instance without saves reports zero`() {
         val instanceDir = tempFolder.newFolder("empty-instance")
         assertEquals(0, LevelDatCheats.enableCheatsForWorlds(instanceDir))

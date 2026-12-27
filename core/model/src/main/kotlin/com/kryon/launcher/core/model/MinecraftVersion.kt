@@ -26,17 +26,22 @@ data class MinecraftVersion(
      * Minimum Java major version required to run this Minecraft release.
      */
     val requiredJavaMajor: Int
-        get() = when {
-            isSnapshot && snapshotFullYear != null -> when {
-                snapshotFullYear!! >= 2026 -> 25
-                snapshotFullYear!! >= 2024 -> 21
-                snapshotFullYear!! >= 2021 -> 17
+        get() {
+            val year = snapshotFullYear
+            if (isSnapshot && year != null) {
+                return when {
+                    year >= 2026 -> 25
+                    year >= 2024 -> 21
+                    year >= 2021 -> 17
+                    else -> 8
+                }
+            }
+            return when {
+                major >= 26 -> 25
+                major == 1 && (minor > 20 || (minor == 20 && patch >= 5)) -> 21
+                major == 1 && minor >= 17 -> 17
                 else -> 8
             }
-            major >= 26 -> 25
-            major == 1 && (minor > 20 || (minor == 20 && patch >= 5)) -> 21
-            major == 1 && minor >= 17 -> 17
-            else -> 8
         }
 
     /**
@@ -75,11 +80,14 @@ data class MinecraftVersion(
      * Older LWJGL 2 versions (< 1.13) are not currently supported without an LWJGL2 bridge.
      */
     val isSupported: Boolean
-        get() = when {
-            isSnapshot && snapshotFullYear != null -> snapshotFullYear!! >= 2018
-            major >= 26 -> true
-            major == 1 -> minor >= 13
-            else -> major > 1
+        get() {
+            val year = snapshotFullYear
+            if (isSnapshot && year != null) return year >= 2018
+            return when {
+                major >= 26 -> true
+                major == 1 -> minor >= 13
+                else -> major > 1
+            }
         }
 
     fun unsupportedReason(): String? {

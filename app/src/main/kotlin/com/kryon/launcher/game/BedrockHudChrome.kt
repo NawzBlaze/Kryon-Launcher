@@ -133,6 +133,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.kryon.launcher.R
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.runtime.BootProgress
 import com.kryon.launcher.core.model.HudGeometry
 import com.kryon.launcher.core.model.ExtraKeyBinding
 import com.kryon.launcher.core.model.KeyNames
@@ -150,69 +151,23 @@ private const val GLFW_KEY_ENTER = 257
 private const val GLFW_KEY_SLASH = 47
 private const val GLFW_KEY_TAB = 258
 private const val GLFW_KEY_BACKSPACE = 259
-private const val GLFW_KEY_RIGHT = 262
-private const val GLFW_KEY_LEFT = 263
-private const val GLFW_KEY_DOWN = 264
-private const val GLFW_KEY_UP = 265
 private const val GLFW_KEY_A = 65
 private const val GLFW_KEY_F = 70
 private const val GLFW_KEY_Q = 81
 private const val GLFW_KEY_T = 84
-private const val GLFW_KEY_V = 86
-private const val GLFW_KEY_F1 = 290
 private const val GLFW_KEY_F5 = 294
 private const val GLFW_KEY_LEFT_CONTROL = 341
 
-/**
- * Full-screen loading screen shown while the JVM and Minecraft renderer
- * boot. Professional, not decorative: progress is a real checklist of
- * the launch stages the boot thread actually passes through (surface,
- * Java, Minecraft, first frame), so it never invents percentages or
- * ETAs — it shows what is happening, and what is next. A rotating
- * card of genuine tips keeps a long first boot from feeling dead.
- */
-/** Map a raw [launchStage] string to the checklist stage it belongs to. */
-private fun bootStageIndex(bootStage: String): Int = when {
-    bootStage.contains("first frame", ignoreCase = true) -> 3
-    bootStage.contains("VMLauncher.launchJVM", ignoreCase = true) ||
-        bootStage.contains("first JVM log line", ignoreCase = true) -> 2
-    bootStage.contains("JVM", ignoreCase = true) ||
-        bootStage.contains("environment", ignoreCase = true) ||
-        bootStage.contains("launcher", ignoreCase = true) ||
-        bootStage.contains("exit hook", ignoreCase = true) ||
-        bootStage.contains("surface", ignoreCase = true) -> 1
-    else -> 0
-}
-
-private data class BootStageDef(
-    val title: String,
-    val icon: ImageVector
-)
-
-// Titles only: the boot card renders the four stages as a checklist with icons, and a
-// longer per-stage description was written for a layout that never shipped.
-private val BOOT_STAGE_DEFS = listOf(
-    BootStageDef("Preparing runtime", Icons.Default.Speed),
-    BootStageDef("Starting Java", Icons.Default.Terminal),
-    BootStageDef("Launching Minecraft", Icons.Default.Gamepad),
-    BootStageDef("First frame", Icons.Default.Visibility)
-)
+// The stage → step mapping and the progress maths live in :core:runtime as
+// `BootProgress`, where they are unit-tested against the stage strings GameActivity
+// actually emits. The per-stage icon table that used to sit here was never drawn by
+// any layout, so it went with it: this file only draws, the model owns the order.
 
 private val BOOT_VIOLET = Color(0xFFA855F7)
 private val BOOT_VIOLET_LIGHT = Color(0xFFC084FC)
 private val BOOT_VIOLET_DEEP = Color(0xFF6D28D9)
 private val BOOT_HAIRLINE = Color(0x33FFFFFF)
 private val BOOT_CHIP_FILL = Color(0x8C0B0F17)
-
-/**
- * Honest fill for the bar: whole stages completed plus a fixed slice for the
- * stage in progress. It never invents a percentage and never moves backwards,
- * because the stage index can only advance.
- */
-private fun bootProgressFraction(stageIndex: Int): Float {
-    val steps = BOOT_STAGE_DEFS.size
-    return ((stageIndex + 0.35f) / steps).coerceIn(0.02f, 0.97f)
-}
 
 /**
  * Key art behind the boot screen: one decode, one upscale, no per-frame work.
@@ -408,6 +363,13 @@ private fun BootProgressBar(progress: Float) {
     }
 }
 
+/**
+ * Full-screen loading screen shown while the JVM and Minecraft renderer
+ * boot. Professional, not decorative: the four stages it steps through are
+ * `BootProgress.STAGE_TITLES`, i.e. the same model the bar is drawn from, so it
+ * never invents percentages or ETAs — it shows what is happening and what is
+ * next. A rotating card of genuine tips keeps a long first boot from feeling dead.
+ */
 @Composable
 fun GameBootOverlay(
     instanceName: String,
@@ -437,12 +399,12 @@ fun GameBootOverlay(
         label = "bootFadeIn"
     )
 
-    val stageIndex = remember(bootStage) { bootStageIndex(bootStage) }
+    val stageIndex = remember(bootStage) { BootProgress.indexFor(bootStage) }
     var stageEnteredAtSec by remember { mutableStateOf(0) }
     LaunchedEffect(stageIndex) { stageEnteredAtSec = elapsedSec }
     val stageSeconds = (elapsedSec - stageEnteredAtSec).coerceAtLeast(0)
-    val stageTitle = BOOT_STAGE_DEFS.getOrNull(stageIndex)?.title ?: "Preparing runtime"
-    val progress = bootProgressFraction(stageIndex)
+    val stageTitle = BootProgress.titleFor(stageIndex)
+    val progress = BootProgress.fractionFor(stageIndex)
 
     // Every value below drives a LAYER TRANSFORM or a BRUSH. No per-frame
     // Canvas drawing happens anywhere on this screen: the v1.0.3 crash was a
@@ -648,8 +610,6 @@ fun GameBootOverlay(
         }
     }
 }
-
-private enum class BootStageState { DONE, ACTIVE, PENDING }
 
 /**
  * Minecraft-styled confirmation dialog for leaving a running game: a

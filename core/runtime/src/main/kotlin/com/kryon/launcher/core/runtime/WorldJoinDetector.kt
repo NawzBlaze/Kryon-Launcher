@@ -56,18 +56,34 @@ object WorldJoinDetector {
         " shaders"
     )
 
-    /** True when [line] is evidence that a world became playable. */
+    /**
+     * Precompiled once. It used to be built inline on every matching line — a `Pattern`
+     * compile per log line that mentions advancements, i.e. work on the JVM logging thread
+     * during the busiest seconds of a launch.
+     */
+    private val ADVANCEMENTS_JOIN = Regex(
+        """\bloaded\s+\d+\s+advancement""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * True when [line] is evidence that a world became playable.
+     *
+     * Matched case-insensitively instead of lowercasing the line first: this runs on every
+     * log line until the world is joined, and a lowercased copy per line is an allocation
+     * per line for no gain. Plain `contains` is also what these needles are — the previous
+     * version allocated a lowercase string to then do substring searches in it.
+     */
     fun isWorldJoin(line: String): Boolean {
         if (line.isBlank()) return false
-        val lower = line.lowercase()
-        if (NOT_JOIN.any { it in lower }) return false
+        if (NOT_JOIN.any { line.contains(it, ignoreCase = true) }) return false
         // "advancements" only means a join when it follows a count ("loaded 2458
         // advancements"); a pack or a mod name mentioning the word does not count.
-        if (" advancements" in lower) {
-            return Regex("""\bloaded\s+\d+\s+advancement""").containsMatchIn(lower) ||
-                "synced advancements" in lower
+        if (line.contains(" advancements", ignoreCase = true)) {
+            return ADVANCEMENTS_JOIN.containsMatchIn(line) ||
+                line.contains("synced advancements", ignoreCase = true)
         }
-        return MARKERS.any { it in lower }
+        return MARKERS.any { line.contains(it, ignoreCase = true) }
     }
 
     /**

@@ -6,9 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,6 +82,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.model.HudLabel
+import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.model.HudGeometry
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
@@ -212,22 +212,6 @@ internal fun Modifier.minecraftBevel(
                 drawPath(full, Color.White.copy(alpha = if (pressed) 0.04f else 0.10f), style = Stroke(1.dp.toPx()))
             }
         }
-}
-
-/**
- * Computes Minecraft Java Edition's exact GUI scale factor for [gameW] x [gameH],
- * matching Minecraft's Window.calculateScale(guiScale, forceUnicode=false).
- */
-private fun computeMinecraftGuiScale(gameW: Int, gameH: Int, configuredScale: Int): Int {
-    var scale = 1
-    val target = if (configuredScale <= 0) Int.MAX_VALUE else configuredScale
-    while (scale < target &&
-        gameW / (scale + 1) >= 320 &&
-        gameH / (scale + 1) >= 240
-    ) {
-        scale++
-    }
-    return scale.coerceAtLeast(1)
 }
 
 @Composable
@@ -441,7 +425,7 @@ fun BedrockControlsOverlay(
         // 2. Pixel-accurate Native Hotbar Touch Strip + Bedrock Inventory ("...") button right beside it
         val gameW = runCatching { CallbackBridge.windowWidth }.getOrDefault(1280).coerceAtLeast(320)
         val gameH = runCatching { CallbackBridge.windowHeight }.getOrDefault(720).coerceAtLeast(240)
-        val guiScale = computeMinecraftGuiScale(gameW, gameH, configuredGuiScale)
+        val guiScale = GuiScaleResolver.vanillaScale(gameW, gameH, configuredGuiScale)
         val hotbarFraction = ((182f * guiScale) / gameW.toFloat()).coerceIn(0.22f, 0.72f)
         // This overlay sits inside the safe area, which a camera cutout makes narrower
         // than the game surface and off-centre. Minecraft's hotbar follows the surface.
@@ -483,6 +467,7 @@ fun BedrockControlsOverlay(
                             if (editMode || !inputEnabled) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                down.claimPointer()
                                 val stripWidth = size.width.toFloat().coerceAtLeast(1f)
                                 val downTime = System.currentTimeMillis()
                                 var totalDragX = 0f
@@ -917,10 +902,11 @@ private fun BedrockDPad(
                     Modifier.pointerInput("bedrockDpad") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             val startCol = (down.position.x / tileSizePx).toInt().coerceIn(0, 2)
                             val startRow = (down.position.y / tileSizePx).toInt().coerceIn(0, 2)
                             if (startCol == 1 && startRow == 1) {
-                                waitForUpOrCancellation()
+                                awaitPointerRelease(down.id)
                                 val next = !currentSneakLocked
                                 onSneakLockChanged(next)
                                 if (hostBridgeLoaded) CallbackBridge.sendKeyPress(GLFW_KEY_LEFT_SHIFT, next)
@@ -1114,6 +1100,7 @@ private fun BedrockJoystickPad(
                     Modifier.pointerInput("stick") {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             updateFromPos(down.position)
                             try {
                                 while (true) {
@@ -1235,22 +1222,25 @@ private fun BedrockCrouchAction(
                 if (enabled) {
                     Modifier.pointerInput("crouch_btn") {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             val now = System.currentTimeMillis()
                             if (currentLocked) {
                                 onLockChanged(false)
-                                waitForUpOrCancellation()
+                                awaitPointerRelease(down.id)
                                 lastTapMs = 0L
                             } else if (now - lastTapMs <= 300L) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onLockChanged(true)
-                                waitForUpOrCancellation()
+                                awaitPointerRelease(down.id)
                                 lastTapMs = 0L
                             } else {
                                 pressed = true
                                 onStartHold()
                                 try {
-                                    waitForUpOrCancellation()
+                                    // Dive in water / sneak on land: held until release,
+                                    // even if the thumb slides off the button.
+                                    awaitPointerRelease(down.id)
                                 } finally {
                                     pressed = false
                                     onEndHold()
@@ -1271,13 +1261,6 @@ private fun BedrockCrouchAction(
     }
 }
 
-/**
- * The button's word, not an abbreviation. Players scanning the HUD at a
- * glance should read "Attack" and "Use", not guess what ATK/USE mean.
- * Multi-word labels ("Attack / Mine") show their first word.
- */
-private fun shortHudLabel(label: String): String =
-    label.substringBefore('/').substringBefore('(').trim().ifBlank { label }
 
 @Composable
 private fun BedrockHoldAction(
@@ -1285,7 +1268,6 @@ private fun BedrockHoldAction(
     label: String,
     size: Dp,
     enabled: Boolean,
-    showLabel: Boolean = true,
     onPress: () -> Unit,
     onRelease: () -> Unit
 ) {
@@ -1328,12 +1310,16 @@ private fun BedrockHoldAction(
                 if (enabled) {
                     Modifier.pointerInput(label) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.claimPointer()
                             pressed = true
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPress()
                             try {
-                                waitForUpOrCancellation()
+                                // Held until THIS finger lifts — sliding off the button
+                                // must not release Jump, or you cannot swim up or keep
+                                // sprinting while your thumb drifts.
+                                awaitPointerRelease(down.id)
                             } finally {
                                 pressed = false
                                 onRelease()
@@ -1351,18 +1337,16 @@ private fun BedrockHoldAction(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (pressed) Color.Black else HudPalette.TextBright,
-                modifier = Modifier.size(size * if (showLabel) 0.40f else 0.48f)
+                modifier = Modifier.size(size * 0.40f)
             )
-            if (showLabel) {
-                Text(
-                    text = shortHudLabel(label),
-                    color = if (pressed) Color.Black else HudPalette.TextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp,
-                    lineHeight = 10.sp
-                )
-            }
+            Text(
+                text = HudLabel.short(label),
+                color = if (pressed) Color.Black else HudPalette.TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                lineHeight = 10.sp
+            )
         }
     }
 }
@@ -1416,7 +1400,6 @@ private fun BedrockSquareAction(
     size: Dp,
     active: Boolean,
     enabled: Boolean,
-    showLabel: Boolean = true,
     onTapToggle: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1459,18 +1442,16 @@ private fun BedrockSquareAction(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (active) Color.Black else HudPalette.TextBright,
-                modifier = Modifier.size(size * if (showLabel) 0.38f else 0.46f)
+                modifier = Modifier.size(size * 0.38f)
             )
-            if (showLabel) {
-                Text(
-                    text = shortHudLabel(label),
-                    color = if (active) Color.Black else HudPalette.TextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp,
-                    lineHeight = 10.sp
-                )
-            }
+            Text(
+                text = HudLabel.short(label),
+                color = if (active) Color.Black else HudPalette.TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                lineHeight = 10.sp
+            )
         }
     }
 }

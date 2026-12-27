@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +89,6 @@ fun SettingsScreen(
     onApplyShaderFpsPreset: () -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
-    onToggleDynamicResolution: (Boolean) -> Unit,
     onSetFramePacing: (String) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
@@ -96,7 +99,11 @@ fun SettingsScreen(
     onExportWorld: (Uri, String) -> Unit,
     onBackupWorld: () -> Unit = {},
     onRestoreBackup: (String) -> Unit = {},
-    onDeleteBackup: (String) -> Unit = {}
+    onDeleteBackup: (String) -> Unit = {},
+    onRefreshStorage: () -> Unit = {},
+    onCleanUpStorage: () -> Unit = {},
+    onRefreshWorlds: () -> Unit = {},
+    onBackupWorldNamed: (String) -> Unit = {}
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -109,6 +116,8 @@ fun SettingsScreen(
     // lose their place in Settings to read a version number.
     var showAboutDialog by remember { mutableStateOf(false) }
     var worldExportTargetId by remember { mutableStateOf<String?>(null) }
+    // One-world backups: the list comes from the ViewModel (it owns the profile folder).
+    var showWorldBackupPicker by remember { mutableStateOf(false) }
     val worldImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -123,6 +132,10 @@ fun SettingsScreen(
         if (uri != null && targetId != null) onExportWorld(uri, targetId)
         worldExportTargetId = null
     }
+    // Profile sizes are walked on IO in the ViewModel; scan when Settings opens (the only
+    // screen that shows them) instead of on every resume, which would cost a full walk of
+    // every profile's mods folder after each game session.
+    LaunchedEffect(Unit) { onRefreshStorage() }
     val lwjglPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLwjglZipUri(uri)
     }
@@ -554,6 +567,52 @@ fun SettingsScreen(
             }
         }
 
+        item {
+            val activeWorld = state.activeInstance
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(enabled = activeWorld != null) {
+                        onRefreshWorlds()
+                        showWorldBackupPicker = true
+                    }
+                    .animateItem()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Backup,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Back up one world", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (activeWorld != null) {
+                                "Pick a single world of ${activeWorld.name} — cheaper than all of them"
+                            } else {
+                                "Pick a profile on the Play screen first"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         if (state.worldBackups.isNotEmpty()) {
             items(state.worldBackups, key = { it.fileName }) { backup ->
                 Surface(
@@ -584,6 +643,89 @@ fun SettingsScreen(
             }
         }
 
+        // ── Storage: the profile's footprint, and one button for the junk ──
+        item {
+            SectionHeader("Storage")
+        }
+
+        item {
+            val activeProfile = state.activeInstance
+            // The footprint of THIS profile, not the sum: the rows below carry the sizes, so
+            // the headline must not silently report every profile's megabytes as one profile's.
+            val activeRow = state.profileStorage.firstOrNull { it.isActive }
+            val usedMb = activeRow?.megabytes ?: (state.storageTotalBytes / (1024 * 1024))
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().animateItem()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = when {
+                            activeProfile == null -> "Pick a profile on the Play screen first"
+                            // Never print "0 MB" while the scan is still running.
+                            activeRow == null -> "Measuring ${activeProfile.name}…"
+                            else -> "${activeProfile.name} uses $usedMb MB"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Old backups beyond the newest two, crash dumps, crash reports and " +
+                            "rotated logs pile up over a few weeks and are safe to delete. " +
+                            "Worlds, mods, configs and play settings are never touched.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (state.profileStorage.size > 1) {
+                        Text(
+                            text = "All profiles together: ${state.storageTotalBytes / (1024 * 1024)} MB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = onCleanUpStorage,
+                        enabled = activeProfile != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Free up space")
+                    }
+                }
+            }
+        }
+
+        // Every profile's size, biggest first — one row each, no screen of its own.
+        if (state.profileStorage.size > 1) {
+            items(state.profileStorage, key = { "storage-" + it.instanceId }) { row ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().animateItem()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (row.isActive) "${row.name} (playing)" else row.name,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${row.megabytes} MB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Smooth UI, Memory & Resolution
         item {
             Surface(
@@ -593,7 +735,18 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("Profile Max Heap (-Xmx): ${(heapMb.roundToInt() / 64) * 64} MB (Device safe max: $maxHeapCeiling MB)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Memory for Minecraft: ${(heapMb.roundToInt() / 64) * 64} MB",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Bigger helps a large modpack load its world without running out; too big " +
+                            "starves Android and makes everything slower. This device can safely " +
+                            "give $maxHeapCeiling MB.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Slider(
                         value = heapMb,
                         onValueChange = { heapMb = it },
@@ -609,28 +762,19 @@ fun SettingsScreen(
                         valueRange = 35f..100f,
                         steps = 13
                     )
-                    // P1 DRS: the ceiling stays the slider above; in heavy
-                    // scenes the surface steps down5% at a time to hold the
-                    // frame budget and climbs back when the scene calms.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Dynamic Resolution", fontWeight = FontWeight.Bold)
-                            Text(
-                                "Off since 1.0.11. Every step resized the render surface, and Minecraft takes the interface size from that surface — so the inventory and HUD changed size mid-session and each resize cost frames. One render scale is now held for the whole session; lower the slider for more FPS.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = activeInstance?.settings?.dynamicResolution ?: true,
-                            enabled = activeInstance != null,
-                            onCheckedChange = onToggleDynamicResolution
-                        )
-                    }
+                    // There used to be a "Dynamic Resolution" switch here. The launch path
+                    // pins `dynamicResolution = false` by design (each DRS step resized the
+                    // render surface, and Minecraft takes the interface size from that
+                    // surface), so the switch wrote a setting nothing read — a control that
+                    // looked alive and did nothing. Removed instead of faked; the render-scale
+                    // slider above is the real FPS lever, and it says so.
+                    Text(
+                        "One resolution for the whole session. Lower the slider above for more " +
+                            "frames on a heavy pack; Kryon no longer resizes mid-game, because " +
+                            "the resize also resized inventories and menus.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         "Frame Pacing: ${if ((activeInstance?.settings?.framePacing ?: "peak") == "sync") "Match display" else "Peak FPS"}",
                         style = MaterialTheme.typography.bodySmall,
@@ -964,6 +1108,40 @@ fun SettingsScreen(
 
     if (showAboutDialog) {
         AboutKryonDialog(onDismiss = { showAboutDialog = false })
+    }
+
+    if (showWorldBackupPicker) {
+        AlertDialog(
+            onDismissRequest = { showWorldBackupPicker = false },
+            title = { Text("Back up one world", fontWeight = FontWeight.Bold) },
+            text = {
+                if (state.profileWorlds.isEmpty()) {
+                    Text("No worlds yet — play this profile or import a world first.")
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        state.profileWorlds.forEach { worldName ->
+                            TextButton(
+                                onClick = {
+                                    showWorldBackupPicker = false
+                                    onBackupWorldNamed(worldName)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(worldName, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showWorldBackupPicker = false }) { Text("Cancel") }
+            }
+        )
     }
 
     pendingRemoveAccountId?.let { accId ->

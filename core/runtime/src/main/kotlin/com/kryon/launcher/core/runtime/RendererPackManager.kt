@@ -417,8 +417,15 @@ class RendererPackManager(
                                         target.setExecutable(true, false)
                                     }
                                     if (target.name == "manifest.json") {
+                                        val parent = target.parentFile
+                                        if (parent == null) {
+                                            // Cannot happen for a resolved, safe entry; if it
+                                            // ever does, the checksum pass must see a missing
+                                            // manifest rather than a crash mid-extraction.
+                                            error("manifest.json was extracted without a parent directory")
+                                        }
                                         val parsed = json.decodeFromString<ZalithManifest>(target.readText())
-                                        manifests[target.parentFile!!] = parsed
+                                        manifests[parent] = parsed
                                     }
                                 }
                             }

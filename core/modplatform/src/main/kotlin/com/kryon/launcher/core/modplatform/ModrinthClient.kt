@@ -557,7 +557,9 @@ class ModInstallCoordinator(
                 .distinctBy { it.projectId }
             if (depth < maxDepth) {
                 for (dep in requiredDeps) {
-                    val depId = dep.projectId!!
+                    // `requiredDeps` is filtered on projectId != null, but a Modrinth
+                    // payload can still omit it; skipping is right, crashing is not.
+                    val depId = dep.projectId ?: continue
                     val depTitle = api.getProject(depId).getOrNull()?.title ?: depId
                     if (depId !in activeProjectFiles) {
                         installRecursive(depId, depTitle, depth + 1)

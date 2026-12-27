@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -81,6 +80,7 @@ import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.NativeBridge
+import com.kryon.launcher.core.runtime.UiLogCoalescer
 import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.LaunchPhase
 import com.kryon.launcher.core.runtime.LaunchTimeline
@@ -97,6 +97,7 @@ import com.kryon.launcher.game.MinecraftConfirmDialog
 import com.kryon.launcher.game.GameKeyboardBar
 import com.kryon.launcher.game.bedrockGameTouchInput
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import com.kryon.launcher.ui.ControlLayoutStore
 import com.movtery.zalithlauncher.bridge.LoggerBridge
 import com.movtery.zalithlauncher.bridge.NativeLibraryLoader
@@ -104,6 +105,7 @@ import com.movtery.zalithlauncher.bridge.ZLBridge
 import com.movtery.zalithlauncher.bridge.ZLNativeInvoker
 import com.oracle.dalvik.VMLauncher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.lwjgl.glfw.CallbackBridge
@@ -178,6 +180,18 @@ class GameActivity : ComponentActivity() {
     private var hostBridgeLoaded = false
     /** Native engine directory actually used this session; falls back when the config value is blank. */
     private var resolvedEngineDir: String = ""
+    /** Console drawer keeps the newest lines only; see `appendLog`. */
+    private val CONSOLE_LOG_MAX_LINES = 200
+    /** Quiet period after the last slider step before the layout file is written. */
+    private val LAYOUT_SAVE_DEBOUNCE_MS = 400L
+    /** How many JVM log lines are mirrored to logcat before the mirror shuts up. */
+    private val LOGCAT_MIRROR_MAX_LINES = 2_000
+    /** Counts down as the JVM mirrors lines to logcat; see the LoggerBridge listener. */
+    private val jvmLogcatBudget = java.util.concurrent.atomic.AtomicInteger(LOGCAT_MIRROR_MAX_LINES)
+    /** How long a graceful JVM shutdown gets before the exit watchdog kills the process. */
+    private val EXIT_HARD_KILL_GRACE_MS = 4_000L
+    /** Writes a slider edit still sitting in the debounce window; see the layout effect. */
+    private var flushLayoutAction: (() -> Unit)? = null
     private var releaseAllInputsAction: (() -> Unit)? = null
     private var backAction: (() -> Unit)? = null
     private var gamepadDirectEnabled = false
@@ -607,10 +621,12 @@ class GameActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
         val requiredModKeys = ModKeyCatalog.forInstalled(installedModNames)
         val loadedLayout = ControlLayoutStore.load(filesDir)
-        val initialLayout = loadedLayout.syncedModKeys(requiredModKeys).also { synced ->
-            // Persist the sync so the launcher-side cards and the next session agree.
-            if (synced != loadedLayout) runCatching { ControlLayoutStore.save(filesDir, synced) }
-        }
+        val initialLayout = loadedLayout.syncedModKeys(requiredModKeys)
+        // Persist that sync so the launcher-side cards and the next session agree — but not
+        // here: this save is a temp write, an fsync and a rename, and it used to sit between
+        // onCreate and the first frame. It still runs before anything can edit the layout, so
+        // a later edit always wins, it just no longer delays the frame.
+        val layoutNeedsModKeySync = initialLayout != loadedLayout
         val isPreviewOnly = config.libJliPath.isBlank()
         val configuredGuiScale = rememberConfiguredGuiScale(config.workingDir)
 
@@ -626,6 +642,36 @@ class GameActivity : ComponentActivity() {
             val hudHistory = remember { com.kryon.launcher.core.model.HudEditHistory() }
             var hudUndoDepth by remember { mutableStateOf(0) }
             var hudRedoDepth by remember { mutableStateOf(0) }
+
+            // The look-sensitivity and keyboard-size sliders emit on every step of a drag,
+            // and each step used to `ControlLayoutStore.save` — a temp file write, an fsync
+            // and a rename, all on the UI thread. Dozens of fsyncs per drag is a visible
+            // stutter and pointless flash wear for a number the player is still choosing.
+            // The value updates immediately (that is what the slider draws); the file is
+            // written once the drag stops. Discrete edits (toggles, Done) still save at once.
+            val layoutSavePrimed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            val layoutDirty = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+            fun saveLayoutIfDirty() {
+                if (layoutDirty.compareAndSet(true, false)) ControlLayoutStore.save(filesDir, layoutConfig)
+            }
+            LaunchedEffect(Unit) {
+                if (layoutNeedsModKeySync) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { ControlLayoutStore.save(filesDir, initialLayout) }
+                    }
+                }
+            }
+            LaunchedEffect(layoutConfig.lookSensitivity, layoutConfig.keyboardScale) {
+                if (!layoutSavePrimed.getAndSet(true)) return@LaunchedEffect
+                delay(LAYOUT_SAVE_DEBOUNCE_MS)
+                saveLayoutIfDirty()
+            }
+            // A slider dragged and the app backgrounded inside the debounce window must not
+            // lose the value: lifecycle pauses flush whatever is still dirty.
+            DisposableEffect(Unit) {
+                flushLayoutAction = { saveLayoutIfDirty() }
+                onDispose { flushLayoutAction = null }
+            }
 
             fun syncHudHistoryDepth() {
                 hudUndoDepth = hudHistory.undoDepth
@@ -752,32 +798,50 @@ class GameActivity : ComponentActivity() {
                 )
             }
             val consoleLines = remember { mutableStateListOf<String>() }
+            // Log lines arrive on the JVM's logging thread and are shown on the UI thread.
+            // Handing them over one runnable per line is free for a quiet launch and ruinous
+            // for a mod that fails in a loop: the game screen's UI thread is also the thread
+            // that draws the HUD, so the queue becomes frame time. Batched, a flood costs one
+            // posted runnable per batch (invariant: at most one drain in flight).
+            val logCoalescer = remember { UiLogCoalescer(CONSOLE_LOG_MAX_LINES) }
 
             fun appendLog(line: String) {
                 lastBootProgressAtMs = android.os.SystemClock.elapsedRealtime()
+                if (!logCoalescer.offer(line)) return
                 runOnUiThread {
-                    // Ring buffer: cap at 200 lines without O(n) shift + full recompose.
-                    // The old removeAt(0) on a mutableStateListOf is O(n) and triggers a
-                    // recompose of the whole LazyColumn on every log line under verbose JVM
-                    // logging, which can stutter the game HUD on low-end devices.
-                    if (consoleLines.size >= 200) {
-                        consoleLines.removeAt(0)
+                    val batch = logCoalescer.drain()
+                    if (batch.isEmpty()) return@runOnUiThread
+                    // Bounded log, oldest line dropped first. The console drawer is the only
+                    // reader, and only while the player has it open; nothing may grow without
+                    // limit or a log-looping mod eventually takes the whole session down.
+                    val overflow = consoleLines.size + batch.size - CONSOLE_LOG_MAX_LINES
+                    if (overflow > 0) {
+                        val drop = minOf(overflow, consoleLines.size)
+                        repeat(drop) { consoleLines.removeAt(0) }
+                        val keepFrom = (batch.size - CONSOLE_LOG_MAX_LINES).coerceAtLeast(0)
+                        consoleLines.addAll(batch.subList(keepFrom, batch.size))
+                    } else {
+                        consoleLines.addAll(batch)
                     }
-                    consoleLines.add(line)
                 }
             }
 
             fun detectAudioIssue(line: String) {
                 if (audioFailureHint != null) return
-                val normalized = line.lowercase()
+                // Matched case-insensitively instead of lowercasing the line first: this runs
+                // on every JVM log line, and a lowercased copy per line is pure garbage for
+                // the collector on a device already tight on memory. It also removes the
+                // locale trap — `lowercase()` under a Turkish locale turns "I" into "ı" and
+                // the patterns stop matching.
+                fun has(needle: String) = line.contains(needle, ignoreCase = true)
                 val hint = when {
-                    "unsatisfiedlinkerror" in normalized && "openal" in normalized ->
+                    has("unsatisfiedlinkerror") && has("openal") ->
                         "OpenAL library failed to load; game audio is unavailable."
-                    "al lib" in normalized && ("error" in normalized || "failed" in normalized) ->
+                    has("al lib") && (has("error") || has("failed")) ->
                         "OpenAL reported a device error; game audio may be silent."
-                    "failed to open" in normalized && ("audio" in normalized || "sound" in normalized || "device" in normalized || "openal" in normalized) ->
+                    has("failed to open") && (has("audio") || has("sound") || has("device") || has("openal")) ->
                         "Minecraft could not open an audio device; game audio may be silent."
-                    "sound engine" in normalized && ("error" in normalized || "fail" in normalized || "shut down" in normalized || "stopped" in normalized) ->
+                    has("sound engine") && (has("error") || has("fail") || has("shut down") || has("stopped")) ->
                         "Minecraft's sound engine failed; game audio may be silent."
                     else -> null
                 } ?: return
@@ -834,6 +898,12 @@ class GameActivity : ComponentActivity() {
                     }
                 }
                 onDispose {
+                    // The composition can go away while a finger is still on Jump/Sprint
+                    // (error screen replacing the game, activity finishing early). Nulling
+                    // the hook without releasing first left those keys down inside the game
+                    // with nothing left to send the key-up — the player then "walks on their
+                    // own" after getting back to the world. Release, then unhook.
+                    runCatching { releaseAllKeys() }
                     releaseAllInputsAction = null
                     backAction = null
                 }
@@ -888,7 +958,22 @@ class GameActivity : ComponentActivity() {
                     runCatching {
                         LoggerBridge.setListener { text ->
                             text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
-                                android.util.Log.e("KryonJvmLog", line.take(800))
+                                // Mirror the first few thousand lines into logcat, then stop.
+                                // `latest_kryon.log` already holds every line (LoggerBridge
+                                // writes it natively), so the mirror only exists for a quick
+                                // `adb logcat` look — and an unbounded mirror is a syscall per
+                                // line on the thread that is also draining the JVM's stdout,
+                                // which is exactly when a modded boot has thousands of lines.
+                                val remaining = jvmLogcatBudget.decrementAndGet()
+                                if (remaining >= 0) {
+                                    android.util.Log.e("KryonJvmLog", line.take(800))
+                                } else if (remaining == -1) {
+                                    android.util.Log.e(
+                                        "KryonJvmLog",
+                                        "logcat mirror stopped after $LOGCAT_MIRROR_MAX_LINES " +
+                                            "JVM lines — latest_kryon.log still has all of them"
+                                    )
+                                }
                                 if (!firstJvmLogMarked) {
                                     firstJvmLogMarked = true
                                     bootMark("first JVM log line: ${line.take(80)}")
@@ -1757,9 +1842,9 @@ class GameActivity : ComponentActivity() {
                                 keyboardBarOffsetY += dy
                             },
                             onResizeKeyboard = { newScale ->
-                                val updated = layoutConfig.copy(keyboardScale = newScale)
-                                layoutConfig = updated
-                                ControlLayoutStore.save(filesDir, updated)
+                                // Persisted by the debounced effect above, not per step.
+                                layoutConfig = layoutConfig.copy(keyboardScale = newScale)
+                                layoutDirty.set(true)
                             },
                             onClose = { showChatIme = false }
                         )
@@ -1979,8 +2064,9 @@ class GameActivity : ComponentActivity() {
                                 ControlLayoutStore.save(filesDir, layoutConfig)
                             },
                             onAdjustLookSensitivity = { newSens ->
+                                // Persisted by the debounced effect above, not per step.
                                 layoutConfig = layoutConfig.copy(lookSensitivity = newSens)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
+                                layoutDirty.set(true)
                             },
                             onToggleConsole = { showConsole = !showConsole },
                             onExitGame = {
@@ -2064,6 +2150,7 @@ class GameActivity : ComponentActivity() {
 
     override fun onPause() {
         releaseAllInputsAction?.invoke()
+        runCatching { flushLayoutAction?.invoke() }
         if (hostBridgeLoaded) {
             // Auto-open Minecraft's pause menu when switching apps or pressing Home so gameplay & world audio pause.
             if (CallbackBridge.isGrabbing) {
@@ -2080,6 +2167,7 @@ class GameActivity : ComponentActivity() {
 
     override fun onStop() {
         releaseAllInputsAction?.invoke()
+        runCatching { flushLayoutAction?.invoke() }
         setBackgroundAudioMuted(true)
         super.onStop()
     }
@@ -2798,16 +2886,25 @@ class GameActivity : ComponentActivity() {
         if (jvmStarted || jvmStartedProcessWide) {
             // Ask the in-process JVM to shut down gracefully first: shutdown hooks flush
             // logs and give Minecraft/mods a chance to save. Hard-kill only if it hangs.
+            //
+            // Neither half may block the main thread. The old code slept four seconds on it
+            // after finishing the activity: the screen froze on the way out, the sleep sat
+            // right on the ANR threshold, and with relaunchOnExit the (already visible)
+            // launcher got a frozen game process on top of it for those four seconds.
             Thread {
                 runCatching { System.exit(0) }
-                runCatching { Process.killProcess(Process.myPid()) }
             }.start()
-            try {
-                Thread.sleep(4000)
-            } catch (_: InterruptedException) {
-            }
-            Process.killProcess(Process.myPid())
-            exitProcess(0)
+            Thread {
+                try {
+                    Thread.sleep(EXIT_HARD_KILL_GRACE_MS)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                // Only reached when System.exit(0) above never returned, i.e. a mod or
+                // shutdown hook is wedged: nothing will save, so take the process down.
+                runCatching { Process.killProcess(Process.myPid()) }
+                exitProcess(0)
+            }.start()
         }
     }
 

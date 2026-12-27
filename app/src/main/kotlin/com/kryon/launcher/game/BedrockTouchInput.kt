@@ -31,7 +31,11 @@ fun Modifier.bedrockGameTouchInput(
 ): Modifier = pointerInput(editMode, hostBridgeLoaded, lookSensitivity, invertY, touchToInteract) {
     if (editMode || !hostBridgeLoaded) return@pointerInput
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
+        // `requireUnconsumed = true`: a finger that pressed a HUD control belongs to that
+        // control. Before this, the same finger both held the button and dragged the
+        // camera — and the drag consumed the events the button was waiting on, which is
+        // why a held Jump (swim up), Sprint or Sneak released itself mid-hold.
+        val down = awaitFirstDown(requireUnconsumed = true)
         val viewW = size.width.toFloat().coerceAtLeast(1f)
         val viewH = size.height.toFloat().coerceAtLeast(1f)
         val gameW = CallbackBridge.windowWidth.coerceAtLeast(1)

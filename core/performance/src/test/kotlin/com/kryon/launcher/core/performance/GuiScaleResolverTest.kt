@@ -92,4 +92,50 @@ class GuiScaleSurfaceTest {
         val tiny = GuiScaleResolver.plan(320, 240, 35)
         assertTrue(tiny.guiScale in 1..4)
     }
+
+}
+
+/** The HUD's copy of `Window#calculateScale`: what density the game is drawing at. */
+class GuiScaleVanillaTest {
+
+    @Test
+    fun `vanilla scale reproduces the game window rule`() {
+        // 720x1600 rendered at full panel: Minecraft draws GUI 2.
+        assertEquals(2, GuiScaleResolver.vanillaScale(720, 1600, GuiScaleResolver.AUTO))
+        // A 396-wide surface is the 55% case from the field report: the game can only
+        // manage GUI 1 there, and the HUD has to lay out at 1 or its buttons drift.
+        assertEquals(1, GuiScaleResolver.vanillaScale(396, 880, GuiScaleResolver.AUTO))
+        // Too small to host even one GUI unit: still 1, never 0 or negative.
+        assertEquals(1, GuiScaleResolver.vanillaScale(200, 100, GuiScaleResolver.AUTO))
+    }
+
+    @Test
+    fun `an explicit option is kept when the window can host it`() {
+        assertEquals(3, GuiScaleResolver.vanillaScale(1080, 2400, 3))
+        assertEquals(2, GuiScaleResolver.vanillaScale(1080, 2400, 2))
+    }
+
+    @Test
+    fun `an explicit option the window cannot host is clamped down, not up`() {
+        // 3 needs 960x720; a 600x500 window cannot give it.
+        assertEquals(1, GuiScaleResolver.vanillaScale(600, 500, 3))
+        assertEquals(2, GuiScaleResolver.vanillaScale(700, 600, 4))
+    }
+
+    @Test
+    fun `huge panels stop at the game's own maximum of four`() {
+        // 4K tablet: the uncapped formula walked to 9 while the game drew at 4, so the
+        // HUD shrank to a density the game never used.
+        assertEquals(GuiScaleResolver.MAX_SCALE, GuiScaleResolver.vanillaScale(3840, 2160, GuiScaleResolver.AUTO))
+        assertEquals(GuiScaleResolver.MAX_SCALE, GuiScaleResolver.vanillaScale(3840, 2160, 9))
+    }
+
+    @Test
+    fun `nonsense windows and options never crash the HUD`() {
+        assertEquals(1, GuiScaleResolver.vanillaScale(0, 0, GuiScaleResolver.AUTO))
+        assertEquals(1, GuiScaleResolver.vanillaScale(-720, 1600, 2))
+        // A negative option is not a size the game can apply, so it is treated exactly
+        // like auto (0) — the HUD must land on the density the game will really draw at.
+        assertEquals(3, GuiScaleResolver.vanillaScale(1600, 720, -3))
+    }
 }

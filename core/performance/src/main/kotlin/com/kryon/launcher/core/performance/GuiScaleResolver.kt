@@ -80,6 +80,38 @@ object GuiScaleResolver {
     }
 
     /**
+     * The scale Minecraft itself will use in a window of this size — the HUD's copy of
+     * `Window#calculateScale`.
+     *
+     * This is NOT the same question as [resolveForSurface]. That one answers "what option
+     * should Kryon write into options.txt", and may only return 1..4 because that is what
+     * the slider accepts. This one answers "the game has this window and this option
+     * value; how many pixels per GUI unit is it drawing at?" — the HUD has to match it
+     * button-for-button, and the answer depends on the window the game was given, which
+     * is the *scaled* render surface, not the panel.
+     *
+     * The `guiScale:0` (auto) case walks up until the GUI would no longer fit 320×240
+     * units; an explicit value keeps walking only while it fits. Both are capped at
+     * [MAX_SCALE] because the game's own option can never exceed it — without that cap a
+     * 4K tablet computed 9 here while Minecraft drew at 4, and every HUD button was laid
+     * out at a density the game never used.
+     *
+     * @param requested the value written in options.txt: 0 = auto, 1..4 = explicit
+     */
+    fun vanillaScale(windowWidthPx: Int, windowHeightPx: Int, requested: Int = AUTO): Int {
+        if (windowWidthPx <= 0 || windowHeightPx <= 0) return 1
+        val target = if (requested <= 0) MAX_SCALE else minOf(requested, MAX_SCALE)
+        var scale = 1
+        while (scale < target &&
+            windowWidthPx / (scale + 1) >= MIN_GUI_WIDTH &&
+            windowHeightPx / (scale + 1) >= MIN_GUI_HEIGHT
+        ) {
+            scale++
+        }
+        return scale.coerceAtLeast(1)
+    }
+
+    /**
      * One render scale and one GUI scale for the whole session.
      *
      * Integer GUI scales quantise the interface: elements are `scale` pixels

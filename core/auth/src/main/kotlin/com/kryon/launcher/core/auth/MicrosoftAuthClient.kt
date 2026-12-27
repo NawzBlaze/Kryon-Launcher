@@ -148,8 +148,10 @@ class MicrosoftAuthClient(
             }
 
             val token = msaToken ?: error("Sign-in timed out. Try again.")
+            val accessToken = token.accessToken?.takeIf { it.isNotBlank() }
+                ?: error("Microsoft sign-in returned no access token. Try again.")
             authenticateFromMsaAccessToken(
-                msaAccessToken = token.accessToken!!,
+                msaAccessToken = accessToken,
                 msaRefreshToken = token.refreshToken.orEmpty()
             )
         }

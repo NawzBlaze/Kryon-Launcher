@@ -26,6 +26,7 @@ import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.InstanceSettings
+import com.kryon.launcher.core.model.ProfileNaming
 import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
@@ -78,14 +79,11 @@ import com.kryon.launcher.core.runtime.PerformanceAdvisor
 import com.kryon.launcher.core.runtime.SessionPerformanceReport
 import com.kryon.launcher.core.runtime.SessionPerformanceReportParser
 import com.kryon.launcher.core.runtime.RendererPackStatus
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,6 +125,16 @@ data class ModDependencyPrompt(
     fun lines(): List<String> = offers.map { ModDependencyPlanner.describe(it) }
 }
 
+/** One profile's footprint on disk, for Settings → Storage. */
+data class ProfileStorageRow(
+    val instanceId: String,
+    val name: String,
+    val bytes: Long,
+    val isActive: Boolean
+) {
+    val megabytes: Long get() = bytes / (1024 * 1024)
+}
+
 data class KryonUiState(
     val themePreset: ThemePreset = ThemePreset.AMOLED_POTATO,
     val reducedAnimations: Boolean = false,
@@ -142,6 +150,15 @@ data class KryonUiState(
     val socTuning: SocTuning? = null,
     /** Wave 2: backups of the active instance, refreshed on demand (Settings → Worlds). */
     val worldBackups: List<WorldBackupInfo> = emptyList(),
+    /** World folder names of the active profile, newest first (one-world backup picker). */
+    val profileWorlds: List<String> = emptyList(),
+    /**
+     * On-disk size of every profile, largest first, plus the totals. Filled on resume and
+     * after a cleanup — a phone with a full disk is the most common "the launcher is broken"
+     * report, and until now nothing in the app said how much space a profile was using.
+     */
+    val profileStorage: List<ProfileStorageRow> = emptyList(),
+    val storageTotalBytes: Long = 0L,
     val performanceTier: PerformanceTier = PerformanceTier.BALANCED,
     /** Shader install gated behind a tier warning: set when a weak tier tries to install shaders. */
     val pendingShaderInstall: ModProject? = null,
@@ -623,48 +640,134 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * The active profile's mod jars, read once.
+     *
+     * Both cards below want the same directory listing. They used to each do their own
+     * `listResources`, on whichever thread called them — and one of those callers is
+     * `onResume`, i.e. the main thread, right after the player comes back from a session,
+     * which is the one moment the launcher must feel instant.
+     */
+    private fun scanModJars(instanceId: String): List<ModHealthScanner.ModJar> = runCatching {
+        app.instanceManager.listResources(instanceId, ResourceKind.MOD)
+            .map { ModHealthScanner.ModJar(fileName = it.fileName, enabled = it.enabled) }
+    }.getOrDefault(emptyList())
+
+    /**
      * Read the active profile's last benchmark run and derive the next lever.
-     * Cheap (one small file) and safe to call on every resume, so the card
-     * reflects the session that just ended without any polling loop.
+     *
+     * Cheap (one small file and one directory listing) but *disk* work, so it runs on the IO
+     * dispatcher and publishes the result to the state flow: the card appears a moment later
+     * instead of the launcher stuttering on resume. Safe to call as often as you like.
      */
     fun refreshBenchmark() {
-        val instance = _uiState.value.activeInstance
-        val report = instance?.let { inst ->
-            val file = File(app.instanceManager.instanceDir(inst.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
-            if (!file.isFile) null
-            else SessionPerformanceReportParser.parse(
-                runCatching { file.readText() }.getOrNull().orEmpty()
-            )
-        }
-        val boostInstalled = instance?.let { inst ->
-            app.instanceManager.listResources(inst.id, ResourceKind.MOD).any { mod ->
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance
+            val jars = instance?.let { scanModJars(it.id) }.orEmpty()
+            val report = instance?.let { inst ->
+                val file = File(app.instanceManager.instanceDir(inst.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
+                if (!file.isFile) null
+                else SessionPerformanceReportParser.parse(
+                    runCatching { file.readText() }.getOrNull().orEmpty()
+                )
+            }
+            val boostInstalled = jars.any { mod ->
                 mod.enabled && mod.fileName.contains("sodium", ignoreCase = true) &&
                     !mod.fileName.contains("sodiumextra", ignoreCase = true)
             }
-        } ?: false
-        val advice = PerformanceAdvisor.advise(
-            report = report,
-            boostInstalled = boostInstalled,
-            rendererId = report?.renderer?.takeIf { it.isNotBlank() }
-                ?: instance?.settings?.renderer?.id.orEmpty(),
-            scalePercent = report?.scalePercent?.takeIf { it > 0 }
-                ?: instance?.settings?.resolutionScalePercent ?: 0,
-            renderDistance = instance?.settings?.renderDistance ?: 0
-        )
-        val ladderLine = instance?.let { inst ->
-            QualityAutoPick.readState(app.instanceManager.instanceDir(inst.id))?.let { ladder ->
-                "Auto quality: ${ladder.scalePercent}% scale, ${ladder.renderDistance} chunks " +
-                    "(${ladder.measurements} measured session(s), step ${ladder.step})"
+            val advice = PerformanceAdvisor.advise(
+                report = report,
+                boostInstalled = boostInstalled,
+                rendererId = report?.renderer?.takeIf { it.isNotBlank() }
+                    ?: instance?.settings?.renderer?.id.orEmpty(),
+                scalePercent = report?.scalePercent?.takeIf { it > 0 }
+                    ?: instance?.settings?.resolutionScalePercent ?: 0,
+                renderDistance = instance?.settings?.renderDistance ?: 0
+            )
+            val ladderLine = instance?.let { inst ->
+                QualityAutoPick.readState(app.instanceManager.instanceDir(inst.id))?.let { ladder ->
+                    "Auto quality: ${ladder.scalePercent}% scale, ${ladder.renderDistance} chunks " +
+                        "(${ladder.measurements} measured session(s), step ${ladder.step})"
+                }
+            }
+            // One state write for both cards: the health scan reuses the listing above
+            // instead of walking the mods folder a second time.
+            val issues = instance?.let { inst -> ModHealthScanner.scan(jars, inst.modLoader) }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    activeBenchmark = report,
+                    performanceAdvice = if (instance == null) null else advice,
+                    autoQualityLine = ladderLine,
+                    modIssues = issues
+                )
             }
         }
-        _uiState.update {
-            it.copy(
-                activeBenchmark = report,
-                performanceAdvice = if (instance == null) null else advice,
-                autoQualityLine = ladderLine
-            )
+    }
+
+    /**
+     * Fill [KryonUiState.profileStorage] with each profile's footprint, largest first.
+     *
+     * Walking every instance directory is real disk work, so it runs on IO and is never on the
+     * path that draws a screen. Called on resume (the session that just ended wrote gigabytes)
+     * and after a cleanup.
+     */
+    fun refreshStorageUsage() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val activeId = _uiState.value.selectedInstanceId
+            val names = app.instanceManager.listInstances().associate { it.id to it.name }
+            val rows = app.instanceManager.allStorageUsage().map { (id, bytes) ->
+                ProfileStorageRow(
+                    instanceId = id,
+                    name = names[id] ?: id,
+                    bytes = bytes,
+                    isActive = id == activeId
+                )
+            }
+            _uiState.update {
+                it.copy(profileStorage = rows, storageTotalBytes = rows.sumOf { row -> row.bytes })
+            }
         }
-        refreshModHealth()
+    }
+
+    /**
+     * Remove what a profile accumulates and nobody needs: old backups, `hs_err` crash dumps,
+     * old crash reports, rotated logs and interrupted-restore leftovers.
+     *
+     * The rules live in `StorageCleaner` (`:core:instances`) with tests, because a "cleanup"
+     * that can delete a save
+     * is worse than a full disk. Saves, mods, configs and the profile file are never touched.
+     */
+    fun cleanUpStorage() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val active = _uiState.value.activeInstance
+                if (active == null) {
+                    _uiState.update { it.copy(statusBanner = "Pick a profile first.") }
+                    return@withLock
+                }
+                val report = runCatching { app.storageCleaner.clean(active.id) }.getOrNull()
+                android.util.Log.i(
+                    "KryonLauncher",
+                    "Storage cleanup ${active.name}: ${report?.summary() ?: "failed"}"
+                )
+                val names = app.instanceManager.listInstances().associate { it.id to it.name }
+                val rows = app.instanceManager.allStorageUsage().map { (id, bytes) ->
+                    ProfileStorageRow(
+                        instanceId = id,
+                        name = names[id] ?: id,
+                        bytes = bytes,
+                        isActive = id == active.id
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        profileStorage = rows,
+                        storageTotalBytes = rows.sumOf { row -> row.bytes },
+                        worldBackups = app.worldBackupManager.listBackups(active.id),
+                        statusBanner = report?.summary() ?: "Cleanup failed — nothing was removed."
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -673,14 +776,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * Sodium, Forge jars in a Fabric profile, disabled Sodium).
      */
     fun refreshModHealth() {
-        val instance = _uiState.value.activeInstance
-        val issues = instance?.let { inst ->
-            val jars = app.instanceManager.listResources(inst.id, ResourceKind.MOD).map {
-                ModHealthScanner.ModJar(fileName = it.fileName, enabled = it.enabled)
-            }
-            ModHealthScanner.scan(jars, inst.modLoader)
-        }.orEmpty()
-        _uiState.update { it.copy(modIssues = issues) }
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instance = _uiState.value.activeInstance
+            val issues = instance?.let { inst ->
+                ModHealthScanner.scan(scanModJars(inst.id), inst.modLoader)
+            }.orEmpty()
+            _uiState.update { it.copy(modIssues = issues) }
+        }
     }
 
     /**
@@ -1064,87 +1166,117 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateInstanceDynamicResolution(enabled: Boolean) {
+    fun importMrpack(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            if (operationMutex.isLocked) {
+                notifyBusy()
+                return@launch
+            }
             operationMutex.withLock {
-                val current = _uiState.value.activeInstance ?: return@withLock
-                val updated = current.copy(settings = current.settings.copy(dynamicResolution = enabled))
-                app.instanceManager.saveInstance(updated)
-                _uiState.update {
-                    it.copy(
-                        instances = app.instanceManager.listInstances(),
-                        statusBanner = if (enabled) {
-                            "Dynamic resolution on — heavy scenes borrow render scale to hold FPS, and give it back when calm."
-                        } else {
-                            "Dynamic resolution off — fixed render scale from your slider."
-                        }
+                _uiState.update { it.copy(isBusyOperation = true, statusBanner = "Reading pack...") }
+                _installProgress.value = InstallProgress("Reading pack...", 0, 1)
+                val tmp = File(app.cacheDir, "import-${System.currentTimeMillis()}.mrpack")
+                var createdInstanceId: String? = null
+                try {
+                    val copied = app.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { out -> input.copyTo(out) }
+                    } != null
+                    if (!copied) error("Could not read the selected file")
+
+                    val index = readPackIndex(tmp)
+                    val packName = index.name.ifBlank { tmp.nameWithoutExtension }
+                    val mcVersion = index.dependencies["minecraft"]
+                        ?.substringBefore('-')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: error("this pack does not say which Minecraft version it is for")
+                    val loaderKey = index.dependencies.keys
+                        .firstOrNull { !it.equals("minecraft", ignoreCase = true) }
+                    val loader = MrpackInstaller.loaderForPackKey(loaderKey) ?: error(
+                        "this pack needs ${(loaderKey ?: "an unknown loader").replace('-', ' ')} — " +
+                            "Kryon runs Fabric and Vanilla packs"
                     )
+
+                    val name = ProfileNaming.unique(packName, _uiState.value.instances.map { it.name })
+                    _uiState.update { it.copy(statusBanner = "Creating profile for $name...") }
+                    val instance = app.instanceManager.createInstance(
+                        name = name,
+                        minecraftVersion = mcVersion,
+                        modLoader = loader,
+                        settings = deviceInstanceSettings(),
+                        // The pack's own loader pin: the version its mods were tested
+                        // against, worth recording even while the launch path resolves
+                        // the loader on its own.
+                        loaderVersion = index.dependencies[loaderKey].orEmpty()
+                    )
+                    createdInstanceId = instance.id
+
+                    val summary = MrpackInstaller()
+                        .install(tmp, app.instanceManager.instanceDir(instance.id)) { done, total ->
+                            _installProgress.value = InstallProgress(
+                                "Installing pack files...", done, total.coerceAtLeast(1)
+                            )
+                        }
+
+                    val base = when {
+                        summary.failed.isEmpty() && summary.installedFiles > 0 ->
+                            "$name created — ${summary.installedFiles} files, Minecraft $mcVersion."
+                        summary.failed.isEmpty() ->
+                            "$name created, but the pack had no files to install."
+                        else ->
+                            "$name created with ${summary.failed.size} file(s) missing " +
+                                "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }}) — " +
+                                "the profile still launches."
+                    }
+                    _uiState.update {
+                        it.copy(instances = app.instanceManager.listInstances(), statusBanner = base)
+                    }
+                    selectInstance(instance.id)
+                } catch (err: Throwable) {
+                    // Roll the half-made profile back: an unbootable row in the list is worse
+                    // than no row at all, and the player can simply import again.
+                    createdInstanceId?.let { id -> runCatching { app.instanceManager.deleteInstance(id) } }
+                    _uiState.update {
+                        it.copy(statusBanner = "Pack import failed: ${err.message ?: "unreadable file"}")
+                    }
+                } finally {
+                    tmp.delete()
+                    _installProgress.value = null
+                    _uiState.update { it.copy(isBusyOperation = false) }
                 }
             }
         }
     }
 
-    /**
-     * Phase 1 pack page: one-tap apply of a curated pack into the ACTIVE
-     * profile, with a verify step — the banner reports how many of the
-     * pack's mods are actually present afterwards, so a partial install
-     * is visible instead of silent (roadmap acceptance: failures surface a
-     * readable reason, never a silent no-op).
-     */
-    /**
-     * Phase 1 .mrpack import into the ACTIVE profile: read the Modrinth pack
-     * (hash-verified downloads + overrides), then report loader mismatches
-     * explicitly — a Fabric pack on a Vanilla profile installs its files but
-     * says so, instead of failing at launch with a cryptic loader error.
-     */
-    fun importMrpack(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            val instance = _uiState.value.activeInstance
-            if (instance == null) {
-                _uiState.update { it.copy(statusBanner = "Pick a profile first — the pack installs into it.") }
-                return@launch
-            }
-            _installProgress.value = InstallProgress("Reading pack...", 0, 1)
-            val tmp = File(app.cacheDir, "import-${System.currentTimeMillis()}.mrpack")
-            try {
-                val copied = app.contentResolver.openInputStream(uri)?.use { input ->
-                    tmp.outputStream().use { out -> input.copyTo(out) }
-                } != null
-                if (!copied) error("Could not read the selected file")
-
-                val installer = MrpackInstaller()
-                val instanceDir = app.instanceManager.instanceDir(instance.id)
-                val summary = installer.install(tmp, instanceDir) { done, total ->
-                    _installProgress.value = InstallProgress("Installing pack files...", done, total.coerceAtLeast(1))
-                }
-
-                val loaderNeeded = summary.requiredLoader == "fabric-loader"
-                val loaderMismatch = loaderNeeded && instance.modLoader != ModLoader.FABRIC
-                val base = when {
-                    summary.failed.isEmpty() && summary.installedFiles > 0 ->
-                        "${summary.packName} installed — ${summary.installedFiles} files."
-                    summary.failed.isEmpty() ->
-                        "${summary.packName}: nothing new to install."
-                    else ->
-                        "${summary.packName}: ${summary.failed.size} file(s) failed " +
-                            "(${summary.failed.take(2).joinToString { f -> f.first.substringAfterLast('/') }})."
-                }
-                val loaderNote = if (loaderMismatch) {
-                    " This pack needs Fabric — this profile is ${instance.modLoader.displayName}; " +
-                        "create a Fabric profile to play it."
-                } else {
-                    ""
-                }
-                _uiState.update { it.copy(statusBanner = base + loaderNote) }
-            } catch (err: Throwable) {
-                _uiState.update {
-                    it.copy(statusBanner = "Pack import failed: ${err.message ?: "unreadable file"}")
-                }
-            } finally {
-                tmp.delete()
-                _installProgress.value = null
-            }
+    /** The `modrinth.index.json` inside a `.mrpack`, read without unpacking the whole file. */
+    private fun readPackIndex(packFile: File): MrpackIndex =
+        java.util.zip.ZipFile(packFile).use { zip ->
+            val entry = zip.getEntry(MrpackInstaller.INDEX_PATH)
+                ?: error("not a Modrinth pack (no modrinth.index.json inside)")
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString(
+                    MrpackIndex.serializer(),
+                    zip.getInputStream(entry).readBytes().decodeToString()
+                )
         }
+
+    /**
+     * Defaults for a launcher-created profile, sized to this device.
+     *
+     * `InstanceSettings()` alone gives a modpack 1 GB of heap, which a content pack outgrows
+     * during the first world load; these are the same numbers the new-profile flow uses.
+     */
+    private fun deviceInstanceSettings(): InstanceSettings {
+        val plan = _uiState.value.optimizationPlan
+        return InstanceSettings(
+            maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
+            renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
+            resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
+            targetFpsCap = plan?.targetFpsCap ?: 260,
+            renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                plan?.tier ?: PerformanceTier.POTATO,
+                _uiState.value.deviceProfile?.totalRamMb
+            )
+        )
     }
 
     fun updateInstanceSfpew(enabled: Boolean) {
@@ -1534,8 +1666,35 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Wave 2: snapshot every world of the active instance into a timestamped zip. */
-    fun backupActiveWorld() {
+    /**
+     * List the active profile's worlds (folders under `saves/` that hold a `level.dat`),
+     * newest first, so the one-world backup picker has something to show.
+     */
+    fun refreshProfileWorlds() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instanceId = _uiState.value.selectedInstanceId
+            val names: List<String> = if (instanceId == null) {
+                emptyList()
+            } else {
+                File(app.instanceManager.instanceDir(instanceId), "saves")
+                    .listFiles()
+                    ?.filter { it.isDirectory && File(it, "level.dat").isFile }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.map { it.name }
+                    .orEmpty()
+            }
+            _uiState.update { it.copy(profileWorlds = names) }
+        }
+    }
+
+    /**
+     * Snapshot the active instance's worlds into a timestamped zip — all of them, or just
+     * [worldName] when the player picked one from the list.
+     *
+     * Per-world matters on a full phone: one 3 GB survival world should not mean copying
+     * every creative test world along with it.
+     */
+    fun backupActiveWorld(worldName: String? = null) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val instance = _uiState.value.activeInstance
@@ -1543,14 +1702,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(statusBanner = "Pick a profile on the Play screen first.") }
                     return@withLock
                 }
-                val backup = runCatching { app.worldBackupManager.createBackup(instance.id) }.getOrNull()
+                val backup = runCatching {
+                    app.worldBackupManager.createBackup(instance.id, worldName)
+                }.getOrNull()
                 _uiState.update {
                     it.copy(
                         worldBackups = app.worldBackupManager.listBackups(instance.id),
-                        statusBanner = if (backup != null) {
-                            "Backed up all worlds of '${instance.name}'."
-                        } else {
-                            "Nothing to back up yet — play this profile first."
+                        statusBanner = when {
+                            backup != null && worldName != null -> "Backed up '$worldName'."
+                            backup != null -> "Backed up all worlds of '${instance.name}'."
+                            worldName != null -> "Could not back up '$worldName' — it is no longer there."
+                            else -> "Nothing to back up yet — play this profile first."
                         }
                     )
                 }
@@ -1572,7 +1734,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         statusBanner = if (ok) {
                             "Worlds restored from backup."
                         } else {
-                            "Restore failed — your current worlds were left untouched."
+                            // Say why: "restore failed" with no reason is the kind of dead end
+                            // this project keeps removing. The live worlds are untouched either
+                            // way, and lastRestoreError comes from the manager that refused.
+                            val why = app.worldBackupManager.lastRestoreError
+                            if (why.isNullOrBlank()) {
+                                "Restore failed — your current worlds were left untouched."
+                            } else {
+                                "Restore failed: $why — your current worlds were left untouched."
+                            }
                         }
                     )
                 }
@@ -1767,26 +1937,36 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val depOutcome = installDependencySlugs(instance, slugs)
                     val installedCount = depOutcome.installed.size
                     var fixed = 0
-                    targets.forEach { fileName ->
-                        val mod = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
-                            .firstOrNull { it.fileName == fileName && it.enabled }
-                        if (mod != null) {
+                    if (targets.isNotEmpty()) {
+                        // One listing decides what still needs disabling; the loop used to
+                        // re-list the whole mods folder once per target file.
+                        val enabledNow = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+                            .asSequence()
+                            .filter { it.enabled }
+                            .map { it.fileName }
+                            .toSet()
+                        targets.filter { it in enabledNow }.forEach { fileName ->
                             val toggled = runCatching {
                                 app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
                             }.getOrDefault(false)
                             if (toggled) fixed++
                         }
                     }
+                    // One fresh listing after the repair feeds all three readers — the mod
+                    // list, the health rescan (the only thing that can say whether it worked)
+                    // and the tracking records — instead of three more folder walks.
+                    val repairedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
+                    val repairedJars = repairedMods.map { mod ->
+                        ModHealthScanner.ModJar(fileName = mod.fileName, enabled = mod.enabled)
+                    }
                     _uiState.update {
                         it.copy(
-                            instanceMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD),
+                            instanceMods = repairedMods,
                             installedSlugs = app.instanceManager.loadTrackedRecords(instance.id)
-                                .map { record -> record.slug }.filter { slug -> slug.isNotBlank() }.toSet()
+                                .map { record -> record.slug }.filter { slug -> slug.isNotBlank() }.toSet(),
+                            modIssues = ModHealthScanner.scan(repairedJars, instance.modLoader)
                         )
                     }
-                    // Rescan first: it rebuilds modIssues from the folder, which is the
-                    // only thing that can say whether the repair worked.
-                    refreshModHealth()
                     val reason = depOutcome.failures.values.firstOrNull { it.isNotBlank() }?.take(120)
                     _uiState.update {
                         it.copy(
@@ -1867,8 +2047,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        val account = state.activeAccount!!
-        val plan = state.optimizationPlan!!
+        // Both are non-null here because of the guards above; re-reading them as
+        // nullable locals keeps this honest if the guards ever change (a `!!` on
+        // state would crash the launcher from a coroutine, where nobody catches it).
+        val account = state.activeAccount ?: return
+        val plan = state.optimizationPlan ?: return
 
         launchNotes = ""
         // Game-mode switcher needs cheats; level.dat is only read when a world
@@ -1944,7 +2127,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             throw IOException(
                                 "Not enough storage to launch: ${usable / (1024 * 1024)} MB free, " +
                                     "need at least ${MIN_FREE_BYTES_FOR_LAUNCH / (1024 * 1024)} MB. " +
-                                    "Delete an old profile or a download, then press Play again."
+                                    "Use Settings → Storage → Free up space (it clears old backups " +
+                                    "and crash logs), or delete an old profile, then press Play again."
                             )
                         }
                     }.onFailure { err ->
@@ -3736,15 +3920,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // Read the pack index FIRST: it decides the new profile's
                     // Minecraft version and loader — the installer needs the
                     // instance to already exist.
-                    val index = java.util.zip.ZipFile(packFile).use { zip ->
-                        val entry = zip.getEntry("modrinth.index.json")
-                            ?: error("Not a Modrinth pack: missing modrinth.index.json")
-                        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                            .decodeFromString(
-                                MrpackIndex.serializer(),
-                                zip.getInputStream(entry).readBytes().decodeToString()
-                            )
-                    }
+                    val index = readPackIndex(packFile)
                     val mcVersion = index.dependencies["minecraft"]
                         ?.substringBefore('-')
                         ?.takeIf { it.isNotBlank() }
@@ -3765,23 +3941,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     _uiState.update { it.copy(statusBanner = "Creating profile for ${project.title}...") }
-                    // Same device-sized defaults as any other new profile; the bare
-                    // InstanceSettings() defaults give a modpack only 1 GB of heap.
-                    val plan = _uiState.value.optimizationPlan
+                    // Same device-sized defaults as any other profile the launcher creates.
                     val instance = app.instanceManager.createInstance(
                         name = project.title,
                         minecraftVersion = mcVersion,
                         modLoader = loader,
-                        settings = InstanceSettings(
-                            maxMemoryMb = plan?.recommendedMaxMemoryMb ?: 1024,
-                            renderer = plan?.recommendedRenderer ?: RendererBackend.AUTO,
-                            resolutionScalePercent = plan?.resolutionScalePercent ?: 75,
-                            targetFpsCap = plan?.targetFpsCap ?: 260,
-                            renderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
-                                plan?.tier ?: PerformanceTier.POTATO,
-                                _uiState.value.deviceProfile?.totalRamMb
-                            )
-                        )
+                        settings = deviceInstanceSettings(),
+                        loaderVersion = index.dependencies[loaderKey].orEmpty()
                     )
                     createdInstanceId = instance.id
 

@@ -13,15 +13,54 @@ object OptionsResourcePacks {
 
     const val SKIN_PACK_NAME = "KryonSkinPack"
 
-    /** Parsed entries of a `resourcePacks:[...]` value, quotes stripped. */
+    /**
+     * Parsed entries of a `resourcePacks:[...]` value, quotes stripped and escapes undone.
+     *
+     * A real parser rather than `split(',')`: the value is a JSON string array, so a pack
+     * whose file name contains a comma (`"file/a,b.zip"`) is one entry, not two — and
+     * splitting on commas used to turn such a pack into two entries that the game could
+     * not resolve, silently dropping it from the enabled list. Quotes and backslashes
+     * inside a name are escaped on write, so they are unescaped here.
+     */
     fun parseEntries(line: String): List<String> {
-        val inner = line.substringAfter("resourcePacks:[", "").substringBeforeLast(']').trim()
-        if (inner.isEmpty()) return emptyList()
-        return inner.split(',').map { it.trim().trim('"') }.filter { it.isNotEmpty() }
+        val inner = line.substringAfter("resourcePacks:[", "").substringBeforeLast(']')
+        if (inner.isBlank()) return emptyList()
+        val entries = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var escaped = false
+        var started = false
+        for (ch in inner) {
+            when {
+                escaped -> { current.append(ch); escaped = false }
+                ch == '\\' && inQuotes -> escaped = true
+                ch == '"' -> { inQuotes = !inQuotes; started = true }
+                ch == ',' && !inQuotes -> {
+                    if (started && current.isNotEmpty()) entries += current.toString()
+                    current.clear()
+                    started = false
+                }
+                !inQuotes && ch.isWhitespace() -> Unit
+                else -> { current.append(ch); started = true }
+            }
+        }
+        if (started && current.isNotEmpty()) entries += current.toString()
+        return entries
     }
 
-    private fun format(entries: List<String>): String =
-        entries.joinToString(separator = "\",\"", prefix = "resourcePacks:[\"", postfix = "\"]")
+    /**
+     * Serialises entries as the JSON string array Minecraft expects: no spaces after the
+     * commas, and backslash/quote inside a name escaped so a file called `a"b.zip` is
+     * still one valid entry (the old writer emitted it raw, which made the whole line
+     * unparseable for the game and reset the player's enabled-pack list).
+     */
+    private fun format(entries: List<String>): String {
+        val body = entries.joinToString(separator = ",") { entry ->
+            val escaped = entry.replace("\\", "\\\\").replace("\"", "\\\"")
+            "\"" + escaped + "\""
+        }
+        return "resourcePacks:[" + body + "]"
+    }
 
     /**
      * Enable [packFileName] (a zip in `resourcepacks/`, or a bare folder
