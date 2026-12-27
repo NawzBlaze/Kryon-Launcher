@@ -97,7 +97,19 @@ single-world restore replaces **only that world's folder**. Older backups withou
 are still restorable — they are treated as all-worlds, which is all this launcher ever made —
 and a failed restore now tells you why instead of saying "restore failed".
 
-## 8. Less code, and none of it earning its place
+## 8. A control that did nothing, removed
+
+Settings had a **Dynamic Resolution** switch. It saved a setting, showed a confirmation, and
+changed nothing: the launch path pins dynamic resolution off by design — every resize of the
+render surface also resized Minecraft's inventories and menus, so one resolution is held for
+the whole session. Its own description said "Off since 1.0.11" while the switch rendered as
+on. It is gone; the render-scale slider is the real lever and now says so in one sentence.
+
+Settings also stopped speaking engine at the player: **"Profile Max Heap (-Xmx): 1024 MB"** is
+now **"Memory for Minecraft: 1024 MB"**, with one line on what more memory buys, what it
+costs, and the safe ceiling for this device.
+
+## 9. Less code, and none of it earning its place
 
 Deleted: the entire unused native input path (256-slot C ring buffer + three JNI exports,
 110 lines that could never run), an unused enum, an unreferenced composable, a per-button
@@ -109,7 +121,7 @@ callers — a second hand-rolled JVM launcher, an EGL surface prober, RAM/CPU/ve
 getters, an env setter and a native-log pipe that was never started. The one thing left is
 the part that is actually used: pinning Minecraft's main thread to the SoC's big cluster.
 
-## 9. The boot screen's progress is now a tested model, not string matching in a UI file
+## 10. The boot screen's progress is now a tested model, not string matching in a UI file
 
 The boot bar decided which stage it was in by substring-matching the English stage text
 that `GameActivity` produces. Nothing tested that pair, so rewording one message would have

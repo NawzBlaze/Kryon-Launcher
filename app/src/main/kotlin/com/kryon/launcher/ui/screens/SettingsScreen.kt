@@ -85,7 +85,6 @@ fun SettingsScreen(
     onApplyShaderFpsPreset: () -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
-    onToggleDynamicResolution: (Boolean) -> Unit,
     onSetFramePacing: (String) -> Unit,
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
@@ -593,7 +592,18 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("Profile Max Heap (-Xmx): ${(heapMb.roundToInt() / 64) * 64} MB (Device safe max: $maxHeapCeiling MB)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Memory for Minecraft: ${(heapMb.roundToInt() / 64) * 64} MB",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Bigger helps a large modpack load its world without running out; too big " +
+                            "starves Android and makes everything slower. This device can safely " +
+                            "give $maxHeapCeiling MB.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Slider(
                         value = heapMb,
                         onValueChange = { heapMb = it },
@@ -609,28 +619,19 @@ fun SettingsScreen(
                         valueRange = 35f..100f,
                         steps = 13
                     )
-                    // P1 DRS: the ceiling stays the slider above; in heavy
-                    // scenes the surface steps down5% at a time to hold the
-                    // frame budget and climbs back when the scene calms.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Dynamic Resolution", fontWeight = FontWeight.Bold)
-                            Text(
-                                "Off since 1.0.11. Every step resized the render surface, and Minecraft takes the interface size from that surface — so the inventory and HUD changed size mid-session and each resize cost frames. One render scale is now held for the whole session; lower the slider for more FPS.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = activeInstance?.settings?.dynamicResolution ?: true,
-                            enabled = activeInstance != null,
-                            onCheckedChange = onToggleDynamicResolution
-                        )
-                    }
+                    // There used to be a "Dynamic Resolution" switch here. The launch path
+                    // pins `dynamicResolution = false` by design (each DRS step resized the
+                    // render surface, and Minecraft takes the interface size from that
+                    // surface), so the switch wrote a setting nothing read — a control that
+                    // looked alive and did nothing. Removed instead of faked; the render-scale
+                    // slider above is the real FPS lever, and it says so.
+                    Text(
+                        "One resolution for the whole session. Lower the slider above for more " +
+                            "frames on a heavy pack; Kryon no longer resizes mid-game, because " +
+                            "the resize also resized inventories and menus.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         "Frame Pacing: ${if ((activeInstance?.settings?.framePacing ?: "peak") == "sync") "Match display" else "Peak FPS"}",
                         style = MaterialTheme.typography.bodySmall,

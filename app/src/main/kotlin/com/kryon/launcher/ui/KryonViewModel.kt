@@ -1080,44 +1080,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateInstanceDynamicResolution(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            operationMutex.withLock {
-                val current = _uiState.value.activeInstance ?: return@withLock
-                val updated = current.copy(settings = current.settings.copy(dynamicResolution = enabled))
-                app.instanceManager.saveInstance(updated)
-                _uiState.update {
-                    it.copy(
-                        instances = app.instanceManager.listInstances(),
-                        statusBanner = if (enabled) {
-                            "Dynamic resolution on — heavy scenes borrow render scale to hold FPS, and give it back when calm."
-                        } else {
-                            "Dynamic resolution off — fixed render scale from your slider."
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    /**
-     * Phase 1 pack page: one-tap apply of a curated pack into the ACTIVE
-     * profile, with a verify step — the banner reports how many of the
-     * pack's mods are actually present afterwards, so a partial install
-     * is visible instead of silent (roadmap acceptance: failures surface a
-     * readable reason, never a silent no-op).
-     */
-    /**
-     * Import a `.mrpack` file the player already has, as its own profile.
-     *
-     * This used to install the pack into whichever profile happened to be selected and then
-     * warn if that profile's loader was wrong — a dead end disguised as a feature: the pack's
-     * mods landed in someone's vanilla 1.21 world profile, and the fix was "go create a Fabric
-     * profile and import again". The pack's index already declares the Minecraft version and
-     * the loader, so the launcher can build the profile that fits it, which is also how every
-     * desktop launcher behaves. Anything it cannot honour (a Forge/NeoForge/Quilt pack) fails
-     * before a single file is written.
-     */
     fun importMrpack(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) {
