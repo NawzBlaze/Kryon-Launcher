@@ -47,7 +47,22 @@ and laid every button out at a density the game never used. The maths now lives 
 GUI-scale resolver that already owned it, capped at the game's real maximum, and is covered
 by tests.
 
-## 5. Less code, and none of it earning its place
+## 5. Fewer things happen on the frame thread
+
+None of this changes how the game looks; all of it removes work from the thread that draws
+the HUD, which is the thread a phone runs out of first.
+
+| Was | Now |
+|---|---|
+| every JVM log line = one UI-thread post (a mod failing in a loop = thousands per second) | lines are batched: one hand-over per batch, buffer bounded, order kept |
+| the world-join check lowercased every log line and compiled a regex when it matched | case-insensitive matching, regex precompiled once |
+| dragging the sensitivity or keyboard-size slider wrote + `fsync`ed the layout file **per step** | value updates instantly, the file is written once the drag stops (and on pause, so nothing is lost) |
+| every JVM log line mirrored into logcat, forever | first 2 000 lines mirrored, then one closing note — `latest_kryon.log` still has every line |
+
+No frame rate is claimed for any of this. What is claimed is that the work is gone: fewer
+heap allocations per log line, fewer posts to the UI thread, no `fsync` inside a gesture.
+
+## 6. Less code, and none of it earning its place
 
 Deleted: the entire unused native input path (256-slot C ring buffer + three JNI exports,
 110 lines that could never run), an unused enum, an unreferenced composable, a per-button
@@ -59,7 +74,7 @@ callers — a second hand-rolled JVM launcher, an EGL surface prober, RAM/CPU/ve
 getters, an env setter and a native-log pipe that was never started. The one thing left is
 the part that is actually used: pinning Minecraft's main thread to the SoC's big cluster.
 
-## 6. The boot screen's progress is now a tested model, not string matching in a UI file
+## 7. The boot screen's progress is now a tested model, not string matching in a UI file
 
 The boot bar decided which stage it was in by substring-matching the English stage text
 that `GameActivity` produces. Nothing tested that pair, so rewording one message would have
@@ -73,7 +88,7 @@ the activity emits, verbatim.
 |---|---|
 | `core:model` | 98 passed, 0 failed, plus 4 new for `HudLabel` |
 | `core:instances` (`LevelDatCheatsTest`) | 10 passed, 0 failed |
-| `core:runtime` (`AbiUtilsTest`, `BootProgressTest`) | 14 passed, 0 failed |
+| `core:runtime` (`AbiUtilsTest`, `BootProgressTest`, `UiLogCoalescerTest`, `WorldJoinDetectorTest`) | 28 passed, 0 failed |
 | `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
 
 The `app` module cannot be built in this sandbox (no Android SDK, no Compose artifacts), so
