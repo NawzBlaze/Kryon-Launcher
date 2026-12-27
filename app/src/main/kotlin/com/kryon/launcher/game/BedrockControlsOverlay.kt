@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -276,10 +278,18 @@ fun BedrockControlsOverlay(
     val currentOnUpdateLayout by rememberUpdatedState(onUpdateLayout)
     val currentSelectedHotbarSlot by rememberUpdatedState(selectedHotbarSlot)
 
-    /**
-     * Moves [id] by a drag delta, snapped in dp. Shared by the control's own drag and
-     * by the empty-space drag below so both obey exactly the same rules.
-     */
+    /** Writes one control's position, in pixels, exactly as given. */
+    fun placeHudSlot(id: String, xPx: Float, yPx: Float) {
+        val cur = currentLayoutConfig.slotFor(id)
+        currentOnUpdateLayout(
+            currentLayoutConfig.copy(
+                buttonSlots = currentLayoutConfig.buttonSlots +
+                    (id to cur.copy(offsetX = xPx, offsetY = yPx))
+            )
+        )
+    }
+
+    /** One arrow-key step; the caller decides the step size (see the editor's nudge). */
     fun moveHudSlotBy(id: String, deltaX: Float, deltaY: Float) {
         val cur = currentLayoutConfig.slotFor(id)
         var nextX = cur.offsetX + deltaX
@@ -290,14 +300,42 @@ fun BedrockControlsOverlay(
             nextX = HudGeometry.snapToGrid(nextX, HudGeometry.GRID_DP, overlayDensity)
             nextY = HudGeometry.snapToGrid(nextY, HudGeometry.GRID_DP, overlayDensity)
         }
-        currentOnUpdateLayout(
-            currentLayoutConfig.copy(
-                buttonSlots = currentLayoutConfig.buttonSlots +
-                    (id to cur.copy(offsetX = nextX, offsetY = nextY))
-            )
-        )
+        placeHudSlot(id, nextX, nextY)
     }
 
+    /**
+     * Drags one control from a position captured at touch-down.
+     *
+     * Dragging must accumulate the whole gesture and then snap the RESULT, never snap
+     * each delta: with per-delta snapping, `snap(origin + 2 px)` is `origin` again, so
+     * the control sat still for four fingers-width of travel and then jumped a whole
+     * grid cell. This is the "buttons barely move / teleport" complaint.
+     */
+    fun dragHudSlot(id: String, startXPx: Float, startYPx: Float, travelledX: Float, travelledY: Float) {
+        var nextX = startXPx + travelledX
+        var nextY = startYPx + travelledY
+        if (currentLayoutConfig.snapToGrid) {
+            nextX = HudGeometry.snapToGrid(nextX, HudGeometry.GRID_DP, overlayDensity)
+            nextY = HudGeometry.snapToGrid(nextY, HudGeometry.GRID_DP, overlayDensity)
+        }
+        placeHudSlot(id, nextX, nextY)
+    }
+
+    /**
+     * Drag-to-place for one control.
+     *
+     * The gesture is claimed at the DOWN event (`down.consume()`), not at the first
+     * drag delta. That single change is what made placement feel broken: the
+     * overlay's empty-space drag below also saw the same down, so a drag that
+     * started on a button moved the *selected* control as well as the one under the
+     * finger — two controls chasing one thumb, each moving half as far as the finger did.
+     * Claiming the down means the empty-space handler's `awaitFirstDown()` (which
+     * requires an unconsumed pointer) never fires for this gesture at all.
+     *
+     * The control is also selected on touch-down rather than on drag start, so the
+     * inspector switches to the control you are actually holding even if the finger
+     * never travels past touch slop.
+     */
     fun hudDragModifier(id: String): Modifier = if (editMode) {
         Modifier
             .border(
@@ -306,21 +344,52 @@ fun BedrockControlsOverlay(
                 shape = RoundedCornerShape(14.dp)
             )
             .pointerInput("drag_$id") {
-                detectDragGestures(
-                    onDragStart = { onSelectHudId(id) },
-                    onDrag = { _, dragAmount -> moveHudSlotBy(id, dragAmount.x, dragAmount.y) }
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    onSelectHudId(id)
+                    val start = currentLayoutConfig.slotFor(id)
+                    var travelledX = 0f
+                    var travelledY = 0f
+                    drag(down.id) { change ->
+                        change.consume()
+                        // positionChange() is the delta since the previous event for
+                        // THIS pointer, so the accumulated travel equals finger movement
+                        // exactly — no drift, no snapping back to a stale base, and the
+                        // grid is applied once per event to the accumulated position.
+                        val delta = change.positionChange()
+                        travelledX += delta.x
+                        travelledY += delta.y
+                        dragHudSlot(id, start.offsetX, start.offsetY, travelledX, travelledY)
+                    }
+                }
             }
-            .clickable { onSelectHudId(id) }
     } else Modifier
 
     // In edit mode a drag that starts on empty space moves the SELECTED control. The
     // HUD buttons are 40-56 dp targets; hunting for the exact one you meant, on a
-    // screen full of them, is most of what made placement feel fiddly. Controls keep
-    // their own drag handlers, so dragging a control still moves that control.
+    // screen full of them, is most of what made placement feel fiddly. Controls claim
+    // their own downs (see hudDragModifier), so `awaitFirstDown()` with the default
+    // requireUnconsumed=true skips them and only true empty space reaches this handler.
     val emptySpaceDrag = if (editMode) {
         Modifier.pointerInput("hudEditSurface") {
-            detectDragGestures { _, dragAmount -> moveHudSlotBy(selectedHudId, dragAmount.x, dragAmount.y) }
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                // Captured once, at down: the control this gesture will move cannot
+                // change halfway through, even if a selection lands mid-drag.
+                val id = currentLayoutConfig.let { selectedHudId }
+                val start = currentLayoutConfig.slotFor(id)
+                var travelledX = 0f
+                var travelledY = 0f
+                drag(down.id) { change ->
+                    change.consume()
+                    val delta = change.positionChange()
+                    travelledX += delta.x
+                    travelledY += delta.y
+                    dragHudSlot(id, start.offsetX, start.offsetY, travelledX, travelledY)
+                }
+            }
         }
     } else {
         Modifier

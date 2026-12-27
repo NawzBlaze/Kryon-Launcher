@@ -83,8 +83,10 @@ import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.LaunchPhase
 import com.kryon.launcher.core.runtime.LaunchTimeline
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
+import com.kryon.launcher.core.runtime.WorldJoinDetector
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
+import com.kryon.launcher.game.WorldSettleNotice
 import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
 import com.kryon.launcher.game.ConsoleLogsDrawer
@@ -829,6 +831,15 @@ class GameActivity : ComponentActivity() {
             // disappear on those devices — so the flag only ever *dims* the HUD,
             // and only once the engine has proven it reports grab at all.
             var grabEverReported by remember { mutableStateOf(false) }
+            // Real "the player is in a world" evidence, read from the game's own log
+            // (Preparing spawn area / Time elapsed / Loaded N advancements). The grab
+            // latch below can fire on the title screen on some ports, so the HUD now
+            // waits for either this or a timed fallback.
+            var worldJoined by remember { mutableStateOf(false) }
+            // When the world became playable. The first minute of a world is chunk
+            // generation and JIT warmup — the frame rate is genuinely bad there, and
+            // without saying so the player concludes the launcher is slow and quits.
+            var worldJoinedAtMs by remember { mutableStateOf(0L) }
             // Minecraft only grabs the pointer once a world is running, so this
             // latch is our "the player is actually in a world" signal. The HUD
             // stays hidden until then: a joystick floating over the title screen
@@ -866,6 +877,12 @@ class GameActivity : ComponentActivity() {
                                 }
                                 appendLog(line)
                                 detectAudioIssue(line)
+                                if (!worldJoined && WorldJoinDetector.isWorldJoin(line)) {
+                                    worldJoined = true
+                                    worldJoinedAtMs = android.os.SystemClock.elapsedRealtime()
+                                    timelineMark(LaunchPhase.WORLD_JOINED)
+                                    bootMark("world joined: ${line.take(80)}")
+                                }
                             }
                         }
                         CallbackBridge.setGraphicOutputListener(
@@ -1752,8 +1769,15 @@ class GameActivity : ComponentActivity() {
                     // Gameplay controls exist only in a world (see bridgeSilentFallback
                     // for the safety net). Latched, so a dropped grab callback can
                     // never erase the HUD mid-session.
-                    val controlsInWorld = grabEverReported || editMode || isPreviewOnly ||
-                        bridgeSilentFallback
+                    // Controls exist in a world, not on a title screen:
+                    // - worldJoined: the game's own log said a world is playable;
+                    // - grabEverReported: the engine grabbed the pointer, which is the
+                    //   old signal — kept so a version whose log we cannot read still
+                    //   gets a HUD, and because a dropped callback must not take the
+                    //   controls away mid-session;
+                    // - bridgeSilentFallback / editMode / preview are the safety nets.
+                    val controlsInWorld = worldJoined || grabEverReported || editMode ||
+                        isPreviewOnly || bridgeSilentFallback
                     val guiOpenNow = grabEverReported && !isGrabbed && !editMode
                     var guiOpen by remember { mutableStateOf(false) }
                     LaunchedEffect(guiOpenNow) {
@@ -1846,6 +1870,30 @@ class GameActivity : ComponentActivity() {
                         }
                         }
                     }
+
+                    // The "world is still loading" notice. Composed here so it sits
+                    // above the controls but below the editor/menus, and it disappears
+                    // on its own after a minute (or when tapped).
+                    var settleNoticeDismissed by remember { mutableStateOf(false) }
+                    var sinceWorldJoinMs by remember { mutableStateOf<Long?>(null) }
+                    LaunchedEffect(worldJoined) {
+                        if (!worldJoined) {
+                            sinceWorldJoinMs = null
+                            return@LaunchedEffect
+                        }
+                        while (true) {
+                            val elapsed =
+                                android.os.SystemClock.elapsedRealtime() - worldJoinedAtMs
+                            sinceWorldJoinMs = elapsed
+                            if (elapsed > 61_000L) return@LaunchedEffect
+                            delay(1000)
+                        }
+                    }
+                    WorldSettleNotice(
+                        sinceWorldJoinMs = sinceWorldJoinMs,
+                        suppressed = settleNoticeDismissed || editMode || showHudMenu || guiOpen,
+                        onDismiss = { settleNoticeDismissed = true }
+                    )
 
                     // The editor panel is composed AFTER the controls overlay
                     // so it stacks naturally above them (no zIndex hack), and

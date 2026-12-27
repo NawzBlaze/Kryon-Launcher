@@ -23,6 +23,14 @@ enum class LaunchPhase {
     JVM_STARTING,
     /** First rendered frame on the game surface. */
     FIRST_FRAME,
+    /**
+     * The player entered a world ("Preparing spawn area"/"Time elapsed" in the log).
+     *
+     * Separate from FIRST_FRAME on purpose: the distance between the two is the
+     * main-menu + world-generation time, and it is the number that decides whether a
+     * launch *feels* slow even when the JVM itself started quickly.
+     */
+    WORLD_JOINED,
     /** Game session reported running. */
     GAME_RUNNING
 }
