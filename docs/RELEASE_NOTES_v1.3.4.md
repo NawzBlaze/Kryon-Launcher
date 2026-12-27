@@ -147,8 +147,12 @@ leftovers. What it never touches: `saves/`, `mods/`, `config/`, resource packs, 
 datapacks and `kryon.json`. Afterwards the banner says exactly what went — "Freed 412 MB (37
 files) — old backups (398 MB), crash dumps (14 MB)" — or "Already tidy — nothing to remove."
 
-The rules live in `StorageCleaner` in `:core:instances` with 7 tests, including one that a
-`../..` instance id is refused outright.
+The rules live in `StorageCleaner` in `:core:instances` with 9 tests, including one that a
+`../..` instance id is refused outright. One of those tests came from a real hole found while
+writing it: a restore that fails halfway leaves the player's world parked in `.worlds-old`, and
+a cleanup that deletes "restore leftovers" would have deleted the only copy. That folder is now
+removed only once its world is back in `saves/` with its `level.dat` — and the restore itself
+rolls back properly for single-world backups, which it did not before.
 
 ## 12. Back up one world, not all of them
 
@@ -168,9 +172,9 @@ still replaces only that world.
 | `core:instances` (`WorldBackupManagerTest`) | 12 passed, 0 failed (8 new: atomicity, empty/truncated archives, single-world restore, legacy zips) |
 | `core:model` (`ProfileNamingTest`, new) | 6 passed, 0 failed |
 | `core:performance` (GUI-scale suites, incl. 5 new) | 15 passed, 0 failed |
-| `core:instances` (`StorageCleanerTest`, new) | 7 passed, 0 failed (keeps the newest backups, dumps, reports and logs; never touches saves/mods/config; refuses a traversal id) |
+| `core:instances` (`StorageCleanerTest`, new) | 9 passed, 0 failed (keeps the newest backups, dumps, reports and logs; never touches saves/mods/config; refuses a traversal id) |
 
-A combined run of the ten test classes covering this release — **63 passed, 0 failed**.
+A combined run of the ten test classes covering this release — **65 passed, 0 failed**.
 
 The `app` module cannot be built in this sandbox (no Android SDK, no Compose artifacts), so
 every touched UI file was syntax-gated with `kotlinc` and read line by line. No FPS

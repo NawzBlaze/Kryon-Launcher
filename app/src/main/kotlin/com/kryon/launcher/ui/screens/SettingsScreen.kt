@@ -670,9 +670,9 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Old backups, crash dumps, crash reports and rotated logs pile up over a " +
-                            "few weeks and are safe to delete. Worlds, mods, configs and play " +
-                            "settings are never touched.",
+                        "Old backups beyond the newest two, crash dumps, crash reports and " +
+                            "rotated logs pile up over a few weeks and are safe to delete. " +
+                            "Worlds, mods, configs and play settings are never touched.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

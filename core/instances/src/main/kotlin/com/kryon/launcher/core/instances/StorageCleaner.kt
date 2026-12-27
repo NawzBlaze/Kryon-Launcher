@@ -45,7 +45,8 @@ data class CleanupReport(
  * | `hs_err*.log` JVM crash dumps | — (the next crash writes a fresh one) |
  * | `crash-reports/` beyond the newest [DEFAULT_KEEP_CRASH_REPORTS] | newest crash reports |
  * | rotated `logs` archives (`.gz`) beyond the newest [DEFAULT_KEEP_LOGS] | newest archive + the live log |
- * | `.restore-staging/`, `.worlds-old/`, `*.tmp` | — (interrupted-restore leftovers) |
+ * | `.restore-staging/`, `*.tmp` | — (interrupted-restore leftovers) |
+| `.worlds-old/` — only once every world parked in it is back with its `level.dat` | the parked copy, while its world is missing from `saves/` (it may be the only copy) |
  *
  * **Never touched**: `saves/`, `mods/`, `config/`, `resourcepacks/`, `shaderpacks/`,
  * `datapacks/`, `kryon.json`. Those are the profile.
@@ -93,7 +94,7 @@ class StorageCleaner(private val instancesRootDir: File) {
             "old logs" to trimNewest(File(instanceDir, "logs"), keepLogs, "gz"),
             "restore leftovers" to (
                 deleteTree(File(instanceDir, STAGING_FOLDER)) +
-                    deleteTree(File(instanceDir, OLD_WORLDS_FOLDER))
+                    deleteParkedWorlds(instanceDir)
                 )
         ).filter { it.second.bytes > 0 }
 
@@ -123,6 +124,22 @@ class StorageCleaner(private val instancesRootDir: File) {
             ?.filter { it.isFile && predicate(it.name) }
             ?.fold(Freed()) { acc, file -> acc + delete(file) }
             ?: Freed()
+    }
+
+    /**
+     * `.worlds-old` is a restore's parking space: the live folder is moved there, the archive
+     * is unpacked into its place, and the parking space is deleted on the way out. If it is
+     * still there afterwards, the restore did not finish — so it can hold the player's only
+     * copy of a world. It is removed only when every world parked in it is back under
+     * `saves/` with its `level.dat` intact.
+     */
+    private fun deleteParkedWorlds(instanceDir: File): Freed {
+        val old = File(instanceDir, OLD_WORLDS_FOLDER)
+        if (!old.exists()) return Freed()
+        val saves = File(instanceDir, "saves")
+        val parked = old.listFiles()?.filter { it.isDirectory }.orEmpty()
+        val allBack = parked.all { File(File(saves, it.name), "level.dat").isFile }
+        return if (allBack) deleteTree(old) else Freed()
     }
 
     private fun deleteTree(dir: File): Freed {

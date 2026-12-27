@@ -205,6 +205,10 @@ class WorldBackupManager(private val instancesRootDir: File) {
         val staging = File(baseDir, ".restore-staging")
         val saves = savesDir(instanceId)
         val old = File(baseDir, ".worlds-old")
+        // The folder a failed restore has to put back. All-worlds restores park `saves/`;
+        // a single-world restore parks `saves/<world>/` and leaves `saves/` in place, so
+        // "did the live folder survive?" cannot decide the rollback on its own.
+        var parked = saves
         var extracted = 0
         return try {
             staging.deleteRecursively()
@@ -249,6 +253,7 @@ class WorldBackupManager(private val instancesRootDir: File) {
                 ?.takeIf { it.isNotBlank() && !it.contains('/') && !it.contains('\\') && it != ".." }
             if (worldName != null) {
                 val live = File(saves, worldName)
+                parked = live
                 old.deleteRecursively()
                 if (live.exists() && !live.renameTo(old)) {
                     copyDirectory(live, old)
@@ -278,8 +283,13 @@ class WorldBackupManager(private val instancesRootDir: File) {
         } catch (e: Exception) {
             lastRestoreError = "${e.javaClass.simpleName}: ${e.message}"
             runCatching { staging.deleteRecursively() }
-            // Roll back if a live folder was moved aside but the swap failed.
-            if (old.exists() && !saves.exists()) runCatching { old.renameTo(saves) }
+            // Roll back if a live folder was moved aside but the swap failed. Without this a
+            // single-world restore that failed mid-swap stranded the player's only copy in
+            // `.worlds-old` (the old condition asked whether `saves/` still existed, which it
+            // always does for a single world) — and the storage cleanup would later delete it.
+            // "Restored" means the parked folder holds a real world again (level.dat); a
+            // partially written one does not count, so the good copy stays put.
+            if (old.exists() && !File(parked, "level.dat").isFile) runCatching { old.renameTo(parked) }
             false
         }
     }

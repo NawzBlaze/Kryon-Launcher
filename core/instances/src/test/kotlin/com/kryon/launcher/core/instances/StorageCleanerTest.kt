@@ -60,7 +60,7 @@ class StorageCleanerTest {
     }
 
     @Test
-    fun `clears leftovers from an interrupted restore`() {
+    fun `clears the staging of an interrupted restore, but not a parked world`() {
         profile()
         file(".restore-staging/MyWorld/level.dat", sizeBytes = 64)
         file(".worlds-old/MyWorld/level.dat", sizeBytes = 64)
@@ -68,9 +68,35 @@ class StorageCleanerTest {
         val report = StorageCleaner(temp.root).clean("inst1")
 
         assertFalse(File(temp.root, "inst1/.restore-staging").exists())
-        assertFalse(File(temp.root, "inst1/.worlds-old").exists())
+        assertTrue(
+            "a parked world that never made it back to saves/ may be the only copy",
+            File(temp.root, "inst1/.worlds-old/MyWorld/level.dat").exists()
+        )
         assertFalse(File(temp.root, "inst1/backups/all-worlds_1.zip.tmp").exists())
-        assertTrue(report.freedBytes >= 160L)
+        assertTrue(report.freedBytes >= 96L)
+    }
+
+    @Test
+    fun `removes a parked world once it is back in saves`() {
+        profile()
+        file("saves/MyWorld/level.dat", sizeBytes = 64)
+        file(".worlds-old/MyWorld/level.dat", sizeBytes = 64)
+
+        val report = StorageCleaner(temp.root).clean("inst1")
+
+        assertFalse(File(temp.root, "inst1/.worlds-old").exists())
+        assertEquals(64L, report.freedBytes)
+    }
+
+    @Test
+    fun `keeps a parked world whose saves copy lost its level_dat`() {
+        profile()
+        file("saves/MyWorld/session.lock", sizeBytes = 8)
+        file(".worlds-old/MyWorld/level.dat", sizeBytes = 64)
+
+        StorageCleaner(temp.root).clean("inst1")
+
+        assertTrue(File(temp.root, "inst1/.worlds-old/MyWorld/level.dat").exists())
     }
 
     @Test
