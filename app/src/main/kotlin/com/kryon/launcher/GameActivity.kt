@@ -65,6 +65,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
+import com.kryon.launcher.core.model.ModKeyCatalog
+import com.kryon.launcher.core.model.syncedModKeys
 import com.kryon.launcher.core.model.resetAllSlots
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.performance.GpuProbe
@@ -592,7 +594,23 @@ class GameActivity : ComponentActivity() {
             }
         })
 
-        val initialLayout = ControlLayoutStore.load(filesDir)
+        // Mod keys, resolved once per session from what is actually installed: a
+        // Cobblemon profile gains R/M/O/arrows/Alt, and a profile where the mod was
+        // deleted loses them again. Done here (not in the launcher UI) because this is
+        // where the mods folder of THIS profile is known, and because a session must
+        // never start with a stale key set.
+        val installedModNames = runCatching {
+            File(config.workingDir, "mods")
+                .listFiles { f -> f.isFile && f.name.endsWith(".jar", ignoreCase = true) }
+                ?.map { it.name }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+        val requiredModKeys = ModKeyCatalog.forInstalled(installedModNames)
+        val loadedLayout = ControlLayoutStore.load(filesDir)
+        val initialLayout = loadedLayout.syncedModKeys(requiredModKeys).also { synced ->
+            // Persist the sync so the launcher-side cards and the next session agree.
+            if (synced != loadedLayout) runCatching { ControlLayoutStore.save(filesDir, synced) }
+        }
         val isPreviewOnly = config.libJliPath.isBlank()
         val configuredGuiScale = rememberConfiguredGuiScale(config.workingDir)
 

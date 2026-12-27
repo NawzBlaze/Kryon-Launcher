@@ -782,6 +782,51 @@ fun BedrockControlsOverlay(
             }
         }
 
+        // Mod / custom keys — one button per key something actually needs.
+        //
+        // Placed above the voice button, stacked upwards, because that corner is
+        // already "the extra buttons" corner: the movement hand is busy, the action
+        // thumb is here, and adding rows to the middle of the screen would cover the
+        // crosshair. Each button presses one GLFW key down+up, which is exactly what
+        // the desktop game would see from a keyboard, so any mod keybind works.
+        //
+        // Every button is a normal HUD slot (id = binding.id), so Customize HUD can
+        // drag it, resize it and hide it like any other control.
+        layoutConfig.extraKeys.forEachIndexed { index, binding ->
+            val keySlot = layoutConfig.slotFor(binding.id)
+            if (editMode || keySlot.visible) {
+                // One row per key, climbing from -70 dp in 50 dp steps; the row wraps to a
+                // second column after five keys so a Cobblemon stack never reaches the top.
+                val column = index / 5
+                val row = index % 5
+                val (kDefX, kDefY) = defaultOffset(132f + column * 50f, -70f - row * 50f)
+                Box(
+                    modifier = Modifier
+                        .align(actionsAlignment)
+                        .offset {
+                            IntOffset(
+                                (kDefX + keySlot.offsetX).roundToInt(),
+                                (kDefY + keySlot.offsetY).roundToInt()
+                            )
+                        }
+                        .alpha(keySlot.opacity.coerceIn(0.10f, 1.0f))
+                        .then(hudDragModifier(binding.id))
+                ) {
+                    BedrockKeyAction(
+                        text = binding.label,
+                        size = secondaryBtnSize * keySlot.scale,
+                        enabled = !editMode && inputEnabled,
+                        onTap = {
+                            if (hostBridgeLoaded) {
+                                CallbackBridge.sendKeyPress(binding.glfwKey, true)
+                                CallbackBridge.sendKeyPress(binding.glfwKey, false)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
         // Optional Custom Key: ONLY shown when a voice-chat mod is actually installed on this instance
         if (hasVoiceMod) {
             val voiceSlot = layoutConfig.slotFor("voice")
@@ -1319,6 +1364,48 @@ private fun BedrockHoldAction(
                 )
             }
         }
+    }
+}
+
+/**
+ * A HUD button that presses one key and prints its name — "R", "M", "Voice".
+ *
+ * Deliberately text rather than an icon: a mod keybind is a keyboard key, and the
+ * player is looking for the letter they read in the mod's own controls screen.
+ */
+@Composable
+private fun BedrockKeyAction(
+    text: String,
+    size: Dp,
+    enabled: Boolean,
+    onTap: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .shadow(6.dp, CircleShape)
+            .clip(CircleShape)
+            .background(HudPalette.SlateBlue70077)
+            .border(1.dp, HudPalette.Sky33, CircleShape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTap()
+                }
+            )
+    ) {
+        Text(
+            text = text,
+            color = HudPalette.TextPrimary,
+            fontWeight = FontWeight.Bold,
+            // Voice/"Alt" need a smaller size than a single letter to fit.
+            fontSize = if (text.length <= 2) 18.sp else 11.sp,
+            maxLines = 1
+        )
     }
 }
 
