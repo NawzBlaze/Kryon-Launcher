@@ -176,11 +176,13 @@ private data class BootStageDef(
     val icon: ImageVector
 )
 
+// Titles only: the boot card renders the four stages as a checklist with icons, and a
+// longer per-stage description was written for a layout that never shipped.
 private val BOOT_STAGE_DEFS = listOf(
-    BootStageDef("Preparing runtime", Icons.Default.Speed, "Instance, renderer and environment"),
-    BootStageDef("Starting Java", Icons.Default.Terminal, "JRE libraries and JVM boot"),
-    BootStageDef("Launching Minecraft", Icons.Default.Gamepad, "Game client and mods"),
-    BootStageDef("First frame", Icons.Default.Visibility, "Renderer producing frames")
+    BootStageDef("Preparing runtime", Icons.Default.Speed),
+    BootStageDef("Starting Java", Icons.Default.Terminal),
+    BootStageDef("Launching Minecraft", Icons.Default.Gamepad),
+    BootStageDef("First frame", Icons.Default.Visibility)
 )
 
 private val BOOT_VIOLET = Color(0xFFA855F7)
