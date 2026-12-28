@@ -75,6 +75,7 @@ import com.kryon.launcher.core.runtime.InstalledJre
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.RendererFallbackPolicy
+import com.kryon.launcher.core.runtime.BootWatchdogPolicy
 import com.kryon.launcher.core.runtime.LaunchViability
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.LaunchSpec
@@ -4851,14 +4852,65 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     .runningAppProcesses?.any { it.processName.endsWith(":game") } == true
             }.getOrDefault(false)
             val activeSession = File(app.filesDir, "active_game_session.txt")
-            // A checkpoint older than ten minutes is stale whatever the process
-            // table says: the boot stages finish in seconds, and a checkpoint
-            // surviving that long means the game process is gone but the OS
-            // still lists a zombie :game.
+            // The :game watchdog heartbeats the checkpoint (mtime only) every
+            // ~10 s while a pre-frame boot is alive, so its age is "time since
+            // last proof of life", not "time since the boot entered the quiet
+            // JLI stretch". A listed process with a fresh heartbeat is a live
+            // boot (the launcher process may have been restarted underneath
+            // it); a stale heartbeat means a zombie process-table entry must
+            // not suppress the recovery report.
             val checkpointAgeMs = if (activeSession.isFile) {
                 System.currentTimeMillis() - activeSession.lastModified()
             } else 0L
-            if ((!gameProcessAlive || checkpointAgeMs > 10 * 60_000L) &&
+            // Durable launch-failure marker: :game writes it before clearing
+            // its checkpoint on every failed launch (watchdog abort, pre-frame
+            // JVM return, exit listener). Consume it here so a missing
+            // checkpoint can no longer be misread as "the session rendered,
+            // all clear" — that misread is what disarmed the rescue flags and
+            // made the same failing launch repeat forever with no report.
+            var launchFailureConsumed = false
+            val failureMarker = File(app.filesDir, "pending_launch_failure.txt")
+            if (failureMarker.isFile && failureMarker.length() > 0L) {
+                launchFailureConsumed = runCatching {
+                    val markerText = failureMarker.readText()
+                    fun markerField(name: String): String =
+                        markerText.lineSequence()
+                            .firstOrNull { it.startsWith("$name:") }
+                            ?.substringAfter(":")
+                            ?.trim()
+                            .orEmpty()
+                    val markerInstanceId = markerField("InstanceId")
+                    val markerRendererId = markerField("Renderer")
+                    val markerPreFrame = markerField("FirstFrameRendered") != "true"
+                    if (markerInstanceId.isNotBlank()) {
+                        prefs.edit().putString(SAFE_LAUNCH_PENDING, markerInstanceId).apply()
+                        if (markerPreFrame && markerRendererId.isNotBlank() &&
+                            prefs.getString("renderer_fallback_done", "") != markerInstanceId
+                        ) {
+                            prefs.edit()
+                                .putString("renderer_fallback_pending", "$markerInstanceId|$markerRendererId")
+                                .apply()
+                        }
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = if (markerPreFrame) {
+                                    "The last launch failed before it could render. " +
+                                        "Press Play to retry once with the safer renderer and settings."
+                                } else {
+                                    "The last session stopped unexpectedly. " +
+                                        "Press Play to retry once with safer settings."
+                                }
+                            )
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+                runCatching { failureMarker.delete() }
+            }
+
+            if (BootWatchdogPolicy.shouldRecoverCheckpoint(gameProcessAlive, checkpointAgeMs) &&
                 activeSession.isFile && activeSession.length() > 0L
             ) {
                 runCatching {
@@ -5008,8 +5060,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     activeSession.delete()
                 }
-            } else if (!activeSession.isFile) {
-                // Checkpoint cleared = the last session reached its first frame, so the
+            } else if (!activeSession.isFile && !launchFailureConsumed) {
+                // Checkpoint cleared AND no failure marker = the last session reached
+                // its first frame, so the
                 // renderer choice proved itself: allow a future one-shot flip again and
                 // stop the safe-launch restriction. The fallback trial history is reset
                 // too — the backend that just rendered has earned a clean slate. Every
