@@ -22,6 +22,13 @@ for a mid-range phone: the **render scale** and the **render distance**.
 - **Honest copy on the button**: it says what it changes, and that the frame rate you end up
   with is measured after you play, not promised before.
 
+- **Reversible**: applying it remembers the profile's previous scale and view distance, and
+  the card offers **Undo** for the rest of the session — a preset that changes three settings
+  with no way back is a trap.
+- **One place**: the two neighbouring performance headers are now a single *Performance*
+  section with two cards, and the action lives inside the findings card as the answer to a
+  finding rather than a floating button under a list of problems.
+
 ## What this actually does on a 2 GB phone
 
 | Knob | Typical profile | Max speed mode |

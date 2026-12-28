@@ -134,7 +134,7 @@ fun PerformanceFeedbackCard(
                         modifier = Modifier.padding(10.dp)
                     )
                 }
-            } else if (ui.nothingMeasured || !ui.sending && !ui.sent) {
+            } else if (!ui.sending && !ui.sent && ui.error.isNullOrBlank()) {
                 Text(
                     // Not a failure: a fresh install genuinely has nothing measured yet, and
                     // saying "nothing yet, here is how to get it" beats a disabled button.
@@ -161,8 +161,12 @@ fun PerformanceFeedbackCard(
                 ) {
                     Text("Share instead")
                 }
-                TextButton(onClick = onRefresh) {
-                    Text("Refresh")
+                // Refresh only where it means something: with a payload on screen the card
+                // already rebuilt itself when Settings opened, so a third button was noise.
+                if (preview == null) {
+                    TextButton(onClick = onRefresh) {
+                        Text("Check again")
+                    }
                 }
             }
             Text(

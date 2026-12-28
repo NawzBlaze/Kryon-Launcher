@@ -162,6 +162,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val feedbackSendState by viewModel.feedbackSendState.collectAsState()
     val feedbackPreview by viewModel.feedbackPreview.collectAsState()
     val performanceCheck by viewModel.performanceCheck.collectAsState()
+    val maxSpeedUndoAvailable by viewModel.maxSpeedUndoAvailable.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
 
@@ -394,7 +395,9 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
                         onSendPerformanceFeedback = { viewModel.sendPerformanceFeedback() },
                         onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
-                        onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset
+                        onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset,
+                        maxSpeedUndoAvailable = maxSpeedUndoAvailable,
+                        onUndoMaxSpeedPreset = viewModel::undoMaxSpeedPreset
                     )
                     }
                 }

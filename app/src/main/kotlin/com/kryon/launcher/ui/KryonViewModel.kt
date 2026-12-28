@@ -4851,6 +4851,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     /** Exactly what the send button would upload — shown to the player before they tap it. */
     val feedbackPreview: StateFlow<String?> = _feedbackPreview.asStateFlow()
 
+    /** The profile settings from before the last "max speed" tap, while it can be undone. */
+    private var maxSpeedUndo: Pair<Int, Int>? = null
+
+    private val _maxSpeedUndoAvailable = MutableStateFlow(false)
+    val maxSpeedUndoAvailable: StateFlow<Boolean> = _maxSpeedUndoAvailable.asStateFlow()
+
     private val _performanceCheck = MutableStateFlow<List<PerformanceDiagnosis.Finding>>(emptyList())
 
     /** "Why is my FPS low" findings, built from what this device actually measured. */
@@ -4891,6 +4897,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val values = SpeedPreset.maxSpeed(_uiState.value.deviceProfile?.totalRamMb ?: 0)
+                // Remember what the player had, so the tap is reversible for this session —
+                // a preset that changes three settings with no way back is a trap.
+                maxSpeedUndo = current.settings.resolutionScalePercent to current.settings.renderDistance
+                _maxSpeedUndoAvailable.value = true
                 val updated = current.copy(
                     settings = current.settings.copy(
                         resolutionScalePercent = values.scalePercent,
@@ -4909,6 +4919,37 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             "Performance check will show what this phone actually holds."
                     )
                 }
+                // The card reads the profile from disk; refresh it so its numbers match the
+                // settings the player is looking at, instead of the ones from before the tap.
+                _performanceCheck.value = PerformanceDiagnosis.diagnose(performanceFacts())
+            }
+        }
+    }
+
+    /** Puts the render scale and render distance back to what they were before the preset. */
+    fun undoMaxSpeedPreset() {
+        val previous = maxSpeedUndo ?: return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                maxSpeedUndo = null
+                _maxSpeedUndoAvailable.value = false
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        resolutionScalePercent = previous.first,
+                        renderDistance = previous.second
+                    ).sanitized()
+                )
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Max speed mode undone — back to ${previous.first}% scale " +
+                            "and ${previous.second} chunks."
+                    )
+                }
+                _performanceCheck.value = PerformanceDiagnosis.diagnose(performanceFacts())
             }
         }
     }

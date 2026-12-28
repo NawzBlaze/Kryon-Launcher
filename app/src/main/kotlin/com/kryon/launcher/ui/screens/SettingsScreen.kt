@@ -71,6 +71,7 @@ import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
+import com.kryon.launcher.ui.components.MaxSpeedOffer
 import com.kryon.launcher.ui.components.PerformanceCheckCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackUi
@@ -115,7 +116,9 @@ fun SettingsScreen(
     onRefreshPerformanceFeedback: () -> Unit = {},
     onSendPerformanceFeedback: () -> Unit = {},
     onSharePerformanceFeedback: () -> Unit = {},
-    onApplyMaxSpeedPreset: () -> Unit = {}
+    onApplyMaxSpeedPreset: () -> Unit = {},
+    maxSpeedUndoAvailable: Boolean = false,
+    onUndoMaxSpeedPreset: () -> Unit = {}
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -791,27 +794,25 @@ fun SettingsScreen(
                     val hasPanel = panelHz != null && panelHz in 30..240
                     val pacingId = activeInstance?.settings?.framePacing ?: "peak"
                     val uncapped = pacingId == "uncapped"
+                    // One line that states the ceiling and the mode, in the order a player
+                    // asks: "how high can it go" then "what does that mode do".
                     Text(
-                        "Frame cap: " + when {
-                            uncapped -> "Uncapped · up to ${FrameStability.MAX_CAP} FPS"
-                            hasPanel -> "${panelHz} FPS · your screen's rate"
-                            else -> "your screen's rate"
-                        } + when {
-                            uncapped -> ""
-                            pacingId == "sync" -> " · Match display"
-                            else -> " · Peak FPS"
+                        "Frame rate: " + when {
+                            uncapped -> "Uncapped, up to ${FrameStability.MAX_CAP} FPS · vsync off"
+                            hasPanel -> "$panelHz FPS, your screen's rate · " +
+                                if (pacingId == "sync") "vsync on" else "vsync off"
+                            else -> "your screen's rate · " +
+                                if (pacingId == "sync") "vsync on" else "vsync off"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "By default the cap is your display's own refresh rate" +
-                            (if (hasPanel) " — $panelHz FPS here" else "") +
-                            " — never a fraction of it. Peak FPS leaves vsync off for the snappiest touch " +
-                            "response; Match display vsyncs for the coolest, tear-free run. Uncapped removes the " +
-                            "ceiling entirely: the game renders as fast as this phone can, so the FPS counter can " +
-                            "go above the refresh rate. That is how you find out how much headroom you have — " +
-                            "and it costs heat and battery, so it is off unless you choose it.",
+                        "Peak FPS keeps the cap at your display's refresh rate with vsync off for the " +
+                            "snappiest touch response" + (if (hasPanel) " ($panelHz here)" else "") +
+                            ". Match display adds vsync for the coolest, tear-free run. Uncapped removes " +
+                            "the ceiling entirely, so the counter can read above the refresh rate — that is " +
+                            "how you find out how much headroom the phone has, and it costs heat and battery.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1073,43 +1074,39 @@ fun SettingsScreen(
             }
         }
 
-        // ── Performance check: why the number is what it is ──
+        // ── Performance: why the number is what it is, and what the phone measured ──
+        // One section, two cards. Two neighbouring headers ("Performance Check" and
+        // "Performance Feedback") made the same subject look like two features, and the
+        // max-speed action read like a floating advert under a list of problems — it is
+        // the answer to a finding, so it lives inside the finding card.
         item {
-            SectionHeader("Performance Check")
+            SectionHeader("Performance")
         }
 
         item {
-            // Same refresh as the report below — one read of the profile feeds both.
+            // One read of the profile feeds both cards and the diagnosis, so they can never
+            // disagree about what was measured.
             LaunchedEffect(state.selectedInstanceId) { onRefreshPerformanceFeedback() }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PerformanceCheckCard(findings = performanceCheck)
-                // Offered when the diagnosis asks for it, and on a low-tier profile that is
-                // still rendering more than the preset — a potato phone should not have to
-                // measure a bad session first to find the one lever that matters.
-                val lowTier = state.optimizationPlan?.tier?.name in setOf("POTATO", "LOW")
-                val stillHeavy = (activeInstance?.settings?.resolutionScalePercent ?: 100) >
-                    SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0).scalePercent
-                val offer = performanceCheck.any { it.title.startsWith("Max speed mode") } ||
-                    (lowTier && stillHeavy)
-                if (offer) {
-                    Button(onClick = onApplyMaxSpeedPreset, modifier = Modifier.fillMaxWidth()) {
-                        Text("Apply max speed mode")
-                    }
-                    Text(
-                        "Sets the render scale to ${SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0).scalePercent}% " +
-                            "and the render distance to ${SpeedPreset.RENDER_DISTANCE} chunks for this profile. " +
-                            "The FPS cap stays at your screen's rate, and what the phone actually holds is " +
-                            "measured after you play — not assumed here.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            val preset = SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0)
+            val lowTier = state.optimizationPlan?.tier?.name in setOf("POTATO", "LOW")
+            val stillHeavy = (activeInstance?.settings?.resolutionScalePercent ?: 100) > preset.scalePercent
+            val offerMaxSpeed = maxSpeedUndoAvailable ||
+                performanceCheck.any { it.title.startsWith("Max speed mode") } ||
+                (lowTier && stillHeavy)
+            PerformanceCheckCard(
+                findings = performanceCheck,
+                maxSpeedOffer = if (offerMaxSpeed) {
+                    MaxSpeedOffer(
+                        scalePercent = preset.scalePercent,
+                        renderDistance = preset.renderDistance,
+                        canUndo = maxSpeedUndoAvailable
                     )
-                }
-            }
-        }
-
-        // ── Performance feedback: the numbers the phone already measured ──
-        item {
-            SectionHeader("Performance Feedback")
+                } else {
+                    null
+                },
+                onApplyMaxSpeed = onApplyMaxSpeedPreset,
+                onUndoMaxSpeed = onUndoMaxSpeedPreset
+            )
         }
 
         item {
