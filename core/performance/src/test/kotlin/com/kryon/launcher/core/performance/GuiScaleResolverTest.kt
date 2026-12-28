@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.performance
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,6 +83,57 @@ class GuiScaleSurfaceTest {
         val plan = GuiScaleResolver.plan(1080, 2400, 100)
         assertEquals(100, plan.surfacePercent)
         assertEquals(3, plan.guiScale)
+    }
+
+    @Test
+    fun `a 720p phone at 60 percent runs at 50 so the inventory stays panel-sized`() {
+        // 720 x 1600 panel: Minecraft's own rule gives GUI 2 across 360 units. A 60 %
+        // surface (432 px) can only host GUI 1, i.e. 432 units — a fifth smaller, which
+        // is the reported "inventory is tiny in potato mode". 50 % is exactly 360 units
+        // at GUI 1: the interface is the panel's size and there are 28 % fewer pixels.
+        val plan = GuiScaleResolver.plan(720, 1600, 60)
+        assertEquals(50, plan.surfacePercent)
+        assertEquals(1, plan.guiScale)
+        assertEquals(360, plan.guiUnits)
+        assertEquals(360, plan.nativeUnits)
+        assertTrue(plan.loweredForInterface)
+        assertFalse(plan.raisedForInterface)
+        // ...and the scale really is stable inside that surface.
+        assertEquals(1, GuiScaleResolver.resolveForSurface(1, 360, 800))
+    }
+
+    @Test
+    fun `compact interface keeps the profile scale and accepts the smaller GUI`() {
+        val plan = GuiScaleResolver.plan(720, 1600, 60, GuiScaleResolver.AUTO, preferCompact = true)
+        assertEquals(60, plan.surfacePercent)
+        assertEquals(1, plan.guiScale)
+        assertEquals(432, plan.guiUnits)
+        // The trade in one line: 72 units of interface lost, 28 % of the pixels saved.
+        assertTrue(plan.guiUnits > plan.nativeUnits)
+    }
+
+    @Test
+    fun `a 720p phone above 89 percent gets GUI 2 and keeps its pixels`() {
+        val sharp = GuiScaleResolver.plan(720, 1600, 100)
+        assertEquals(100, sharp.surfacePercent)
+        assertEquals(2, sharp.guiScale)
+        assertEquals(360, sharp.guiUnits)
+
+        // 90 % is the last scale that can host GUI 2 (needs 640 px).
+        val ninety = GuiScaleResolver.plan(720, 1600, 90)
+        assertEquals(90, ninety.surfacePercent)
+        assertEquals(2, ninety.guiScale)
+        assertTrue(ninety.guiUnits <= ninety.nativeUnits)
+    }
+
+    @Test
+    fun `an explicit size reports the scale it had to pay for`() {
+        // GUI 2 needs a 640-px-wide window; on a 720 phone that is 89 % of the panel.
+        val plan = GuiScaleResolver.plan(720, 1600, 60, 2, preferCompact = false)
+        assertEquals(89, plan.surfacePercent)
+        assertEquals(2, plan.guiScale)
+        assertEquals(60, plan.profilePercent)
+        assertTrue(plan.raisedForInterface)
     }
 
     @Test

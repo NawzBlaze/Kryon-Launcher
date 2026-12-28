@@ -162,3 +162,63 @@ Each DRS step resized the render surface and Minecraft derives its GUI scale fro
 surface, so inventories and menus changed size mid-session, and every resize cost frames. The
 per-session render-scale slider plus the detail profile in §2 are the levers; re-enabling DRS
 would trade a visible interface bug for a few recovered milliseconds.
+
+## 9. The interface is not free: why "60% scale" made the inventory small
+
+Reported after the §1–§8 work: "in potato mode the inventory is very small". It is the same
+subject as this whole document — render scale — but the cost lands on the interface, not on
+the world.
+
+Minecraft draws its GUI at an **integer** scale, chosen from the window it renders into, and
+Kryon hands it a scaled surface. So the interface size is a property of the render scale:
+
+| Phone (panel) | Panel's own GUI | 35 % | 50 % | 55 % | 60 % | 65 % | 89 % | 100 % |
+|---|---|---|---|---|---|---|---|---|
+| 720 x 1600 | GUI 2, 360 units | GUI 1, 252 units | **GUI 1, 360** | GUI 1, 396 | GUI 1, 432 | GUI 1, 468 | GUI 2, 320 | GUI 2, 360 |
+| 1080 x 2400 | GUI 3, 360 units | GUI 1, 378 | GUI 1, 540 | GUI 1, 594 | GUI 2, 324 | GUI 2, 351 | GUI 4* | GUI 3, 360 |
+
+"Units across the screen" is the size meter: **fewer units means bigger buttons**. The
+panel's own number (360 on both phones) is the reference. On the 720-pixel phone a 60 %
+surface shows 432 units — a fifth smaller than the panel, which is exactly the "tiny
+inventory"; at 50 % it shows 360, the panel's size, with **28 % fewer pixels to fill**.
+
+`GuiScaleResolver.plan` therefore no longer accepts a coarser interface than the panel's:
+
+1. Walk **down** from the profile's slider to the first render scale whose GUI is at least
+   the panel's size. On a 720p phone, 60 % → 50 %: the interface is fixed *and* the frame
+   budget improves.
+2. Only if no scale at or below the profile can host it, walk **up** (1080p @ 50 % — GUI 2
+   needs a 640-px window, i.e. 60 %). `GuiPlan.raisedForInterface` says when this happened.
+3. The panel's density is the reference, never a percentage of it: the old rule allowed the
+   GUI to be 30 % coarser ("within 1.3x") and every profile between those two points took
+   the whole allowance.
+
+### The dead zone, stated plainly
+
+On a 720-pixel-wide panel, Minecraft can only draw GUI 1 below a 640-px window and GUI 2 at
+or above it. **Any slider value between 51 % and 88 % cannot show a panel-sized interface**,
+so those values now run at 50 % (GUI 1, panel size) unless the slider is at 89 % or more
+(GUI 2, 320 units — 11 % *bigger* than the panel). This is not a rounding choice; there is
+no integer GUI scale in that range. Pick ≤ 50 % for "interface correct, cheapest picture",
+or ≥ 89 % for "sharp picture, GUI 2".
+
+### The one escape hatch: "Compact" interface
+
+`InstanceSettings.compactInterface` (Settings → Inventory / GUI Scale → **Compact**) keeps
+the profile's render scale exactly and accepts whatever GUI Minecraft can manage there —
+the old behaviour, 432 units instead of 360 on the 720p phone, 28 % more pixels' worth of
+frames. It is a switch with the cost written next to it, not a hidden default.
+
+### Per-tier result with the readable default
+
+| Tier (slider) | 720 x 1600 runs at | 1080 x 2400 runs at |
+|---|---|---|
+| POTATO (50 %) | 50 %, GUI 1, 360 units | 60 %, GUI 2, 324 units (raised) |
+| LOW (55 %) | 50 %, GUI 1, 360 units | 60 %, GUI 2, 324 units (raised) |
+| BALANCED (65 %) | 50 %, GUI 1, 360 units | 65 %, GUI 2, 351 units |
+| HIGH (100 %) | 100 %, GUI 2, 360 units | 100 %, GUI 3, 360 units |
+
+The quality ladder (§8) still steps scale in ±8-point moves; when a step lands inside the
+dead zone the launch uses the interface-safe scale instead, so the ladder's own file can
+read 58 % while the session runs at 50 %. The measurement is taken at the real scale, so the
+ladder's verdict is about the session that actually ran.

@@ -1346,16 +1346,52 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val clamped = guiScale.coerceIn(0, 4)
-                val updated = current.copy(settings = current.settings.copy(guiScale = clamped))
+                // Any explicit size, or Auto, means "readable interface": picking a size
+                // is the opposite of asking for a smaller one.
+                val updated = current.copy(
+                    settings = current.settings.copy(guiScale = clamped, compactInterface = false)
+                )
                 app.instanceManager.saveInstance(updated)
                 applyInstanceOptions(updated)
                 _uiState.update {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
                         statusBanner = if (clamped == 0) {
-                            "Inventory scale: Auto (Minecraft decides)"
+                            "Interface: panel size — Minecraft's own scale for this screen"
                         } else {
-                            "Inventory scale: GUI $clamped"
+                            "Interface: GUI $clamped"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * "Max FPS" interface: keep the profile's render scale exactly and accept whatever
+     * GUI size Minecraft's own clamp allows in that surface.
+     *
+     * On a 720x1600 phone at 60% that is a 432-unit-wide interface against the panel's
+     * 360 — a fifth smaller, which is the reported small inventory — but it is 28% fewer
+     * pixels to fill than the readable plan's 50%. The trade is the player's to make, so
+     * it is a switch with the cost written next to it rather than a hidden default.
+     */
+    fun updateInstanceCompactInterface(compact: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(
+                    settings = current.settings.copy(compactInterface = compact)
+                )
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (compact) {
+                            "Interface: compact — smaller inventory, most frames"
+                        } else {
+                            "Interface: panel size — readable inventory at the profile's scale"
                         }
                     )
                 }
@@ -1560,7 +1596,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 metrics.widthPixels,
                 metrics.heightPixels,
                 settings.resolutionScalePercent,
-                scale
+                scale,
+                settings.compactInterface
             )
             put("guiScale", guiPlan.guiScale.toString())
             // No banner for the interface raise. The plan already reports this scale
@@ -2894,7 +2931,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             metrics.widthPixels,
             metrics.heightPixels,
             settings.resolutionScalePercent,
-            settings.guiScale
+            settings.guiScale,
+            settings.compactInterface
         ).surfacePercent
         // A modded profile needs a bigger heap than a vanilla one — and the vanilla
         // number is what the tier planner produced. Without this, a content mod added
@@ -3492,7 +3530,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         app.resources.displayMetrics.widthPixels,
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
-                        active.settings.guiScale
+                        active.settings.guiScale,
+                        active.settings.compactInterface
                     ).surfacePercent,
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,

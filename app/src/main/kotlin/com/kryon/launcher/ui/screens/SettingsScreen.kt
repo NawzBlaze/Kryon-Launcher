@@ -105,6 +105,7 @@ fun SettingsScreen(
     onSelectRenderer: (RendererBackend) -> Unit = {},
     onUpdateSfpew: (Boolean) -> Unit = {},
     onUpdateGuiScale: (Int) -> Unit,
+    onSetCompactInterface: (Boolean) -> Unit = {},
     onUpdateRenderDistance: (Int) -> Unit,
     onApplyShaderFpsPreset: () -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
@@ -920,19 +921,46 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    val guiChoice = activeInstance?.settings?.guiScale ?: 0
+                    val compactInterface = activeInstance?.settings?.compactInterface ?: false
                     Text(
-                        "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto (matches your screen)" else "GUI $it — render scale rises to fit it" }}",
+                        text = when {
+                            guiChoice != 0 -> "Inventory / GUI Scale: GUI $guiChoice"
+                            compactInterface -> "Inventory / GUI Scale: Compact (largest, cheapest picture)"
+                            else -> "Inventory / GUI Scale: Auto — your screen's own size"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "Resizes inventories and menus. Auto keeps Minecraft's own choice for your screen; pick a fixed size if the inventory is too small on tablets or too big on phones.",
+                        // The reason the inventory used to come out tiny, in the one place
+                        // a player would look for the fix. Minecraft clamps its GUI scale to
+                        // the window it draws into, and Kryon draws into a reduced surface:
+                        // at 60% on a 720-wide phone the game can only manage a 432-unit
+                        // interface against the panel's 360, which is the "small inventory".
+                        "Minecraft sizes its interface from the window it draws into, and Kryon " +
+                            "draws into a smaller surface for frame rate — so a low render scale can " +
+                            "come out with a visibly smaller inventory. Auto picks the render scale " +
+                            "that keeps the interface at your screen's own size (on a 720x1600 phone " +
+                            "that is 50%, not 60% — fewer pixels, same inventory). Compact keeps the " +
+                            "slider exactly and accepts the smaller interface for the most frames. A " +
+                            "fixed size always gets its size, raising the render scale if it has to.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "Auto", 1 to "Small", 2 to "Normal", 3 to "Large", 4 to "Huge").forEach { (value, label) ->
-                            if ((activeInstance?.settings?.guiScale ?: 0) == value) {
+                        if (guiChoice == 0 && !compactInterface) {
+                            Button(onClick = { onUpdateGuiScale(0) }) { Text("Auto") }
+                        } else {
+                            OutlinedButton(onClick = { onUpdateGuiScale(0) }) { Text("Auto") }
+                        }
+                        if (compactInterface) {
+                            Button(onClick = { onSetCompactInterface(true) }) { Text("Compact") }
+                        } else {
+                            OutlinedButton(onClick = { onSetCompactInterface(true) }) { Text("Compact") }
+                        }
+                        listOf(1 to "Small", 2 to "Normal", 3 to "Large", 4 to "Huge").forEach { (value, label) ->
+                            if (guiChoice == value) {
                                 Button(onClick = { onUpdateGuiScale(value) }) { Text(label) }
                             } else {
                                 OutlinedButton(onClick = { onUpdateGuiScale(value) }) { Text(label) }

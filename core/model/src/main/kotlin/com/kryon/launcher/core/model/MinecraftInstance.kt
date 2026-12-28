@@ -45,11 +45,26 @@ data class InstanceSettings(
      */
     val potatoBoostAutoInstall: Boolean = true,
     /**
-     * Minecraft GUI scale controlling inventory/menu size: 0 = keep Minecraft's own
-     * (auto) choice, 1-4 = fixed scale. Essential on tablets and tall phones where
-     * the default inventory is too small or too large.
+     * Minecraft GUI scale controlling inventory/menu size: 0 = let Kryon pick the size
+     * that matches the panel (see [compactInterface]), 1-4 = fixed scale. Essential on
+     * tablets and tall phones where the default inventory is too small or too large.
      */
     val guiScale: Int = 0,
+    /**
+     * Only meaningful while [guiScale] is 0 (auto).
+     *
+     * false (default): the interface is never drawn smaller than it would be on the full
+     * panel. Minecraft clamps its GUI scale to the window it is given, and Kryon renders
+     * into a reduced surface, so on a 720x1600 phone a 60 % profile could only manage
+     * GUI 1 over a 432-unit-wide interface — a fifth smaller than the panel's own 360
+     * units, the reported "inventory is tiny in potato mode". Kryon therefore picks the
+     * render scale that keeps the interface at panel size, which on that phone is 50 %
+     * (fewer pixels than the profile asked for, so it is not an FPS cost).
+     *
+     * true: keep the profile's render scale exactly and accept the smaller interface —
+     * the "max FPS" choice.
+     */
+    val compactInterface: Boolean = false,
     /**
      * Pre-launch: set allowCommands=1 in this profile's worlds so the quick
      * menu's game-mode switcher works (level.dat is only read at world load).
