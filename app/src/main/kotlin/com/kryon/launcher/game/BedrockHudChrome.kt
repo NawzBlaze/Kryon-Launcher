@@ -883,23 +883,14 @@ fun BoxScope.BedrockTopBar(
 }
 
 /**
- * Run a chat command through the game's own chat screen: '/' opens chat
- * pre-filled with the slash, the characters follow, Enter sends it.
+ * Runs a chat command through the game's own chat screen: `/` opens chat with the slash,
+ * the characters follow, Enter sends it. If cheats are off, the game reports it in chat.
  *
- * This replaces the old F3+F4 synthetic hold — Minecraft gates that combo on
- * raw GLFW key state, which synthetic events never update, so the button
- * silently did nothing. The chat path uses the same injection the on-screen
- * keyboard already uses, and if cheats are off the game shows its own error
- * in chat instead of silence.
- *
- * Two field-proven constraints:
- *  - [scope] MUST outlive this menu. A scope remembered inside the menu is
- *    cancelled the instant the menu dismisses — and every action dismisses
- *    first — so the command died before its first delay (field report:
- *    "game mode switch work ni kar raha"). Callers pass a scope from the
- *    HUD composition, which lives as long as the game session.
- *  - Timing is generous: potato phones render the chat screen at 12-20 FPS,
- *    so a 300 ms wait swallowed the first characters on slow devices.
+ * - [scope] must outlive the menu: every action dismisses the menu first, so a scope owned
+ *   by the menu is cancelled before the first delay. Callers pass a scope from the HUD
+ *   composition, which lives as long as the session.
+ * - Waits are generous on purpose: a weak phone draws the chat screen at 12-20 FPS and a
+ *   short delay drops the first characters.
  */
 private fun runChatCommand(hostBridgeLoaded: Boolean, scope: CoroutineScope, command: String) {
     if (!hostBridgeLoaded) return
@@ -1292,28 +1283,13 @@ private fun QuickGridTile(
 }
 
 /**
- * HUD editor — a collapsible top sheet.
- *
- * Layering rule (the old "layers sucking" bug): this panel is composed
- * AFTER the controls overlay in GameActivity, so it stacks naturally on
- * top with no zIndex hack, and it is docked at the top with a capped
- * height. The joystick, action cluster and hotbar stay visible below it
- * and remain draggable in edit mode — the panel never covers them.
- * Collapsing leaves only the header bar, so dragging is unobstructed.
- */
-/**
  * The first minute of a world, said once and then gone.
  *
- * Why it exists: the 30–90 s after entering a world are chunk generation, shader
- * compilation and JIT warmup, so the frame rate is at its worst exactly when the
- * player forms their first impression. A short, calm note turns "this launcher is
- * slow" into "the world is still being built" — and it removes itself, so it never
- * becomes HUD clutter.
- *
- * Said in four words and one line, with a hairline that fills as the world settles:
- * no countdown, no apology, no instructions ("tap to hide" was the cheap part — the
- * ✕ does that job without asking for attention). Deliberately no FPS claim: this says
- * the game is busy, not how fast it will run.
+ * The 30-90 s after a world loads are chunk generation, shader compilation and JIT
+ * warmup, which is when the frame rate is at its worst. One calm note with a hairline that
+ * fills as the world settles, dismissed by its own close button, and removed on its own
+ * after [SETTLE_NOTICE_MS]. It states no frame rate: it says the game is busy, not how fast
+ * it will run.
  */
 @Composable
 fun BoxScope.WorldSettleNotice(

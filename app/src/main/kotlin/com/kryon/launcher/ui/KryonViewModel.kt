@@ -1476,19 +1476,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private data class Pacing(val mode: String, val cap: Int, val panelHz: Int)
 
     /**
-     * Decide the cadence for one launch.
+     * Decides the cadence for one launch.
      *
-     * The cap is **the panel's own rate** (60/90/120…), never a fraction of it: the
-     * launcher used to halve the cadence after a session that measured short, which
-     * silently locked a 120 Hz phone to 60 FPS for good (see
-     * [FrameStability.recommendCap]). What is measured still gets recorded and shown;
-     * it just no longer rewrites the ceiling.
+     * The cap is the panel's own rate, never a fraction of it (see
+     * [FrameStability.recommendCap]); what a session measured is recorded and displayed
+     * but does not rewrite the ceiling.
      *
-     * The panel rate itself is taken as the largest of the two sources, because they
-     * disagree in the field: the device probe often sees 60 (taken before the window
-     * asked for a fast mode, and on some OEMs `supportedModes` only lists the current
-     * one) while the session — which requested the fastest mode and then measured —
-     * wrote 120 into `session_perf.txt`.
+     * The panel rate is the larger of the device probe and the session record, because the
+     * two disagree: the probe often reads 60 (taken before the window asked for a fast mode,
+     * and some OEMs list only the current mode) while a session that requested the fastest
+     * mode and measured wrote its real rate into `session_perf.txt`.
      */
     private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pacing {
         val session = FrameStability.parseRecord(
@@ -2560,28 +2557,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Install the hard dependencies that installed mods declare in their own
-     * `fabric.mod.json`.
+     * Delays between attempts at an automatic dependency download: 0 ms, ~1 s, ~2.4 s.
      *
-     * Field crash (2026-12-25, Minecraft 1.20.1): MoreCulling was installed by
-     * FPS Boost, cloth-config was not, and Fabric Loader aborted with exit code
-     * 1 before the window was created — a crash the user cannot read and the
-     * launcher never prevented. The jar is the source of truth here, so this
-     * reads metadata straight out of the jars and installs what is missing.
-     *
-     * @return the mod ids still missing afterwards (empty when the stack is
-     *   complete or nothing could be read).
-     */
-    /**
-     * How many times an automatic dependency download is attempted, and how long
-     * to wait before each retry.
-     *
-     * The Play flow gets exactly one chance at installing a missing dependency,
-     * and a phone on mobile data drops a request far more often than the desktop
-     * numbers Modrinth publishes assume (timeouts, 429s, a Wi-Fi/cellular handoff
-     * mid-download). One attempt turned every one of those into a permanent
-     * "fabric-api could not be installed" until the user pressed Play again, so
-     * the attempt is cheap and the retry is free: 0 ms, ~1 s, ~2.4 s.
+     * The Play flow installs a missing dependency once; a phone on mobile data drops
+     * requests far more often than the desktop figures assume (timeouts, 429s, a
+     * Wi-Fi/cellular handoff mid-download), and one attempt turns each of those into a
+     * permanent "could not be installed" until the user presses Play again.
      */
     private val dependencyInstallBackoffMs = listOf(0L, 900L, 2_400L)
 
@@ -3545,21 +3526,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
                     hasVoiceMod = hasVoiceMod,
-                    // DRS gate (v0.7.21): the SETTING is the only gate —
-                    // every tier gets it (field ask: "performance peak in all
-                    // modes, not just potato") and shader sessions explicitly
-                    // keep it (field ask: shaders kill even mid-end phones —
-                    // DRS borrows scale exactly when the shader pass blows the
-                    // budget, and hands it back when the scene calms). The
-                    // quality guard is unchanged: the slider (or the shader
-                    // render-scale cap, whichever is lower) stays the ceiling.
-                    // Dynamic resolution is OFF by design since 1.0.11.
-                    // Every step resized the render surface, and Minecraft
-                    // derives the GUI scale from that surface, so the
-                    // interface changed size mid-session ("inventory small at
-                    // the start, normal later") and each resize cost frames.
-                    // The session now holds one scale; the profile slider (or
-                    // its GUI-floor raise) is the FPS lever.
+                    // Dynamic resolution is off by design: every step resized the render
+                    // surface, and Minecraft derives its GUI scale from that surface, so
+                    // the interface changed size mid-session and each resize cost frames.
+                    // The session holds one scale; the profile slider (or the
+                    // interface-safe raise) is the FPS lever.
                     dynamicResolution = false,
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
                     // The cadence options.txt was paced to, so the surface can vote it

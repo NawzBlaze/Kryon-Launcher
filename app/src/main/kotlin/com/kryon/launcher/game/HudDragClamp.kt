@@ -3,11 +3,8 @@ package com.kryon.launcher.game
 /**
  * Keeps a draggable HUD panel inside the area it was given.
  *
- * I-36 in `docs/INTERFACE_AUDIT_2026-12.md`: the chat bar's drag handle accepted every
- * pixel of movement, so a long drag parked the bar (and with it the only text input in the
- * game) somewhere off-screen, with no way back except restarting the session. Clamping is
- * done on the *resulting position* rather than on the delta, so a drag that is already out
- * of bounds pulls the panel back instead of drifting further.
+ * The clamp works on the *resulting position*, not on the delta, so a panel that is already
+ * out of bounds is pulled back by the next drag instead of drifting further out.
  *
  * @param delta movement reported by the pointer this frame
  * @param position the panel's current offset along this axis

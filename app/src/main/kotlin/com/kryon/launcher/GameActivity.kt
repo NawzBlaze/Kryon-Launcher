@@ -1367,20 +1367,11 @@ class GameActivity : ComponentActivity() {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
 
-                // P1 Dynamic Resolution Scaling (field brief, biggest lever):
-                // the engine already exposes REAL rendered frames via
-                // CallbackBridge.getCurrentFps (the FPS chip and the
-                // auto-benchmark sample the same counter), so DRS reads it
-                // once a second — measured, zero native swap-hook changes.
-                // 30-sample EMA of frame time; down a 5% step when > 17.5 ms
-                // twice running, up when < 13 ms four times running; range
-                // [50%, user's pinned scale]. The session always STARTS at
-                // the pinned ceiling — resuming a low persisted scale used
-                // to make players wait a minute before FPS recovered, and
-                // DRS pulls down within seconds if the scene needs it.
-                // Surface size is derived ONLY from the view's own measured
-                // width/height, so the buffer aspect always matches the
-                // on-screen view exactly: no side borders, ever.
+                // Sets the surface to `percent` of the view's own measured size, so the
+                // buffer aspect always matches the view on screen (no side borders).
+                // Dynamic resolution is normally pinned off (see PendingLaunchConfig);
+                // when it is enabled, frame time comes from CallbackBridge.getCurrentFps —
+                // the same counter the FPS chip and the benchmark read.
                 fun applySurfaceScale(view: SurfaceView, percent: Int) {
                     val physW = view.width.coerceAtLeast(1)
                     val physH = view.height.coerceAtLeast(1)
@@ -1897,28 +1888,12 @@ class GameActivity : ComponentActivity() {
                         )
                     }
 
-                    // The touch HUD is ALWAYS on screen while controls are enabled.
-                    // Grab state used to decide whether it existed at all, so one
-                    // dropped grab callback (or a game that never reports grab)
-                    // erased the joystick and every button mid-session — and a tap
-                    // that opened a GUI erased them under the player's thumb.
-                    // It now decides interactivity only: while a GUI owns the
-                    // screen the controls stay visible but let taps pass through.
-                    // Debounced: a one-frame grab wobble must not tear down a
-                    // half-finished joystick drag (that is the "button chhodte hi
-                    // ruk jata hai" glitch — the gesture coroutine is keyed on this
-                    // flag, so flipping it cancels the press and releases the key
-                    // under the player's thumb).
-                    // Gameplay controls exist only in a world (see bridgeSilentFallback
-                    // for the safety net). Latched, so a dropped grab callback can
-                    // never erase the HUD mid-session.
-                    // Controls exist in a world, not on a title screen:
-                    // - worldJoined: the game's own log said a world is playable;
-                    // - grabEverReported: the engine grabbed the pointer, which is the
-                    //   old signal — kept so a version whose log we cannot read still
-                    //   gets a HUD, and because a dropped callback must not take the
-                    //   controls away mid-session;
-                    // - bridgeSilentFallback / editMode / preview are the safety nets.
+                    // Controls exist in a world, not on a title screen, and the HUD is
+                    // always drawn while they are enabled — grab state decides
+                    // interactivity only, so a dropped callback cannot erase the HUD
+                    // mid-session. Inputs: worldJoined (the log said a world is
+                    // playable), grabEverReported (latched, for versions whose log we
+                    // cannot read), and the fallbacks below.
                     val controlsInWorld = worldJoined || grabEverReported || editMode ||
                         isPreviewOnly || bridgeSilentFallback
                     val guiOpenNow = grabEverReported && !isGrabbed && !editMode
