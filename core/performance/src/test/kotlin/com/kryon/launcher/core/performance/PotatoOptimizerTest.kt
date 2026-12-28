@@ -115,8 +115,8 @@ class PotatoOptimizerTest {
         assertEquals(512, plan.recommendedMaxMemoryMb)
         assertTrue(plan.jvmArgs.contains("-Xmx512M"))
         assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
-        // Potato is the weakest-device preset: 50% (below Low's 55%).
-        assertEquals(50, plan.resolutionScalePercent)
+        // Potato is the weakest-device preset: 40% (below Low's 45%).
+        assertEquals(40, plan.resolutionScalePercent)
         // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
         assertEquals(260, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
@@ -175,7 +175,7 @@ class PotatoOptimizerTest {
         val plan = PotatoOptimizer.buildPlan(entryPhone, instanceVersion = "1.21.1")
 
         assertEquals(PerformanceTier.LOW, plan.tier)
-        assertEquals(55, plan.resolutionScalePercent)
+        assertEquals(45, plan.resolutionScalePercent)
         // 1.21 floor (1400 MB) on 64-bit → G1 (Serial young GCs copy the whole
         // eden: the 1-2 s walking freeze the field reported on this class).
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
@@ -324,7 +324,7 @@ class PotatoOptimizerTest {
         assertEquals(35, plan.drsFloorPercent)
         // The floor is a DRS property, not a resolution change: the pinned
         // starting scale stays the tier default.
-        assertEquals(55, plan.resolutionScalePercent)
+        assertEquals(45, plan.resolutionScalePercent)
     }
 
     @Test
@@ -392,8 +392,8 @@ class PotatoOptimizerTest {
         // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
         // emulation is what made Potato bench below expectations on mid-range SoCs.
         assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
-        // Potato pins 50% — monotonic below Low (55%).
-        assertEquals(50, potatoPlan.resolutionScalePercent)
+        // Potato pins 40% — monotonic below Low (45%).
+        assertEquals(40, potatoPlan.resolutionScalePercent)
         assertEquals(260, potatoPlan.targetFpsCap)
 
         val highPlan = PotatoOptimizer.buildPlanForTier(midPhone, PerformanceTier.HIGH, ModLoader.FABRIC)

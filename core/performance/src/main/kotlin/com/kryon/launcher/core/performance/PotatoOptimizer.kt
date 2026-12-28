@@ -161,7 +161,10 @@ object PotatoOptimizer {
                 device.totalRamMb <= 2048 -> 512
                 else -> 768
             }
-            PerformanceTier.LOW -> 1024
+            // 4 GB+ LOW phones get 1536 MB: at 1024 MB Sodium/modded 1.21 worlds
+            // young-GC thrash (constant 20-50 ms pauses read as low FPS). The live
+            // free-RAM budget below still clamps this on busy devices.
+            PerformanceTier.LOW -> if (device.totalRamMb >= 4096) 1536 else 1024
             PerformanceTier.BALANCED -> if (device.totalRamMb >= 5500) 2048 else 1536
             PerformanceTier.HIGH -> 2560
         }
@@ -277,15 +280,17 @@ object PotatoOptimizer {
 
         val resolutionScale = when (tier) {
             // Tiers must be monotonic: Potato is the weakest-device preset and
-            // needs the most fill-rate headroom, so it pins 50% (DRS floor for
-            // this ceiling is 40%). The earlier 75% Potato sat ABOVE Low's 55%,
-            // so picking "Low" made games slower than "Potato" — field report.
-            // Texture readability comes from mipmaps, not from the raw scale.
-            PerformanceTier.POTATO -> 50
-            PerformanceTier.LOW -> 55
-            // 65% renders ~720p on 1080p phones, giving mid-end mobile GPUs much higher FPS
+            // needs the most fill-rate headroom. Field target (V2031-class, 6 GB,
+            // LOW tier) measured 30-55 FPS at 55%: the old 55% left no headroom
+            // for terrain spikes and DRS was disabled, so the surface never
+            // borrowed pixels back. 45% starting scale + live DRS (floor 35%)
+            // is what actually holds the panel rate; texture readability comes
+            // from mipmaps, not from the raw scale.
+            PerformanceTier.POTATO -> 40
+            PerformanceTier.LOW -> 45
+            // 60% renders ~648p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.
-            PerformanceTier.BALANCED -> 65
+            PerformanceTier.BALANCED -> 60
             PerformanceTier.HIGH -> 100
         }
 
@@ -377,7 +382,7 @@ object PotatoOptimizer {
             // quality-first rule still holds: DRS only binds under proven load, and
             // resolution is the first rung of the ladder.
             drsFloorPercent = socTuning?.drsFloorPercent
-                ?: if (tier == PerformanceTier.POTATO) 35 else null
+                ?: if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) 35 else null
         )
     }
 

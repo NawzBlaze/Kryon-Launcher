@@ -26,7 +26,9 @@ object MobileGluesConfig {
             "enableExtComputeShader" to 0,
             "enableExtDirectStateAccess" to 0,
             // In MB.
-            "maxGlslCacheSize" to 32,
+            // 64 MB (was 32): the cache evicted live shaders mid-session on
+            // 1.21.x, recompile hitches read as FPS drops in new terrain.
+            "maxGlslCacheSize" to 64,
             "angleDepthClearFixMode" to 0,
             "customGLVersion" to 0,
             // FSR1 stays off. In this MobileGlues build it upscales to 1.3x or more of the

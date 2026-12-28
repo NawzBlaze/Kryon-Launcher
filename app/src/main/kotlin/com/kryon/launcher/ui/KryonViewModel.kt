@@ -1517,6 +1517,35 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     /** Panel refresh rate, or 60 when the probe has not reported one yet. */
     private fun panelHzOr(): Int = _uiState.value.deviceProfile?.refreshRateHz?.coerceIn(30, 240) ?: 60
 
+    /**
+     * Whether the render surface must stay at the profile's exact scale
+     * instead of being raised to keep the interface panel-sized
+     * (GuiScaleResolver). On POTATO/LOW (and <=4.2 GB) devices the raise was
+     * the FPS killer: a 55% profile on a 720x1600 panel became a ~67%
+     * surface just to host GUI 3, and with DRS off the session lived there
+     * permanently at 30-55 FPS. Weak tiers + live DRS take the compact plan:
+     * the slider scale is the truth, the interface takes what that window
+     * hosts. Strong devices keep the panel-matched interface.
+     */
+    private fun preferCompactInterface(
+        tier: PerformanceTier?,
+        totalRamMb: Int?,
+        settings: InstanceSettings
+    ): Boolean = settings.compactInterface ||
+        tier == PerformanceTier.POTATO ||
+        tier == PerformanceTier.LOW ||
+        (totalRamMb ?: 0) in 1..4200
+
+    /** Live DRS is enabled where it is needed most: weak tiers / small RAM. */
+    private fun dynamicResolutionEnabled(
+        tier: PerformanceTier?,
+        totalRamMb: Int?,
+        settings: InstanceSettings
+    ): Boolean = settings.dynamicResolution &&
+        (tier == PerformanceTier.POTATO ||
+            tier == PerformanceTier.LOW ||
+            (totalRamMb ?: 0) in 1..4200)
+
     private fun applyInstanceOptions(source: MinecraftInstance) {
         val sourceDir = app.instanceManager.instanceDir(source.id)
         val shadersActive = ShaderMobileTuner.hasActiveShaderPack(sourceDir)
@@ -1594,7 +1623,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 metrics.heightPixels,
                 settings.resolutionScalePercent,
                 scale,
-                settings.compactInterface
+                preferCompactInterface(
+                    _uiState.value.optimizationPlan?.tier,
+                    _uiState.value.deviceProfile?.totalRamMb,
+                    settings
+                )
             )
             put("guiScale", guiPlan.guiScale.toString())
             // No banner for the interface raise. The plan already reports this scale
@@ -2913,7 +2946,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             metrics.heightPixels,
             settings.resolutionScalePercent,
             settings.guiScale,
-            settings.compactInterface
+            preferCompactInterface(tier, device.totalRamMb, settings)
         ).surfacePercent
         // A modded profile needs a bigger heap than a vanilla one — and the vanilla
         // number is what the tier planner produced. Without this, a content mod added
@@ -3515,7 +3548,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
                         active.settings.guiScale,
-                        active.settings.compactInterface
+                        preferCompactInterface(
+                            state.optimizationPlan?.tier,
+                            freshDevice.totalRamMb,
+                            active.settings
+                        )
                     ).surfacePercent,
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,
@@ -3529,12 +3566,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
                     hasVoiceMod = hasVoiceMod,
-                    // Dynamic resolution is off by design: every step resized the render
-                    // surface, and Minecraft derives its GUI scale from that surface, so
-                    // the interface changed size mid-session and each resize cost frames.
-                    // The session holds one scale; the profile slider (or the
-                    // interface-safe raise) is the FPS lever.
-                    dynamicResolution = false,
+                    // Live DRS on weak tiers / small-RAM devices (the V2031 class):
+                    // the pinned scale is the ceiling, the controller borrows
+                    // down toward the SoC floor under proven load. Strong
+                    // devices keep the fixed surface (no mid-session resizes
+                    // for a GUI that was never going to change size anyway).
+                    dynamicResolution = dynamicResolutionEnabled(
+                        state.optimizationPlan?.tier,
+                        freshDevice.totalRamMb,
+                        active.settings
+                    ),
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
                     // The cadence options.txt was paced to, so the surface can vote it
                     // to SurfaceFlinger instead of voting the panel rate it cannot hold.

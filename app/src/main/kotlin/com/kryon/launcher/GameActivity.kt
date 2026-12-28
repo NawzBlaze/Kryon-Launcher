@@ -1462,7 +1462,13 @@ class GameActivity : ComponentActivity() {
                         // floor above.
                         routineFloorPercent = maxOf(drsFloor, drsCeiling - 20),
                         targetFrameMs = 1000.0 / panelHz,
-                        minStepIntervalMs = 2_500L
+                        minStepIntervalMs = 2_500L,
+                        // Samples arrive every ~500 ms; the legacy alpha (1/30)
+                        // meant a ~15 s EMA lag — a 30 FPS phone waited most of
+                        // half a minute at its pinned scale before the first
+                        // step down. 1/10 reacts in ~5 s of proven load; the
+                        // streak + cooldown gates still prevent resize storms.
+                        emaAlpha = 1f / 10f
                     )
                     // Start at the pinned ceiling every session: the previous
                     // resume-from-persisted behaviour started low and climbed
@@ -1487,7 +1493,7 @@ class GameActivity : ComponentActivity() {
                     // window where the frame rate is about to recover on its
                     // own (field report: 20 FPS on entry, 60-100 a few minutes
                     // later, with the scale left in the wrong place).
-                    delay(6_000)
+                    delay(3_000)
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
                     // Kryon 1.0 thermal governor: the DRS loop polls the
@@ -1527,7 +1533,7 @@ class GameActivity : ComponentActivity() {
                         // terrain-gen churn; after that the EMA is trustworthy.
                         // (Was 4, then 20 — every extra sample is a second of
                         // 15 FPS DRS should already be fixing.)
-                        if (++gameplaySamples <= 4) continue
+                        if (++gameplaySamples <= 2) continue
 
                         val thermalNewScale = runCatching {
                             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
