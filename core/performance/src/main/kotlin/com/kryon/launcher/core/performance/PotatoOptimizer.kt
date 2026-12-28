@@ -2,6 +2,7 @@ package com.kryon.launcher.core.performance
 
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.GpuVendor
+import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.OptimizationPlan
@@ -394,6 +395,55 @@ object PotatoOptimizer {
         val abiCeiling = if (device.is64Bit) 3584 else 700
         // Keep a usable minimum; the actual 32-bit cap remains lower than the 64-bit cap.
         return totalRamBudget.coerceIn(384, abiCeiling)
+    }
+
+    /**
+     * One-time retune for profiles saved by older builds.
+     *
+     * New profiles are created from the current tier plan, but an existing
+     * V2031-class profile can still carry the old defaults (55% scale, RD6,
+     * a 1024 MB LOW heap) long after the plan that produced them changed.
+     * Launch-time DRS and pacing help such a profile, but its stored ceiling
+     * remains the old, heavier one. This maps those stored values down/up to
+     * the current tier recommendations — never above them on the weak tiers —
+     * and normalizes the legacy 60/120 FPS-cap values (which every launch
+     * path already reads as "no numeric cap") to the 260 engine ceiling so
+     * the stored profile finally says what the launch actually does.
+     *
+     * The caller runs this once (a persisted pref flag), so a player who
+     * raises the slider afterwards is never fought by the launcher.
+     */
+    fun retuneLegacySettings(
+        settings: InstanceSettings,
+        tier: PerformanceTier,
+        recommendedScalePercent: Int,
+        recommendedHeapMb: Int,
+        recommendedRenderDistance: Int,
+        shadersActive: Boolean
+    ): InstanceSettings {
+        val normalizedCap = when (settings.targetFpsCap) {
+            60, 120 -> 260
+            else -> settings.targetFpsCap
+        }
+        if (tier == PerformanceTier.HIGH) {
+            return settings.copy(targetFpsCap = normalizedCap).sanitized()
+        }
+        // Shader sessions keep their own view-distance ceiling (the pack's
+        // profile carries the cost); outside shaders the tier distance wins.
+        val renderDistance = if (shadersActive) {
+            minOf(settings.renderDistance, 6)
+        } else {
+            minOf(settings.renderDistance, recommendedRenderDistance.coerceIn(2, 32))
+        }
+        return settings.copy(
+            maxMemoryMb = maxOf(settings.maxMemoryMb, recommendedHeapMb.coerceIn(384, 3584)),
+            resolutionScalePercent = minOf(
+                settings.resolutionScalePercent,
+                recommendedScalePercent.coerceIn(35, 100)
+            ),
+            targetFpsCap = normalizedCap,
+            renderDistance = renderDistance.coerceIn(2, 32)
+        ).sanitized()
     }
 
     fun buildJvmArgs(

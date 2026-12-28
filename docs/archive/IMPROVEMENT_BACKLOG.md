@@ -306,7 +306,11 @@ flags:
       becomes MC's render/tick thread; children inherit the mask).
       Kill-switch env contract `KRYON_BIGCORE=1` (read natively); uniform
       SoC / missing cpufreq sysfs = silent no-op. Plus
-      `THREAD_PRIORITY_DISPLAY` on the same thread.
+      `THREAD_PRIORITY_DISPLAY` on the same thread. Refined 2026-12-28:
+      the mask now takes cores above ⅔ of max frequency and never pins
+      fewer than three cores — inherited workers (GC/JIT/chunk) must not be
+      caged on 1–2 cores; most entry layouts are left unpinned for the
+      scheduler/ADPF instead.
 - [x] Re-diffed every renderer env (GL4ES/NG/MG/Zink incl. `MESA_GLSL_CACHE_DIR`
       and MG `config.json`) against ZL2 + Mojo — already at/above reference;
       no change needed. GameActivity loops audited: all delay-gated, no busy

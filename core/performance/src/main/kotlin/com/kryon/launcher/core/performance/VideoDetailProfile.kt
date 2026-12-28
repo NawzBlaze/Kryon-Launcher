@@ -46,6 +46,9 @@ object VideoDetailProfile {
     /** `syncChunkWrites` arrived in 1.14. */
     private const val SYNC_CHUNK_WRITES_SINCE = "1.14"
 
+    /** `prioritizeChunkUpdates` arrived in 1.16.2. */
+    private const val CHUNK_PRIORITY_SINCE = "1.16.2"
+
     /** `particles` uses 0..2 in every version this launcher supports. */
     private const val PARTICLES_ALL = "0"
     private const val PARTICLES_DECREASED = "1"
@@ -84,6 +87,7 @@ object VideoDetailProfile {
         val parsed = MinecraftVersion.parseOrNull(minecraftVersion)
         val modern = parsed?.usesModernVideoOptions ?: true
         val supportsSyncChunkWrites = MinecraftVersion.isAtLeast(minecraftVersion, SYNC_CHUNK_WRITES_SINCE)
+        val supportsChunkPriority = MinecraftVersion.isAtLeast(minecraftVersion, CHUNK_PRIORITY_SINCE)
         val lowVram = deviceTotalRamMb != null && deviceTotalRamMb < 3000
 
         fun graphics(fancy: Boolean): Pair<String, String> =
@@ -136,6 +140,17 @@ object VideoDetailProfile {
                     }
                     if (supportsSyncChunkWrites) put("syncChunkWrites", "false")
                 }
+            }
+            // Threaded chunk updates (0) on the frame-first qualities: chunk
+            // section rebuilds then build on worker threads instead of
+            // pre-empting the render loop while exploring (the classic
+            // walk-and-stutter). Same meshes, built off the frame path — a
+            // scheduling choice, not a detail cut. Re-asserted every launch
+            // like the other detail keys, because the creation-time tuner
+            // value is lost the moment the in-game video screen rewrites
+            // options.txt. QUALITY keeps the player's own setting.
+            if (supportsChunkPriority && quality != Quality.QUALITY) {
+                put("prioritizeChunkUpdates", "0")
             }
             if (modern && MinecraftVersion.isAtLeast(minecraftVersion, SPLIT_GRAPHICS_SINCE)) {
                 val fast = quality == Quality.PERFORMANCE

@@ -57,3 +57,52 @@ Potato preset** — not chase invisible frames above the panel.
    there; 1.21.x will target the best stable rate the heap allows.
 3. Watch the log line `Dynamic resolution: …` — steps should land within
    ~5 s of entering heavy terrain and hold, not oscillate.
+
+## Second pass (same day, peak-FPS audit)
+
+The first pass fixed launch-time behavior; the audit after it chased the
+remaining per-frame CPU costs and the profiles those fixes could not reach:
+
+- **Existing profiles are retuned once.** Profiles saved before the new
+  tier defaults keep their stored 55% scale / RD6 / small LOW heap forever,
+  because the plan only applies to new profiles and presets. A one-time
+  bootstrap migration now maps stored scale/RD down to the current tier
+  recommendations (and a too-small heap up to the plan), normalizes the
+  legacy 60/120 caps to 260, and latches a pref flag so a later manual
+  raise is never fought. Shader sessions keep the 6-chunk ceiling instead
+  of the bare-metal tier distance.
+- **Disabled mods no longer inflate the heap.** `planForInstance` counted
+  every jar in `mods/`, including `.jar.disabled` content mods, when
+  sizing the modded heap floor; `ModMemoryBudget` now ignores disabled
+  jars defensively too. On a 2 GB phone that phantom heap was pure LMK
+  risk.
+- **Shader tuner merges Sodium config instead of overwriting it.** The
+  shader path used to replace the whole `sodium-options.json` whenever it
+  lacked our signature flag, silently resetting the player's quality keys.
+  It now merges the mobile performance keys into the existing performance
+  object (the launch path's `SodiumMobileProfile` pass remains the final
+  word) and only seeds a file Sodium never initialized.
+- **Threaded chunk updates are re-asserted every launch.**
+  `prioritizeChunkUpdates:0` was written only when a profile was created;
+  the first in-game video-screen visit could flip it back to a
+  frame-blocking mode. `VideoDetailProfile` now writes it for the
+  Performance/Balanced qualities (1.16.2+, version-gated; Quality keeps
+  the player's choice).
+- **ADPF hint target follows the real cadence.** The PerformanceHint
+  session used a hard-coded 16 ms (60 Hz) target, so on 90/120 Hz panels a
+  healthy 8.3 ms frame read as "half budget used" and the scheduler
+  relaxed clocks. The target now follows the panel rate / explicit cap
+  and is updated in place when it changes. DRS likewise defends an
+  explicit lower cap instead of the unreachable panel budget.
+- **Big-core pin no longer cages workers on 1–2 cores.** The affinity mask
+  is inherited by every JVM thread (GC, JIT, chunk builders). The
+  threshold is now >⅔ of max frequency (mid clusters count as performance
+  silicon; most entry layouts end up unpinned for the scheduler/ADPF) and
+  a cluster of fewer than three cores is never pinned at all.
+
+Deliberately unchanged: PEAK pacing still caps at the panel rate. Raising
+the cap above the panel on a 60 Hz phone cannot raise the *visible* rate;
+it only renders frames the compositor drops, spending heat that later
+reads as throttling. Uncapped mode remains the way to measure rendered
+FPS above the panel, and on 90/120 Hz panels PEAK already targets the
+full visible rate.

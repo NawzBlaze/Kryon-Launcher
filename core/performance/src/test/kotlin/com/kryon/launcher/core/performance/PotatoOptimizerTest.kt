@@ -2,6 +2,7 @@ package com.kryon.launcher.core.performance
 
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.GpuVendor
+import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
@@ -939,6 +940,73 @@ class PotatoOptimizerTest {
         assertNull(
             PotatoOptimizer.buildPlanForTier(plain, PerformanceTier.BALANCED, ModLoader.FABRIC).drsFloorPercent
         )
+    }
+
+    @Test
+    fun `legacy retune brings an old LOW profile onto the current tier defaults`() {
+        // The profile shape older builds saved on a V2031-class phone: 55% scale,
+        // RD6, a 1024 MB heap and the legacy 60 "cap" that launch paths already
+        // read as uncapped. The one-time retune must land exactly on today's
+        // LOW recommendations without touching anything else.
+        val legacy = InstanceSettings(
+            maxMemoryMb = 1024,
+            resolutionScalePercent = 55,
+            targetFpsCap = 60,
+            renderDistance = 6
+        )
+        val retuned = PotatoOptimizer.retuneLegacySettings(
+            settings = legacy,
+            tier = PerformanceTier.LOW,
+            recommendedScalePercent = 45,
+            recommendedHeapMb = 1536,
+            recommendedRenderDistance = 4,
+            shadersActive = false
+        )
+        assertEquals(1536, retuned.maxMemoryMb)
+        assertEquals(45, retuned.resolutionScalePercent)
+        assertEquals(260, retuned.targetFpsCap)
+        assertEquals(4, retuned.renderDistance)
+        // Idempotent: a second pass changes nothing.
+        assertEquals(
+            retuned,
+            PotatoOptimizer.retuneLegacySettings(
+                retuned, PerformanceTier.LOW, 45, 1536, 4, shadersActive = false
+            )
+        )
+    }
+
+    @Test
+    fun `legacy retune respects shader distance and leaves HIGH profiles alone`() {
+        val legacy = InstanceSettings(
+            maxMemoryMb = 2560,
+            resolutionScalePercent = 100,
+            targetFpsCap = 120,
+            renderDistance = 12
+        )
+        // Under shaders the view distance keeps the pack ceiling (6), not the
+        // tier's bare-metal distance.
+        val shaderRetuned = PotatoOptimizer.retuneLegacySettings(
+            settings = legacy.copy(resolutionScalePercent = 55, maxMemoryMb = 1024),
+            tier = PerformanceTier.LOW,
+            recommendedScalePercent = 45,
+            recommendedHeapMb = 1536,
+            recommendedRenderDistance = 4,
+            shadersActive = true
+        )
+        assertEquals(6, shaderRetuned.renderDistance)
+        assertEquals(45, shaderRetuned.resolutionScalePercent)
+        // HIGH keeps its stored shape (only the legacy cap is normalized).
+        val high = PotatoOptimizer.retuneLegacySettings(
+            settings = legacy,
+            tier = PerformanceTier.HIGH,
+            recommendedScalePercent = 100,
+            recommendedHeapMb = 2560,
+            recommendedRenderDistance = 12,
+            shadersActive = false
+        )
+        assertEquals(100, high.resolutionScalePercent)
+        assertEquals(12, high.renderDistance)
+        assertEquals(260, high.targetFpsCap)
     }
 
     @Test
