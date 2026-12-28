@@ -78,6 +78,7 @@ import com.kryon.launcher.core.performance.ShaderSafety
 import com.kryon.launcher.core.runtime.AbiUtils
 import com.kryon.launcher.core.runtime.BenchmarkRecorder
 import com.kryon.launcher.core.runtime.BenchmarkStats
+import com.kryon.launcher.core.runtime.BootWatchdogPolicy
 import com.kryon.launcher.core.runtime.GlfwInputMapper
 import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
@@ -214,6 +215,14 @@ class GameActivity : ComponentActivity() {
     private var audioFailureHint: String? = null
     @Volatile
     private var exitListenerHandled = false
+
+    /**
+     * True once this session has written its durable pre-frame failure marker
+     * (see [recordLaunchFailureMarker]), so the several exit paths cannot
+     * overwrite the original reason with a generic one.
+     */
+    @Volatile
+    private var launchFailureRecorded = false
 
     /**
      * Mirrors the Compose `firstFrameRendered` state for code that runs before
@@ -639,7 +648,7 @@ class GameActivity : ComponentActivity() {
                 // init failure), and that case used to leave the player with no report
                 // at all — just "the game closed". The late listener already treats a
                 // pre-frame exit as a failure; this one now matches it.
-                if (code != 0 || isSignal || !firstFrameEverRendered) {
+                if (BootWatchdogPolicy.isLaunchFailure(code, isSignal, firstFrameEverRendered)) {
                     val logTail = runCatching {
                         if (logFile.isFile) logFile.readLines().takeLast(400).joinToString("\n") else ""
                     }.getOrDefault("")
@@ -1076,11 +1085,13 @@ class GameActivity : ComponentActivity() {
                         ZLNativeInvoker.sExitListener = ZLNativeInvoker.ExitListener { code, isSignal ->
                             exitListenerHandled = true
                             appendLog("JVM exit signal received (code=$code, isSignal=$isSignal)")
-                            if (code != 0 || isSignal || !firstFrameRendered) {
-                                val note = if (isSignal) {
-                                    "Terminated by native signal ($code). Note: raw GPU/C native signals do not produce a Java stack trace; check hs_err.log and latest_kryon.log below."
-                                } else {
-                                    "JVM exited with non-zero code $code."
+                            if (BootWatchdogPolicy.isLaunchFailure(code, isSignal, firstFrameRendered)) {
+                                val note = when {
+                                    isSignal ->
+                                        "Terminated by native signal ($code). Note: raw GPU/C native signals do not produce a Java stack trace; check hs_err.log and latest_kryon.log below."
+                                    !firstFrameRendered ->
+                                        "JVM returned (code $code) before rendering its first frame — the engine can report a clean code after a window or renderer setup failure."
+                                    else -> "JVM exited with non-zero code $code."
                                 }
                                 val logTail = runCatching {
                                     if (logFile.isFile) logFile.readLines().takeLast(60).joinToString("\n") else ""
@@ -1092,7 +1103,7 @@ class GameActivity : ComponentActivity() {
                                 jvmExitedCode = code
                                 jvmStatus = if (code == 0 && !isSignal) "Exited cleanly" else "Exited ($code)"
                                 if (code != 0 || isSignal) showConsole = true
-                                if (code != 0 || isSignal || !reachedFrame) {
+                                if (BootWatchdogPolicy.isLaunchFailure(code, isSignal, reachedFrame)) {
                                     exitFailureReason = buildString {
                                         append(
                                             if (reachedFrame) {
@@ -1324,15 +1335,42 @@ class GameActivity : ComponentActivity() {
             // a slow-but-progressing device must never be killed.)
             LaunchedEffect(isPreviewOnly) {
                 if (isPreviewOnly) return@LaunchedEffect
+                var heartbeatTicks = 0
                 while (!firstFrameRendered && jvmExitedCode == null) {
                     delay(1000)
+                    // Heartbeat: freshen the checkpoint while the boot is alive
+                    // so launcher recovery ages it by last proof of life, not by
+                    // where the boot entered the quiet JLI stretch.
+                    if (++heartbeatTicks % 10 == 0) touchLaunchCheckpoint()
                     val now = android.os.SystemClock.elapsedRealtime()
                     val silentMs = now - lastBootProgressAtMs
                     val ageMs = now - bootStartedAtMs
-                    if (ageMs >= 30_000 && silentMs >= 20_000) {
+                    if (BootWatchdogPolicy.shouldAbortPreFrame(
+                            ageMs = ageMs,
+                            silentMs = silentMs,
+                            stageText = launchStage,
+                            firstFrameRendered = firstFrameRendered,
+                            jvmExitedCode = jvmExitedCode
+                        )
+                    ) {
                         appendLog(
                             "Fail-safe: no frame and no boot progress for ${silentMs / 1000}s — aborting the session."
                         )
+                        // Never leave a hung boot silent: the report (and the
+                        // durable marker written with it) is what arms the
+                        // one-shot safe launch on the next Play.
+                        runCatching {
+                            writeCrashReport(
+                                config,
+                                header = "Kryon stopped a Minecraft launch that produced no output for ${silentMs / 1000}s.",
+                                body = buildString {
+                                    appendLine("The launch stayed at '$launchStage' with no boot progress or JVM output for ${silentMs / 1000}s.")
+                                    appendLine("Kryon stopped it so the launcher would not sit on a frozen boot screen forever.")
+                                    appendLine()
+                                    appendLine("Pressing Play again will try the safer renderer and reduced settings once.")
+                                }
+                            )
+                        }
                         delay(500)
                         exitToLauncher(config)
                         return@LaunchedEffect
@@ -1357,8 +1395,14 @@ class GameActivity : ComponentActivity() {
                     }
                     val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
                     zeroStreak = if (fps <= 0) zeroStreak + 1 else 0
-                    if (zeroStreak >= 20) {
-                        appendLog("Fail-safe: no rendered frames for 20s while focused (fps=0) — aborting.")
+                    if (BootWatchdogPolicy.shouldAbortPostFrame(
+                            zeroMs = zeroStreak * 1000L,
+                            hasWindowFocus = true,
+                            firstFrameRendered = firstFrameRendered,
+                            jvmExitedCode = jvmExitedCode
+                        )
+                    ) {
+                        appendLog("Fail-safe: no rendered frames for ${zeroStreak}s while focused (fps=0) — aborting.")
                         // Leave evidence for the *next* launch. A pack that hangs its
                         // first frame prints nothing at all, so without this marker the
                         // recovery path would only know "the process stopped" and would
@@ -1369,8 +1413,26 @@ class GameActivity : ComponentActivity() {
                                 "latest_kryon.log"
                             )
                             f.appendText(
-                                "\n${ShaderSafety.ZERO_FRAME_MARKER} no frames for 20s while focused " +
+                                "\n${ShaderSafety.ZERO_FRAME_MARKER} no frames for ${zeroStreak}s while focused " +
                                     "(fps=0), fail-safe aborted the session\n"
+                            )
+                        }
+                        // Durable evidence, same as a pre-frame abort: report
+                        // file for the dialog, marker for the safe launch.
+                        runCatching {
+                            recordLaunchFailureMarker(
+                                config,
+                                "Session stopped rendering frames (fps=0 for ${zeroStreak}s while focused)"
+                            )
+                            writeCrashReport(
+                                config,
+                                header = "Kryon stopped a Minecraft session that stopped rendering frames.",
+                                body = buildString {
+                                    appendLine("Frames were measured at 0 FPS for ${zeroStreak}s while the game window had focus.")
+                                    appendLine("This usually means the renderer or shader pipeline wedged after the first frame.")
+                                    appendLine()
+                                    appendLine("Pressing Play again will try the safer renderer and reduced settings once.")
+                                }
                             )
                         }
                         delay(500)
@@ -2642,7 +2704,34 @@ class GameActivity : ComponentActivity() {
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
             bootMark("VMLauncher returned with code $code")
-            if (code == 0 || exitListenerHandled) clearLaunchCheckpoint() else saveLaunchCheckpoint(config, launchStage)
+            if (exitListenerHandled || !BootWatchdogPolicy.isLaunchFailure(code, false, firstFrameEverRendered)) {
+                // Clean exit after frames rendered (or the exit listener
+                // already wrote the report and left the rescue marker).
+                clearLaunchCheckpoint()
+            } else {
+                // Returned before the first frame (or non-clean code with no
+                // listener report): the old `code == 0` shortcut erased the
+                // checkpoint and the launch failed with no trace at all.
+                log("JVM returned (code $code, firstFrame=$firstFrameEverRendered) — writing crash report")
+                recordLaunchFailureMarker(
+                    config,
+                    if (firstFrameEverRendered) {
+                        "JVM exited with code $code after rendering (no exit-listener report)"
+                    } else {
+                        "JVM returned with code $code before the first frame at stage '$launchStage'"
+                    }
+                )
+                writeCrashReport(
+                    config,
+                    header = "Kryon detected that Minecraft returned before rendering its first frame.",
+                    body = buildString {
+                        appendLine("JVM returned with exit code $code before the first frame.")
+                        appendLine("The engine can report a clean code after a window or renderer setup failure, so Kryon treated this as a failed launch.")
+                        appendLine()
+                        appendLine("Pressing Play again will try the safer renderer and reduced settings once.")
+                    }
+                )
+            }
             android.util.Log.e("KryonGame", "VMLauncher returned code=$code")
             log("VMLauncher returned code $code")
             onFinished(code)
@@ -2803,7 +2892,57 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Freshen the checkpoint's mtime without rewriting it. The boot heartbeat
+     * calls this every ~10 s while pre-frame, so launcher-side recovery can
+     * age a checkpoint by last proof of life instead of by where the boot
+     * happened to be when JLI swallowed the logs. A missing file stays
+     * missing: `setLastModified` never creates one, so a heartbeat racing the
+     * first frame (or a crash report) cannot resurrect a cleared checkpoint.
+     */
+    private fun touchLaunchCheckpoint() {
+        runCatching {
+            val checkpoint = File(filesDir, "active_game_session.txt")
+            if (checkpoint.isFile) checkpoint.setLastModified(System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * Durable marker for a launch that died before its first frame.
+     *
+     * The checkpoint alone cannot carry this signal: [writeCrashReport] and
+     * [exitToLauncher] both clear it, and the launcher-side recovery reads a
+     * missing checkpoint as "the session rendered, all clear" — which is how
+     * a failed launch used to delete its own rescue flags and repeat itself
+     * forever. This marker survives both, and `checkLastGameCrash` consumes
+     * it to arm the one-shot safe launch + renderer fallback for the next Play.
+     * Token-free by construction (ids, renderer, stage and a sanitized reason).
+     */
+    private fun recordLaunchFailureMarker(config: PendingLaunchConfig, reason: String) {
+        if (launchFailureRecorded) return
+        if (config.instanceId.isBlank() || config.rendererId.isBlank() || config.libJliPath.isBlank()) return
+        val cleanReason = reason.replace(Regex("[\r\n]+"), " ").take(300)
+        val cleanStage = launchStage.replace(Regex("[\r\n]+"), " ").take(240)
+        val written = runCatching {
+            val target = File(filesDir, "pending_launch_failure.txt")
+            target.writeText(buildString {
+                appendLine("TimestampMs: ${System.currentTimeMillis()}")
+                appendLine("InstanceId: ${config.instanceId}")
+                appendLine("Instance: ${config.instanceName.take(100)}")
+                appendLine("Renderer: ${config.rendererId}")
+                appendLine("Stage: $cleanStage")
+                appendLine("FirstFrameRendered: $firstFrameEverRendered")
+                appendLine("Reason: $cleanReason")
+            })
+            target.isFile && target.length() > 0L
+        }.getOrDefault(false)
+        if (written) launchFailureRecorded = true
+    }
+
     private fun writeCrashReport(config: PendingLaunchConfig, header: String, body: String) {
+        // A pre-frame death must arm the rescue retry even if everything below
+        // fails, and even though this report clears the launch checkpoint.
+        if (!firstFrameEverRendered) recordLaunchFailureMarker(config, header)
         runCatching {
             val crashDir = File(filesDir, "crashes").apply { mkdirs() }
             val stamp = System.currentTimeMillis()
@@ -2948,6 +3087,12 @@ class GameActivity : ComponentActivity() {
         android.util.Log.e("KryonGame", "exitToLauncher: isExiting=$isExiting jvmStarted=$jvmStarted")
         if (isExiting) return
         isExiting = true
+        // Any exit that never produced a frame (watchdog, back button, boot
+        // overlay) leaves the durable marker behind: clearing the checkpoint
+        // below must not be the only trace of the failed launch.
+        if (!firstFrameEverRendered && jvmStarted) {
+            recordLaunchFailureMarker(config, "Game exited before the first frame at stage '$launchStage'")
+        }
         clearLaunchCheckpoint()
         releaseAllInputsAction?.invoke()
         ZLNativeInvoker.sExitListener = null
