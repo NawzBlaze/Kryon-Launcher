@@ -175,13 +175,19 @@ class QualityAutoPickTest {
 
     @Test
     fun `floor says out loud that the phone cannot reach the panel`() {
-        var state = QualityAutoPick.State.of(scalePercent = 60, renderDistance = 4).copy(step = -2)
-        val result = QualityAutoPick.fold(state, averageFps = 42, panelHz = 60)
-        state = result.state
+        // Already at the heaviest cut this ladder will make: a second slow window must not
+        // step past MIN_STEP, and the card has to name the panel rate instead of "holding".
+        val floor = QualityAutoPick.State
+            .of(scalePercent = QualityAutoPick.MIN_SCALE, renderDistance = QualityAutoPick.MIN_RD)
+            .copy(step = QualityAutoPick.MIN_STEP)
 
+        val result = QualityAutoPick.fold(floor, averageFps = 42, panelHz = 60)
         val line = QualityAutoPick.describe(result, averageFps = 42, panelHz = 60)
+
+        assertEquals(QualityAutoPick.Action.HOLD, result.action)
+        assertEquals(QualityAutoPick.MIN_SCALE, result.state.scalePercent)
+        assertEquals(QualityAutoPick.MIN_STEP, result.state.step)
         assertTrue(line.contains("does not reach 60 FPS"))
-        assertEquals(QualityAutoPick.MIN_SCALE, state.scalePercent.coerceAtLeast(QualityAutoPick.MIN_SCALE))
     }
 
     @Test
