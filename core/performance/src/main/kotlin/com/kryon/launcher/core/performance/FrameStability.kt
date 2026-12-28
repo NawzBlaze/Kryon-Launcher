@@ -108,17 +108,21 @@ object FrameStability {
     /**
      * Whether the launcher should pace to the panel at all.
      *
-     * "PEAK" (render ahead of the display) is a real feature on hardware that has
-     * frames to spare: it lowers touch latency. On a device that cannot hold the
-     * panel rate it is indistinguishable from "unlimited", so the mode collapses
-     * to display-sync there. Anything else the player chose is returned untouched.
+     * "PEAK" (cap at the panel rate, vsync off) is kept on every device —
+     * including ones that cannot hold the panel, where vsync-on quantized
+     * their frames to whole vsync intervals (see the body). The player's
+     * explicit DISPLAY_SYNC choice is returned untouched.
      */
     fun effectivePacing(requested: String, panelHz: Int, sustainedFps: Int, weakDevice: Boolean): String {
-        val wantsPeak = requested.trim().equals("peak", ignoreCase = true)
-        if (!wantsPeak) return requested
-        val sustained = sustainedFps.coerceAtMost(MAX_CAP)
-        val cannotHoldPanel = sustained > 0 && panelHz >= MIN_CAP && sustained < panelHz
-        return if (weakDevice || cannotHoldPanel) "sync" else requested
+        // PEAK (vsync off, cap = panel rate) is kept even — especially — on
+        // devices that cannot hold the panel. Collapsing them to DISPLAY_SYNC
+        // turned enableVsync on, and a swap that misses its vsync waits a
+        // whole extra interval: a phone rendering in 20 ms/frame presents at
+        // 30 FPS instead of ~50. Vsync-off + maxFps at the panel rate lets
+        // SurfaceFlinger latch the newest finished frame, which is strictly
+        // more frames and less latency on weak hardware. DISPLAY_SYNC remains
+        // available as the player's explicit cool/tear-free choice.
+        return requested
     }
 
     /**

@@ -48,6 +48,12 @@ class VideoDetailProfileTest {
         // Mipmaps stay: they cut sampling cost at distance. Only sub-3 GB loses them.
         assertEquals("2", keys["mipmapLevels"])
         assertEquals("0", VideoDetailProfile.keysFor(VideoDetailProfile.Quality.PERFORMANCE, "1.21.1", 2048)["mipmapLevels"])
+        // Threaded chunk updates: rebuilds stay off the render loop (1.16.2+).
+        assertEquals("0", keys["prioritizeChunkUpdates"])
+        assertEquals(
+            "0",
+            VideoDetailProfile.keysFor(VideoDetailProfile.Quality.BALANCED, "1.21.1", 4096)["prioritizeChunkUpdates"]
+        )
     }
 
     @Test
@@ -59,6 +65,8 @@ class VideoDetailProfileTest {
         assertEquals("0", keys["particles"])
         assertEquals("true", keys["entityShadows"])
         assertEquals("4", keys["mipmapLevels"])
+        // Quality does not manage chunk-update scheduling.
+        assertFalse(keys.containsKey("prioritizeChunkUpdates"))
     }
 
     @Test
@@ -72,6 +80,12 @@ class VideoDetailProfileTest {
         assertFalse(old.containsKey("biomeBlendRadius"))
         // syncChunkWrites arrived in 1.14.
         assertFalse(old.containsKey("syncChunkWrites"))
+        // prioritizeChunkUpdates arrived in 1.16.2.
+        assertFalse(old.containsKey("prioritizeChunkUpdates"))
+        assertFalse(
+            VideoDetailProfile.keysFor(VideoDetailProfile.Quality.PERFORMANCE, "1.16.1", 4096)
+                .containsKey("prioritizeChunkUpdates")
+        )
         assertTrue(VideoDetailProfile.keysFor(VideoDetailProfile.Quality.PERFORMANCE, "1.14.4")["syncChunkWrites"] == "false")
     }
 

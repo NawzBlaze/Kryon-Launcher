@@ -267,7 +267,8 @@ class PotatoOptionsTunerTest {
 
     @Test
     fun `render and simulation distance helpers cover the tiers and the game limits`() {
-        assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.POTATO, 2048))
+        // 2 GB POTATO phones plan RD3: 49 chunks is the playable-60 budget there.
+        assertEquals(3, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.POTATO, 2048))
         assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.LOW, 3000))
         assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.BALANCED, 5697))
         assertEquals(8, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 5000))

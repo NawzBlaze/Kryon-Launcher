@@ -185,12 +185,19 @@ object LaunchArgsBuilder {
             // log-share flow can ship it). Java9+ uses -Xlog; Java8 (1.16.5-era)
             // uses -verbose:gc/-Xloggc. Unknown-to-old-JVM flags are harmless
             // anyway thanks to IgnoreUnrecognizedVMOptions in the base args.
-            val gcLogPath = File(instanceDir, "gc.log").absolutePath
-            if (requiredJava >= 9) {
-                add("-Xlog:gc*:file=$gcLogPath:time,uptime")
-            } else {
-                add("-verbose:gc")
-                add("-Xloggc:$gcLogPath")
+            // GC file logging costs a flush per pause; on POTATO/LOW heaps
+            // (512-1536 MB, GC every second or two while walking) that is a
+            // steady stream of small writes to slow flash on the exact
+            // devices that can least afford the hitch. Diagnostics keep GC
+            // logging on BALANCED/HIGH only.
+            if (plan.tier == PerformanceTier.BALANCED || plan.tier == PerformanceTier.HIGH) {
+                val gcLogPath = File(instanceDir, "gc.log").absolutePath
+                if (requiredJava >= 9) {
+                    add("-Xlog:gc*:file=$gcLogPath:time,uptime")
+                } else {
+                    add("-verbose:gc")
+                    add("-Xloggc:$gcLogPath")
+                }
             }
             if (!javaHomeDir.isNullOrBlank()) {
                 add("-Djava.home=$javaHomeDir")
@@ -381,10 +388,12 @@ object LaunchArgsBuilder {
                     put("LIBGL_USE_MC_COLOR", "1")
                     put("LIBGL_NORMALIZE", "1")
                     put("LIBGL_NOERROR", "1")
+                    put("LIBGL_VSYNC", "0")
                 }
                 RendererBackend.MOBILE_GLUES -> {
                     put("POJAV_RENDERER", "opengles3_mobileglues")
                     put("LIBGL_ES", "3")
+                    put("LIBGL_VSYNC", "0")
                     // SFPEW (SimpleFPEWrapper) sits in front of MobileGlues and
                     // traps the floating-point exceptions that crash <= 1.16.5
                     // on some GPUs. The wrapper loads libmobileglues.so itself;
@@ -448,7 +457,11 @@ object LaunchArgsBuilder {
             // pinned scale either way.
             if (instance.settings.dynamicResolution) {
                 put("KRYON_DYNAMIC_SCALE", "1")
-                put("KRYON_MIN_SCALE", "50")
+                // Was hardcoded "50" — above the whole ceiling on a 40% POTATO
+                // profile. The plan's SoC/tier floor wins; legacy rule otherwise.
+                val minScale = plan.drsFloorPercent
+                    ?: minOf(50, (instance.settings.resolutionScalePercent - 10).coerceAtLeast(30))
+                put("KRYON_MIN_SCALE", minScale.coerceIn(30, instance.settings.resolutionScalePercent.coerceAtLeast(30)).toString())
             }
             // The launch config's DRS gate needs the tier outside this builder
             // (KryonViewModel builds PendingLaunchConfig after the spec exists).

@@ -2,6 +2,7 @@ package com.kryon.launcher.core.performance
 
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.GpuVendor
+import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.RendererBackend
@@ -115,8 +116,8 @@ class PotatoOptimizerTest {
         assertEquals(512, plan.recommendedMaxMemoryMb)
         assertTrue(plan.jvmArgs.contains("-Xmx512M"))
         assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
-        // Potato is the weakest-device preset: 50% (below Low's 55%).
-        assertEquals(50, plan.resolutionScalePercent)
+        // Potato is the weakest-device preset: 40% (below Low's 45%).
+        assertEquals(40, plan.resolutionScalePercent)
         // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
         assertEquals(260, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
@@ -175,7 +176,7 @@ class PotatoOptimizerTest {
         val plan = PotatoOptimizer.buildPlan(entryPhone, instanceVersion = "1.21.1")
 
         assertEquals(PerformanceTier.LOW, plan.tier)
-        assertEquals(55, plan.resolutionScalePercent)
+        assertEquals(45, plan.resolutionScalePercent)
         // 1.21 floor (1400 MB) on 64-bit → G1 (Serial young GCs copy the whole
         // eden: the 1-2 s walking freeze the field reported on this class).
         assertTrue(plan.jvmArgs.contains("-XX:+UseG1GC"))
@@ -324,7 +325,7 @@ class PotatoOptimizerTest {
         assertEquals(35, plan.drsFloorPercent)
         // The floor is a DRS property, not a resolution change: the pinned
         // starting scale stays the tier default.
-        assertEquals(55, plan.resolutionScalePercent)
+        assertEquals(45, plan.resolutionScalePercent)
     }
 
     @Test
@@ -392,8 +393,8 @@ class PotatoOptimizerTest {
         // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
         // emulation is what made Potato bench below expectations on mid-range SoCs.
         assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
-        // Potato pins 50% — monotonic below Low (55%).
-        assertEquals(50, potatoPlan.resolutionScalePercent)
+        // Potato pins 40% — monotonic below Low (45%).
+        assertEquals(40, potatoPlan.resolutionScalePercent)
         assertEquals(260, potatoPlan.targetFpsCap)
 
         val highPlan = PotatoOptimizer.buildPlanForTier(midPhone, PerformanceTier.HIGH, ModLoader.FABRIC)
@@ -939,6 +940,73 @@ class PotatoOptimizerTest {
         assertNull(
             PotatoOptimizer.buildPlanForTier(plain, PerformanceTier.BALANCED, ModLoader.FABRIC).drsFloorPercent
         )
+    }
+
+    @Test
+    fun `legacy retune brings an old LOW profile onto the current tier defaults`() {
+        // The profile shape older builds saved on a V2031-class phone: 55% scale,
+        // RD6, a 1024 MB heap and the legacy 60 "cap" that launch paths already
+        // read as uncapped. The one-time retune must land exactly on today's
+        // LOW recommendations without touching anything else.
+        val legacy = InstanceSettings(
+            maxMemoryMb = 1024,
+            resolutionScalePercent = 55,
+            targetFpsCap = 60,
+            renderDistance = 6
+        )
+        val retuned = PotatoOptimizer.retuneLegacySettings(
+            settings = legacy,
+            tier = PerformanceTier.LOW,
+            recommendedScalePercent = 45,
+            recommendedHeapMb = 1536,
+            recommendedRenderDistance = 4,
+            shadersActive = false
+        )
+        assertEquals(1536, retuned.maxMemoryMb)
+        assertEquals(45, retuned.resolutionScalePercent)
+        assertEquals(260, retuned.targetFpsCap)
+        assertEquals(4, retuned.renderDistance)
+        // Idempotent: a second pass changes nothing.
+        assertEquals(
+            retuned,
+            PotatoOptimizer.retuneLegacySettings(
+                retuned, PerformanceTier.LOW, 45, 1536, 4, shadersActive = false
+            )
+        )
+    }
+
+    @Test
+    fun `legacy retune respects shader distance and leaves HIGH profiles alone`() {
+        val legacy = InstanceSettings(
+            maxMemoryMb = 2560,
+            resolutionScalePercent = 100,
+            targetFpsCap = 120,
+            renderDistance = 12
+        )
+        // Under shaders the view distance keeps the pack ceiling (6), not the
+        // tier's bare-metal distance.
+        val shaderRetuned = PotatoOptimizer.retuneLegacySettings(
+            settings = legacy.copy(resolutionScalePercent = 55, maxMemoryMb = 1024),
+            tier = PerformanceTier.LOW,
+            recommendedScalePercent = 45,
+            recommendedHeapMb = 1536,
+            recommendedRenderDistance = 4,
+            shadersActive = true
+        )
+        assertEquals(6, shaderRetuned.renderDistance)
+        assertEquals(45, shaderRetuned.resolutionScalePercent)
+        // HIGH keeps its stored shape (only the legacy cap is normalized).
+        val high = PotatoOptimizer.retuneLegacySettings(
+            settings = legacy,
+            tier = PerformanceTier.HIGH,
+            recommendedScalePercent = 100,
+            recommendedHeapMb = 2560,
+            recommendedRenderDistance = 12,
+            shadersActive = false
+        )
+        assertEquals(100, high.resolutionScalePercent)
+        assertEquals(12, high.renderDistance)
+        assertEquals(260, high.targetFpsCap)
     }
 
     @Test

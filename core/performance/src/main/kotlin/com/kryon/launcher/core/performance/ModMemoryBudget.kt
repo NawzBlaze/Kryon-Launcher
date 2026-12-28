@@ -71,14 +71,22 @@ object ModMemoryBudget {
      *   launcher has without opening every jar).
      */
     fun requiredHeapMb(modFileNames: List<String>): Int {
-        if (modFileNames.size < MOD_COUNT_THRESHOLD) return 0
-        val heavy = modFileNames.count { name ->
+        // Disabled jars (.jar.disabled) never load, so they never allocate.
+        // Callers pass every file in mods/; counting disabled content mods
+        // here would hand heap to mods the player turned off — on a 2 GB
+        // phone that phantom heap is the difference between a stable FPS
+        // and an LMK kill.
+        val active = modFileNames.filterNot {
+            it.lowercase().endsWith(".disabled")
+        }
+        if (active.size < MOD_COUNT_THRESHOLD) return 0
+        val heavy = active.count { name ->
             val lower = name.lowercase()
             HEAVY_MOD_TOKENS.any { it in lower }
         }
         // The per-mod arithmetic only matters for very large packs; the floor is what
         // actually protects an ordinary modded profile.
-        return maxOf(MIN_MODDED_MB, modFileNames.size * PER_MOD_MB + heavy * HEAVY_MOD_MB)
+        return maxOf(MIN_MODDED_MB, active.size * PER_MOD_MB + heavy * HEAVY_MOD_MB)
     }
 
     /**

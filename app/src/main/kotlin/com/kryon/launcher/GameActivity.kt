@@ -313,6 +313,18 @@ class GameActivity : ComponentActivity() {
     @Volatile
     private var perfHintSession: android.os.PerformanceHintManager.Session? = null
 
+    /** The cadence options.txt was paced to (0 = unknown); the ADPF target follows it. */
+    @Volatile
+    private var pacedFpsCap: Int = 0
+
+    /** Last target handed to the hint session, so a panel/cap change updates it once. */
+    @Volatile
+    private var perfHintTargetNanos: Long = 16_000_000L
+
+    /** Panel rate probed once for the hint target (0 = not yet probed). */
+    @Volatile
+    private var perfHintPanelHz: Int = 0
+
     private fun findThreadTid(commName: String): Int? = runCatching {
         File("/proc/self/task").listFiles()?.firstOrNull { dir ->
             runCatching { File(dir, "comm").readText().trim() == commName }.getOrDefault(false)
@@ -322,8 +334,35 @@ class GameActivity : ComponentActivity() {
     private fun reportFrameToScheduler(frameTimeMs: Double) {
         if (Build.VERSION.SDK_INT < 31) return
         runCatching {
+            // The session target is the cadence the game is actually paced to:
+            // the panel rate, lowered by an explicit per-profile cap when the
+            // player picked one. A hard-coded 60 Hz target made the scheduler
+            // treat a healthy 8.3 ms (120 Hz) frame as "half the budget used"
+            // and relax clocks under exactly the load the hint exists for.
+            // The paced cap already is the panel rate for PEAK/DISPLAY_SYNC
+            // (pacingFor resolves it) and the explicit lower value otherwise;
+            // only UNCAPPED/unknown needs the panel itself, probed once here
+            // rather than on every 500 ms sample.
+            val cap = pacedFpsCap
+            val targetHz = if (cap in 30..259) {
+                cap
+            } else {
+                val cachedPanel = perfHintPanelHz
+                if (cachedPanel in 30..240) {
+                    cachedPanel
+                } else {
+                    val probed = fastestDisplayMode()?.refreshRate?.toInt()?.coerceIn(30, 240) ?: 60
+                    perfHintPanelHz = probed
+                    probed
+                }
+            }
+            val targetNanos = (1_000_000_000.0 / targetHz).toLong()
             val existing = perfHintSession
             val session = if (existing != null) {
+                if (targetNanos != perfHintTargetNanos) {
+                    perfHintTargetNanos = targetNanos
+                    runCatching { existing.updateTargetWorkDuration(targetNanos) }
+                }
                 existing
             } else {
                 val tid = findThreadTid("Render thread") ?: return
@@ -333,10 +372,15 @@ class GameActivity : ComponentActivity() {
                 // and a line break severs the inference (ClipboardManager below
                 // uses the same single-line pattern).
                 val phm = getSystemService(Context.PERFORMANCE_HINT_SERVICE) as? PerformanceHintManager ?: return
-                // Target one 60 Hz frame; reportActualWorkDuration tells the kernel
-                // how much of it was actually spent. The SDK stub types
+                // Target one paced frame; reportActualWorkDuration tells the
+                // kernel how much of it was actually spent. The SDK stub types
                 // createHintSession as nullable — safe-call it either way.
-                phm.createHintSession(intArrayOf(tid), 16_000_000L).also { perfHintSession = it }
+                val created = phm.createHintSession(intArrayOf(tid), targetNanos)
+                if (created != null) {
+                    perfHintSession = created
+                    perfHintTargetNanos = targetNanos
+                }
+                created
             }
             session?.reportActualWorkDuration((frameTimeMs * 1_000_000.0).toLong())
         }
@@ -527,6 +571,7 @@ class GameActivity : ComponentActivity() {
             )
         }
         relaunchOnExit = config.relaunchLauncherOnExit
+        pacedFpsCap = config.targetFpsCap
         if (config.libJliPath.isNotBlank()) {
             saveLaunchCheckpoint(config, "GameActivity opened; preparing Minecraft runtime")
         }
@@ -1441,6 +1486,14 @@ class GameActivity : ComponentActivity() {
                     // 120 Hz panel gets proportionally tighter bands.
                     val panelHz = fastestDisplayMode()?.refreshRate
                         ?.coerceIn(30f, 240f)?.toInt() ?: 60
+                    // An explicit lower frame cap is the cadence DRS must defend:
+                    // a 45 FPS battery profile on a 120 Hz panel would otherwise
+                    // chase an unreachable 8.3 ms budget and pin the surface at
+                    // the floor for no reason. Uncapped (260) keeps the panel.
+                    val targetHz = config.targetFpsCap
+                        .takeIf { it in 30..259 }
+                        ?.let { minOf(it, panelHz) }
+                        ?: panelHz
                     val drsCeiling = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent
                     val drsFloor = config.drsFloorPercent
                         ?.coerceIn(30, drsCeiling)
@@ -1461,8 +1514,14 @@ class GameActivity : ComponentActivity() {
                         // (double-step) and catastrophic ones reach the deep
                         // floor above.
                         routineFloorPercent = maxOf(drsFloor, drsCeiling - 20),
-                        targetFrameMs = 1000.0 / panelHz,
-                        minStepIntervalMs = 2_500L
+                        targetFrameMs = 1000.0 / targetHz,
+                        minStepIntervalMs = 2_500L,
+                        // Samples arrive every ~500 ms; the legacy alpha (1/30)
+                        // meant a ~15 s EMA lag — a 30 FPS phone waited most of
+                        // half a minute at its pinned scale before the first
+                        // step down. 1/10 reacts in ~5 s of proven load; the
+                        // streak + cooldown gates still prevent resize storms.
+                        emaAlpha = 1f / 10f
                     )
                     // Start at the pinned ceiling every session: the previous
                     // resume-from-persisted behaviour started low and climbed
@@ -1487,7 +1546,7 @@ class GameActivity : ComponentActivity() {
                     // window where the frame rate is about to recover on its
                     // own (field report: 20 FPS on entry, 60-100 a few minutes
                     // later, with the scale left in the wrong place).
-                    delay(6_000)
+                    delay(3_000)
                     // P6a re-apply after world load (guard against any bridge reset).
                     runOnUiThread { boostMainThreadPriority() }
                     // Kryon 1.0 thermal governor: the DRS loop polls the
@@ -1527,7 +1586,7 @@ class GameActivity : ComponentActivity() {
                         // terrain-gen churn; after that the EMA is trustworthy.
                         // (Was 4, then 20 — every extra sample is a second of
                         // 15 FPS DRS should already be fixing.)
-                        if (++gameplaySamples <= 4) continue
+                        if (++gameplaySamples <= 2) continue
 
                         val thermalNewScale = runCatching {
                             val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

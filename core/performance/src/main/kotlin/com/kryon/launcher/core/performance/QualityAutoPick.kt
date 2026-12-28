@@ -80,9 +80,9 @@ object QualityAutoPick {
     const val SCALE_STEP = 8
     const val RD_STEP = 1
 
-    const val MIN_SCALE = 45
+    const val MIN_SCALE = 35
     const val MAX_SCALE = 100
-    const val MIN_RD = 4
+    const val MIN_RD = 3
     const val MAX_RD = 12
 
     /** Stop measuring after this many windows; the ladder has found its level. */
@@ -167,7 +167,11 @@ object QualityAutoPick {
 
             averageFps < tooSlowFps -> {
                 val streak = measured.lowStreak + 1
-                if (streak >= LOW_STREAK_TO_STEP_DOWN && measured.step > MIN_STEP) {
+                // Severe miss (under half the panel): one window is verdict
+                // enough. Waiting for a second 60 s window at ~25 FPS is two
+                // minutes of slideshow to learn what the first minute said.
+                val severe = panelHz in 30..240 && averageFps * 2 < panelHz
+                if ((streak >= LOW_STREAK_TO_STEP_DOWN || severe) && measured.step > MIN_STEP) {
                     val next = measured.copy(
                         scalePercent = clampScale(measured.scalePercent - SCALE_STEP),
                         renderDistance = clampRd(measured.renderDistance - RD_STEP),

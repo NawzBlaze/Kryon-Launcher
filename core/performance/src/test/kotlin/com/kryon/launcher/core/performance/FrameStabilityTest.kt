@@ -75,13 +75,13 @@ class FrameStabilityTest {
     }
 
     @Test
-    fun `peak pacing collapses to display sync where it cannot be held`() {
-        // Weak hardware: PEAK is indistinguishable from unlimited.
-        assertEquals("sync", FrameStability.effectivePacing("peak", 90, 45, weakDevice = true))
-        // Strong hardware that measured the panel rate keeps the low-latency mode.
+    fun `peak pacing stays peak even where the panel cannot be held`() {
+        // Weak hardware keeps PEAK (vsync off, cap = panel rate): collapsing to
+        // DISPLAY_SYNC enabled vsync, whose missed-swap quantization halved
+        // exactly these devices (20 ms frames presenting at 30 FPS).
+        assertEquals("peak", FrameStability.effectivePacing("peak", 90, 45, weakDevice = true))
         assertEquals("peak", FrameStability.effectivePacing("peak", 120, 120, weakDevice = false))
-        // A device that fell short keeps peak only if the player asked and it is strong.
-        assertEquals("sync", FrameStability.effectivePacing("peak", 60, 45, weakDevice = false))
+        assertEquals("peak", FrameStability.effectivePacing("peak", 60, 45, weakDevice = false))
         // An explicit player choice is never rewritten.
         assertEquals("sync", FrameStability.effectivePacing("sync", 90, 40, weakDevice = true))
     }

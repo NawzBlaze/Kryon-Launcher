@@ -2,6 +2,7 @@ package com.kryon.launcher.core.performance
 
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.GpuVendor
+import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.OptimizationPlan
@@ -161,7 +162,10 @@ object PotatoOptimizer {
                 device.totalRamMb <= 2048 -> 512
                 else -> 768
             }
-            PerformanceTier.LOW -> 1024
+            // 4 GB+ LOW phones get 1536 MB: at 1024 MB Sodium/modded 1.21 worlds
+            // young-GC thrash (constant 20-50 ms pauses read as low FPS). The live
+            // free-RAM budget below still clamps this on busy devices.
+            PerformanceTier.LOW -> if (device.totalRamMb >= 4096) 1536 else 1024
             PerformanceTier.BALANCED -> if (device.totalRamMb >= 5500) 2048 else 1536
             PerformanceTier.HIGH -> 2560
         }
@@ -277,15 +281,17 @@ object PotatoOptimizer {
 
         val resolutionScale = when (tier) {
             // Tiers must be monotonic: Potato is the weakest-device preset and
-            // needs the most fill-rate headroom, so it pins 50% (DRS floor for
-            // this ceiling is 40%). The earlier 75% Potato sat ABOVE Low's 55%,
-            // so picking "Low" made games slower than "Potato" — field report.
-            // Texture readability comes from mipmaps, not from the raw scale.
-            PerformanceTier.POTATO -> 50
-            PerformanceTier.LOW -> 55
-            // 65% renders ~720p on 1080p phones, giving mid-end mobile GPUs much higher FPS
+            // needs the most fill-rate headroom. Field target (V2031-class, 6 GB,
+            // LOW tier) measured 30-55 FPS at 55%: the old 55% left no headroom
+            // for terrain spikes and DRS was disabled, so the surface never
+            // borrowed pixels back. 45% starting scale + live DRS (floor 35%)
+            // is what actually holds the panel rate; texture readability comes
+            // from mipmaps, not from the raw scale.
+            PerformanceTier.POTATO -> 40
+            PerformanceTier.LOW -> 45
+            // 60% renders ~648p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.
-            PerformanceTier.BALANCED -> 65
+            PerformanceTier.BALANCED -> 60
             PerformanceTier.HIGH -> 100
         }
 
@@ -377,7 +383,7 @@ object PotatoOptimizer {
             // quality-first rule still holds: DRS only binds under proven load, and
             // resolution is the first rung of the ladder.
             drsFloorPercent = socTuning?.drsFloorPercent
-                ?: if (tier == PerformanceTier.POTATO) 35 else null
+                ?: if (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) 35 else null
         )
     }
 
@@ -389,6 +395,55 @@ object PotatoOptimizer {
         val abiCeiling = if (device.is64Bit) 3584 else 700
         // Keep a usable minimum; the actual 32-bit cap remains lower than the 64-bit cap.
         return totalRamBudget.coerceIn(384, abiCeiling)
+    }
+
+    /**
+     * One-time retune for profiles saved by older builds.
+     *
+     * New profiles are created from the current tier plan, but an existing
+     * V2031-class profile can still carry the old defaults (55% scale, RD6,
+     * a 1024 MB LOW heap) long after the plan that produced them changed.
+     * Launch-time DRS and pacing help such a profile, but its stored ceiling
+     * remains the old, heavier one. This maps those stored values down/up to
+     * the current tier recommendations — never above them on the weak tiers —
+     * and normalizes the legacy 60/120 FPS-cap values (which every launch
+     * path already reads as "no numeric cap") to the 260 engine ceiling so
+     * the stored profile finally says what the launch actually does.
+     *
+     * The caller runs this once (a persisted pref flag), so a player who
+     * raises the slider afterwards is never fought by the launcher.
+     */
+    fun retuneLegacySettings(
+        settings: InstanceSettings,
+        tier: PerformanceTier,
+        recommendedScalePercent: Int,
+        recommendedHeapMb: Int,
+        recommendedRenderDistance: Int,
+        shadersActive: Boolean
+    ): InstanceSettings {
+        val normalizedCap = when (settings.targetFpsCap) {
+            60, 120 -> 260
+            else -> settings.targetFpsCap
+        }
+        if (tier == PerformanceTier.HIGH) {
+            return settings.copy(targetFpsCap = normalizedCap).sanitized()
+        }
+        // Shader sessions keep their own view-distance ceiling (the pack's
+        // profile carries the cost); outside shaders the tier distance wins.
+        val renderDistance = if (shadersActive) {
+            minOf(settings.renderDistance, 6)
+        } else {
+            minOf(settings.renderDistance, recommendedRenderDistance.coerceIn(2, 32))
+        }
+        return settings.copy(
+            maxMemoryMb = maxOf(settings.maxMemoryMb, recommendedHeapMb.coerceIn(384, 3584)),
+            resolutionScalePercent = minOf(
+                settings.resolutionScalePercent,
+                recommendedScalePercent.coerceIn(35, 100)
+            ),
+            targetFpsCap = normalizedCap,
+            renderDistance = renderDistance.coerceIn(2, 32)
+        ).sanitized()
     }
 
     fun buildJvmArgs(

@@ -47,7 +47,13 @@ object PotatoMinecraftOptionsTuner {
      * settings, because the launcher rewrites options.txt from those on every launch.
      */
     fun renderDistanceFor(tier: PerformanceTier, deviceTotalRamMb: Int?): Int = when (tier) {
-        PerformanceTier.POTATO, PerformanceTier.LOW, PerformanceTier.BALANCED -> 4
+        // 2 GB-class POTATO phones: RD3 (49 chunks vs 81 at RD4) with sim distance
+        // pinned at 3 by simulationDistanceFor — the difference between a
+        // slideshow and a playable 60 FPS target on a 512 MB heap. Minecraft
+        // accepts 2, but RD3 keeps terrain visible while walking.
+        PerformanceTier.POTATO ->
+            if (deviceTotalRamMb != null && deviceTotalRamMb <= 2500) 3 else 4
+        PerformanceTier.LOW, PerformanceTier.BALANCED -> 4
         PerformanceTier.HIGH ->
             if (deviceTotalRamMb != null && deviceTotalRamMb < 6000) 8 else 12
     }

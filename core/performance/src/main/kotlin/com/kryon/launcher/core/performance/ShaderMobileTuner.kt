@@ -339,22 +339,36 @@ object ShaderMobileTuner {
 
     private fun tuneSodium(configDir: File, cpuCores: Int) {
         val file = File(configDir, "sodium-options.json")
-        // Only skip a file that already carries our signature perf flag. Sodium
-        // auto-generates a defaults file on first run and installs predating this
-        // tuner both arrive WITHOUT it — those must be tuned or the shader stack
-        // keeps Sodium's un-tuned defaults (the classic "shaders lag" report).
-        // A regex covers Gson re-serializing with or without a space after ':'.
-        if (file.isFile && file.readText()
-                .contains(Regex("\"always_defer_chunk_updates\"\\s*:\\s*true"))
-        ) {
-            return
+        // One source of truth for the mobile thread profile: SodiumMobileProfile
+        // owns the researched values (chunk threads by core count, render-ahead
+        // limit, culling flags) and the launch path re-applies it, so the
+        // shader path must not disagree — nor clobber the player's other
+        // Sodium settings. An auto-generated defaults file (performance object
+        // present, our flags absent) is merged in place, preserving every
+        // quality key Sodium/the player wrote; only a file with no
+        // performance object at all (never initialized by Sodium) is seeded.
+        if (file.isFile) {
+            val existing = runCatching { file.readText() }.getOrNull()
+            if (existing != null) {
+                // Already carrying our signature flag: the launch path's
+                // SodiumMobileProfile pass still re-asserts the thread keys,
+                // and anything else in this file is the player's — leave it.
+                if (existing.contains(Regex("\"always_defer_chunk_updates\"\\s*:\\s*true"))) {
+                    return
+                }
+                val merged = SodiumMobileProfile.merge(existing, cpuCores)
+                if (merged != null) {
+                    runCatching { file.writeText(merged) }
+                    return
+                }
+                if (existing.contains("\"performance\"")) {
+                    // A performance object we could not merge safely (already
+                    // tuned, or malformed) stays byte-identical — corrupting
+                    // Sodium's config costs more FPS than the defaults do.
+                    return
+                }
+            }
         }
-        // One source of truth for the mobile thread profile: ShaderMobileTuner
-        // used to write cores/2 (2-4) workers with no cpu_render_ahead_limit,
-        // which starves the big core on big.LITTLE and lets Sodium queue
-        // frames ahead of the render thread. SodiumMobileProfile writes the
-        // researched values (2 workers, ahead limit 1) and is what the launch
-        // path re-applies, so the shader path must not disagree.
         val json = SodiumMobileProfile.seedJson(SodiumMobileProfile.chunkBuilderThreads(cpuCores))
         runCatching { file.writeText(json) }
     }

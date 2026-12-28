@@ -36,8 +36,10 @@ object SodiumMobileProfile {
     const val RENDER_AHEAD_LIMIT = 3
 
     /** Keys written into Sodium's `performance` object, in write order. */
-    private fun desired(cpuCores: Int) = linkedMapOf(
-        "chunk_builder_threads" to chunkBuilderThreads(cpuCores).toString(),
+    private fun desired(cpuCores: Int) = desiredWithThreads(chunkBuilderThreads(cpuCores))
+
+    private fun desiredWithThreads(threads: Int) = linkedMapOf(
+        "chunk_builder_threads" to threads.coerceIn(1, 4).toString(),
         "cpu_render_ahead_limit" to RENDER_AHEAD_LIMIT.toString(),
         "always_defer_chunk_updates" to "true",
         "animate_only_visible_textures" to "true",
@@ -61,8 +63,9 @@ object SodiumMobileProfile {
         // suddenly flies". Half the cores is the balance — enough to build
         // terrain at a playable rate, few enough to leave the big core free
         // for the game tick.
-        cpuCores >= 8 -> 4
-        cpuCores >= 6 -> 3
+        // 3 on 8-core entry chips (T606: 2 big + 6 little — 4 workers pile
+        // onto little cores and starve the render thread), 2 below that.
+        cpuCores >= 8 -> 3
         else -> 2
     }
 
@@ -147,7 +150,7 @@ object SodiumMobileProfile {
         appendLine("    \"enable_vignette\": false")
         appendLine("  },")
         appendLine("  \"performance\": {")
-        val keys = desired(threads * 4).entries.toList()
+        val keys = desiredWithThreads(threads).entries.toList()
         keys.forEachIndexed { index, (name, value) ->
             append("    \"$name\": $value")
             appendLine(if (index == keys.size - 1) "" else ",")

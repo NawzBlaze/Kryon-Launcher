@@ -18,6 +18,20 @@ class ModMemoryBudgetTest {
     }
 
     @Test
+    fun `disabled jars never count toward the heap`() {
+        // A heavy content mod the player disabled (.jar.disabled) does not
+        // load, so it must not trigger the modded floor or the heavy charge.
+        val disabledHeavy = mods(4, "Cobblemon-fabric.jar.disabled", "create-fabric.jar.DISABLED")
+        assertEquals(0, ModMemoryBudget.requiredHeapMb(disabledHeavy))
+        // Four active mods + two disabled ones is still below the threshold;
+        // enabling one disabled mod crosses it.
+        assertEquals(
+            ModMemoryBudget.MIN_MODDED_MB,
+            ModMemoryBudget.requiredHeapMb(mods(5, "Cobblemon-fabric.jar.disabled"))
+        )
+    }
+
+    @Test
     fun `any modded profile gets at least the modded floor`() {
         // 6 mods used to compute to 48 MB, which is nothing; the floor is what makes
         // the budget useful.

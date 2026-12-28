@@ -174,6 +174,31 @@ class ShaderMobileTunerTest {
     }
 
     @Test
+    fun `sodium tuner merges into an existing performance object instead of overwriting`() {
+        // A real Sodium defaults file: performance object present, our flags
+        // absent, plus player quality choices. The tuner must add the mobile
+        // keys inside the existing object and preserve everything else —
+        // overwriting the whole file used to silently reset quality settings.
+        val dir = tempFolder.newFolder("sodium-merge")
+        File(File(dir, "config").apply { mkdirs() }, "sodium-options.json").writeText(
+            """
+            {
+              "quality": { "leaves_quality": "FAST", "weather_quality": "FANCY" },
+              "performance": { "chunk_builder_threads": 8 }
+            }
+            """.trimIndent()
+        )
+        ShaderMobileTuner.tuneForExtremePerformance(dir, cpuCores = 8)
+        val json = File(dir, "config/sodium-options.json").readText()
+        assertTrue(json.contains("\"leaves_quality\": \"FAST\""))
+        assertTrue(json.contains("\"weather_quality\": \"FANCY\""))
+        assertTrue(json.contains("\"chunk_builder_threads\": 3"))
+        assertFalse(json.contains("\"chunk_builder_threads\": 8"))
+        assertTrue(json.contains("\"always_defer_chunk_updates\": true"))
+        assertTrue(json.contains("\"cpu_render_ahead_limit\": 3"))
+    }
+
+    @Test
     fun `mid-range devices get the stepped-down shadow profile between low and high`() {
         // 4.2-6 GB phones: shadow-pass geometry is still the top shader cost, so
         // shadows step down one level (3-chunk / 2048px / 96-block request) while

@@ -60,9 +60,10 @@
  * affinity at all (their bigcoreaffinity.c is never called) and Mojo
  * exposes the same trick only as an opt-in pref.
  *
- * KRYON_BIGCORE=0 opts out. A uniform SoC (no distinct big cluster) or an
- * unreadable cpufreq sysfs is a silent no-op — on a uniform SoC the mask
- * would equal the full set anyway, so there is nothing to gain.
+ * KRYON_BIGCORE=0 opts out. A uniform SoC (no distinct big cluster), a
+ * performance cluster of fewer than three cores, or an unreadable cpufreq
+ * sysfs is a silent no-op — on a uniform SoC the mask would equal the full
+ * set anyway, so there is nothing to gain.
  */
 JNIEXPORT void JNICALL
 Java_com_kryon_launcher_core_runtime_NativeBridge_nativePinCurrentThreadToBigCluster(
@@ -105,16 +106,23 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativePinCurrentThreadToBigClu
     CPU_ZERO(&set);
     int picked = 0;
     for (int cpu = 0; cpu < ncpu; ++cpu) {
-        /* Strictly above 3/4 of the top frequency: a little cluster sitting at
-         * exactly 75% (1.8 vs 2.4 GHz) stays out, and a uniform SoC ends up
-         * picked == ncpu and is left unpinned below. */
-        if (freqs[cpu] != 0 && freqs[cpu] * 4 > maxFreq * 3) {
+        /* Strictly above 2/3 of the top frequency. The mask is inherited by
+         * every JVM/game thread spawned after the pin (GC, JIT compilers,
+         * chunk builders), so it must never be a narrow 1-2 core cage: on
+         * the common 2-big + 6-little entry chips the old >3/4 rule either
+         * pinned everything to the two big cores (all workers queueing on
+         * the render cores) or nothing at all. At >2/3 a mid cluster counts
+         * as performance silicon, a genuinely weak little cluster (<=2/3,
+         * the classic 4+4 at 1.8 vs 2.8 GHz) stays out, and the common
+         * entry layouts end up picked == ncpu — left unpinned below for the
+         * scheduler/ADPF to place. */
+        if (freqs[cpu] != 0 && freqs[cpu] * 3 > maxFreq * 2) {
             CPU_SET(cpu, &set);
             picked++;
         }
     }
-    if (picked == 0 || picked == ncpu) {
-        LOGI("bigcore: no distinct big cluster (%d/%d cpus at top class); no pin",
+    if (picked < 3 || picked == ncpu) {
+        LOGI("bigcore: no usable big cluster (%d/%d cpus at top class); no pin",
              picked, ncpu);
         return;
     }

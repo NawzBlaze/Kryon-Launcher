@@ -13,12 +13,13 @@ class SodiumMobileProfileTest {
     @Test
     fun `chunk builder threads scale with the core count but never saturate the chip`() {
         assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(4))
-        // 8-core entry chips: 2 workers took minutes to catch up after world
-        // entry, 8 (Sodium's auto) starved the big core. Half the cores.
-        assertEquals(4, SodiumMobileProfile.chunkBuilderThreads(8))
-        assertEquals(4, SodiumMobileProfile.chunkBuilderThreads(10))
-        assertEquals(4, SodiumMobileProfile.chunkBuilderThreads(12))
-        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(6))
+        // 8-core entry chips (2 big + 6 little): 4 workers piled onto little
+        // cores and starved the render thread; 2 took minutes to catch up
+        // after world entry. 3 is the balance.
+        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(8))
+        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(10))
+        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(12))
+        assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(6))
     }
 
     @Test
@@ -36,7 +37,7 @@ class SodiumMobileProfileTest {
         val merged = SodiumMobileProfile.merge(existing, cpuCores = 8)
         assertNotNull(merged)
         // Mobile thread cap wins over Sodium's desktop default (cores).
-        assertTrue(merged!!.contains("\"chunk_builder_threads\": 4"))
+        assertTrue(merged!!.contains("\"chunk_builder_threads\": 3"))
         assertFalse(merged.contains("\"chunk_builder_threads\": 8"))
         // Render-ahead limit is added even though Sodium never wrote it.
         assertTrue(merged.contains("\"cpu_render_ahead_limit\": 3"))
@@ -61,7 +62,7 @@ class SodiumMobileProfileTest {
     fun `merge adds the performance keys to an empty object`() {
         val merged = SodiumMobileProfile.merge("""{ "performance": { } }""", cpuCores = 8)
         assertNotNull(merged)
-        assertTrue(merged!!.contains("\"chunk_builder_threads\": 4"))
+        assertTrue(merged!!.contains("\"chunk_builder_threads\": 3"))
         assertTrue(merged.contains("\"use_fog_occlusion\": true"))
         assertEquals(merged.count { it == '{' }, merged.count { it == '}' })
     }
@@ -94,7 +95,7 @@ class SodiumMobileProfileTest {
             File(dir, "mods/sodium-fabric-0.9.2.jar").writeText("jar")
             assertTrue(SodiumMobileProfile.apply(dir, 8))
             val written = File(dir, "config/sodium-options.json").readText()
-            assertTrue(written.contains("\"chunk_builder_threads\": 4"))
+            assertTrue(written.contains("\"chunk_builder_threads\": 3"))
         } finally {
             dir.deleteRecursively()
         }

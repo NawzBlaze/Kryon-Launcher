@@ -37,7 +37,9 @@ object NativeBridge {
      *
      * Call on `KryonJvmThread` immediately before the JVM launch: that thread becomes
      * Minecraft's main thread and the game's later threads inherit the mask. `KRYON_BIGCORE=0`
-     * in the launch env opts out; a uniform SoC is a silent no-op.
+     * in the launch env opts out; a uniform SoC — or one whose performance cluster is
+     * fewer than three cores — is a silent no-op, because a 1-2 core cage would starve
+     * the very GC/JIT/chunk workers this thread spawns.
      */
     fun pinCurrentThreadToBigCluster() {
         if (loaded) nativePinCurrentThreadToBigCluster()
