@@ -20,7 +20,7 @@ object SurfaceScaleHelper {
         val safePhysH = physicalHeight.coerceAtLeast(1)
         // Floor 50 → 35 so the low-end shader profile (40% render scale) actually
         // reaches the surface; the manual slider still starts at 50.
-        val scale = scalePercent.coerceIn(35, 100) / 100f
+        val scale = scalePercent.coerceIn(30, 100) / 100f
         // 480×270 (was 640×360): the old floor equals exactly 50% of a 720p
         // display, so it pinned any lower scale back up and silently cancelled
         // the low-end shader cut on the very phones it targets.
@@ -55,7 +55,7 @@ object SurfaceScaleHelper {
     ): ScaledSurfaceSize {
         val safePhysW = physicalWidth.coerceAtLeast(1)
         val safePhysH = physicalHeight.coerceAtLeast(1)
-        val scale = scalePercent.coerceIn(35, 100) / 100f
+        val scale = scalePercent.coerceIn(30, 100) / 100f
         val minW = minOf(480, safePhysW)
         val minH = minOf(270, safePhysH)
         val gameW = (safePhysW * scale).roundToInt().coerceIn(minW, safePhysW)

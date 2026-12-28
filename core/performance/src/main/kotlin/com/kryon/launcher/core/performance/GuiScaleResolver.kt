@@ -43,9 +43,11 @@ data class GuiPlan(
      * [GuiScaleResolver.UNIT_TOLERANCE_UP] / [GuiScaleResolver.UNIT_TOLERANCE_DOWN] of it.
      */
     val interfaceMatched: Boolean
-        get() = nativeUnits > 0 &&
-            guiUnits <= (nativeUnits * GuiScaleResolver.UNIT_TOLERANCE_UP).toInt() &&
-            guiUnits >= (nativeUnits * GuiScaleResolver.UNIT_TOLERANCE_DOWN).toInt()
+        get() = nativeUnits > 0 && run {
+            val target = minOf(nativeUnits, GuiScaleResolver.COMFORT_UNITS)
+            guiUnits <= (target * GuiScaleResolver.UNIT_TOLERANCE_UP).toInt() &&
+                guiUnits >= (target * GuiScaleResolver.UNIT_TOLERANCE_DOWN).toInt()
+        }
 
     /** True when the interface forced more pixels than the profile asked for. */
     val raisedForInterface: Boolean get() = surfacePercent > profilePercent
@@ -67,17 +69,41 @@ object GuiScaleResolver {
     const val MIN_GUI_HEIGHT = 240
 
     /** Lowest and highest render scale the surface helper will produce. */
-    const val MIN_SURFACE_PERCENT = 35
+    const val MIN_SURFACE_PERCENT = 30
     const val MAX_SURFACE_PERCENT = 100
 
     /**
-     * How far the interface may sit from the panel's own density before the plan moves the
-     * render scale: at most 5 % *smaller* elements (more GUI units across) and at most 25 %
-     * bigger ones. Below the lower bound the UI would waste screen; above the upper bound it
-     * is the reported "everything is tiny" case.
+     * How far the interface may sit from the target density before the plan moves the render
+     * scale. `UP` is the "menus too small" line (552 units against a 480 target: still a
+     * comfortable press, and the cheapest rung that reaches it is usually far cheaper than a
+     * 480-exact one, because GUI scales are integers). `DOWN` is the "menus absurdly large"
+     * line: 384 units, a quarter bigger than the target, is the point where screen is wasted.
      */
-    const val UNIT_TOLERANCE_UP = 1.08f
+    const val UNIT_TOLERANCE_UP = 1.15f
     const val UNIT_TOLERANCE_DOWN = 0.80f
+
+    /**
+     * The interface size the plan aims for: **480 GUI units across**, never more than the
+     * panel's own density.
+     *
+     * Matching the panel exactly (600 units on a 1080p phone, 533 on a 720p one) reproduces
+     * Minecraft's own menu size, which on a 5-7 inch screen is a fingertip too small to press
+     * comfortably — the repeated "buttons bohot choti hain" report. Forty pixels per unit less
+     * than the panel is ~11 % bigger buttons and text, and because GUI units are `surface
+     * width / guiScale`, it is usually reached by rendering *fewer* pixels rather than more:
+     * on a 720p phone 480 units is a 30 % surface at GUI 1 instead of a 35 % one.
+     *
+     * Tablets get the same 480-unit interface, which is the point: a 3200-px-wide panel at the
+     * full 800 units is unreadable at arm's length.
+     */
+    const val COMFORT_UNITS = 480
+
+    /**
+     * How far below the profile's own scale the comfort search may go. Without a floor, a HIGH
+     * profile at 100 % could be dropped to the cheapest rung that reaches the menu target
+     * (45 % on a 1080p phone) — a quality choice silently thrown away.
+     */
+    const val COMFORT_SEARCH_SPAN = 15
 
     /**
      * @param userChoice the profile setting: 0 = auto, 1..4 = explicit
@@ -198,8 +224,10 @@ object GuiScaleResolver {
         }
 
         val nativeUnits = (width / resolve(AUTO, width, height).coerceAtLeast(1)).coerceAtLeast(1)
-        val minUnits = (nativeUnits * UNIT_TOLERANCE_DOWN).toInt()
-        val maxUnits = (nativeUnits * UNIT_TOLERANCE_UP).toInt()
+        // Aim at [COMFORT_UNITS], but never at a *smaller* interface than the panel's own.
+        val targetUnits = minOf(nativeUnits, COMFORT_UNITS)
+        val minUnits = (targetUnits * UNIT_TOLERANCE_DOWN).toInt()
+        val maxUnits = (targetUnits * UNIT_TOLERANCE_UP).toInt()
 
         // The "max FPS" choice: the slider is the truth, the interface shrinks with it.
         if (preferCompact) return planAt(base)
@@ -208,17 +236,19 @@ object GuiScaleResolver {
         val candidates = (MIN_SURFACE_PERCENT..MAX_SURFACE_PERCENT).map(::planAt)
         val matching = candidates.filter { it.guiUnits in minUnits..maxUnits }
         if (matching.isNotEmpty()) {
-            // Closest to the scale the player chose, so the slider is only moved as far as
-            // the interface demands; ties go to the cheaper (looser) scale, which is also
-            // the faster one.
-            return matching.minWithOrNull(
-                compareBy({ kotlin.math.abs(it.surfacePercent - base) }, { it.surfacePercent })
-            )!!
+            // Among the scales that reach the target interface, take the cheapest one that is
+            // not a cliff below the profile: `COMFORT_SEARCH_SPAN` points. Cheapest is both
+            // the fastest surface and the biggest menus, which is why a 40 % Potato profile
+            // comes out at 30-32 % (480-512 units) rather than at the 544 units a
+            // closest-to-the-slider rule would settle for.
+            val floor = (base - COMFORT_SEARCH_SPAN).coerceAtLeast(MIN_SURFACE_PERCENT)
+            return matching.filter { it.surfacePercent >= floor }.minByOrNull { it.surfacePercent }
+                ?: matching.minByOrNull { kotlin.math.abs(it.surfacePercent - base) }!!
         }
 
         // No render scale lands inside the window on this panel (very short or very narrow
         // screens). Report the closest interface the integer ladder can offer.
-        return candidates.minByOrNull { kotlin.math.abs(it.guiUnits - nativeUnits) }!!
+        return candidates.minByOrNull { kotlin.math.abs(it.guiUnits - targetUnits) }!!
     }
 
     /** Human label for Settings ("Auto (2)", "Large (3)"). */
