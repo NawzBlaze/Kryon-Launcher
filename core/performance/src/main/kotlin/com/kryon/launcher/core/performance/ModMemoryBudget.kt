@@ -1,18 +1,13 @@
 package com.kryon.launcher.core.performance
 
 /**
- * Heap for a modded profile — because a vanilla heap budget is not a modded one.
+ * Heap for a modded profile — a vanilla heap budget is not a modded one.
  *
- * Field report (2026-12, Vivo V2031 class device): "the game opened but the world
- * didn't, it crashed". That is the classic modded out-of-memory signature on a
- * phone: the title screen fits in 768 MB, then world generation + a content mod
- * (Cobblemon and friends ship hundreds of megabytes of models, textures and data)
- * allocate past the ceiling, the JVM aborts with `OutOfMemoryError` during chunk
- * generation, and the launcher reports "the game stopped".
- *
- * The potato preset sizes the heap for vanilla, which is right — every megabyte
- * above what a device can actually back costs it to the low-memory killer. So this
- * **raises** the plan heap only when mods are present, and only up to a ceiling the
+ * A content mod (Cobblemon and friends ship hundreds of megabytes of models, textures and
+ * data) allocates past a vanilla ceiling during world generation: the title screen fits, the
+ * world does not, and the JVM aborts with `OutOfMemoryError`. The tier presets size the heap
+ * for vanilla, which is correct — every megabyte a device cannot back is a low-memory-killer
+ * risk. So this raises the plan heap only when mods are present, and only up to a ceiling the
  * device can back:
  *
  * - each mod is charged a small fixed amount (they are mostly classes and JSON),

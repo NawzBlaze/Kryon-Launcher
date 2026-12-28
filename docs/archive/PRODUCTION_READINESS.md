@@ -56,7 +56,7 @@ it doesn't *feel* finished. That is the whole answer to "it's production but doe
    path to "here is my device, my renderer, my heap, my last log — help". *Fix:* a Diagnostics
    sheet with one "Copy report" action producing a structured block.
 4. **Release discipline, not drift.** `tag v1.0.24` exists and `versionName = "1.0.24"` matches
-   it, so nothing is wrong today — but `docs/RELEASE_NOTES_v1.1.0.md` is already written while
+   it, so nothing is wrong today — but `docs/release-notes/1.1.0.md` is already written while
    the build still reports 1.0.24. Any APK built from `main` between now and the v1.1.0 bump
    installs as 1.0.24 while containing 1.1.0 changes, and a user reporting a bug will quote the
    wrong version. *Fix:* bump `versionCode`/`versionName` in the same commit that lands the

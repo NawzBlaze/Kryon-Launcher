@@ -1949,8 +1949,7 @@ fun BoxScope.BedrockHudEditorPanel(
         //
         // It is a sibling *behind* the dock, not a pointerInput on the dock itself: a
         // parent that consumes the first down also swallows the taps meant for its own
-        // buttons, which is exactly why the rail's Done button did nothing when the
-        // editor was open (field report 2026-12, "edit HUD me Done kaam nahi kar raha").
+        // buttons.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)

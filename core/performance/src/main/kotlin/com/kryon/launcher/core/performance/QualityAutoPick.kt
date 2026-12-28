@@ -3,29 +3,22 @@ package com.kryon.launcher.core.performance
 import java.io.File
 
 /**
- * Measured-FPS auto quality ladder.
+ * Measured-FPS auto quality ladder: render scale and render distance for the next launch.
  *
- * The launcher already measures a real 60-second window of engine frames on
- * first launch ([com.kryon.launcher.core.runtime.BenchmarkRecorder]). Until now
- * that number only fed the renderer A/B and the performance card — the player
- * still had to guess at the right render scale. This closes the loop: the
- * `:game` process writes the ladder state next to the benchmark, and the
- * launcher applies it on the following launch (video settings can only change
- * between sessions).
+ * The 60-second benchmark window runs in the `:game` process, which writes the ladder next
+ * to it; the launcher applies it on the following launch, because video settings cannot
+ * change between sessions. Steps are relative to the tuning that was measured, and the file
+ * carries absolute values, so re-applying is idempotent:
  *
- * Steps are relative to the tuning the phone was actually measured at, and the
- * state file carries the absolute values so re-applying is idempotent:
+ * - average at or above [stepUpFps] and not already past this phone's proven ceiling → +1
+ *   step (scale +8%, render distance +1 chunk).
+ * - below [stepDownFps] on [LOW_STREAK_TO_STEP_DOWN] sessions in a row → -1 step. One slow
+ *   session is usually a world load, not a verdict.
+ * - in between → hold.
  *
- * - avg >= [STEP_UP_FPS] and not already raised past what this phone has
- *   proven stable -> +1 step (scale +8%, render distance +1 chunk).
- * - avg < [STEP_DOWN_FPS] on [LOW_STREAK_TO_STEP_DOWN] sessions in a row -> -1 step.
- * - anything in between -> hold. That band is deliberate: a single slow session
- *   is usually a world load, not a permanent verdict.
- *
- * A raise that is immediately followed by a drop lowers [State.maxStep], so the
- * ladder cannot ping-pong between a setting that looked fine in a quiet moment
- * and one that collapses in a village. Deleting `quality_ladder.txt` resets
- * everything and lets a future build re-measure from scratch.
+ * Both thresholds are relative to the panel's rate, never absolute FPS. A raise that is
+ * immediately undone lowers [State.maxStep], so the ladder cannot ping-pong. Deleting
+ * `quality_ladder.txt` resets it and lets the next launch re-measure.
  *
  * File format (plain `key=value`, written by `:game`, read by the launcher):
  *

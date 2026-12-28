@@ -1,25 +1,17 @@
 package com.kryon.launcher.core.performance
 
 /**
- * Resolves Minecraft's `guiScale` option against the **physical** screen
- * instead of leaving the game to guess from its window.
+ * Sizes Minecraft's interface against the **physical** panel, not against the surface it
+ * renders into.
  *
- * The bug this fixes (field report, 2026-12): "inventory looks small right
- * after entering a world, then a bit later it grows back to normal".
+ * Minecraft picks an integer GUI scale from its window and clamps an explicit value to what
+ * that window can host (320x240 GUI units per scale step). Kryon renders into a reduced
+ * surface, so a low render scale shrinks the interface with it: on a 720x1600 phone a 60 %
+ * surface can only host GUI 1, which shows 432 units across against the panel's own 360.
  *
- * Minecraft's auto GUI scale (`guiScale:0`) is computed from the window size
- * it renders into — and Kryon renders into a *scaled* surface (50-70% of the
- * panel for FPS). At 55% on a 720×1600 phone the game sees a 396×880 window,
- * and its own rule (largest scale keeping the GUI at least 320×240 units)
- * yields **1** instead of the **2** it would pick on the real screen. Every
- * dynamic-resolution step and every surface resize re-runs that maths, so the
- * GUI keeps changing size mid-session: small on world entry, normal again once
- * the surface grows back.
- *
- * Writing an explicit scale computed from the physical panel makes the GUI
- * independent of the render scale: the inventory is the same size at 35% and
- * at 100%, before and after a DRS step. World looks whichever way the user
- * likes; the interface stays put.
+ * The plan therefore keeps the interface at least as large as the panel's, choosing the
+ * render scale that delivers it. Fewer GUI units across the screen means larger elements;
+ * [GuiPlan.guiUnits] is the meter and [GuiPlan.nativeUnits] the reference.
  */
 data class GuiPlan(
     /** Render scale this session must actually run at. */
@@ -70,16 +62,12 @@ object GuiScaleResolver {
     }
 
     /**
-     * The scale Minecraft will ACTUALLY end up using in a window of this size.
+     * The scale Minecraft will actually end up using in a window of this size.
      *
-     * `Window#calculateScale` clamps even an explicit value: it walks up from 1
-     * only while `width / scale >= 320 && height / scale >= 240`. Kryon renders
-     * into a scaled surface, so an explicit 3 written from the panel becomes 1
-     * inside a 540-px-wide window — the inventory that looks tiny on world
-     * entry — and then 3 once dynamic resolution has grown the window back.
-     * That is the field report "small at the start, normal after a while",
-     * which the v1.0.8 explicit-scale fix could not cure because the option
-     * itself was being clamped.
+     * The game clamps even an explicit option: it walks up from 1 only while
+     * `width / scale >= 320 && height / scale >= 240`. Kryon renders into a reduced surface,
+     * so an explicit 3 becomes 1 inside a 540-px-wide window; the option and the window have
+     * to be planned together, which is what [plan] does.
      */
     fun resolveForSurface(requested: Int, surfaceWidthPx: Int, surfaceHeightPx: Int): Int {
         if (surfaceWidthPx <= 0 || surfaceHeightPx <= 0) return 1

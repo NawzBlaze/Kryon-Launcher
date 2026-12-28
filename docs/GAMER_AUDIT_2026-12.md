@@ -23,7 +23,7 @@ and the string the player actually reads. Every finding below cites where it hap
 checked rather than believed.
 
 That is why the findings are about **what a player hits**, not about code hygiene. The engineering
-pass already exists in `docs/AUDIT_2026-12.md`; this is the other half.
+pass already exists in `docs/archive/AUDIT_2026-12.md`; this is the other half.
 
 ---
 

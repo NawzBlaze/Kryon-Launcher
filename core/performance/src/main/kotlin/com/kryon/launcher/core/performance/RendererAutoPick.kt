@@ -4,23 +4,18 @@ import com.kryon.launcher.core.model.RendererBackend
 import java.io.File
 
 /**
- * P3 — renderer A/B auto-pick (field brief).
+ * Renderer A/B auto-pick: measures both backends once and keeps the faster one.
  *
- * The launcher's60-second auto-benchmark (GameActivity) is the measurement
- * window. When its average lands below [TARGET_FPS] and a SAFE alternative
- * backend exists, the `:game` process writes a flip request into the instance
- * dir (`renderer_ab.txt`); the launcher honors it on the next buildSpec
- * (renderers cannot swap under a live GL context). The following session
- * measures the B leg — its benchmark marker was cleared so it re-runs — and
- * the higher average wins; the file closes to `done` and every later launch
- * uses the winner.
+ * The 60-second benchmark window is the measurement. When its average lands below
+ * [targetFps] and a safe alternative exists, the `:game` process writes a flip request to
+ * `renderer_ab.txt`; the launcher honours it on the next launch, because a renderer cannot
+ * swap under a live GL context. The B leg re-runs the benchmark, the higher average wins,
+ * and the file closes to `done`. Delete it to cancel.
  *
- * Safety: MobileGlues requires OpenGL ES 3.2, which the GPU probe proves
- * (`GpuProbe.readCache`); without that proof the alternative is `null` and
- * the A/B never starts. Delete `renderer_ab.txt` to cancel at any point.
+ * Safety: MOBILE_GLUES needs OpenGL ES 3.2, proved by the GPU probe; without that proof
+ * the alternative is null and the test never starts.
  *
- * File format (plain `key=value`, one per line — written by `:game`, read by
- * the launcher process; properties keep the cross-process handshake trivial):
+ * File format (plain `key=value`, one per line — written by `:game`, read by the launcher):
  *
  * ```
  * phase=flip_pending | done

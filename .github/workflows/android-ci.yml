@@ -98,7 +98,7 @@ jobs:
       - name: Build Release APK (unsigned check)
         run: ./gradlew assembleRelease --no-daemon
 
-      # Advisory lint gate (docs/PRODUCTION_READINESS.md, Wave 0). This module has
+      # Advisory lint gate (docs/archive/PRODUCTION_READINESS.md, Wave 0). This module has
       # never been linted, so the first report is an unknown baseline: run it, publish
       # it, and do not block on it. Once a run comes back clean, delete
       # `continue-on-error` and it becomes a real gate.

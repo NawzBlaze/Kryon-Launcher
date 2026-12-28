@@ -122,12 +122,6 @@ private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when
 }
 
 /**
- * How long a banner stays is decided next to the tone that colours it
- * ([StatusClassifier.dwellMillis]), so colour and dwell time can never disagree:
- * failures get reading time, confirmations get out of the way.
- */
-
-/**
  * The two facts a player needs before pressing Play, in one line: which Java the
  * active profile will run on, and whether the engine is actually ready.
  *

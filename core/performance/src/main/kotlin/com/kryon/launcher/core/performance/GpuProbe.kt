@@ -10,13 +10,11 @@ import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
 /**
- * P2 — the GPU truth source (field brief backlog item).
+ * The GPU truth source: which GLES level this stack can actually host.
  *
- * DeviceProfile's GPU signal so far is a SoC-string HINT (SOC_MODEL +
- * HARDWARE + BOARD): good enough for the curated entry-token matcher, but it
- * cannot answer the question renderer routing actually cares about — *which
- * GLES level can this stack really host?* This probe reads the real answer
- * once per device fingerprint:
+ * DeviceProfile's SoC string (SOC_MODEL + HARDWARE + BOARD) is a hint — enough for the
+ * curated entry-token matcher, not enough for renderer routing. This probe reads the real
+ * answer once per device fingerprint:
  *
  *  - background thread only (never the UI thread);
  *  - one-shot offscreen EGL pbuffer context (1×1), read

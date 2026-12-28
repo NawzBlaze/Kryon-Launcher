@@ -8,16 +8,13 @@ import java.io.File
 /**
  * The visual-detail half of a profile's launch settings.
  *
- * Until now the only place these keys were written was [PotatoMinecraftOptionsTuner]'s
- * one-shot tier tuning, which ran when FPS Boost mods were installed and never again. A
- * profile whose `options.txt` was rewritten afterwards (the in-game video screen, a mod
- * update carrying its own defaults, a restored backup) went back to Fancy graphics, full
- * mipmaps, clouds and entity shadows — the launcher still showed "60% scale" while the game
- * paid 100% of the per-frame cost. On an Adreno 610 that is the difference between ~60 FPS
- * and the 30-50 FPS field reports.
+ * Detail keys are re-asserted on every launch. Writing them once (when FPS Boost mods were
+ * installed) meant any later rewrite of `options.txt` — the in-game video screen, a mod
+ * update with its own defaults, a restored backup — left the profile on Fancy graphics with
+ * full mipmaps and entity shadows while the launcher still reported a reduced render scale.
  *
- * This object owns only the *detail* keys. Render distance, simulation distance, GUI scale
- * and frame pacing stay with the launch path, so the two can never fight over one key.
+ * This object owns the detail keys only. Render distance, simulation distance, GUI scale and
+ * frame pacing stay with the launch path, so two writers never fight over one key.
  */
 object VideoDetailProfile {
 

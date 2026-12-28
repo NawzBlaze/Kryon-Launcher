@@ -6,20 +6,13 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * Shader-pack zip normalization: the single most common reason a pack shows
- * up in the Shaders list but never applies.
+ * Shader-pack zip normalization: the most common reason a pack is listed but never applies.
  *
- * Iris (like OptiFine) expects `shaders/` at the ROOT of the pack zip.
- * Downloads that arrive wrapped in a top-level folder
- * (`MyPack/shaders/shaders.properties` instead of `shaders/...`) are listed
- * by Iris but load nothing — the user sees "installed, doesn't work".
- * Field report: "har ek shader lagra bhi nahi — ek hi lag raha hai".
- *
- * When (and only when) a zip has exactly ONE top-level directory and that
- * directory contains `shaders/`, the zip is repacked with the wrapper
- * stripped. Anything else — already-rooted packs, multi-root zips, packs
- * without a shaders folder — is left byte-for-byte alone (never destructive
- * on structure we do not recognize).
+ * Iris expects `shaders/` at the root of the zip. A pack wrapped in a top-level folder
+ * (`MyPack/shaders/...`) is listed and then loads nothing. When — and only when — a zip has
+ * exactly one top-level directory containing `shaders/`, it is repacked with the wrapper
+ * stripped. Rooted packs, multi-root zips and zips without a shaders folder are left
+ * byte-for-byte alone.
  */
 object ShaderPackNormalizer {
 

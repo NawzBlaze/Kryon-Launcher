@@ -5,19 +5,17 @@ import kotlinx.serialization.Serializable
 /**
  * A button on the HUD that presses one keyboard key — used for mod keybinds.
  *
- * Why this exists (field report, 2026-12): "mods need their own keys — Cobblemon
- * opens with M, Simple Voice Chat with V — but there is no such key on the HUD, so
- * the mod can't be used at all." A touch launcher has to synthesise the keys the
- * desktop game expects, or a mod that is installed and working is unreachable.
+ * A touch launcher has to synthesise the keys the desktop game expects, or an installed mod
+ * that works perfectly is unreachable (Cobblemon's M, Simple Voice Chat's V).
  *
- * Two rules keep it from becoming the keyboard-that-nobody-wants:
+ * Two rules keep it from becoming a keyboard nobody wants:
  *
- * 1. **Only keys some installed mod actually uses are added** ([ModKeyCatalog]), and
- *    they are removed again when that mod is deleted ([ControlLayoutConfig.syncedModKeys]).
- *    Manually added keys ([source] = [SOURCE_MANUAL]) are never touched by a sync.
- * 2. **Every key is a normal HUD slot.** Its position, size, opacity and visibility
- *    live in [ControlLayoutConfig.buttonSlots] under [id], so drag/size/opacity/reset
- *    in Customize HUD work on mod keys with no special cases.
+ * 1. Only keys an installed mod actually uses are added ([ModKeyCatalog]), and they are
+ *    removed when that mod is deleted ([ControlLayoutConfig.syncedModKeys]). Manually added
+ *    keys ([source] = [SOURCE_MANUAL]) are never touched by a sync.
+ * 2. Every key is a normal HUD slot: position, size, opacity and visibility live in
+ *    [ControlLayoutConfig.buttonSlots] under [id], so drag/size/opacity/reset work on mod
+ *    keys with no special cases.
  *
  * @param id stable identity: `mod:<slug>:<key>` for mod-supplied keys, `key:<code>`
  *   for manual ones.

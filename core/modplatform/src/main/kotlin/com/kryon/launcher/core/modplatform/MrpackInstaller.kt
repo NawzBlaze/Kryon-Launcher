@@ -204,26 +204,12 @@ class MrpackInstaller(
         return null // spec requires hashes; a pack without them installs unverified
     }
 
-    /** Backwards-compatible in-memory check used by unit tests. */
-    internal fun verifyHashes(payload: ByteArray, hashes: Map<String, String>): String? {
-        for (algo in listOf("sha512", "sha1")) {
-            val expected = hashes[algo]?.lowercase()?.takeIf { it.isNotBlank() } ?: continue
-            val actual = digestHex(algo, payload)
-            if (!actual.equals(expected, ignoreCase = true)) {
-                return "$algo mismatch (pack index says $expected, got $actual)"
-            }
-            return null
-        }
-        return null
-    }
-
     companion object {
         /** The open pack spec's index file name; public so callers can pre-read a pack. */
         const val INDEX_PATH = "modrinth.index.json"
         internal const val OVERRIDES_PREFIX = "overrides/"
         internal const val ENV_UNSUPPORTED = "unsupported"
 
-        /** Canonicalizes `relativePath` under `root`; null when it escapes (zip-slip). */
         /**
          * Pack dependency key -> launcher loader. The launcher ships Fabric +
          * Vanilla only, so forge/neoforge/quilt keys return null while the caller
@@ -244,11 +230,6 @@ class MrpackInstaller(
             val rootPath = root.canonicalFile.path.let { if (it.endsWith(File.separator)) it else it + File.separator }
             return if (target.path.startsWith(rootPath)) target else null
         }
-
-        internal fun digestHex(algorithm: String, payload: ByteArray): String =
-            MessageDigest.getInstance(algorithm)
-                .digest(payload)
-                .joinToString("") { "%02x".format(it) }
 
         internal fun digestHexFile(algorithm: String, file: File): String {
             val digest = MessageDigest.getInstance(algorithm)

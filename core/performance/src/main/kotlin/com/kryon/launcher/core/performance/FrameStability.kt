@@ -1,36 +1,16 @@
 package com.kryon.launcher.core.performance
 
 /**
- * Frame-rate **stability**, as opposed to frame-rate peak.
+ * Frame-rate stability: what the frame ceiling should be, and what a session sustained.
  *
- * The field report this object was born from (2026-12, Galaxy A14 / Vivo V2031): "FPS is
- * never stable — sometimes 60, sometimes 30, sometimes 1". Three mechanisms produce that on
- * Android, and none of them is fixed by rendering harder:
+ * The ceiling is **the panel's own rate** ([recommendCap]). It is never lowered from a
+ * measurement: a cap below the panel presents fewer frames than the screen can show, and a
+ * cap above what the device holds turns every frame into a missed deadline. What a session
+ * measured ([sustainedFps], `session_perf.txt`, the opt-in report) describes the device; it
+ * does not rewrite the ceiling. A phone that cannot hold its panel rate shows that as frame
+ * time, which dynamic resolution and the thermal governor trade pixels to fix.
  *
- * 1. **An uncapped render loop cannot be steady.** The launcher used to pace `maxFps` to
- *    `max(120, 2 × panel)` ("PEAK") on every device. On a phone that sustains 45 FPS that is
- *    simply "unlimited": the GPU runs flat out, heats up, and the frame rate wanders with
- *    scene load and thermals.
- * 2. **A cap above what the device holds means every frame is a missed deadline**, so the
- *    *perceived* rate collapses to fractions of the panel rate.
- * 3. **A cap that is not the panel rate shows fewer frames than the screen can present**,
- *    and the FPS counter reads lower than the display's own limit.
- *
- * The fix landed in two steps, and the second one reversed part of the first. Step one
- * capped the session at a divisor of the panel rate the device had *measured* it could hold.
- * That quietly punished good hardware: a 120 Hz phone with one bad session (a busy world, a
- * hot afternoon) was locked to 60 FPS for every session after it. Field report 2026-12:
- * *"fps ko true karo, display 120 Hz support karta hai to 120 tak aana chahiye"* — and the
- * player is right.
- *
- * What the cap is now: **the panel's own rate** ([recommendCap]). What the measurement is
- * for: telling the player and the team what the device actually sustained ([sustainedFps],
- * `session_perf.txt`, the opt-in performance report) — never for lowering the ceiling. If a
- * phone cannot hold 120, that shows up as frame *time*, which the thermal governor and
- * dynamic resolution trade pixels to fix.
- *
- * This object is the arithmetic half — pure, no Android, no IO — and [SessionPerformance] is
- * the little record it reads and writes.
+ * Pure arithmetic, no Android and no IO; [SessionPerformance] is the record it reads.
  */
 object FrameStability {
 
@@ -70,19 +50,12 @@ object FrameStability {
     /**
      * The `maxFps` this profile should run at: **the panel's own rate.**
      *
-     * A cap is a ceiling, not a prediction. This used to halve the cadence after a
-     * session that measured short of the panel rate while dynamic resolution sat at
-     * its floor — which meant a 120 Hz phone that had one bad session (a busy world,
-     * a hot afternoon) silently ran at 60 FPS for every session after it. Field
-     * report 2026-12: *"fps ko true karo, display 120 Hz support karta hai to 120 tak
-     * aana chahiye"*. The player is right: the cap must not hide headroom, and a cap
-     * below the panel makes the FPS counter read lower than the screen can show.
-     *
-     * The measurement is still recorded and still shown (`session_perf.txt`, the HUD
-     * chip, the performance report); it just no longer rewrites the ceiling. If the
-     * device cannot hold the panel rate, that is visible as frame time, not disguised
-     * as a 30/60 cap — and the thermal governor and dynamic resolution still trade
-     * pixels for frames.
+     * A cap is a ceiling, not a prediction. Never derive it from a measurement: a cap below
+     * the panel presents fewer frames than the screen can show, and a cap above what the
+     * device holds turns every frame into a missed deadline. What a session measured is
+     * recorded and displayed, but it does not rewrite the ceiling; a device that cannot hold
+     * its panel rate shows that as frame time, which dynamic resolution and the thermal
+     * governor trade pixels to fix.
      *
      * @param panelHz the panel's fastest refresh rate (30..240).
      * @return the panel rate, or [MAX_CAP] when the panel rate is unknown.

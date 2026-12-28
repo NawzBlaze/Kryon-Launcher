@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.installer
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.KryonVersion
 
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +114,7 @@ class FabricInstaller(
         }
         val parsed = runCatching { parse(networkBody) }.getOrNull()
         if (parsed != null) {
-            if (networkBody != cachedBody) writeAtomicText(cacheFile, networkBody)
+            if (networkBody != cachedBody) AtomicFileWriter.writeText(cacheFile, networkBody)
             return parsed
         }
         cachedBody?.let { body -> runCatching { parse(body) }.getOrNull() }?.let { return it }
@@ -133,10 +134,6 @@ class FabricInstaller(
             }
             response.body?.string() ?: throw IOException("Empty response from Fabric Meta")
         }
-    }
-
-    private fun writeAtomicText(target: File, content: String) {
-        com.kryon.launcher.core.model.AtomicFileWriter.writeText(target, content)
     }
 
     companion object {

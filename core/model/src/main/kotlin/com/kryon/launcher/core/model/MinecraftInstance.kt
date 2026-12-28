@@ -72,12 +72,12 @@ data class InstanceSettings(
      */
     val enableCheatsOnLaunch: Boolean = true,
     /**
-     * P1 Dynamic Resolution Scaling (field brief): while on, the game surface
-     * may step DOWN from this profile's resolution scale in heavy scenes to
-     * hold the frame budget, and step back up when the scene calms — never
-     * above the slider value. The launcher only enables it on the Potato/Low
-     * tiers and while no shader pack is active (both enforced at launch).
-     * Defaults on; instances saved before the field existed keep the default.
+     * Dynamic resolution scaling: while on, the surface may step down from this profile's
+     * scale in heavy scenes and back up when the scene calms, never above the slider value.
+     *
+     * The launch path currently pins this off: each step resized the render surface and
+     * Minecraft derives its GUI scale from that surface, so inventories and menus changed
+     * size mid-session. The field is kept for profiles that were saved with it on.
      */
     val dynamicResolution: Boolean = true,
     /**
@@ -103,12 +103,10 @@ data class InstanceSettings(
      * How much visual detail the launcher writes into `options.txt` on every launch:
      * `"auto"` (follow the device tier), `"performance"`, `"balanced"` or `"quality"`.
      *
-     * The tuning itself already existed — but it only ran at the moment FPS Boost mods were
-     * installed. Any later rewrite of options.txt (in-game settings, a mod update with its
-     * own defaults, a restored backup) left the profile on Fancy and full mipmaps while the
-     * launcher still reported "60% scale": 60% of the pixels, 100% of the per-frame cost.
-     * Field reports of "60% but only 30-50 FPS" are exactly that state, so the detail level
-     * is now a setting that is re-asserted at launch instead of a one-shot side effect.
+     * Detail is re-asserted on every launch rather than applied once, because any later
+     * rewrite of options.txt (in-game settings, a mod update with its own defaults, a
+     * restored backup) would otherwise leave the profile on Fancy with full mipmaps while it
+     * still reported a reduced scale: reduced pixels at full per-frame cost.
      */
     val graphicsQuality: String = "auto"
 ) {
@@ -148,7 +146,7 @@ data class MinecraftInstance(
      * profile carrying a pinned version runs whatever that resolution picks. Kept because a
      * modpack's `fabric-loader` pin is the version its mods were tested against — dropping
      * the number on import would throw away the only record of it. See open work in
-     * docs/AUDIT_2026-12.md.
+     * docs/archive/AUDIT_2026-12.md.
      */
     val loaderVersion: String = "",
     val lastPlayedEpochMs: Long = 0L,
