@@ -106,7 +106,8 @@ class StorageCleanerTest {
         val mod = file("mods/sodium.jar", sizeBytes = 64)
         val config = file("config/options.txt", sizeBytes = 64)
         val meta = file("kryon.json", sizeBytes = 64)
-        // Ten backups: the default keeps two.
+        // Ten backups, the backup manager's own cap. The cleaner must leave the newest
+        // DEFAULT_KEEP_BACKUPS (5) of them alone and touch nothing else.
         (1..10).forEach { file("backups/all-worlds_$it.zip", sizeBytes = 10, ageMs = it * 1000L) }
 
         StorageCleaner(temp.root).clean("inst1")
@@ -115,7 +116,11 @@ class StorageCleanerTest {
         assertTrue(mod.exists())
         assertTrue(config.exists())
         assertTrue("profile metadata survives", meta.exists())
-        assertEquals(2, File(temp.root, "inst1/backups").listFiles()!!.size)
+        assertEquals(
+            "the newest backups survive, up to the keep count",
+            StorageCleaner.DEFAULT_KEEP_BACKUPS,
+            File(temp.root, "inst1/backups").listFiles()!!.size
+        )
     }
 
     @Test

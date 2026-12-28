@@ -269,9 +269,9 @@ close it first".
 
 **D19 · Backups are capped, private and un-shareable.**
 `MAX_BACKUPS_PER_INSTANCE = 10` (`WorldBackupManager.kt:91`), stored inside the instance directory,
-never exportable. The cleaner removes older ones (`DEFAULT_KEEP_BACKUPS = 2` in `StorageCleaner`), so
-a player who relies on backups for a long build can silently lose the older ones — and none of them
-would have survived a reinstall anyway.
+never exportable. The cleaner removes older ones (`DEFAULT_KEEP_BACKUPS` in `StorageCleaner` — 2 at
+audit time, 5 since v1.3.9, see I-16), so a player who relies on backups for a long build can still
+lose the older ones — and none of them would have survived a reinstall anyway.
 *Fix:* show the cap in the Worlds card ("3 of 10 backups"), and add Export/Share backup (the archive is
 already a plain zip).
 

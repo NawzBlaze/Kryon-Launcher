@@ -1461,16 +1461,16 @@ fun BoxScope.BedrockHudEditorPanel(
         onSelectHudId(hudElements[((from + delta) % size + size) % size].id)
     }
 
-    /** Open [section], or close it if it is already the open one (so none can be open). */
-    fun toggleSection(section: HudEditorSection) {
-        openSection = if (openSection == section) null else section
-    }
-
     // One section open at a time, none allowed (null). The old pane stacked the selection
     // grid, position, two sliders with their ± rows, the whole mod-key list and the reset
     // row in a single scrolling column — on a 330 dp-tall landscape phone that is three
     // screens, and the control you were editing was behind the panel while you scrolled.
     var openSection by remember { mutableStateOf<HudEditorSection?>(HudEditorSection.POSITION) }
+
+    /** Open [section], or close it if it is already the open one (so none can be open). */
+    fun toggleSection(section: HudEditorSection) {
+        openSection = if (openSection == section) null else section
+    }
 
     // One nudge is one dp: 3 px at 3x density (a move you can see), 1 px at 1x (a fine
     // one). The old fixed values — 6 px in the strip, 8 px in the sheet — were two
