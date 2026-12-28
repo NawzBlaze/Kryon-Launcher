@@ -2931,8 +2931,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         return plan.copy(
             recommendedMaxMemoryMb = modHeapMb,
             recommendedRenderer = settings.renderer.takeUnless { it == RendererBackend.AUTO } ?: plan.recommendedRenderer,
-            resolutionScalePercent = maxOf(settings.resolutionScalePercent, interfaceSafeScale)
-                .coerceIn(35, 100),
+            // The scale the session actually runs at, not max(profile, interface): the plan
+            // may lower it (a cheaper surface at the same interface size) or raise it (to
+            // host the GUI size the player chose), and the card has to say the same number
+            // the launch config will carry.
+            resolutionScalePercent = interfaceSafeScale.coerceIn(35, 100),
             // Never below 30 and never "capped at 120": the legacy 60/120 instance
             // values are lifted to the 260 engine ceiling (see applyInstanceOptions).
             targetFpsCap = when (settings.targetFpsCap) {

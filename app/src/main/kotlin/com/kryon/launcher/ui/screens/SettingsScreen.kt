@@ -933,21 +933,42 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        // The reason the inventory used to come out tiny, in the one place
-                        // a player would look for the fix. Minecraft clamps its GUI scale to
-                        // the window it draws into, and Kryon draws into a reduced surface:
-                        // at 60% on a 720-wide phone the game can only manage a 432-unit
-                        // interface against the panel's 360, which is the "small inventory".
-                        "Minecraft sizes its interface from the window it draws into, and Kryon " +
-                            "draws into a smaller surface for frame rate — so a low render scale can " +
-                            "come out with a visibly smaller inventory. Auto picks the render scale " +
-                            "that keeps the interface at your screen's own size (on a 720x1600 phone " +
-                            "that is 50%, not 60% — fewer pixels, same inventory). Compact keeps the " +
-                            "slider exactly and accepts the smaller interface for the most frames. A " +
-                            "fixed size always gets its size, raising the render scale if it has to.",
+                        // The reason the inventory used to come out tiny, in the one place a
+                        // player would look for the fix: Minecraft sizes its interface from the
+                        // window it draws into, and Kryon draws into a reduced surface, so the
+                        // two numbers — render scale and GUI scale — have to be planned together.
+                        "Minecraft sizes its interface from the window it draws into, and the game " +
+                            "is laid out from the screen's long side, so a low render scale can come " +
+                            "out with visibly smaller menus. Kryon plans one render scale with the GUI " +
+                            "scale that fits it, and moves the render scale only as far as your " +
+                            "screen's own menu size needs — sometimes down (fewer pixels, same menus), " +
+                            "sometimes up, to host the GUI size you picked. Compact keeps your slider " +
+                            "exactly and accepts the smaller interface for the most frames.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // The slider is the profile's choice; the plan is what the session runs.
+                    // When they differ, say both, or the launcher looks like it ignored the
+                    // slider (the "why is Potato at 60%" report).
+                    val plannedScale = state.optimizationPlan?.resolutionScalePercent
+                    val savedScale = activeInstance?.settings?.resolutionScalePercent
+                    if (guiChoice == 0 && !compactInterface &&
+                        plannedScale != null && savedScale != null && plannedScale != savedScale
+                    ) {
+                        val pixelShare = if (savedScale > 0) plannedScale * plannedScale * 100 / (savedScale * savedScale) else 100
+                        Text(
+                            text = if (plannedScale < savedScale) {
+                                "This profile launches at $plannedScale% (not $savedScale%): the menus " +
+                                    "keep the size they have at full resolution and the surface is " +
+                                    "${100 - pixelShare}% lighter to fill. Compact keeps $savedScale%."
+                            } else {
+                                "This profile launches at $plannedScale% so the GUI size you picked " +
+                                    "fits the screen: ${pixelShare - 100}% more pixels than $savedScale%."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (guiChoice == 0 && !compactInterface) {
                             Button(onClick = { onUpdateGuiScale(0) }) { Text("Auto") }

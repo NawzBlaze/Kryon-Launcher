@@ -47,12 +47,18 @@ class GuiScaleResolverTest {
     }
 }
 
-/** Regression: "inventory tiny at the start, normal after a while" (field, 2026-12). */
+/**
+ * Regression: "inventory tiny in Potato" (field, 2026-12, third report).
+ *
+ * The game is handed a landscape surface while the panel is portrait, so a plan computed from
+ * portrait numbers matched nothing: on a 1080x2400 phone it raised 50 % to 60 % to "host GUI
+ * 2", and the 1440-px landscape surface that followed drew GUI 2 over 720 units instead of the
+ * panel's own 600 — a visibly smaller inventory, at more pixels than the profile asked for.
+ */
 class GuiScaleSurfaceTest {
 
     @Test
     fun `an explicit scale is clamped by the window exactly like Minecraft does`() {
-        // 1080x2400 panel, scale 3 requested, rendered into a 540-px surface.
         assertEquals(1, GuiScaleResolver.resolveForSurface(3, 540, 1200))
         assertEquals(2, GuiScaleResolver.resolveForSurface(3, 648, 1440))
         assertEquals(3, GuiScaleResolver.resolveForSurface(3, 1080, 2400))
@@ -61,45 +67,76 @@ class GuiScaleSurfaceTest {
     }
 
     @Test
-    fun `a 1080p phone at 50 percent gets a 60 percent surface so the GUI stays normal`() {
+    fun `the plan reads the panel in the game's landscape orientation`() {
+        val portrait = GuiScaleResolver.plan(1080, 2400, 50)
+        val landscape = GuiScaleResolver.plan(2400, 1080, 50)
+        assertEquals(landscape.surfacePercent, portrait.surfacePercent)
+        assertEquals(landscape.guiScale, portrait.guiScale)
+        assertEquals(landscape.guiUnits, portrait.guiUnits)
+    }
+
+    @Test
+    fun `potato on a 1080p phone keeps 50 percent and the panel's own interface`() {
+        // Landscape 2400x1080: Minecraft's own rule gives GUI 4 across 600 units. A 50 %
+        // surface (1200x540) hosts GUI 2 across 600 units — the same density, half the pixels.
         val plan = GuiScaleResolver.plan(1080, 2400, 50)
-        // 540 px cannot host scale 2 (needs 640); 648 px can, and 648/2 = 324
-        // GUI units is the density the full 1080-px panel would give (360).
-        assertEquals(60, plan.surfacePercent)
-        assertEquals(2, plan.guiScale)
-        // ...and the chosen scale survives inside that surface unchanged.
-        assertEquals(2, GuiScaleResolver.resolveForSurface(plan.guiScale, 648, 1440))
-    }
-
-    @Test
-    fun `a 720p phone keeps its 50 percent surface because scale 1 is already native density`() {
-        val plan = GuiScaleResolver.plan(720, 1544, 50)
         assertEquals(50, plan.surfacePercent)
-        assertEquals(1, plan.guiScale)
+        assertEquals(2, plan.guiScale)
+        assertEquals(600, plan.guiUnits)
+        assertEquals(600, plan.nativeUnits)
+        assertTrue(plan.interfaceMatched)
+        assertFalse(plan.raisedForInterface)
+        assertFalse(plan.loweredForInterface)
     }
 
     @Test
-    fun `full resolution plans never exceed the profile`() {
+    fun `a 720-tall panel cannot host the panel interface above 35 percent`() {
+        // Landscape 1600x720: the panel's own 533 units need GUI 3, i.e. a surface at least
+        // 960x720 — that is the full panel. The cheapest surface that still lands within 8 %
+        // of 533 units is 35 % at GUI 1 (560 units): near-native menus AND ~9x fewer pixels
+        // than the 100 % surface. This is the "Potato shows 60 % and the inventory is small"
+        // case: 60 % can only host GUI 1, which is 960 units — a 80 % smaller inventory.
+        val plan = GuiScaleResolver.plan(720, 1600, 50)
+        assertEquals(35, plan.surfacePercent)
+        assertEquals(1, plan.guiScale)
+        assertEquals(560, plan.guiUnits)
+        assertEquals(533, plan.nativeUnits)
+        assertTrue(plan.interfaceMatched)
+        assertTrue(plan.loweredForInterface)
+
+        val sixty = GuiScaleResolver.plan(720, 1600, 60)
+        assertEquals(67, sixty.surfacePercent)
+        assertEquals(536, sixty.guiUnits)
+    }
+
+    @Test
+    fun `the slider is only moved as far as the interface needs`() {
+        // 1080p phone: 60 % is 720 units (20 % too small); 54 % is the closest scale that
+        // lands inside the window, and it is cheaper than what the profile asked for.
+        val sixty = GuiScaleResolver.plan(1080, 2400, 60)
+        assertEquals(54, sixty.surfacePercent)
+        assertEquals(2, sixty.guiScale)
+        assertTrue(sixty.loweredForInterface)
+
+        // 65 % cannot host GUI 3 and GUI 2 gives 780 units (too small), so the plan steps up
+        // by the two points that get GUI 3 — the smallest move, not the cheapest one.
+        val sixtyFive = GuiScaleResolver.plan(1080, 2400, 65)
+        assertEquals(67, sixtyFive.surfacePercent)
+        assertEquals(3, sixtyFive.guiScale)
+        assertTrue(sixtyFive.raisedForInterface)
+    }
+
+    @Test
+    fun `full resolution is always exactly the panel`() {
         val plan = GuiScaleResolver.plan(1080, 2400, 100)
         assertEquals(100, plan.surfacePercent)
-        assertEquals(3, plan.guiScale)
-    }
+        assertEquals(4, plan.guiScale)
+        assertEquals(plan.nativeUnits, plan.guiUnits)
 
-    @Test
-    fun `a 720p phone at 60 percent runs at 50 so the inventory stays panel-sized`() {
-        // 720 x 1600 panel: Minecraft's own rule gives GUI 2 across 360 units. A 60 %
-        // surface (432 px) can only host GUI 1, i.e. 432 units — a fifth smaller, which
-        // is the reported "inventory is tiny in potato mode". 50 % is exactly 360 units
-        // at GUI 1: the interface is the panel's size and there are 28 % fewer pixels.
-        val plan = GuiScaleResolver.plan(720, 1600, 60)
-        assertEquals(50, plan.surfacePercent)
-        assertEquals(1, plan.guiScale)
-        assertEquals(360, plan.guiUnits)
-        assertEquals(360, plan.nativeUnits)
-        assertTrue(plan.loweredForInterface)
-        assertFalse(plan.raisedForInterface)
-        // ...and the scale really is stable inside that surface.
-        assertEquals(1, GuiScaleResolver.resolveForSurface(1, 360, 800))
+        val small = GuiScaleResolver.plan(720, 1600, 100)
+        assertEquals(100, small.surfacePercent)
+        assertEquals(3, small.guiScale)
+        assertEquals(small.nativeUnits, small.guiUnits)
     }
 
     @Test
@@ -107,40 +144,32 @@ class GuiScaleSurfaceTest {
         val plan = GuiScaleResolver.plan(720, 1600, 60, GuiScaleResolver.AUTO, preferCompact = true)
         assertEquals(60, plan.surfacePercent)
         assertEquals(1, plan.guiScale)
-        assertEquals(432, plan.guiUnits)
-        // The trade in one line: 72 units of interface lost, 28 % of the pixels saved.
+        assertEquals(960, plan.guiUnits)
+        assertFalse(plan.interfaceMatched)
         assertTrue(plan.guiUnits > plan.nativeUnits)
     }
 
     @Test
-    fun `a 720p phone above 89 percent gets GUI 2 and keeps its pixels`() {
-        val sharp = GuiScaleResolver.plan(720, 1600, 100)
-        assertEquals(100, sharp.surfacePercent)
-        assertEquals(2, sharp.guiScale)
-        assertEquals(360, sharp.guiUnits)
-
-        // 90 % is the last scale that can host GUI 2 (needs 640 px).
-        val ninety = GuiScaleResolver.plan(720, 1600, 90)
-        assertEquals(90, ninety.surfacePercent)
-        assertEquals(2, ninety.guiScale)
-        assertTrue(ninety.guiUnits <= ninety.nativeUnits)
-    }
-
-    @Test
     fun `an explicit size reports the scale it had to pay for`() {
-        // GUI 2 needs a 640-px-wide window; on a 720 phone that is 89 % of the panel.
-        val plan = GuiScaleResolver.plan(720, 1600, 60, 2, preferCompact = false)
-        assertEquals(89, plan.surfacePercent)
-        assertEquals(2, plan.guiScale)
-        assertEquals(60, plan.profilePercent)
-        assertTrue(plan.raisedForInterface)
+        // GUI 2 needs a 480-px-tall window; on a 720-tall panel that is 67 %.
+        val normal = GuiScaleResolver.plan(720, 1600, 50, 2)
+        assertEquals(67, normal.surfacePercent)
+        assertEquals(2, normal.guiScale)
+        assertEquals(50, normal.profilePercent)
+        assertTrue(normal.raisedForInterface)
+
+        // GUI 4 needs 960 px of height, which a 720-tall panel does not have at any render
+        // scale: the plan runs at 100 % and reports the GUI 3 the game will really use.
+        val huge = GuiScaleResolver.plan(720, 1600, 50, 4)
+        assertEquals(100, huge.surfacePercent)
+        assertEquals(3, huge.guiScale)
     }
 
     @Test
     fun `a plan never asks for more than 4x or less than 1x`() {
         val heavy = GuiScaleResolver.plan(2400, 1080, 35)
         assertTrue(heavy.guiScale in 1..4)
-        assertTrue(heavy.surfacePercent >= 35)
+        assertTrue(heavy.surfacePercent in 35..100)
         val tiny = GuiScaleResolver.plan(320, 240, 35)
         assertTrue(tiny.guiScale in 1..4)
     }
