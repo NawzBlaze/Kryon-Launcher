@@ -58,7 +58,7 @@
             <div class="card-top"><span class="card-num mono">01 / MEMORY</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg></span></div>
             <h3>Live-RAM heap budgeting</h3>
             <p>Kryon clamps <code>-Xmx</code> to 80% of free RAM minus 128 MB at launch, then pairs SerialGC or G1GC with a C1-only JIT so 1–3 GB phones stay clear of Android's low-memory killer.</p>
-            <div class="tag-row mono"><span>-Xmx clamped</span><span>LIBGL_SHRINK=2</span><span>options.txt tuner</span><span>45 / 60 / 120 caps</span></div>
+            <div class="tag-row mono"><span>-Xmx clamped</span><span>LIBGL_SHRINK=2</span><span>options.txt tuner</span><span>panel-rate cap</span></div>
           </article>
           <article class="card">
             <div class="card-top"><span class="card-num mono">02 / SECURITY</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span></div>
@@ -71,7 +71,14 @@
             <p>Sodium, Lithium, FerriteCore and EntityCulling — filtered for your version, fetched from Modrinth, with dependencies resolved before you tap Play.</p>
           </article>
           <article class="card card-wide">
-            <div class="card-top"><span class="card-num mono">04 / ISOLATION</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></span></div>
+            <div class="card-top"><span class="card-num mono">04 / DIAGNOSIS</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l5-6 4 3 5-8 4 4"/><path d="M3 21h18"/></svg></span></div>
+            <h3>It tells you why the frame rate is what it is</h3>
+            <p>Settings → Performance check reads the panel rate, the last measured session, the exact <code>maxFps</code> in <code>options.txt</code>, the resolved renderer, the mods that are actually installed and the heap — then lists what is costing frames, blockers first. Every line is something the launcher observed, not a guess about your phone, and each one carries the single action that changes it.</p>
+            <p>When the honest answer is "this profile is too heavy for this GPU", <strong>max speed mode</strong> sets 35% render scale on a 2 GB device and a 2-chunk view distance in one tap — and can be undone. The FPS cap is never lowered to make a number look better: you get the work cut, then the launcher measures what the phone actually holds.</p>
+            <div class="tag-row mono"><span>blockers first</span><span>60 Hz stated as the ceiling</span><span>max speed mode</span><span>measured, not promised</span></div>
+          </article>
+          <article class="card card-wide">
+            <div class="card-top"><span class="card-num mono">05 / ISOLATION</span><span class="card-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></span></div>
             <h3>Isolated <code>:game</code> process</h3>
             <p>Minecraft runs in its own Android process with clean JVM teardown. Access tokens are redacted from logs, archives are slip-hardened, and OpenAL / LWJGL diagnostics report exact failure causes.</p>
             <div class="tag-row mono"><span>Clean teardown</span><span>Token redaction</span><span>Offline cache</span><span>Verified downloads</span></div>

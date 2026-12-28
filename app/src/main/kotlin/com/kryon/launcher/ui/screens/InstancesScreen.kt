@@ -113,6 +113,8 @@ fun InstancesScreen(
     onApplyPerformanceAdvice: () -> Unit = {},
     onRerunBenchmark: () -> Unit = {},
     onSendPerformanceFeedback: (String) -> Unit = {},
+    isSendingPerformanceFeedback: Boolean = false,
+    performanceFeedbackSent: Boolean = false,
     onFixModIssues: () -> Unit = {},
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -403,8 +405,8 @@ fun InstancesScreen(
                 onRerun = onRerunBenchmark,
                 autoQualityLine = state.autoQualityLine,
                 onSendFeedback = onSendPerformanceFeedback,
-                isSendingFeedback = state.isSendingPerfFeedback,
-                feedbackSent = state.perfFeedbackSent
+                isSendingFeedback = isSendingPerformanceFeedback,
+                feedbackSent = performanceFeedbackSent
             )
         }
 

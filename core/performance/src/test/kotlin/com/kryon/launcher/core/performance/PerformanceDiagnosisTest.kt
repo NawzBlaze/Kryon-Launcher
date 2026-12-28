@@ -132,6 +132,32 @@ class PerformanceDiagnosisTest {
     }
 
     @Test
+    fun `max speed mode is offered when the profile is still heavier than the preset`() {
+        // A 2 GB-class device rendering 65% at 6 chunks and measuring 22 of 60: the preset is
+        // the cheapest remaining trade, and the card says so with the real numbers.
+        val slow = PerformanceDiagnosis.diagnose(
+            facts(panelHz = 60, totalRamMb = 2048, heapMb = 768, renderScalePercent = 65, renderDistance = 6,
+                sustainedFps = 22, worstFps = 11, maxFpsWritten = 60)
+        )
+        val offer = slow.first { it.title.startsWith("Max speed mode") }
+        assertEquals(PerformanceDiagnosis.Severity.WARNING, offer.severity)
+        assertTrue(offer.title.contains("35% scale"))
+        assertTrue(offer.detail.contains("measured 22 of 60 FPS"))
+
+        // Already at the preset: nothing to offer.
+        assertFalse(
+            PerformanceDiagnosis.diagnose(
+                facts(panelHz = 60, totalRamMb = 2048, renderScalePercent = 35, renderDistance = 2, sustainedFps = 22)
+            ).any { it.title.startsWith("Max speed mode") }
+        )
+        // A device holding its panel is not nagged with it either.
+        assertFalse(
+            PerformanceDiagnosis.diagnose(facts(panelHz = 60, sustainedFps = 58, renderScalePercent = 75))
+                .any { it.title.startsWith("Max speed mode") }
+        )
+    }
+
+    @Test
     fun `findings are ordered with the blockers first and never invented`() {
         val messy = facts(maxFpsWritten = 30, hasSodium = false, renderer = "GL4ES", gpuGlEsVersion = 32)
         val findings = PerformanceDiagnosis.diagnose(messy)

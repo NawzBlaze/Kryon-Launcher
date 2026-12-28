@@ -62,6 +62,7 @@ import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
+import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.SodiumMobileProfile
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
@@ -208,9 +209,6 @@ data class KryonUiState(
     val autoQualityLine: String? = null,
     /** One-tap next step derived from [activeBenchmark] (see PerformanceAdvisor). */
     val performanceAdvice: PerformanceAdvisor.Advice? = null,
-    /** Performance feedback upload state for [activeBenchmark]. */
-    val isSendingPerfFeedback: Boolean = false,
-    val perfFeedbackSent: Boolean = false,
     /** Crash-causing mod stacks (duplicates, OptiFine+Sodium, Forge in Fabric…). */
     val modIssues: List<ModHealthScanner.Issue> = emptyList(),
     /**
@@ -706,81 +704,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     activeBenchmark = report,
                     performanceAdvice = if (instance == null) null else advice,
                     autoQualityLine = ladderLine,
-                    modIssues = issues,
-                    perfFeedbackSent = false
-                )
-            }
-        }
-    }
-
-    fun sendPerformanceFeedback(userNote: String = "") {
-        val state = _uiState.value
-        val report = state.activeBenchmark ?: return
-        if (state.isSendingPerfFeedback || state.perfFeedbackSent) return
-        _uiState.update { it.copy(isSendingPerfFeedback = true) }
-
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            val active = state.activeInstance
-            val appVer = runCatching {
-                app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
-            }.getOrDefault("unknown")
-
-            val payload = org.json.JSONObject().apply {
-                put("appVersion", appVer)
-                put("autoQualityLine", state.autoQualityLine.orEmpty())
-                put("userNote", userNote.trim().take(1500))
-                put("metrics", org.json.JSONObject().apply {
-                    put("verdict", report.verdict.name)
-                    put("averageFps", report.averageFps)
-                    put("p1LowFps", report.p1LowFps)
-                    put("p95Fps", report.p95Fps)
-                    put("stutterSeconds", report.stutterSeconds)
-                    put("durationSeconds", report.durationSeconds)
-                    put("scalePercent", report.scalePercent)
-                    put("renderDistance", active?.settings?.renderDistance ?: 0)
-                    put("samples", org.json.JSONArray(report.samples.take(120)))
-                })
-                put("device", org.json.JSONObject().apply {
-                    put("model", android.os.Build.MODEL ?: "")
-                    put("android", android.os.Build.VERSION.RELEASE ?: "")
-                    put("ramMb", state.deviceProfile?.totalRamMb ?: (Runtime.getRuntime().maxMemory() / 1024 / 1024))
-                    put("abi", android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "")
-                    put("tier", state.performanceTier.name)
-                })
-                put("instance", org.json.JSONObject().apply {
-                    put("minecraftVersion", report.minecraftVersion.ifBlank { active?.minecraftVersion ?: "" })
-                    put("loader", active?.modLoader?.name ?: "")
-                    put("renderer", report.renderer.ifBlank { active?.settings?.renderer?.id ?: "" })
-                })
-            }
-
-            val ok = runCatching {
-                val conn = (java.net.URL("https://kryonlauncher.pages.dev/api/performance-feedback")
-                    .openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10_000
-                    readTimeout = 15_000
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("X-Report-Token", "kryon-reports-2026")
-                    doOutput = true
-                }
-                java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-                    it.write(payload.toString())
-                }
-                val code = conn.responseCode
-                conn.disconnect()
-                code in 200..299
-            }.getOrDefault(false)
-
-            _uiState.update {
-                it.copy(
-                    isSendingPerfFeedback = false,
-                    perfFeedbackSent = ok,
-                    statusBanner = if (ok) {
-                        "Performance feedback sent. Thank you!"
-                    } else {
-                        "Could not send performance feedback. Check your internet connection."
-                    }
+                    modIssues = issues
                 )
             }
         }
@@ -4927,6 +4851,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     /** Exactly what the send button would upload — shown to the player before they tap it. */
     val feedbackPreview: StateFlow<String?> = _feedbackPreview.asStateFlow()
 
+    /** The profile settings from before the last "max speed" tap, while it can be undone. */
+    private var maxSpeedUndo: Pair<Int, Int>? = null
+
+    private val _maxSpeedUndoAvailable = MutableStateFlow(false)
+    val maxSpeedUndoAvailable: StateFlow<Boolean> = _maxSpeedUndoAvailable.asStateFlow()
+
     private val _performanceCheck = MutableStateFlow<List<PerformanceDiagnosis.Finding>>(emptyList())
 
     /** "Why is my FPS low" findings, built from what this device actually measured. */
@@ -4955,6 +4885,76 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * The "make it move" preset for weak phones: fewer pixels, fewer chunks, same cap.
+     *
+     * Field ask 2026-12 (Realme C1 class, 2 GB): 60 FPS. The honest lever there is render
+     * load — the FPS cap is not lowered and no frame rate is promised, because what the
+     * device actually holds is measured, not asserted. Everything else about the profile
+     * (heap, renderer, GUI scale, mods) is left untouched.
+     */
+    fun applyMaxSpeedPreset() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val values = SpeedPreset.maxSpeed(_uiState.value.deviceProfile?.totalRamMb ?: 0)
+                // Remember what the player had, so the tap is reversible for this session —
+                // a preset that changes three settings with no way back is a trap.
+                maxSpeedUndo = current.settings.resolutionScalePercent to current.settings.renderDistance
+                _maxSpeedUndoAvailable.value = true
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        resolutionScalePercent = values.scalePercent,
+                        renderDistance = values.renderDistance
+                    ).sanitized()
+                )
+                app.instanceManager.saveInstance(updated)
+                // Writes options.txt immediately (scale/GUI plan, render + simulation
+                // distance, maxFps/vsync) so the change is in place before the next launch.
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Max speed mode: ${values.scalePercent}% scale and " +
+                            "${values.renderDistance} chunks. Launch the profile once and the " +
+                            "Performance check will show what this phone actually holds."
+                    )
+                }
+                // The card reads the profile from disk; refresh it so its numbers match the
+                // settings the player is looking at, instead of the ones from before the tap.
+                _performanceCheck.value = PerformanceDiagnosis.diagnose(performanceFacts())
+            }
+        }
+    }
+
+    /** Puts the render scale and render distance back to what they were before the preset. */
+    fun undoMaxSpeedPreset() {
+        val previous = maxSpeedUndo ?: return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                maxSpeedUndo = null
+                _maxSpeedUndoAvailable.value = false
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        resolutionScalePercent = previous.first,
+                        renderDistance = previous.second
+                    ).sanitized()
+                )
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Max speed mode undone — back to ${previous.first}% scale " +
+                            "and ${previous.second} chunks."
+                    )
+                }
+                _performanceCheck.value = PerformanceDiagnosis.diagnose(performanceFacts())
+            }
+        }
+    }
+
+    /**
      * Sends the last session's measurements to the Kryon team. Player-initiated only: no
      * timer, no first-launch consent screen, nothing uploaded behind their back — the card
      * shows the exact payload first.
@@ -4970,6 +4970,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackSendState.value = FeedbackSendState.NothingMeasured
                 return@launch
             }
+            // The 60-second in-game benchmark, when the phone has one. One FPS number
+            // says little; p1/p95, stutter seconds and the verdict say whether it was
+            // actually smooth. Rides along with this payload instead of a second sender.
+            val benchmark = _uiState.value.activeBenchmark
             val payload = org.json.JSONObject().apply {
                 // The endpoint's documented `type` enum is crash|error|anr|feedback, and the
                 // Pages function is not part of this repo — so the report travels as
@@ -4993,6 +4997,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     put("minecraftVersion", report.profile.minecraftVersion)
                     put("loader", report.profile.loader)
                 })
+                benchmark?.let { bench ->
+                    put("benchmark", org.json.JSONObject().apply {
+                        put("verdict", bench.verdict.name)
+                        put("averageFps", bench.averageFps)
+                        put("minimumFps", bench.minimumFps)
+                        put("p1LowFps", bench.p1LowFps)
+                        put("p95Fps", bench.p95Fps)
+                        put("stutterSeconds", bench.stutterSeconds)
+                        put("durationSeconds", bench.durationSeconds)
+                        put("scalePercent", bench.scalePercent)
+                        put("renderer", bench.renderer)
+                        put("samples", org.json.JSONArray(bench.samples.takeLast(120)))
+                    })
+                }
             }
             val ok = runCatching { postReport(payload) }.getOrDefault(false)
             if (ok) {

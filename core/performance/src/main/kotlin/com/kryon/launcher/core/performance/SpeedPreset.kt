@@ -1,0 +1,60 @@
+package com.kryon.launcher.core.performance
+
+/**
+ * The one dial that buys the most frames on a genuinely weak phone.
+ *
+ * Field ask 2026-12: *"Realme C1 jaise potato mobiles mein bhi 60 FPS mein chale"*. A
+ * Snapdragon 450 / 2 GB class device is not going to hold 60 FPS at a normal view distance
+ * through a GL translation layer — but the frame rate on that class is dominated by exactly
+ * two numbers, and both are the player's to change:
+ *
+ *  - **render scale** (the pixels the GPU fills), and
+ *  - **render distance** (the chunks it draws and the CPU builds).
+ *
+ * At 50% scale a 720p panel already renders 360p; 40% renders ~288p, and 2 chunks is a
+ * fraction of the geometry of 4. Together those are the difference between a slideshow and
+ * something that moves, and they cost nothing but view.
+ *
+ * This object owns the numbers so the preset in Settings, the diagnosis nudge and the tests
+ * all agree — and so they can be changed in one place after a device report.
+ *
+ * Deliberately *not* here: the FPS cap. The cap stays the panel rate (or the player's own
+ * choice); this preset reduces the work, never the ceiling, so it can't hide headroom.
+ */
+object SpeedPreset {
+
+    /** Scale for a device with room to spare (3 GB+): still a big fill-rate cut. */
+    const val SCALE_PERCENT = 40
+
+    /** Scale for a 2 GB device: the lowest the launcher allows. */
+    const val SCALE_PERCENT_TINY_RAM = 35
+
+    /** Chunks. Minecraft rejects anything below 2. */
+    const val RENDER_DISTANCE = 2
+
+    /** What the preset writes. */
+    data class Values(val scalePercent: Int, val renderDistance: Int) {
+        /** How much smaller the rendered frame is than the profile's previous one. */
+        fun relativeScale(previousPercent: Int): Float =
+            if (previousPercent <= 0) 1f else scalePercent.toFloat() / previousPercent
+    }
+
+    /**
+     * The preset for this device.
+     *
+     * @param totalRamMb device RAM when known; a 2 GB phone gets the flattest scale that
+     *   still renders a recognisable world.
+     */
+    fun maxSpeed(totalRamMb: Int = 0): Values {
+        val scale = if (totalRamMb in 1..2500) SCALE_PERCENT_TINY_RAM else SCALE_PERCENT
+        return Values(scalePercent = scale.coerceIn(MIN_SCALE, 100), renderDistance = RENDER_DISTANCE)
+    }
+
+    /** Whether a profile is already at (or below) the preset — the UI then has nothing to offer. */
+    fun isAlreadyMaxSpeed(scalePercent: Int, renderDistance: Int, totalRamMb: Int = 0): Boolean {
+        val target = maxSpeed(totalRamMb)
+        return scalePercent <= target.scalePercent && renderDistance <= target.renderDistance
+    }
+
+    private const val MIN_SCALE = 35
+}

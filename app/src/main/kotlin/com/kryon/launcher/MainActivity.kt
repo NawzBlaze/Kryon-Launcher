@@ -162,6 +162,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val feedbackSendState by viewModel.feedbackSendState.collectAsState()
     val feedbackPreview by viewModel.feedbackPreview.collectAsState()
     val performanceCheck by viewModel.performanceCheck.collectAsState()
+    val maxSpeedUndoAvailable by viewModel.maxSpeedUndoAvailable.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
 
@@ -334,6 +335,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onFixModIssues = viewModel::fixModIssues,
                         onRerunBenchmark = viewModel::rerunBenchmark,
                         onSendPerformanceFeedback = viewModel::sendPerformanceFeedback,
+                        isSendingPerformanceFeedback =
+                            feedbackSendState is KryonViewModel.FeedbackSendState.Sending,
+                        performanceFeedbackSent =
+                            feedbackSendState is KryonViewModel.FeedbackSendState.Sent,
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,
@@ -394,7 +399,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         ),
                         onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
                         onSendPerformanceFeedback = { viewModel.sendPerformanceFeedback() },
-                        onSharePerformanceFeedback = viewModel::sharePerformanceFeedback
+                        onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
+                        onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset,
+                        maxSpeedUndoAvailable = maxSpeedUndoAvailable,
+                        onUndoMaxSpeedPreset = viewModel::undoMaxSpeedPreset
                     )
                     }
                 }

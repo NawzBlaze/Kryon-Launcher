@@ -193,7 +193,27 @@ object PerformanceDiagnosis {
             )
         }
 
-        // 7. The display has a hard ceiling of its own, and no code change moves it.
+        // 7. The cheapest frame-rate trade there is, offered when nothing else is left.
+        // Only when the miss is real: a device sustaining 58 of 60 is not a candidate for
+        // turning the world into 2 chunks.
+        if (facts.sampleCount >= 10 && panel > 0 &&
+            facts.sustainedFps * 100 < panel * FrameStability.NEAR_PANEL_PERCENT &&
+            !SpeedPreset.isAlreadyMaxSpeed(facts.renderScalePercent, facts.renderDistance, facts.totalRamMb)
+        ) {
+            val target = SpeedPreset.maxSpeed(facts.totalRamMb)
+            val gap = facts.sustainedFps * 100 / panel
+            out += Finding(
+                severity = if (gap < 60) Severity.WARNING else Severity.INFO,
+                title = "Max speed mode: ${target.scalePercent}% scale, ${target.renderDistance} chunks",
+                detail = "This profile renders at ${facts.renderScalePercent}% of the screen and " +
+                    "${facts.renderDistance} chunks, and measured ${facts.sustainedFps} of $panel FPS. " +
+                    "Pixels and chunks are what a low-power GPU runs out of first: the preset cuts " +
+                    "both, which buys frames and costs view distance.",
+                action = "Apply it below. Nothing else about the profile changes."
+            )
+        }
+
+        // 8. The display has a hard ceiling of its own, and no code change moves it.
         if (panel >= 24 && panel < 80) {
             out += Finding(
                 severity = Severity.INFO,
@@ -205,7 +225,7 @@ object PerformanceDiagnosis {
             )
         }
 
-        // 8. Uncapped really is uncapped — say what it costs.
+        // 9. Uncapped really is uncapped — say what it costs.
         if (uncapped) {
             out += Finding(
                 severity = Severity.INFO,
@@ -217,7 +237,7 @@ object PerformanceDiagnosis {
             )
         }
 
-        // 9. Fallback so the card is never empty on a device we know nothing about.
+        // 10. Fallback so the card is never empty on a device we know nothing about.
         if (panel == 0) {
             out += Finding(
                 severity = Severity.INFO,
