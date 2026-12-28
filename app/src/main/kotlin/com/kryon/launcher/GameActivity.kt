@@ -1159,6 +1159,12 @@ class GameActivity : ComponentActivity() {
                     )
                 ) ?: return@LaunchedEffect
                 val avg = BenchmarkStats.average(recorder.samples)
+                // One panel-rate reading for the whole post-session decision pass: both the
+                // quality ladder and the renderer A/B are panel-relative, because an absolute
+                // FPS threshold is wrong on every screen that is not 60 Hz.
+                val sessionPanelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
+                    .getOrNull() ?: 0
+                val abTargetFps = RendererAutoPick.targetFps(sessionPanelHz)
                 // Measured-FPS auto quality ladder: the same window decides whether
                 // the next launch gets more pixels or fewer. The state file is read
                 // by the launcher process, which is the only side that may touch
@@ -1172,9 +1178,12 @@ class GameActivity : ComponentActivity() {
                     }.getOrNull() ?: 6
                     val previous = QualityAutoPick.readState(ladderDir)
                         ?: QualityAutoPick.State.of(config.scalePercent, currentRd)
-                    val result = QualityAutoPick.fold(previous, avg.toInt())
+                    val result = QualityAutoPick.fold(previous, avg.toInt(), sessionPanelHz)
                     QualityAutoPick.writeState(ladderDir, result.state)
-                    appendLog("Quality ladder: " + QualityAutoPick.describe(result, avg.toInt()))
+                    appendLog(
+                        "Quality ladder: " +
+                            QualityAutoPick.describe(result, avg.toInt(), sessionPanelHz)
+                    )
                     result
                 }.getOrNull()
                 runCatching {
@@ -1210,7 +1219,7 @@ class GameActivity : ComponentActivity() {
                     runCatching { resultFile.delete() }
                 }
                 when {
-                    abState == null && !hasGl3Mod && avg < RendererAutoPick.TARGET_FPS -> {
+                    abState == null && !hasGl3Mod && avg < abTargetFps -> {
                         val current = RendererBackend.entries.firstOrNull { it.id == config.rendererId }
                             ?: RendererBackend.AUTO
                         val probe = runCatching { GpuProbe.readCache(applicationContext) }.getOrNull()
@@ -1225,7 +1234,7 @@ class GameActivity : ComponentActivity() {
                             // re-measures instead of skipping on the marker.
                             runCatching { resultFile.delete() }
                             appendLog(
-                                "Renderer A/B: avg $avg FPS < ${RendererAutoPick.TARGET_FPS} — " +
+                                "Renderer A/B: avg $avg FPS < $abTargetFps — " +
                                     "next launch tries ${alt.displayName} (delete renderer_ab.txt to cancel)."
                             )
                         } else {

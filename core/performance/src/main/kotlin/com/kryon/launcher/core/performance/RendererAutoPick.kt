@@ -35,6 +35,16 @@ object RendererAutoPick {
 
     /** Field-brief DoD floor: below this average the A/B is worth running. */
     const val TARGET_FPS = 45
+
+    /**
+     * A/B trigger for a panel of [panelHz]: 92 % of the panel, but never below [TARGET_FPS].
+     *
+     * The flat 45 meant a phone that sits at 50-54 FPS on a 60 Hz screen — the most common
+     * "almost there" result, and exactly the one worth testing the other backend on — never
+     * ran the test at all. 55 on a 60 Hz panel, 83 on 90 Hz, 110 on 120 Hz.
+     */
+    fun targetFps(panelHz: Int): Int =
+        if (panelHz in 30..240) maxOf(TARGET_FPS, Math.round(panelHz * 0.92f)) else TARGET_FPS
     const val FILE_NAME = "renderer_ab.txt"
 
     fun fileIn(instanceDir: File): File = File(instanceDir, FILE_NAME)

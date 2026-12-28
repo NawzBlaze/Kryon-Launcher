@@ -898,6 +898,15 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        "The counter can never pass the screen's own rate: a 60 Hz panel shows 60 " +
+                            "frames a second however fast the phone renders, and " +
+                            "${FrameStability.MAX_CAP} FPS is the engine ceiling, not a promise. When a " +
+                            "measured session falls short, Kryon lowers detail and render distance for the " +
+                            "next launch instead of adding more work.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "peak" to "Peak FPS",
