@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.performance.PerformanceDiagnosis
+import com.kryon.launcher.ui.theme.KryonStatus
 
 /**
  * The "max speed" action as the card needs it: the numbers it would write, and whether the
@@ -146,6 +147,6 @@ fun PerformanceCheckCard(
 @Composable
 private fun severityColor(severity: PerformanceDiagnosis.Severity): Color = when (severity) {
     PerformanceDiagnosis.Severity.BLOCKER -> MaterialTheme.colorScheme.error
-    PerformanceDiagnosis.Severity.WARNING -> Color(0xFFF5B942)
+    PerformanceDiagnosis.Severity.WARNING -> KryonStatus.warning
     PerformanceDiagnosis.Severity.INFO -> MaterialTheme.colorScheme.primary
 }

@@ -60,7 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
@@ -783,7 +786,15 @@ class GameActivity : ComponentActivity() {
             var chatDraft by remember { mutableStateOf("") }
             // Floating keyboard bar position (drag handle), remembered while the activity lives.
             var keyboardBarOffsetX by remember { mutableStateOf(0f) }
-            var keyboardBarOffsetY by remember { mutableStateOf(0f) }
+            // I-37: at offset 0 the bar sat exactly on the centered top bar on a 640×360 dp
+            // window, and whichever drew last won. It starts one top-bar height lower.
+            val hudDensity = LocalDensity.current
+            var keyboardBarOffsetY by remember(hudDensity) {
+                mutableStateOf(with(hudDensity) { 56.dp.toPx() })
+            }
+            // Size of the HUD layer the draggable panels float in — the chat bar and the
+            // built-in keyboard clamp their drags to it (audit I-36).
+            var hudLayerSize by remember { mutableStateOf(IntSize.Zero) }
             var sneakLocked by remember { mutableStateOf(false) }
             var sprintLocked by remember { mutableStateOf(false) }
             var selectedSlot by remember { mutableIntStateOf(0) }
@@ -1769,6 +1780,7 @@ class GameActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .safeDrawingPadding()
+                        .onSizeChanged { hudLayerSize = it }
                 ) {
                     BedrockTopBar(
                         layoutConfig = layoutConfig,
@@ -1859,6 +1871,7 @@ class GameActivity : ComponentActivity() {
                                 keyboardBarOffsetX += dx
                                 keyboardBarOffsetY += dy
                             },
+                            bounds = hudLayerSize,
                             onResizeKeyboard = { newScale ->
                                 // Persisted by the debounced effect above, not per step.
                                 layoutConfig = layoutConfig.copy(keyboardScale = newScale)

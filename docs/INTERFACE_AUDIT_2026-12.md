@@ -484,3 +484,72 @@ keep count, a colour-contrast unit test, none needing a device).
 8. **Keyboard** — Settings → Accounts → tap the password field on Android 15: is it above the keyboard? (I-3)
 9. **Chat bar** — in-game → open chat → drag the ⠿ handle to the corner until it disappears. (I-36)
 10. **Light theme** — switch to Catppuccin Latte and open the mod-health card with a warning. (I-41/§8)
+
+---
+
+## 13. Fix status — 2026-12-27 (implementation round)
+
+Every finding above was re-read against the code before touching it; this table is the honest
+state of the tree, not a plan. `kotlinc` parsed the whole `app/src/main` tree after the last edit
+(no syntax errors), but that is **not** a Gradle build: this sandbox has no Android/Compose
+classpath, so type-checking, unit tests and any device behaviour still have to come from CI and
+the phone. Nothing here is claimed as verified on a device.
+
+### Fixed in the source (cause, not symptom)
+
+| ID | What changed | Where |
+|---|---|---|
+| I-1 | Banner moved out of `topBar` into an overlay on the content Box | `MainActivity.kt` |
+| I-2 | `SaveableStateHolder` per tab + `SettingsScratch` for the account forms | `MainActivity.kt`, `SettingsScreen.kt` |
+| I-3 | `Modifier.imePadding()` on the Scaffold (edge-to-edge is on) | `MainActivity.kt` |
+| I-4 | `BackHandler` walks back a wizard step | `OnboardingScreen.kt` |
+| I-6 | `TextHandleMove` instead of `LongPress` on tabs and the primary button | `MainActivity.kt`, `KryonPrimaryButton.kt` |
+| I-7 | Banner actions are 48 dp | `KryonFeedback.kt` |
+| I-8 | Profile switcher moved directly under the greeting | `InstancesScreen.kt` |
+| I-9 | First tap on Play launches when nothing is missing | `KryonViewModel.playActiveInstance` |
+| I-10 | "Profile" = launchable unit, "World" = saves only | `InstancesScreen.kt`, `OnboardingScreen.kt` |
+| I-11 | Version rows: `maxLines = 1` + ellipsis | `InstancesScreen.kt` |
+| I-12 | `heightIn(max = 300.dp)` instead of a hard 300 dp | `InstancesScreen.kt` |
+| I-13 | Close and Back now behave the same in the version dialog | `InstancesScreen.kt` |
+| I-14 | Version clamped to the loaded list, Create disabled while it loads | `InstancesScreen.kt` |
+| I-15 | `ProfileNaming.unique` + 32-character cap with a counter | `InstancesScreen.kt` |
+| I-16 | Confirmation dialog listing what is deleted; keep count 2 → 5 | `SettingsScreen.kt`, `StorageCleaner.kt` |
+| I-17 | Install button: label + 48 dp minimum | `DiscoverScreen.kt` |
+| I-18 | PVP shelf copy replaced with what the HUD actually has | `DiscoverScreen.kt` |
+| I-19 | "Top N by downloads" instead of "Results (N)" | `DiscoverScreen.kt` |
+| I-20 | Offline search says "you're offline", not `UnknownHostException` | `KryonViewModel.searchModrinth` |
+| I-21/I-22 | Synthetic 200-name pool deleted; honest count, honest copy, fallback tile | `OnlineSkinCatalog.kt`, `SkinsScreen.kt` |
+| I-23 | Per-profile skin-support status; button disabled on Vanilla with the reason | `SkinsScreen.kt` |
+| I-24/I-30 | `KeyboardOptions` on every name/email/password/search field | `SkinsScreen.kt`, `SettingsScreen.kt`, `OnboardingScreen.kt` |
+| I-25 | Tile drives the art (no fixed 58×82 dp), name gets two lines | `SkinsScreen.kt` |
+| I-26 | Renderer persists on tap (`updateInstanceRendererOnly`) | `SettingsScreen.kt`, `KryonViewModel.kt` |
+| I-27 | One `snapHeapMb()` for label and save path | `SettingsScreen.kt` |
+| I-28 | `steps = 12` → 35/40/45…100 | `SettingsScreen.kt` |
+| I-31 | `showAdvanced` survives rotation | `SettingsScreen.kt` |
+| I-33 | Wizard footer pinned; content scrolls; `imePadding()` | `OnboardingScreen.kt` |
+| I-34 | Player-name limit shown as `n/16` + why | `OnboardingScreen.kt` |
+| I-35 | Skip hidden on the version step | `OnboardingScreen.kt` |
+| I-36 | Drag clamped to the HUD layer (self-correcting, not just delta-limited) | `HudDragClamp.kt`, `GameKeyboard.kt`, `GameActivity.kt` |
+| I-37 | Chat bar starts one top-bar height down | `GameActivity.kt` |
+| I-38 | Drag handle is a 48 dp box | `GameKeyboard.kt` |
+| I-39 | HUD labels no longer name desktop keys | `BedrockHudChrome.kt` |
+| I-41 | Pause-dialog buttons 46 → 48 dp | `BedrockHudChrome.kt` |
+| I-42 | Console drawer: 62% of height, capped at 320 dp | `BedrockHudChrome.kt` |
+| I-43 | "+N more issues" line under the four shown | `ModHealthCard.kt` |
+| I-44 | One feedback surface (Settings, with the note field); Play points at it | `PerformanceFeedbackCard.kt`, `PerformanceCard.kt` |
+| I-45 | Text links and chips reach 48 dp | `AboutScreen.kt`, `DiscoverScreen.kt`, `SettingsScreen.kt` |
+| §8 | Hardcoded amber/green → `KryonStatus` theme roles; 70 %-alpha body text → full colour; `Slate500` text → `Slate400` | `KryonTheme.kt`, `ModHealthCard.kt`, `PerformanceCard.kt`, `PerformanceCheckCard.kt`, `InstancesScreen.kt`, `BedrockHudChrome.kt`, `GameKeyboard.kt` |
+
+### Still open
+
+| ID | Why it is not in this round |
+|---|---|
+| I-5 | Needs a monotonic banner id in `KryonUiState`; ~60 `copy(statusBanner = …)` call sites would have to bump it. Doing it halfway (a counter bumped in three places) would be a lie about the rest. |
+| I-29 | The half-typed form now survives a tab switch (I-2), but there is still no explicit "discard" control. |
+| I-32 | "Export logs (zip)" needs a `FileProvider`, a `file_paths.xml` and a share sheet — a new surface with no way to test it in this sandbox. |
+| I-40 | Every text use of `Slate500` is gone; one 13 dp icon keeps it (3.5:1, above the 3:1 floor for non-text). |
+
+### What still has to be proved on hardware
+
+The whole §12 checklist, plus: single-tap launch on a profile that is fully installed (I-9), the
+chat bar staying on screen after a hard drag (I-36), and the pause dialog at a 1.3 font scale (I-41).

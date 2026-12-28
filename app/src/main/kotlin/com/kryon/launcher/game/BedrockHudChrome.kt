@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -554,7 +555,10 @@ fun GameBootOverlay(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = logTail.last(),
-                        color = HudPalette.Slate500,
+                        // §8 of the interface audit: Slate500 on the ink panel measured
+                        // 3.5–4.1:1 — above the 3:1 floor for incidental text but below
+                        // AA for anything meant to be read.
+                        color = HudPalette.Slate400,
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1,
@@ -703,7 +707,9 @@ fun MinecraftConfirmDialog(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            // I-41: 46 dp was two dp under the touch minimum, on the dialog
+                            // that decides whether a session ends.
+                            .height(48.dp)
                             .minecraftBevel(radius = 10.dp)
                             .clickable(onClick = onDismiss)
                     ) {
@@ -717,7 +723,7 @@ fun MinecraftConfirmDialog(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .minecraftBevel(radius = 10.dp, accent = true)
                             .clickable(onClick = onConfirm)
                     ) {
@@ -818,7 +824,10 @@ fun BoxScope.BedrockTopBar(
                     onClick = onDoneEditing
                 )
             } else {
-                TopBarIconBtn(Icons.Default.Pause, "Pause / Back (Esc)") {
+                // I-39: HUD labels no longer name desktop keys on a touch-only HUD. The
+                // keys still work from a physical keyboard; they are just not the label of
+                // a button you tap with a thumb.
+                TopBarIconBtn(Icons.Default.Pause, "Pause") {
                     tapKey(GLFW_KEY_ESCAPE)
                 }
                 TopBarIconBtn(Icons.Default.ChatBubbleOutline, "Chat / Keyboard") {
@@ -1021,7 +1030,7 @@ fun BoxScope.BedrockQuickMenu(
                     }
                     QuickGridTile(
                         icon = Icons.Default.Videocam,
-                        label = "Camera (F5)",
+                        label = "Camera",
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
@@ -1032,7 +1041,7 @@ fun BoxScope.BedrockQuickMenu(
                     }
                     QuickGridTile(
                         icon = Icons.Default.SwapHoriz,
-                        label = "Offhand (F)",
+                        label = "Offhand",
                         modifier = Modifier.weight(1f)
                     ) {
                         onDismiss()
@@ -1791,7 +1800,7 @@ fun BoxScope.BedrockHudEditorPanel(
                             // threw away sensitivity, deadzone and sneak mode — settings the
                             // player never asked to lose. This one moves controls only.
                             text = "Puts every control back to its default place and size. Camera, movement and Minecraft settings are not touched.",
-                            color = HudPalette.Slate500,
+                            color = HudPalette.Slate400,
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -2542,7 +2551,10 @@ fun BoxScope.ConsoleLogsDrawer(
         modifier = Modifier
             .align(Alignment.Center)
             .fillMaxWidth(0.88f)
-            .height(260.dp)
+            // I-42: a fixed 260 dp panel is most of the screen in landscape on a small
+            // phone and a sliver in portrait. A fraction of the available height fits both.
+            .fillMaxHeight(0.62f)
+            .heightIn(max = 320.dp)
             .border(1.dp, HudPalette.Violet66, RoundedCornerShape(14.dp))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {

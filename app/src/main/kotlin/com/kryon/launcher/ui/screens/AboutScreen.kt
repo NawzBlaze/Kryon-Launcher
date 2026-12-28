@@ -236,7 +236,9 @@ private fun CreditsBlock() {
                 .clickable {
                     runCatching { uriHandler.openUri("https://github.com/NawzBlaze/Kryon-Launcher") }
                 }
-                .padding(vertical = 2.dp)
+                // I-45: a 14 sp link measured ~20 dp tall. Symmetric padding puts the
+                // touch target at the 48 dp minimum without moving the text.
+                .padding(vertical = 14.dp)
         )
     }
 }
@@ -320,7 +322,9 @@ private fun LicencesBlock() {
                             base
                         }
                     }
-                    .padding(vertical = 3.dp),
+                    // I-45: rows that open a licence page are taps, so they get the
+                    // 48 dp target; plain rows stay compact.
+                    .padding(vertical = if (notice.url != null) 14.dp else 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {

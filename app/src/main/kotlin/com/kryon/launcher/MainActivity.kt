@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -58,8 +59,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -86,8 +89,10 @@ import com.kryon.launcher.ui.screens.DiscoverScreen
 import com.kryon.launcher.ui.screens.InstancesScreen
 import com.kryon.launcher.ui.screens.OnboardingScreen
 import com.kryon.launcher.ui.screens.SettingsScreen
+import com.kryon.launcher.ui.screens.SettingsScratch
 import com.kryon.launcher.ui.screens.SkinsScreen
 import com.kryon.launcher.ui.theme.KryonMotion
+import com.kryon.launcher.ui.theme.KryonSpacing
 import com.kryon.launcher.ui.theme.KryonTheme
 import kotlinx.coroutines.delay
 
@@ -163,7 +168,11 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val feedbackPreview by viewModel.feedbackPreview.collectAsState()
     val performanceCheck by viewModel.performanceCheck.collectAsState()
     val maxSpeedUndoAvailable by viewModel.maxSpeedUndoAvailable.collectAsState()
+    val modFixUndoAvailable by viewModel.modFixUndoAvailable.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    // I-2: Settings' half-typed forms live here, one level above the tab that owns them,
+    // so a tab switch no longer throws them away.
+    val settingsScratch = remember { SettingsScratch() }
     val haptics = LocalHapticFeedback.current
 
     val lifecycleOwner = findLifecycleOwner(context)
@@ -219,6 +228,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            // I-3: edge-to-edge is enabled in onCreate, so android:adjustResize no longer
+            // shrinks the window. Without imePadding the keyboard covered whatever field
+            // was focused (account name, search, instance name) instead of scrolling to it.
+            modifier = Modifier.imePadding(),
             topBar = {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     KryonTopBar(
@@ -226,13 +239,6 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         activeSkinPath = state.activeSkin?.localFilePath,
                         onProfileClick = { selectedTabIndex = KryonTab.SKINS.ordinal },
                         statusLine = headerStatusLine(state)
-                    )
-                    // One banner, one look: the tone (success / info / warning /
-                    // error) comes from the sentence itself, and the whole card
-                    // animates in and out instead of popping into the layout.
-                    KryonStatusHost(
-                        message = state.statusBanner,
-                        onDismiss = viewModel::clearStatusBanner
                     )
                 }
             },
@@ -258,7 +264,9 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 onClick = {
                                     // A tick on every tab change: on a phone this is the
                                     // difference between "I tapped" and "did it register?".
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    // I-6: LongPress is the heaviest feedback Android has and
+                                    // reads as a warning buzz; TextHandleMove is the light tick.
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     selectedTabIndex = index
                                 },
                                 icon = {
@@ -293,6 +301,11 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             // user turned on reduced animations — KryonMotion zeroes the
             // durations in that case, so this degrades to an instant swap).
             val motion = remember(state.reducedAnimations) { KryonMotion(reduced = state.reducedAnimations) }
+            // I-2: AnimatedContent disposes the outgoing tab, and with it every piece of
+            // rememberSaveable state that tab owned — scroll position, half-typed account
+            // fields, an open search. A SaveableStateHolder keyed on the tab keeps each
+            // tab's state alive while it is off-screen.
+            val tabStateHolder = rememberSaveableStateHolder()
             Box(modifier = Modifier.padding(innerPadding)) {
                 AnimatedContent(
                     targetState = selectedTabIndex,
@@ -303,109 +316,120 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     },
                     label = "tabTransition"
                 ) { targetIndex ->
-                    when (KryonTab.entries[targetIndex]) {
-                    KryonTab.PLAY -> InstancesScreen(
-                        state = state,
-                        installProgress = installProgress,
-                        onSelectInstance = viewModel::selectInstance,
-                        onCreateInstance = viewModel::createInstance,
-                        onRenameInstance = viewModel::renameInstance,
-                        onDeleteInstance = viewModel::deleteInstance,
-                        onToggleMod = viewModel::toggleInstalledMod,
-                        onRequestModVersions = viewModel::requestModVersions,
-                        onChangeModVersion = viewModel::changeInstalledModVersion,
-                        onDismissModVersions = viewModel::dismissModVersions,
-                        onApplyPreset = viewModel::applyPerformancePreset,
-                        onBrowseModpacks = {
-                            viewModel.selectSearchResourceKind(com.kryon.launcher.core.model.ResourceKind.MODPACK)
-                            selectedTabIndex = KryonTab.DISCOVER.ordinal
-                        },
-                        onImportMrpack = viewModel::importMrpack,
-                        onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
-                        onPlayInstance = viewModel::playActiveInstance,
-                        onLaunchGameSurface = { spec, jliPath ->
-                            viewModel.launchGameSurface(context, spec, jliPath)
-                        },
-                        onInstallJre = viewModel::installCompleteRuntime,
-                        onDismissLaunchPreview = viewModel::dismissLaunchPreview,
-                        onStartAnyway = viewModel::startLaunchAnyway,
-                        onDismissLaunchVeto = viewModel::dismissLaunchVeto,
-                        onBlockedPlay = viewModel::reportLaunchBlocked,
-                        onApplyPerformanceAdvice = viewModel::applyPerformanceAdvice,
-                        onFixModIssues = viewModel::fixModIssues,
-                        onRerunBenchmark = viewModel::rerunBenchmark,
-                        onSendPerformanceFeedback = viewModel::sendPerformanceFeedback,
-                        isSendingPerformanceFeedback =
-                            feedbackSendState is KryonViewModel.FeedbackSendState.Sending,
-                        performanceFeedbackSent =
-                            feedbackSendState is KryonViewModel.FeedbackSendState.Sent,
-                    )
-                    KryonTab.DISCOVER -> DiscoverScreen(
-                        state = state,
-                        onQueryChange = viewModel::updateSearchQuery,
-                        onSelectKind = viewModel::selectSearchResourceKind,
-                        onSearch = viewModel::searchModrinth,
-                        onInstallProject = viewModel::requestInstallProject,
-                        onConfirmShaderInstall = viewModel::confirmPendingShaderInstall,
-                        onSwitchTierForShader = viewModel::switchTierAndInstallShader,
-                        onDismissShaderInstall = viewModel::dismissPendingShaderInstall
-                    )
-                    KryonTab.SKINS -> SkinsScreen(
-                        state = state,
-                        onFetchOnlineSkin = viewModel::fetchOnlineSkin,
-                        onFetchElyBySkin = viewModel::fetchElyBySkin,
-                        onImportLocalSkin = viewModel::importLocalSkin,
-                        onSelectSkin = viewModel::setActiveSkin,
-                        onDeleteSkin = viewModel::deleteSkin,
-                        onInstallSkinSupport = viewModel::installSkinSupportMod
-                    )
-                    KryonTab.SETTINGS -> SettingsScreen(
-                        state = state,
-                        onSelectTheme = viewModel::selectTheme,
-                        onToggleReducedAnimations = viewModel::setReducedAnimations,
-                        onAddOfflineAccount = viewModel::addOfflineAccount,
-                        onSignInElyBy = viewModel::signInElyBy,
-                        onSelectAccount = viewModel::selectAccount,
-                        onRemoveAccount = viewModel::removeAccount,
-                        onUpdateRenderer = viewModel::updateInstanceRenderer,
-                        onUpdateSfpew = viewModel::updateInstanceSfpew,
-                        onUpdateGuiScale = viewModel::updateInstanceGuiScale,
-                        onUpdateRenderDistance = viewModel::updateInstanceRenderDistance,
-                        onApplyShaderFpsPreset = viewModel::applyShaderFpsPreset,
-                        onTogglePotatoBoostAuto = viewModel::updateInstancePotatoBoostAuto,
-                        onToggleCheatsOnLaunch = viewModel::updateInstanceCheatsOnLaunch,
-                        onSetFramePacing = viewModel::updateInstanceFramePacing,
-                        onOpenControlsEditor = { viewModel.openTouchControlsEditor(context) },
-                        onInstallRecommendedJre = viewModel::installRecommendedJre,
-                        onImportLocalJreUri = viewModel::importLocalJreUri,
-                        onImportRendererZipUri = viewModel::importRendererZipUri,
-                        onImportLwjglZipUri = viewModel::importLwjglZipUri,
-                        onImportWorld = viewModel::importWorldFromTree,
-                        onExportWorld = viewModel::exportWorldToTree,
-                        onBackupWorld = { viewModel.backupActiveWorld() },
-                        onRestoreBackup = viewModel::restoreWorldBackup,
-                        onDeleteBackup = viewModel::deleteWorldBackup,
-                        onRefreshStorage = viewModel::refreshStorageUsage,
-                        onCleanUpStorage = viewModel::cleanUpStorage,
-                        onRefreshWorlds = viewModel::refreshProfileWorlds,
-                        onBackupWorldNamed = { name -> viewModel.backupActiveWorld(name) },
-                        performanceCheck = performanceCheck,
-                        performanceFeedback = PerformanceFeedbackUi(
-                            preview = feedbackPreview,
-                            sending = feedbackSendState is KryonViewModel.FeedbackSendState.Sending,
-                            sent = feedbackSendState is KryonViewModel.FeedbackSendState.Sent,
-                            nothingMeasured = feedbackSendState is KryonViewModel.FeedbackSendState.NothingMeasured,
-                            error = (feedbackSendState as? KryonViewModel.FeedbackSendState.Error)?.message
-                        ),
-                        onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
-                        onSendPerformanceFeedback = { viewModel.sendPerformanceFeedback() },
-                        onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
-                        onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset,
-                        maxSpeedUndoAvailable = maxSpeedUndoAvailable,
-                        onUndoMaxSpeedPreset = viewModel::undoMaxSpeedPreset
-                    )
-                    }
+                    tabStateHolder.SaveableStateProvider(targetIndex) {
+                        when (KryonTab.entries[targetIndex]) {
+                        KryonTab.PLAY -> InstancesScreen(
+                            state = state,
+                            installProgress = installProgress,
+                            onSelectInstance = viewModel::selectInstance,
+                            onCreateInstance = viewModel::createInstance,
+                            onRenameInstance = viewModel::renameInstance,
+                            onDeleteInstance = viewModel::deleteInstance,
+                            onToggleMod = viewModel::toggleInstalledMod,
+                            onRequestModVersions = viewModel::requestModVersions,
+                            onChangeModVersion = viewModel::changeInstalledModVersion,
+                            onDismissModVersions = viewModel::dismissModVersions,
+                            onApplyPreset = viewModel::applyPerformancePreset,
+                            onBrowseModpacks = {
+                                viewModel.selectSearchResourceKind(com.kryon.launcher.core.model.ResourceKind.MODPACK)
+                                selectedTabIndex = KryonTab.DISCOVER.ordinal
+                            },
+                            onImportMrpack = viewModel::importMrpack,
+                            onOpenDiscover = { selectedTabIndex = KryonTab.DISCOVER.ordinal },
+                            onPlayInstance = viewModel::playActiveInstance,
+                            onLaunchGameSurface = { spec, jliPath ->
+                                viewModel.launchGameSurface(context, spec, jliPath)
+                            },
+                            onInstallJre = viewModel::installCompleteRuntime,
+                            onDismissLaunchPreview = viewModel::dismissLaunchPreview,
+                            onStartAnyway = viewModel::startLaunchAnyway,
+                            onDismissLaunchVeto = viewModel::dismissLaunchVeto,
+                            onBlockedPlay = viewModel::reportLaunchBlocked,
+                            onApplyPerformanceAdvice = viewModel::applyPerformanceAdvice,
+                            onFixModIssues = viewModel::fixModIssues,
+                            modFixUndoAvailable = modFixUndoAvailable,
+                            onUndoModFix = viewModel::undoModFix,
+                            onRerunBenchmark = viewModel::rerunBenchmark,
+                        )
+                        KryonTab.DISCOVER -> DiscoverScreen(
+                            state = state,
+                            onQueryChange = viewModel::updateSearchQuery,
+                            onSelectKind = viewModel::selectSearchResourceKind,
+                            onSearch = viewModel::searchModrinth,
+                            onInstallProject = viewModel::requestInstallProject,
+                            onConfirmShaderInstall = viewModel::confirmPendingShaderInstall,
+                            onSwitchTierForShader = viewModel::switchTierAndInstallShader,
+                            onDismissShaderInstall = viewModel::dismissPendingShaderInstall
+                        )
+                        KryonTab.SKINS -> SkinsScreen(
+                            state = state,
+                            onFetchOnlineSkin = viewModel::fetchOnlineSkin,
+                            onFetchElyBySkin = viewModel::fetchElyBySkin,
+                            onImportLocalSkin = viewModel::importLocalSkin,
+                            onSelectSkin = viewModel::setActiveSkin,
+                            onDeleteSkin = viewModel::deleteSkin,
+                            onInstallSkinSupport = viewModel::installSkinSupportMod
+                        )
+                        KryonTab.SETTINGS -> SettingsScreen(
+                            state = state,
+                            onSelectTheme = viewModel::selectTheme,
+                            onToggleReducedAnimations = viewModel::setReducedAnimations,
+                            onAddOfflineAccount = viewModel::addOfflineAccount,
+                            onSignInElyBy = viewModel::signInElyBy,
+                            onSelectAccount = viewModel::selectAccount,
+                            onRemoveAccount = viewModel::removeAccount,
+                            onUpdateRenderer = viewModel::updateInstanceRenderer,
+                            onSelectRenderer = viewModel::updateInstanceRendererOnly,
+                            onUpdateSfpew = viewModel::updateInstanceSfpew,
+                            onUpdateGuiScale = viewModel::updateInstanceGuiScale,
+                            onUpdateRenderDistance = viewModel::updateInstanceRenderDistance,
+                            onApplyShaderFpsPreset = viewModel::applyShaderFpsPreset,
+                            onTogglePotatoBoostAuto = viewModel::updateInstancePotatoBoostAuto,
+                            onToggleCheatsOnLaunch = viewModel::updateInstanceCheatsOnLaunch,
+                            onSetFramePacing = viewModel::updateInstanceFramePacing,
+                            onOpenControlsEditor = { viewModel.openTouchControlsEditor(context) },
+                            onInstallRecommendedJre = viewModel::installRecommendedJre,
+                            onImportLocalJreUri = viewModel::importLocalJreUri,
+                            onImportRendererZipUri = viewModel::importRendererZipUri,
+                            onImportLwjglZipUri = viewModel::importLwjglZipUri,
+                            onImportWorld = viewModel::importWorldFromTree,
+                            onExportWorld = viewModel::exportWorldToTree,
+                            onBackupWorld = { viewModel.backupActiveWorld() },
+                            onRestoreBackup = viewModel::restoreWorldBackup,
+                            onDeleteBackup = viewModel::deleteWorldBackup,
+                            onRefreshStorage = viewModel::refreshStorageUsage,
+                            onCleanUpStorage = viewModel::cleanUpStorage,
+                            onRefreshWorlds = viewModel::refreshProfileWorlds,
+                            onBackupWorldNamed = { name -> viewModel.backupActiveWorld(name) },
+                            performanceCheck = performanceCheck,
+                            performanceFeedback = PerformanceFeedbackUi(
+                                preview = feedbackPreview,
+                                sending = feedbackSendState is KryonViewModel.FeedbackSendState.Sending,
+                                sent = feedbackSendState is KryonViewModel.FeedbackSendState.Sent,
+                                nothingMeasured = feedbackSendState is KryonViewModel.FeedbackSendState.NothingMeasured,
+                                error = (feedbackSendState as? KryonViewModel.FeedbackSendState.Error)?.message
+                            ),
+                            onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
+                            onSendPerformanceFeedback = { note -> viewModel.sendPerformanceFeedback(note) },
+                            onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
+                            onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset,
+                            maxSpeedUndoAvailable = maxSpeedUndoAvailable,
+                            onUndoMaxSpeedPreset = viewModel::undoMaxSpeedPreset,
+                            scratch = settingsScratch
+                        )
+                        } // when (tab)
+                    } // SaveableStateProvider
                 }
+                // I-1: the banner floats over the content instead of living inside the top
+                // bar, where every message changed the bar's height and shifted the whole
+                // screen down and back mid-scroll.
+                KryonStatusHost(
+                    message = state.statusBanner,
+                    onDismiss = viewModel::clearStatusBanner,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = KryonSpacing.md, vertical = KryonSpacing.sm)
+                )
             }
         }
 

@@ -12,18 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +32,7 @@ import com.kryon.launcher.core.runtime.BenchmarkVerdict
 import com.kryon.launcher.core.runtime.PerformanceAdvisor
 import com.kryon.launcher.core.runtime.SessionPerformanceReport
 import com.kryon.launcher.ui.theme.tabular
+import com.kryon.launcher.ui.theme.KryonStatus
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -65,12 +60,7 @@ fun PerformanceCard(
      * so "it got faster by itself" is visible instead of mysterious.
      */
     autoQualityLine: String? = null,
-    onSendFeedback: ((String) -> Unit)? = null,
-    isSendingFeedback: Boolean = false,
-    feedbackSent: Boolean = false
 ) {
-    var showFeedbackDialog by remember { mutableStateOf(false) }
-    var feedbackNote by remember { mutableStateOf("") }
     KryonCard(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -196,60 +186,14 @@ fun PerformanceCard(
             }
         }
 
-        if (onSendFeedback != null) {
-            OutlinedButton(
-                onClick = { showFeedbackDialog = true },
-                enabled = !isSendingFeedback && !feedbackSent,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    when {
-                        isSendingFeedback -> "Sending performance feedback…"
-                        feedbackSent -> "Performance feedback sent ✓"
-                        else -> "Send Performance Feedback"
-                    }
-                )
-            }
-        }
-    }
-
-    if (showFeedbackDialog && report != null && onSendFeedback != null) {
-        AlertDialog(
-            onDismissRequest = { showFeedbackDialog = false },
-            title = { Text("Send Performance Feedback", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Shares your measured FPS (${report.averageFps.roundToInt()} avg, 1% low ${report.p1LowFps}), renderer, and device tier so we can improve Kryon.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = feedbackNote,
-                        onValueChange = { feedbackNote = it },
-                        label = { Text("Note (optional)") },
-                        placeholder = { Text("e.g. Smooth after 30s, stutters in Nether…") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                KryonPrimaryButton(
-                    onClick = {
-                        onSendFeedback(feedbackNote)
-                        showFeedbackDialog = false
-                        feedbackNote = ""
-                    }
-                ) {
-                    Text("Send")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFeedbackDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+        // I-44: the "Send Performance Feedback" button and its dialog used to live here as
+        // well as in Settings, with different copy and a different set of states. There is
+        // one opt-in surface now — the Settings card, which shows the payload before the
+        // button — so this card only points at it.
+        Text(
+            text = "Opt-in performance feedback lives in Settings → Performance feedback.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -344,8 +288,8 @@ private fun verdictLabel(verdict: BenchmarkVerdict): String = when (verdict) {
 
 @Composable
 private fun verdictColor(verdict: BenchmarkVerdict): Color = when (verdict) {
-    BenchmarkVerdict.SMOOTH -> Color(0xFF4FD08B)
-    BenchmarkVerdict.PLAYABLE -> Color(0xFFE8B44A)
+    BenchmarkVerdict.SMOOTH -> KryonStatus.success
+    BenchmarkVerdict.PLAYABLE -> KryonStatus.warning
     BenchmarkVerdict.POOR -> MaterialTheme.colorScheme.error
 }
 

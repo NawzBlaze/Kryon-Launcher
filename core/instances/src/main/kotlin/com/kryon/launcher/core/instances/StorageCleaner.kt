@@ -61,7 +61,12 @@ class StorageCleaner(private val instancesRootDir: File) {
     }
 
     companion object {
-        const val DEFAULT_KEEP_BACKUPS = 2
+        /**
+         * Backups kept by a cleanup run. It used to be 2 while the backup manager itself keeps
+         * 10, so one tap on "Free up space" could delete eight restorable worlds. Five keeps the
+         * button useful without making it a data-loss trap.
+         */
+        const val DEFAULT_KEEP_BACKUPS = 5
         const val DEFAULT_KEEP_CRASH_REPORTS = 2
         const val DEFAULT_KEEP_LOGS = 1
         const val BACKUPS_FOLDER = WorldBackupManager.BACKUPS_FOLDER

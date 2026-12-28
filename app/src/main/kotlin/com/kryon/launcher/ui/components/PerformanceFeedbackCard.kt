@@ -17,10 +17,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -55,10 +60,13 @@ data class PerformanceFeedbackUi(
 fun PerformanceFeedbackCard(
     ui: PerformanceFeedbackUi,
     onRefresh: () -> Unit,
-    onSend: () -> Unit,
+    onSend: (note: String) -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // I-44: this is now the only feedback surface, so it also owns the optional note the
+    // old Play-screen dialog offered (free-text notes are the most useful part of a report).
+    var note by remember { mutableStateOf("") }
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
         shape = RoundedCornerShape(16.dp),
@@ -145,9 +153,21 @@ fun PerformanceFeedbackCard(
                 )
             }
 
+            if (preview != null) {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Note (optional)") },
+                    placeholder = { Text("e.g. Smooth after 30s, stutters in the Nether…") },
+                    singleLine = true,
+                    enabled = !ui.sending && !ui.sent,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button(
-                    onClick = onSend,
+                    onClick = { onSend(note) },
                     enabled = preview != null && !ui.sending && !ui.sent,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
