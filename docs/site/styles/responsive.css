@@ -9,6 +9,7 @@
   .brand-version { display: none; }
   .nav-links { gap: 18px; }
   .spec-strip { grid-template-columns: repeat(2, 1fr); gap: 20px 16px; }
+  .dl-stats { grid-template-columns: repeat(2, 1fr); gap: 20px 16px; }
   .pipeline { grid-template-columns: repeat(2, 1fr); }
   .screens-grid { grid-template-columns: repeat(2, 1fr); }
   .faq-layout { grid-template-columns: 1fr; gap: 28px; }
@@ -119,11 +120,11 @@
   .index-row:hover { padding-left: 0; }
 
   /* Downloads */
+  .dl-stats { grid-template-columns: 1fr 1fr; gap: 18px 16px; padding-bottom: 22px; }
+  .dl-stat strong { font-size: 1.55rem; }
+  .dl-bar-row { grid-template-columns: 92px 1fr 48px; gap: 10px; }
+  .dl-toggle-bar .btn { width: 100%; min-height: 46px; }
   .dl-search { width: 100%; font-size: 16px; min-height: 44px; }
-  .release { grid-template-columns: 1fr; }
-  .release-main, .release-figure { padding: 24px 20px; }
-  .release-figure { border-top: 1px solid var(--line); }
-  .release-actions .btn { width: 100%; justify-content: center; }
   .dl-table th, .dl-table td { padding: 10px 6px; font-size: 12.5px; }
 
   /* Sub-pages */

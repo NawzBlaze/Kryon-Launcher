@@ -208,6 +208,9 @@ data class KryonUiState(
     val autoQualityLine: String? = null,
     /** One-tap next step derived from [activeBenchmark] (see PerformanceAdvisor). */
     val performanceAdvice: PerformanceAdvisor.Advice? = null,
+    /** Performance feedback upload state for [activeBenchmark]. */
+    val isSendingPerfFeedback: Boolean = false,
+    val perfFeedbackSent: Boolean = false,
     /** Crash-causing mod stacks (duplicates, OptiFine+Sodium, Forge in Fabric…). */
     val modIssues: List<ModHealthScanner.Issue> = emptyList(),
     /**
@@ -703,7 +706,81 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     activeBenchmark = report,
                     performanceAdvice = if (instance == null) null else advice,
                     autoQualityLine = ladderLine,
-                    modIssues = issues
+                    modIssues = issues,
+                    perfFeedbackSent = false
+                )
+            }
+        }
+    }
+
+    fun sendPerformanceFeedback(userNote: String = "") {
+        val state = _uiState.value
+        val report = state.activeBenchmark ?: return
+        if (state.isSendingPerfFeedback || state.perfFeedbackSent) return
+        _uiState.update { it.copy(isSendingPerfFeedback = true) }
+
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val active = state.activeInstance
+            val appVer = runCatching {
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "unknown"
+            }.getOrDefault("unknown")
+
+            val payload = org.json.JSONObject().apply {
+                put("appVersion", appVer)
+                put("autoQualityLine", state.autoQualityLine.orEmpty())
+                put("userNote", userNote.trim().take(1500))
+                put("metrics", org.json.JSONObject().apply {
+                    put("verdict", report.verdict.name)
+                    put("averageFps", report.averageFps)
+                    put("p1LowFps", report.p1LowFps)
+                    put("p95Fps", report.p95Fps)
+                    put("stutterSeconds", report.stutterSeconds)
+                    put("durationSeconds", report.durationSeconds)
+                    put("scalePercent", report.scalePercent)
+                    put("renderDistance", active?.settings?.renderDistance ?: 0)
+                    put("samples", org.json.JSONArray(report.samples.take(120)))
+                })
+                put("device", org.json.JSONObject().apply {
+                    put("model", android.os.Build.MODEL ?: "")
+                    put("android", android.os.Build.VERSION.RELEASE ?: "")
+                    put("ramMb", state.deviceProfile?.totalRamMb ?: (Runtime.getRuntime().maxMemory() / 1024 / 1024))
+                    put("abi", android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "")
+                    put("tier", state.performanceTier.name)
+                })
+                put("instance", org.json.JSONObject().apply {
+                    put("minecraftVersion", report.minecraftVersion.ifBlank { active?.minecraftVersion ?: "" })
+                    put("loader", active?.modLoader?.name ?: "")
+                    put("renderer", report.renderer.ifBlank { active?.settings?.renderer?.id ?: "" })
+                })
+            }
+
+            val ok = runCatching {
+                val conn = (java.net.URL("https://kryonlauncher.pages.dev/api/performance-feedback")
+                    .openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("X-Report-Token", "kryon-reports-2026")
+                    doOutput = true
+                }
+                java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                    it.write(payload.toString())
+                }
+                val code = conn.responseCode
+                conn.disconnect()
+                code in 200..299
+            }.getOrDefault(false)
+
+            _uiState.update {
+                it.copy(
+                    isSendingPerfFeedback = false,
+                    perfFeedbackSent = ok,
+                    statusBanner = if (ok) {
+                        "Performance feedback sent. Thank you!"
+                    } else {
+                        "Could not send performance feedback. Check your internet connection."
+                    }
                 )
             }
         }

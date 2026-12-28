@@ -12,11 +12,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -57,8 +64,13 @@ fun PerformanceCard(
      * The measured-FPS auto ladder's current level (quality_ladder.txt), shown
      * so "it got faster by itself" is visible instead of mysterious.
      */
-    autoQualityLine: String? = null
+    autoQualityLine: String? = null,
+    onSendFeedback: ((String) -> Unit)? = null,
+    isSendingFeedback: Boolean = false,
+    feedbackSent: Boolean = false
 ) {
+    var showFeedbackDialog by remember { mutableStateOf(false) }
+    var feedbackNote by remember { mutableStateOf("") }
     KryonCard(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -183,6 +195,62 @@ fun PerformanceCard(
                 Text("Re-measure")
             }
         }
+
+        if (onSendFeedback != null) {
+            OutlinedButton(
+                onClick = { showFeedbackDialog = true },
+                enabled = !isSendingFeedback && !feedbackSent,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    when {
+                        isSendingFeedback -> "Sending performance feedback…"
+                        feedbackSent -> "Performance feedback sent ✓"
+                        else -> "Send Performance Feedback"
+                    }
+                )
+            }
+        }
+    }
+
+    if (showFeedbackDialog && report != null && onSendFeedback != null) {
+        AlertDialog(
+            onDismissRequest = { showFeedbackDialog = false },
+            title = { Text("Send Performance Feedback", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Shares your measured FPS (${report.averageFps.roundToInt()} avg, 1% low ${report.p1LowFps}), renderer, and device tier so we can improve Kryon.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = feedbackNote,
+                        onValueChange = { feedbackNote = it },
+                        label = { Text("Note (optional)") },
+                        placeholder = { Text("e.g. Smooth after 30s, stutters in Nether…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                KryonPrimaryButton(
+                    onClick = {
+                        onSendFeedback(feedbackNote)
+                        showFeedbackDialog = false
+                        feedbackNote = ""
+                    }
+                ) {
+                    Text("Send")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFeedbackDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

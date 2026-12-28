@@ -333,6 +333,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         onApplyPerformanceAdvice = viewModel::applyPerformanceAdvice,
                         onFixModIssues = viewModel::fixModIssues,
                         onRerunBenchmark = viewModel::rerunBenchmark,
+                        onSendPerformanceFeedback = viewModel::sendPerformanceFeedback,
                     )
                     KryonTab.DISCOVER -> DiscoverScreen(
                         state = state,
