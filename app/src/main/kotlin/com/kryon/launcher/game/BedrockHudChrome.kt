@@ -45,7 +45,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -995,6 +997,60 @@ fun BoxScope.BedrockQuickMenu(
                 )
                 QuickHeaderButton(Icons.Default.Close, "Close menu", onDismiss)
             }
+            if (!showGamemode) {
+                // Moving a control is the most common reason to open this menu, so it gets
+                // a full-width primary row instead of sharing a row with eight equal tiles.
+                // It is the largest target in the menu and it says what it does, which is
+                // the difference between "Edit HUD" being found and being guessed at.
+                Surface(
+                    onClick = {
+                        onDismiss()
+                        onEnterEditMode()
+                    },
+                    color = HudPalette.Sky.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .border(1.dp, HudPalette.Sky66, RoundedCornerShape(14.dp))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = HudPalette.SkyLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Edit HUD",
+                                color = HudPalette.TextBright,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Move, resize and hide the on-screen controls",
+                                color = HudPalette.TextSoft,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = HudPalette.SkyLight,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
             if (showGamemode) {
                 Text(
                     text = "Runs through in-game chat — singleplayer worlds.",
@@ -1066,14 +1122,6 @@ fun BoxScope.BedrockQuickMenu(
                         modifier = Modifier.weight(1f)
                     ) {
                         onToggleMovementStyle()
-                    }
-                    QuickGridTile(
-                        icon = Icons.Default.Tune,
-                        label = "Edit HUD",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onDismiss()
-                        onEnterEditMode()
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1420,6 +1468,33 @@ fun BoxScope.BedrockHudEditorPanel(
     }
     val selectedDef = hudElements.firstOrNull { it.id == selectedHudId }
     val selectedSlotCfg = layoutConfig.slotFor(selectedHudId)
+    val selectedIndex = hudElements.indexOfFirst { it.id == selectedHudId }
+
+    /**
+     * Walk to the previous/next control without aiming at it on the HUD.
+     *
+     * Selecting the control you meant was the hardest part of the old editor: the
+     * buttons are small, they overlap at the screen edges, and the inspector's grid
+     * required a scroll to reach half of them. Two arrow taps now reach every control
+     * in the layout, in order, including mod keys.
+     */
+    fun stepSelection(delta: Int) {
+        if (hudElements.isEmpty()) return
+        val size = hudElements.size
+        val from = selectedIndex.coerceAtLeast(0)
+        onSelectHudId(hudElements[((from + delta) % size + size) % size].id)
+    }
+
+    /** Open [section], or close it if it is already the open one (so none can be open). */
+    fun toggleSection(section: HudEditorSection) {
+        openSection = if (openSection == section) null else section
+    }
+
+    // One section open at a time, none allowed (null). The old pane stacked the selection
+    // grid, position, two sliders with their ± rows, the whole mod-key list and the reset
+    // row in a single scrolling column — on a 330 dp-tall landscape phone that is three
+    // screens, and the control you were editing was behind the panel while you scrolled.
+    var openSection by remember { mutableStateOf<HudEditorSection?>(HudEditorSection.POSITION) }
 
     // One nudge is one dp: 3 px at 3x density (a move you can see), 1 px at 1x (a fine
     // one). The old fixed values — 6 px in the strip, 8 px in the sheet — were two
@@ -1515,7 +1590,13 @@ fun BoxScope.BedrockHudEditorPanel(
                         )
                         Text(
                             text = when (tab) {
-                                HudEditorTab.CONTROLS -> "Position, size, opacity"
+                                HudEditorTab.CONTROLS ->
+                                    if (selectedIndex >= 0) {
+                                        "Control ${selectedIndex + 1} of ${hudElements.size}"
+                                    } else {
+                                        "Pick a control"
+                                    }
+
                                 HudEditorTab.FEEL -> "Camera and movement"
                                 HudEditorTab.PRESETS -> "One-tap layouts"
                             },
@@ -1524,6 +1605,12 @@ fun BoxScope.BedrockHudEditorPanel(
                             maxLines = 1
                         )
                     }
+                    HudNavButton(Icons.Default.KeyboardArrowLeft, "Previous control") {
+                        stepSelection(-1)
+                    }
+                    HudNavButton(Icons.Default.KeyboardArrowRight, "Next control") {
+                        stepSelection(1)
+                    }
                     // One Done (the rail's check) is enough. This pill collapses the
                     // inspector so the whole HUD is visible again without leaving edit mode.
                     SmallHudPill("Hide", HudPalette.Sky33) { panelOpen = false }
@@ -1531,176 +1618,194 @@ fun BoxScope.BedrockHudEditorPanel(
 
                 when (tab) {
                     HudEditorTab.CONTROLS -> {
-                        HudSectionLabel("SELECT A CONTROL")
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            hudElements.chunked(2).forEach { row ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text(
+                            text = "Tap a control on the screen or pick one below, then drag it.",
+                            color = HudPalette.TextSoft,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        HudSelectionStrip(
+                            elements = hudElements,
+                            selectedId = selectedHudId,
+                            onSelect = onSelectHudId
+                        )
+                        HudSectionToggle(
+                            title = "POSITION",
+                            summary = "x ${(selectedSlotCfg.offsetX / density).roundToInt()} · " +
+                                "y ${(selectedSlotCfg.offsetY / density).roundToInt()} dp",
+                            expanded = openSection == HudEditorSection.POSITION
+                        ) {
+                            toggleSection(HudEditorSection.POSITION)
+                        }
+                        if (openSection == HudEditorSection.POSITION) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    row.forEach { def ->
-                                        HudElementCard(
-                                            icon = def.icon,
-                                            label = def.label,
-                                            selected = def.id == selectedHudId,
-                                            modifier = Modifier.weight(1f)
-                                        ) { onSelectHudId(def.id) }
+                                    NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") { nudgeSelected(0f, -nudgeStep) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") { nudgeSelected(-nudgeStep, 0f) }
+                                        NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") { nudgeSelected(nudgeStep, 0f) }
                                     }
-                                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                                    NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") { nudgeSelected(0f, nudgeStep) }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    // dp, not px: the number means the same physical distance
+                                    // on a 1x tablet and a 3x phone.
+                                    Text(
+                                        text = "x ${(selectedSlotCfg.offsetX / density).roundToInt()} dp" +
+                                            "   y ${(selectedSlotCfg.offsetY / density).roundToInt()} dp",
+                                        color = HudPalette.Mint,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        text = "Drag the control itself. The arrows move it one step; " +
+                                            "snap keeps every control on the same 8 dp grid.",
+                                        color = HudPalette.TextSoft,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SmallHudPill("Center") {
+                                            updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
+                                        }
+                                        if (selectedHudId in hideableHudIds) {
+                                            SmallHudPill(if (selectedSlotCfg.visible) "Hide" else "Show") {
+                                                updateSelectedSlot { it.copy(visible = !it.visible) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-
-                        HudSectionLabel("POSITION")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        HudSectionToggle(
+                            title = "SIZE & OPACITY",
+                            summary = "${(selectedSlotCfg.scale * 100).roundToInt()}% · " +
+                                "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                            expanded = openSection == HudEditorSection.SIZE
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                NudgeButton(Icons.Default.KeyboardArrowUp, "Nudge up") { nudgeSelected(0f, -nudgeStep) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    NudgeButton(Icons.Default.KeyboardArrowLeft, "Nudge left") { nudgeSelected(-nudgeStep, 0f) }
-                                    NudgeButton(Icons.Default.KeyboardArrowRight, "Nudge right") { nudgeSelected(nudgeStep, 0f) }
-                                }
-                                NudgeButton(Icons.Default.KeyboardArrowDown, "Nudge down") { nudgeSelected(0f, nudgeStep) }
+                            toggleSection(HudEditorSection.SIZE)
+                        }
+                        if (openSection == HudEditorSection.SIZE) {
+                            // Sliders, not steppers. A 50 %→160 % size range in 5 % taps is 22
+                            // taps to cross, and the opacity range another 18 — the old panel
+                            // asked for forty taps to make a button big and faint. The slider
+                            // is one drag end to end; the ± row underneath still exists for a
+                            // single deliberate step, and now repeats while held so one press
+                            // can walk the whole range.
+                            HudSliderRow(
+                                label = "Size",
+                                valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
+                                value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
+                                range = 0.5f..1.6f,
+                                steps = 21
+                            ) { raw ->
+                                // Quantised to 5 % so two controls matched by eye are really
+                                // the same size — a slider that writes 0.8731 invites drift.
+                                val quantised = (raw * 20f).roundToInt() / 20f
+                                updateSelectedSlot { it.copy(scale = quantised.coerceIn(0.5f, 1.6f)) }
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                // dp, not px: the number means the same physical distance
-                                // on a 1x tablet and a 3x phone.
+                            HudRepeatRow(
+                                label = "Fine size",
+                                onDecrease = { updateSelectedSlot { it.copy(scale = (it.scale - 0.05f).coerceIn(0.5f, 1.6f)) } },
+                                onIncrease = { updateSelectedSlot { it.copy(scale = (it.scale + 0.05f).coerceIn(0.5f, 1.6f)) } }
+                            )
+                            HudSliderRow(
+                                label = "Opacity",
+                                valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
+                                value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
+                                range = 0.10f..1.0f,
+                                steps = 17
+                            ) { raw ->
+                                val quantised = (raw * 20f).roundToInt() / 20f
+                                updateSelectedSlot { it.copy(opacity = quantised.coerceIn(0.10f, 1.0f)) }
+                            }
+                            HudRepeatRow(
+                                label = "Fine opacity",
+                                onDecrease = { updateSelectedSlot { it.copy(opacity = (it.opacity - 0.05f).coerceIn(0.10f, 1.0f)) } },
+                                onIncrease = { updateSelectedSlot { it.copy(opacity = (it.opacity + 0.05f).coerceIn(0.10f, 1.0f)) } }
+                            )
+                        }
+                        HudSectionToggle(
+                            title = "MOD & CUSTOM KEYS",
+                            summary = if (layoutConfig.extraKeys.isEmpty()) {
+                                "none"
+                            } else {
+                                "${layoutConfig.extraKeys.size} keys"
+                            },
+                            expanded = openSection == HudEditorSection.KEYS
+                        ) {
+                            toggleSection(HudEditorSection.KEYS)
+                        }
+                        if (openSection == HudEditorSection.KEYS) {
+                            // Keys are added automatically for installed mods (Cobblemon's
+                            // R/M/O, Voice Chat's V, …) and removed with them; anything else
+                            // the player wants can be added by hand, from the full PC
+                            // keyboard, not from a shortlist.
+                            var pickerOpen by remember { mutableStateOf(false) }
+                            if (layoutConfig.extraKeys.isEmpty()) {
                                 Text(
-                                    text = "x ${(selectedSlotCfg.offsetX / density).roundToInt()} dp" +
-                                        "   y ${(selectedSlotCfg.offsetY / density).roundToInt()} dp",
-                                    color = HudPalette.Mint,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    text = "Drag the control itself. The arrows move it one step; " +
-                                        "snap keeps every control on the same 8 dp grid.",
+                                    text = "No mod keys yet. Install a mod that has its own keybind " +
+                                        "(Cobblemon, Simple Voice Chat…) and its key appears here; " +
+                                        "or add any key you want below.",
                                     color = HudPalette.TextSoft,
                                     style = MaterialTheme.typography.labelSmall
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    SmallHudPill("Center") {
-                                        updateSelectedSlot { it.copy(offsetX = 0f, offsetY = 0f) }
-                                    }
-                                    if (selectedHudId in hideableHudIds) {
-                                        SmallHudPill(if (selectedSlotCfg.visible) "Hide" else "Show") {
-                                            updateSelectedSlot { it.copy(visible = !it.visible) }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    layoutConfig.extraKeys.forEach { binding ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = KeyNames.of(binding.glfwKey),
+                                                color = HudPalette.Mint,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = if (binding.isManual) "added by you" else binding.source,
+                                                color = HudPalette.TextSoft,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            SmallHudPill("Edit", HudPalette.Sky33) { onSelectHudId(binding.id) }
+                                            SmallHudPill("Remove", HudPalette.Sky33) {
+                                                onUpdateLayout(layoutConfig.withoutExtraKey(binding.id))
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-
-                        HudSectionLabel("SIZE & VISIBILITY")
-                        // Sliders, not steppers. A 50 %→160 % size range in 5 % taps is 22
-                        // taps to cross, and the opacity range another 18 — the old panel
-                        // asked for forty taps to make a button big and faint. The slider
-                        // is one drag end to end; the ± row underneath still exists for a
-                        // single deliberate step, and now repeats while held so one press
-                        // can walk the whole range.
-                        HudSliderRow(
-                            label = "Size",
-                            valueText = "${(selectedSlotCfg.scale * 100).roundToInt()}%",
-                            value = selectedSlotCfg.scale.coerceIn(0.5f, 1.6f),
-                            range = 0.5f..1.6f,
-                            steps = 21
-                        ) { raw ->
-                            // Quantised to 5 % so two controls matched by eye are really
-                            // the same size — a slider that writes 0.8731 invites drift.
-                            val quantised = (raw * 20f).roundToInt() / 20f
-                            updateSelectedSlot { it.copy(scale = quantised.coerceIn(0.5f, 1.6f)) }
-                        }
-                        HudRepeatRow(
-                            label = "Fine size",
-                            onDecrease = { updateSelectedSlot { it.copy(scale = (it.scale - 0.05f).coerceIn(0.5f, 1.6f)) } },
-                            onIncrease = { updateSelectedSlot { it.copy(scale = (it.scale + 0.05f).coerceIn(0.5f, 1.6f)) } }
-                        )
-                        HudSliderRow(
-                            label = "Opacity",
-                            valueText = "${(selectedSlotCfg.opacity * 100).roundToInt()}%",
-                            value = selectedSlotCfg.opacity.coerceIn(0.10f, 1.0f),
-                            range = 0.10f..1.0f,
-                            steps = 17
-                        ) { raw ->
-                            val quantised = (raw * 20f).roundToInt() / 20f
-                            updateSelectedSlot { it.copy(opacity = quantised.coerceIn(0.10f, 1.0f)) }
-                        }
-                        HudRepeatRow(
-                            label = "Fine opacity",
-                            onDecrease = { updateSelectedSlot { it.copy(opacity = (it.opacity - 0.05f).coerceIn(0.10f, 1.0f)) } },
-                            onIncrease = { updateSelectedSlot { it.copy(opacity = (it.opacity + 0.05f).coerceIn(0.10f, 1.0f)) } }
-                        )
-                        HudSectionLabel("MOD & CUSTOM KEYS")
-                        // Keys are added automatically for installed mods (Cobblemon's
-                        // R/M/O, Voice Chat's V, …) and removed with them; anything else
-                        // the player wants can be added by hand, from the full PC
-                        // keyboard, not from a shortlist.
-                        var pickerOpen by remember { mutableStateOf(false) }
-                        if (layoutConfig.extraKeys.isEmpty()) {
-                            Text(
-                                text = "No mod keys yet. Install a mod that has its own keybind " +
-                                    "(Cobblemon, Simple Voice Chat…) and its key appears here; " +
-                                    "or add any key you want below.",
-                                color = HudPalette.TextSoft,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                layoutConfig.extraKeys.forEach { binding ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = KeyNames.of(binding.glfwKey),
-                                            color = HudPalette.Mint,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = if (binding.isManual) "added by you" else binding.source,
-                                            color = HudPalette.TextSoft,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        SmallHudPill("Edit", HudPalette.Sky33) { onSelectHudId(binding.id) }
-                                        SmallHudPill("Remove", HudPalette.Sky33) {
-                                            onUpdateLayout(layoutConfig.withoutExtraKey(binding.id))
+                            SmallHudPill("Add a key…", HudPalette.Sky33) { pickerOpen = true }
+                            if (pickerOpen) {
+                                HudKeyPicker(
+                                    onPick = { key ->
+                                        val label = KeyNames.of(key)
+                                        // Same code twice is the same button: re-adding just
+                                        // selects the existing one instead of stacking copies.
+                                        val existing = layoutConfig.extraKeys.firstOrNull { it.glfwKey == key }
+                                        if (existing != null) {
+                                            onSelectHudId(existing.id)
+                                        } else {
+                                            onUpdateLayout(
+                                                layoutConfig.withExtraKey(ExtraKeyBinding.manual(key, label))
+                                            )
                                         }
-                                    }
-                                }
+                                        pickerOpen = false
+                                    },
+                                    onDismiss = { pickerOpen = false }
+                                )
                             }
                         }
-                        SmallHudPill("Add a key…", HudPalette.Sky33) { pickerOpen = true }
-                        if (pickerOpen) {
-                            HudKeyPicker(
-                                onPick = { key ->
-                                    val label = KeyNames.of(key)
-                                    // Same code twice is the same button: re-adding just
-                                    // selects the existing one instead of stacking copies.
-                                    val existing = layoutConfig.extraKeys.firstOrNull { it.glfwKey == key }
-                                    if (existing != null) {
-                                        onSelectHudId(existing.id)
-                                    } else {
-                                        onUpdateLayout(
-                                            layoutConfig.withExtraKey(ExtraKeyBinding.manual(key, label))
-                                        )
-                                    }
-                                    pickerOpen = false
-                                },
-                                onDismiss = { pickerOpen = false }
-                            )
-                        }
-
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SmallHudPill("Reset this control", HudPalette.Sky33) {
                                 // Drops the override entirely: position, size, opacity and
@@ -1819,7 +1924,7 @@ fun BoxScope.BedrockHudEditorPanel(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val dockDensity = LocalDensity.current.density
-        val railWidthPx = 52.dp.value * dockDensity
+        val railWidthPx = 56.dp.value * dockDensity
         val inspectorWidthPx = if (panelOpen) 268.dp.value * dockDensity else 0f
         val paddingPx = 16.dp.value * dockDensity
         val dockWidthPx = railWidthPx + inspectorWidthPx + paddingPx
@@ -1951,7 +2056,12 @@ private fun HudEditorRail(
 ) {
     Column(
         modifier = Modifier
-            .width(50.dp)
+            // 56 dp wide so every button is 44 dp across: the old 36 dp squares were
+            // under the 44 dp minimum that the Done button's own comment already called
+            // out, and the rail is the most-tapped thing in edit mode. Heights are 40 dp
+            // because the rail has to fit a landscape phone's ~320 dp of usable height
+            // without scrolling -- 52 + 40 x 5 + divider + spacing = 263 dp.
+            .width(56.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(HudPalette.InkPanelAltF2)
             .border(1.dp, HudPalette.Sky66, RoundedCornerShape(16.dp))
@@ -1967,11 +2077,10 @@ private fun HudEditorRail(
             color = HudPalette.Emerald.copy(alpha = 0.16f),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
-                // The rail is 52 dp wide with 8 dp padding: 36 dp is the full inner width,
-                // so the labelled button aligns with the icon buttons above it instead of
-                // widening the dock.
-                .width(36.dp)
-                .height(46.dp)
+                // Full inner width of the 56 dp rail, so the labelled button aligns with
+                // the icon buttons above it instead of widening the dock.
+                .width(44.dp)
+                .height(48.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -2036,14 +2145,14 @@ private fun HudRailButton(
         enabled = enabled,
         color = if (selected) HudPalette.Sky33 else Color.Transparent,
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.size(36.dp)
+        modifier = Modifier.size(width = 44.dp, height = 40.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = if (enabled) tint else tint.copy(alpha = 0.30f),
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
     }
@@ -2278,46 +2387,159 @@ private fun HudButtonScaleRow(
 
 private data class HudElementDef(val id: String, val label: String, val icon: ImageVector)
 
+/** Which inspector section is expanded. One at a time keeps the pane a screenful. */
+private enum class HudEditorSection { POSITION, SIZE, KEYS }
+
+/**
+ * Previous/next control: 30x34 dp inside a 44 dp-tall header row, so the touch target is
+ * the row's height rather than the glyph's size.
+ */
 @Composable
-private fun HudElementCard(
+private fun HudNavButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = HudPalette.SlateBlue70066,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .width(32.dp)
+            .height(34.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = HudPalette.TextSoft,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Every control on the HUD, in one horizontal strip.
+ *
+ * This replaces a two-column card grid that was the editor's worst scroll: the inspector
+ * is ~310 dp tall in landscape, the grid was five rows of 48 dp cards plus a heading, so
+ * half the controls needed a scroll to reach and moving between two of them meant
+ * scrolling up and down again. The strip is 34 dp, always on screen, and follows the
+ * selection when it changes on the HUD itself (a tap or a drag on a control).
+ */
+@Composable
+private fun HudSelectionStrip(
+    elements: List<HudElementDef>,
+    selectedId: String,
+    onSelect: (String) -> Unit
+) {
+    val state = rememberLazyListState()
+    val index = elements.indexOfFirst { it.id == selectedId }
+    LaunchedEffect(index) {
+        if (index >= 0) state.animateScrollToItem(index)
+    }
+    LazyRow(
+        state = state,
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items(elements, key = { it.id }) { def ->
+            HudSelectChip(
+                icon = def.icon,
+                label = def.label,
+                selected = def.id == selectedId
+            ) { onSelect(def.id) }
+        }
+    }
+}
+
+@Composable
+private fun HudSelectChip(
     icon: ImageVector,
     label: String,
     selected: Boolean,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(if (selected) HudPalette.Sky else HudPalette.SlateBlue70055)
             .border(
-                width = if (selected) 1.5.dp else 1.dp,
+                width = 1.dp,
                 color = if (selected) HudPalette.SkyLight else HudPalette.Slate800,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (selected) Color.Black else HudPalette.TextSoft,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                color = if (selected) Color.Black else HudPalette.TextSoft,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) Color.Black else HudPalette.TextSoft,
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            // "Cobblemon R key" reads as a key, not as a control name.
+            text = label.removeSuffix(" key"),
+            color = if (selected) Color.Black else HudPalette.TextSoft,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * A collapsible heading that carries the live value on the right.
+ *
+ * Collapsed sections still answer the question they were opened for — "where is it",
+ * "how big is it", "how many keys" — so the pane can be closed down to a few rows
+ * without hiding state.
+ */
+@Composable
+private fun HudSectionToggle(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 4.dp)
+    ) {
+        Icon(
+            imageVector = if (expanded) {
+                Icons.Default.KeyboardArrowDown
+            } else {
+                Icons.Default.KeyboardArrowRight
+            },
+            contentDescription = null,
+            tint = HudPalette.SkyLight,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = title,
+            color = HudPalette.SkyLight,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = summary,
+            color = HudPalette.TextSoft,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
+        )
     }
 }
 

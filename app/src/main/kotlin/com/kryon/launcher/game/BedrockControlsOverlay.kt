@@ -322,10 +322,17 @@ fun BedrockControlsOverlay(
      * never travels past touch slop.
      */
     fun hudDragModifier(id: String): Modifier = if (editMode) {
+        val isSelected = selectedHudId == id
         Modifier
+            // Selection has to be readable at a glance across a full-screen HUD, and a
+            // border that went from 1 dp grey to 2 dp blue was not: on a busy scene it read
+            // as "one of the buttons" rather than "the one you are editing". A tinted fill
+            // under the control plus the heavier border is the difference between hunting
+            // for the selection and seeing it.
+            .background(HudPalette.Sky.copy(alpha = if (isSelected) 0.16f else 0f))
             .border(
-                width = if (selectedHudId == id) 2.dp else 1.dp,
-                color = if (selectedHudId == id) HudPalette.Sky else HudPalette.Slate40066,
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) HudPalette.Sky else HudPalette.Slate40066,
                 shape = RoundedCornerShape(14.dp)
             )
             .pointerInput("drag_$id") {

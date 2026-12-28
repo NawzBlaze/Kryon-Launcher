@@ -553,3 +553,59 @@ the phone. Nothing here is claimed as verified on a device.
 
 The whole §12 checklist, plus: single-tap launch on a profile that is fully installed (I-9), the
 chat bar staying on screen after a hard drag (I-36), and the pause dialog at a 1.3 font scale (I-41).
+
+## 14. Edit-HUD v2 — 2026-12-27 (second implementation round)
+
+Round 1 (§13) fixed the *behaviour* of the editor: empty-space drag no longer moved the
+selected control, the 8 dp snap grid became visible, and `Done` saves on every exit path.
+The layout itself was still the problem, and this section is what changed about it.
+
+### What was wrong with the old pane
+
+- **Selecting a control was the hard part.** A two-column grid of 48 dp cards, five rows of
+  them, inside a `verticalScroll` column that is ~310 dp tall in landscape. Half the
+  controls — and everything below them — needed a scroll, and switching between two
+  controls meant scrolling up and down again. Meanwhile the controls themselves are small,
+  overlap at the screen edges, and are partly behind the inspector.
+- **Selection was a 1 dp grey border becoming a 2 dp blue one.** On a textured world that
+  is not "selected", it is "one of the buttons".
+- **Everything was in one column.** Selection grid + position pad + two sliders with their
+  ± rows + the entire mod-key list + reset + the snap toggle, all stacked: three screens of
+  scroll for a phone held sideways.
+- **The rail's buttons were 36 dp**, below the 44 dp minimum that the `Done` button's own
+  comment called out — in the single most-tapped surface of edit mode.
+- **The entry point was one of eight equal tiles** in the quick menu, labelled "Edit HUD",
+  with no indication of what it did or that it was the reason to open the menu at all.
+
+### What it is now
+
+- **One 34 dp strip of every control**, horizontally scrolling, always on screen, and it
+  follows the selection when the selection changes on the HUD itself (tap or drag). All 10
+  built-ins plus every mod/custom key, in one line.
+- **Previous / next control arrows in the header**, with "Control 3 of 12" beside the name.
+  Every control is two taps away without aiming at it.
+- **Three collapsible sections** — POSITION, SIZE & OPACITY, MOD & CUSTOM KEYS — one open
+  at a time (or none). Collapsed rows still carry their live value
+  (`x 0 · y −48 dp`, `100% · 100%`, `2 keys`), so closing a section hides the controls, not
+  the state.
+- **Selection you can see**: a 16 % sky fill under the control plus the 2 dp border, so the
+  control being edited reads as selected against a busy world.
+- **Rail: 44 dp wide buttons** (40 dp tall so six buttons, `Done`, the grip and the spacing
+  still fit in a 320 dp-tall landscape window without scrolling); `Done` is 44×48.
+- **Primary entry**: a full-width "Edit HUD — move, resize and hide the on-screen controls"
+  row at the top of the quick menu, 46 dp tall, the largest target in the menu.
+
+### Not done, on purpose
+
+- No drag-to-resize handles on the controls themselves. Corner handles on a 44 dp round
+  button would be smaller than the touch slop and would fight the drag-to-move gesture that
+  already works; size lives on a quantised slider with a hold-to-repeat ± row.
+- No separate "cancel". The editor autosaves on `Done`/Back and every edit is undoable from
+  the rail, which is the same guarantee with one less thing to press.
+
+### Verified / not verified
+
+`BedrockHudChrome.kt` and `BedrockControlsOverlay.kt` pass the syntax+symbol gate used in
+this workspace (a full Gradle build is not available here, and `android-ci.yml` only runs on
+`main`). Nothing here has been seen on a device: chip strip scroll-follow, the collapsed-row
+values and the 44 dp rail all need a five-minute check on the phone.
