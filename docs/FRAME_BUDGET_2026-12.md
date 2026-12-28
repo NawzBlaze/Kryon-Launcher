@@ -175,7 +175,7 @@ Kryon hands it a scaled surface. So the interface size is a property of the rend
 | Phone (panel) | Panel's own GUI | 35 % | 50 % | 55 % | 60 % | 65 % | 89 % | 100 % |
 |---|---|---|---|---|---|---|---|---|
 | 720 x 1600 | GUI 2, 360 units | GUI 1, 252 units | **GUI 1, 360** | GUI 1, 396 | GUI 1, 432 | GUI 1, 468 | GUI 2, 320 | GUI 2, 360 |
-| 1080 x 2400 | GUI 3, 360 units | GUI 1, 378 | GUI 1, 540 | GUI 1, 594 | GUI 2, 324 | GUI 2, 351 | GUI 4* | GUI 3, 360 |
+| 1080 x 2400 | GUI 3, 360 units | GUI 1, 378 | GUI 1, 540 | GUI 1, 594 | GUI 2, 324 | GUI 2, 351 | GUI 3, 320 | GUI 3, 360 |
 
 "Units across the screen" is the size meter: **fewer units means bigger buttons**. The
 panel's own number (360 on both phones) is the reference. On the 720-pixel phone a 60 %
