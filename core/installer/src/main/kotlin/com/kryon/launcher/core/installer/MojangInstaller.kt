@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.installer
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.ChecksumVerifier
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.NetworkRetry
@@ -74,7 +75,7 @@ class MojangInstaller(
             // that the offline fallback depends on.
             val parsed = runCatching { json.decodeFromString<VersionManifestV2>(networkBody) }.getOrNull()
             if (parsed != null) {
-                if (networkBody != cachedBody) writeAtomicText(cacheFile, networkBody)
+                if (networkBody != cachedBody) AtomicFileWriter.writeText(cacheFile, networkBody)
                 parsed
             } else {
                 cachedBody?.let { body ->
@@ -119,7 +120,7 @@ class MojangInstaller(
             ) {
                 versionJsonFile.readText()
             } else {
-                downloadText(summary.url).also { writeAtomicText(versionJsonFile, it) }
+                downloadText(summary.url).also { AtomicFileWriter.writeText(versionJsonFile, it) }
             }
             val expectedVerifyStamp = summary.sha1.ifBlank { "verified" }
             val fastVerifyExisting = verifiedMarkerFile.isFile &&
@@ -189,7 +190,7 @@ class MojangInstaller(
             }
 
             if (!fastVerifyExisting) {
-                writeAtomicText(verifiedMarkerFile, expectedVerifyStamp)
+                AtomicFileWriter.writeText(verifiedMarkerFile, expectedVerifyStamp)
             }
 
             val requiredJava = details.javaVersion?.majorVersion
@@ -386,10 +387,6 @@ class MojangInstaller(
         } else {
             IllegalStateException("HTTP $code $what")
         }
-
-    private fun writeAtomicText(target: File, content: String) {
-        com.kryon.launcher.core.model.AtomicFileWriter.writeText(target, content)
-    }
 
     private fun ensureFreeSpace(dir: File, requiredBytes: Long) {
         val probe = generateSequence(dir) { it.parentFile }.firstOrNull { it.exists() } ?: return

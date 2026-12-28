@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -74,6 +74,7 @@ import com.kryon.launcher.core.model.MinecraftInstance
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
+import com.kryon.launcher.core.model.ProfileNaming
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
@@ -85,6 +86,7 @@ import com.kryon.launcher.ui.components.ModHealthCard
 import com.kryon.launcher.ui.components.PerformanceCard
 import com.kryon.launcher.ui.components.SkinFullBodyPreview
 import com.kryon.launcher.ui.theme.KryonSpacing
+import com.kryon.launcher.ui.theme.KryonStatus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -112,10 +114,9 @@ fun InstancesScreen(
     onBlockedPlay: () -> Unit = {},
     onApplyPerformanceAdvice: () -> Unit = {},
     onRerunBenchmark: () -> Unit = {},
-    onSendPerformanceFeedback: (String) -> Unit = {},
-    isSendingPerformanceFeedback: Boolean = false,
-    performanceFeedbackSent: Boolean = false,
     onFixModIssues: () -> Unit = {},
+    modFixUndoAvailable: Boolean = false,
+    onUndoModFix: () -> Unit = {},
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
@@ -171,7 +172,7 @@ fun InstancesScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Your worlds, your way.",
+                    text = "Your profiles, your way.",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Bold
@@ -181,6 +182,69 @@ fun InstancesScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // I-10: one vocabulary. "Profile" is the launchable unit; "World" means a
+        // saves/ folder and only appears under Settings → Worlds.
+        // I-8: switching world used to sit below the hero, a tier matrix and three
+        // create buttons, so the most common action on the screen was the hardest to
+        // reach. The switcher is now the first thing under the greeting.
+        item(key = "profiles", contentType = "profiles") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Your profiles", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = { showCreateDialog = true },
+                        enabled = !actionsLocked
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New profile", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(state.instances, key = { it.id }, contentType = { "profileChip" }) { instance ->
+                        val isSelected = instance.id == active?.id
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .width(164.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable(enabled = !actionsLocked) { onSelectInstance(instance.id) }
+                                .animateItem()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = instance.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "${instance.minecraftVersion} • ${instance.modLoader.displayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -214,10 +278,10 @@ fun InstancesScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = "CURRENT WORLD PROFILE",
+                                text = "CURRENT PROFILE",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
                                 text = if (active != null) {
@@ -236,7 +300,7 @@ fun InstancesScreen(
                                     Icon(
                                         Icons.Default.Edit,
                                         contentDescription = "Rename profile ${active.name}",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
                                 if (state.instances.size > 1) {
@@ -247,7 +311,7 @@ fun InstancesScreen(
                                         Icon(
                                             Icons.Default.DeleteOutline,
                                             contentDescription = "Delete profile ${active.name}",
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
                                     }
                                 }
@@ -283,7 +347,7 @@ fun InstancesScreen(
                                     "Keep versions, mods and settings in their own place."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.76f)
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
                         SkinFullBodyPreview(
@@ -356,7 +420,7 @@ fun InstancesScreen(
                         Text(
                             text = "Adaptive: ${adaptive.gpuSummary} · start ${adaptive.initialScalePercent}% · DRS floor ${adaptive.minScalePercent}%",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
 
@@ -375,7 +439,7 @@ fun InstancesScreen(
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
                             Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (installProgress != null) "Preparing" else "Play world",
+                                text = if (installProgress != null) "Preparing" else "Play",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
@@ -394,6 +458,11 @@ fun InstancesScreen(
         // duplicate jar makes the next launch fail before any FPS tuning
         // matters. Renders nothing when the folder is healthy.
         item(key = "modHealth", contentType = "modHealth") {
+            // The repair disables jars; while that can still be undone, say so where the
+            // issue was. (Audit §9: the button used to be one-way.)
+            if (modFixUndoAvailable) {
+                ModFixUndoRow(onUndo = onUndoModFix)
+            }
             ModHealthCard(issues = state.modIssues, onFix = onFixModIssues)
         }
 
@@ -403,10 +472,7 @@ fun InstancesScreen(
                 advice = state.performanceAdvice,
                 onApplyAdvice = onApplyPerformanceAdvice,
                 onRerun = onRerunBenchmark,
-                autoQualityLine = state.autoQualityLine,
-                onSendFeedback = onSendPerformanceFeedback,
-                isSendingFeedback = isSendingPerformanceFeedback,
-                feedbackSent = performanceFeedbackSent
+                autoQualityLine = state.autoQualityLine
             )
         }
 
@@ -486,7 +552,7 @@ fun InstancesScreen(
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
                             }
@@ -563,65 +629,6 @@ fun InstancesScreen(
                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Import a pack file (.mrpack)", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        // Profiles Carousel
-        item(key = "profiles", contentType = "profiles") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Your worlds", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    TextButton(
-                        onClick = { showCreateDialog = true },
-                        enabled = !actionsLocked
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("New profile", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(state.instances, key = { it.id }, contentType = { "profileChip" }) { instance ->
-                        val isSelected = instance.id == active?.id
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .width(164.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable(enabled = !actionsLocked) { onSelectInstance(instance.id) }
-                                .animateItem()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = instance.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = "${instance.minecraftVersion} • ${instance.modLoader.displayName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -727,7 +734,10 @@ fun InstancesScreen(
                         }
                         else -> {
                             LazyColumn(
-                                modifier = Modifier.height(300.dp),
+                                // I-12: a hard 300 dp made the dialog overflow on short
+                                // screens and at large font scales; a maximum keeps the last
+                                // row reachable.
+                                modifier = Modifier.heightIn(max = 300.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 items(state.availableModVersions, key = { it.id }) { version ->
@@ -759,9 +769,13 @@ fun InstancesScreen(
                                                     )
                                                 }
                                                 Text(
+                                                    // I-11: a mod that supports 1.13 → 26.x printed
+                                                    // every version in the row.
                                                     version.gameVersions.joinToString().ifBlank { "Compatible release" },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             TextButton(
@@ -782,7 +796,9 @@ fun InstancesScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissModVersions, enabled = !state.isBusyOperation) {
+                // I-13: Back already dismissed this dialog mid-install, so the visible button
+                // refused what the gesture allowed. Both now do the same (safe) thing.
+                TextButton(onClick = onDismissModVersions) {
                     Text("Close")
                 }
             }
@@ -793,6 +809,7 @@ fun InstancesScreen(
         CreateInstanceDialog(
             availableVersions = state.availableMcVersions,
             suggestedVersion = plan?.suggestedMcVersion ?: "1.21.1",
+            existingNames = state.instances.map { it.name },
             onDismiss = { showCreateDialog = false },
             onCreate = { name, version, loader ->
                 onCreateInstance(name, version, loader)
@@ -918,7 +935,7 @@ fun InstancesScreen(
                             text = "$pendingModIssues mod issue(s) below can end this session. " +
                                 "The Fix button on that card repairs them in one tap.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE8B44A)
+                            color = KryonStatus.warning
                         )
                     }
                     state.launchBlockedReason?.let { reason ->
@@ -1026,16 +1043,24 @@ private fun LaunchChecklistRow(label: String, ready: Boolean) {
     }
 }
 
+/** Longest profile name the create dialog accepts (see audit I-15). */
+private const val PROFILE_NAME_MAX = 32
+
 @Composable
 private fun CreateInstanceDialog(
     availableVersions: List<String>,
     suggestedVersion: String,
+    existingNames: List<String>,
     onDismiss: () -> Unit,
     onCreate: (String, String, ModLoader) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var version by remember { mutableStateOf(suggestedVersion) }
     var loader by remember { mutableStateOf(ModLoader.FABRIC) }
+    // I-14: the optimizer's suggestion can be a version the manifest does not list (its
+    // default is 1.21.1 and the manifest loads a moment later). Create then built a
+    // profile for a version no chip showed, and the install failed afterwards.
+    val selectedVersion = availableVersions.firstOrNull { it == version } ?: availableVersions.firstOrNull()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1044,21 +1069,33 @@ private fun CreateInstanceDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    // I-15: names were unbounded. 32 characters is a full line at the
+                    // largest font scale the list has to survive.
+                    onValueChange = { if (it.length <= PROFILE_NAME_MAX) name = it },
                     label = { Text("Profile Name") },
                     placeholder = { Text("e.g. Smooth Survival") },
                     singleLine = true,
+                    supportingText = { Text("${name.length}/$PROFILE_NAME_MAX") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Minecraft Version (1.13+ — LWJGL 3 engine)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(availableVersions) { ver ->
-                        val javaMajor = MinecraftVersion.parseOrNull(ver)?.requiredJavaMajor ?: 21
-                        FilterChip(
-                            selected = version == ver,
-                            onClick = { version = ver },
-                            label = { Text("$ver (J$javaMajor)") }
-                        )
+                if (availableVersions.isEmpty()) {
+                    // Never a silent empty row: say why there is nothing to pick.
+                    Text(
+                        text = "Loading the available versions…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(availableVersions) { ver ->
+                            val javaMajor = MinecraftVersion.parseOrNull(ver)?.requiredJavaMajor ?: 21
+                            FilterChip(
+                                selected = selectedVersion == ver,
+                                onClick = { version = ver },
+                                label = { Text("$ver (J$javaMajor)") }
+                            )
+                        }
                     }
                 }
                 Text("Loader", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -1080,7 +1117,20 @@ private fun CreateInstanceDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onCreate(name.ifBlank { "Minecraft $version" }, version, loader) }) {
+            Button(
+                onClick = {
+                    val target = selectedVersion ?: return@Button
+                    // I-15: two profiles with one name produced two identical tiles; the
+                    // naming helper that already de-duplicates packs is reused here.
+                    val finalName = ProfileNaming.unique(
+                        name.ifBlank { "Minecraft $target" },
+                        existingNames
+                    )
+                    onCreate(finalName, target, loader)
+                },
+                // I-14: nothing to install without a version.
+                enabled = selectedVersion != null
+            ) {
                 Text("Create")
             }
         },
@@ -1088,4 +1138,37 @@ private fun CreateInstanceDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+/**
+ * "Undo the repair" row shown on the Play screen after a mod fix disabled files.
+ *
+ * Closing the loop matters more than the styling: the fix card disappears as soon as the
+ * folder is healthy, so without this row the only way back was the mods list.
+ */
+@Composable
+private fun ModFixUndoRow(onUndo: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Mod files were disabled to fix a conflict.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onUndo,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Undo")
+            }
+        }
+    }
 }

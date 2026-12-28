@@ -76,7 +76,8 @@ fun KryonPrimaryButton(
             onClick = {
                 // The Play button is the one press in the app that must never feel
                 // ambiguous: a short tick confirms it without the system's heavy click.
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                // I-6: a light tick, not the LongPress thunk that reads as an error.
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             },
             enabled = enabled,

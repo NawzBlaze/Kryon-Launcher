@@ -82,7 +82,7 @@ Findings (2026-12-18, ZalithLauncher/ZalithLauncher2 tree):
 
 ## Batch 6 — Release v0.7.7
 - [x] versionCode 25 + versionName 0.7.7 bump, release marker
-      (`.github/releases/v0.7.7.json`) + `docs/RELEASE_NOTES_v0.7.7.md`
+      (`.github/releases/v0.7.7.json`) + `docs/release-notes/0.7.7.md`
       covering PRs #29–#34; tag + APK publish happen automatically when this
       PR merges (Release workflow, same keystore → in-place update).
 - [ ] User: in-place install over v0.7.6 and verify (instances/settings kept,
@@ -312,7 +312,7 @@ flags:
       no change needed. GameActivity loops audited: all delay-gated, no busy
       pumps (log pipe is blocking-read).
 - [x] Docs synced: README, ARCHITECTURE, AUDIT rail, ROADMAP standing rules,
-      site copy, BENCHMARK_LOG JIT A/B decision; `RELEASE_NOTES_v0.7.23.md`.
+      site copy, BENCHMARK_LOG JIT A/B decision; `release-notes/0.7.23.md`.
 - [x] Verification: shipped `buildJvmArgs` extracted and executed — 41 + 38
       scenario checks across two passes (4 tiers × 32/64-bit × 2/4/8 cores);
       affinity C function compiled `-Wall -Wextra` clean and executed

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,17 +57,22 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.FrameStability
 import com.kryon.launcher.core.performance.PerformanceDiagnosis
+import com.kryon.launcher.core.instances.StorageCleaner
+import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
@@ -79,6 +85,12 @@ import com.kryon.launcher.ui.components.SectionHeader
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
 
+/**
+ * Heap sizes move in 64 MB steps. The label and the save path must round the same way:
+ * truncating one and rounding the other printed "960 MB" for a value saved as 1024 MB.
+ */
+private fun snapHeapMb(rawMb: Float): Int = ((rawMb.roundToInt() + 32) / 64) * 64
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -90,13 +102,16 @@ fun SettingsScreen(
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
+    onSelectRenderer: (RendererBackend) -> Unit = {},
     onUpdateSfpew: (Boolean) -> Unit = {},
     onUpdateGuiScale: (Int) -> Unit,
+    onSetCompactInterface: (Boolean) -> Unit = {},
     onUpdateRenderDistance: (Int) -> Unit,
     onApplyShaderFpsPreset: () -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
     onSetFramePacing: (String) -> Unit,
+    onSelectGraphicsQuality: (String) -> Unit = {},
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -114,11 +129,15 @@ fun SettingsScreen(
     performanceCheck: List<PerformanceDiagnosis.Finding> = emptyList(),
     performanceFeedback: PerformanceFeedbackUi = PerformanceFeedbackUi(),
     onRefreshPerformanceFeedback: () -> Unit = {},
-    onSendPerformanceFeedback: () -> Unit = {},
+    onSendPerformanceFeedback: (String) -> Unit = {},
     onSharePerformanceFeedback: () -> Unit = {},
     onApplyMaxSpeedPreset: () -> Unit = {},
     maxSpeedUndoAvailable: Boolean = false,
-    onUndoMaxSpeedPreset: () -> Unit = {}
+    onUndoMaxSpeedPreset: () -> Unit = {},
+    // I-2: owned by the caller (KryonRootApp) so the half-typed forms survive a tab
+    // switch; the password stays here rather than in rememberSaveable, which would put
+    // it in the saved-instance Bundle.
+    scratch: SettingsScratch = remember { SettingsScratch() }
 ) {
     val jrePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) onImportLocalJreUri(uri)
@@ -133,6 +152,7 @@ fun SettingsScreen(
     var worldExportTargetId by remember { mutableStateOf<String?>(null) }
     // One-world backups: the list comes from the ViewModel (it owns the profile folder).
     var showWorldBackupPicker by remember { mutableStateOf(false) }
+    var showCleanConfirm by remember { mutableStateOf(false) }
     val worldImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -163,11 +183,8 @@ fun SettingsScreen(
         }
     }
 
-    var offlineUsername by remember { mutableStateOf("") }
-    var elyLogin by remember { mutableStateOf("") }
-    var elyTwoFactor by remember { mutableStateOf("") }
-    var elyPassword by remember { mutableStateOf("") }
-    var showAdvanced by remember { mutableStateOf(false) }
+    // I-31: a rotation collapsed the section and forgot it had been open.
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var pendingRemoveAccountId by remember { mutableStateOf<String?>(null) }
 
     val activeInstance = state.activeInstance
@@ -283,21 +300,28 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(4.dp))
                     OutlinedTextField(
-                        value = offlineUsername,
-                        onValueChange = { offlineUsername = it },
+                        value = scratch.offlineUsername,
+                        onValueChange = { scratch.offlineUsername = it },
                         label = { Text("Offline Username") },
                         singleLine = true,
+                        // I-30: a Minecraft name is ASCII, has no autocorrect and no
+                        // capitalisation of its own — the system keyboard was rewriting it.
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrect = false,
+                            capitalization = KeyboardCapitalization.None
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
                         onClick = {
-                            if (offlineUsername.isNotBlank()) {
-                                onAddOfflineAccount(offlineUsername)
-                                offlineUsername = ""
+                            if (scratch.offlineUsername.isNotBlank()) {
+                                onAddOfflineAccount(scratch.offlineUsername)
+                                scratch.offlineUsername = ""
                             }
                         },
-                        enabled = offlineUsername.isNotBlank(),
+                        enabled = scratch.offlineUsername.isNotBlank(),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Add Offline Account") }
@@ -305,27 +329,41 @@ fun SettingsScreen(
                     Spacer(Modifier.height(4.dp))
                     Text("Sign in with Ely.by Account", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(
-                        value = elyLogin,
-                        onValueChange = { elyLogin = it },
+                        value = scratch.elyLogin,
+                        onValueChange = { scratch.elyLogin = it },
                         label = { Text("Email or Username") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            autoCorrect = false,
+                            capitalization = KeyboardCapitalization.None
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = elyPassword,
-                        onValueChange = { elyPassword = it },
+                        value = scratch.elyPassword,
+                        onValueChange = { scratch.elyPassword = it },
                         label = { Text("Password") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrect = false,
+                            capitalization = KeyboardCapitalization.None
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = elyTwoFactor,
-                        onValueChange = { elyTwoFactor = it },
+                        value = scratch.elyTwoFactor,
+                        onValueChange = { scratch.elyTwoFactor = it },
                         label = { Text("2FA Code (if enabled)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            autoCorrect = false
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -333,16 +371,16 @@ fun SettingsScreen(
                         onClick = {
                             // Ely.by Yggdrasil has no TOTP parameter: docs say to
                             // concatenate it onto the password as `password:token`.
-                            val wirePassword = if (elyTwoFactor.isNotBlank()) {
-                                "$elyPassword:${elyTwoFactor.trim()}"
+                            val wirePassword = if (scratch.elyTwoFactor.isNotBlank()) {
+                                "${scratch.elyPassword}:${scratch.elyTwoFactor.trim()}"
                             } else {
-                                elyPassword
+                                scratch.elyPassword
                             }
-                            onSignInElyBy(elyLogin, wirePassword)
-                            elyPassword = ""
-                            elyTwoFactor = ""
+                            onSignInElyBy(scratch.elyLogin, wirePassword)
+                            scratch.elyPassword = ""
+                            scratch.elyTwoFactor = ""
                         },
-                        enabled = elyLogin.isNotBlank() && elyPassword.isNotBlank() && !state.isBusyAuthOrSkin,
+                        enabled = scratch.elyLogin.isNotBlank() && scratch.elyPassword.isNotBlank() && !state.isBusyAuthOrSkin,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Sign in with Ely.by") }
@@ -354,10 +392,18 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { uriHandler.openUri("https://account.ely.by/forgot-password") }) {
+                        // I-45: TextButton content padding leaves a 40 dp box; these two
+                        // are the only recovery routes for a locked-out account.
+                        TextButton(
+                            onClick = { uriHandler.openUri("https://account.ely.by/forgot-password") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
                             Text("Forgot password?", style = MaterialTheme.typography.labelMedium)
                         }
-                        TextButton(onClick = { uriHandler.openUri("https://account.ely.by/register") }) {
+                        TextButton(
+                            onClick = { uriHandler.openUri("https://account.ely.by/register") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
                             Text("Create account", style = MaterialTheme.typography.labelMedium)
                         }
                     }
@@ -689,9 +735,9 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Old backups beyond the newest two, crash dumps, crash reports and " +
-                            "rotated logs pile up over a few weeks and are safe to delete. " +
-                            "Worlds, mods, configs and play settings are never touched.",
+                        "Old backups beyond the newest ${StorageCleaner.DEFAULT_KEEP_BACKUPS}, crash " +
+                            "dumps, crash reports and rotated logs pile up over a few weeks and are " +
+                            "safe to delete. Worlds, mods, configs and play settings are never touched.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -703,7 +749,9 @@ fun SettingsScreen(
                         )
                     }
                     Button(
-                        onClick = onCleanUpStorage,
+                        // It deletes every backup past the kept count, plus crash reports and
+                        // logs — with no undo. One tap used to be enough to lose eight worlds.
+                        onClick = { showCleanConfirm = true },
                         enabled = activeProfile != null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -751,7 +799,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "Memory for Minecraft: ${(heapMb.roundToInt() / 64) * 64} MB",
+                        "Memory for Minecraft: ${snapHeapMb(heapMb)} MB",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
@@ -775,7 +823,8 @@ fun SettingsScreen(
                         // Matches the storage clamp (35–100%): weak devices can
                         // deliberately run below the old 50% floor.
                         valueRange = 35f..100f,
-                        steps = 13
+                        // 13 intermediate stops made the label read "44%"; 12 gives 35/40/45…100.
+                        steps = 12
                     )
                     // There used to be a "Dynamic Resolution" switch here. The launch path
                     // pins `dynamicResolution = false` by design (each DRS step resized the
@@ -790,6 +839,40 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // Detail level: the half of the per-frame cost that resolution cannot
+                    // buy back. On an entry GPU, Fancy graphics + full mipmaps + clouds at
+                    // 60% scale runs slower than Fast graphics at 80% — and looks worse.
+                    val qualitySetting = activeInstance?.settings?.graphicsQuality ?: "auto"
+                    val resolvedQuality = VideoDetailProfile.resolve(
+                        qualitySetting,
+                        state.optimizationPlan?.tier
+                    )
+                    Text(
+                        "Graphics detail: ${resolvedQuality.label}" +
+                            if (qualitySetting == "auto") " (auto)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        resolvedQuality.blurb + " Written into the profile's options.txt on every " +
+                            "launch, so an in-game change or a mod update cannot silently undo it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "auto" to "Auto",
+                            "performance" to "Performance",
+                            "balanced" to "Balanced",
+                            "quality" to "Quality"
+                        ).forEach { (id, label) ->
+                            if (qualitySetting == id) {
+                                Button(onClick = { onSelectGraphicsQuality(id) }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { onSelectGraphicsQuality(id) }) { Text(label) }
+                            }
+                        }
+                    }
                     val panelHz = state.deviceProfile?.refreshRateHz
                     val hasPanel = panelHz != null && panelHz in 30..240
                     val pacingId = activeInstance?.settings?.framePacing ?: "peak"
@@ -816,6 +899,15 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        "The counter can never pass the screen's own rate: a 60 Hz panel shows 60 " +
+                            "frames a second however fast the phone renders, and " +
+                            "${FrameStability.MAX_CAP} FPS is the engine ceiling, not a promise. When a " +
+                            "measured session falls short, Kryon lowers detail and render distance for the " +
+                            "next launch instead of adding more work.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "peak" to "Peak FPS",
@@ -829,19 +921,46 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    val guiChoice = activeInstance?.settings?.guiScale ?: 0
+                    val compactInterface = activeInstance?.settings?.compactInterface ?: false
                     Text(
-                        "Inventory / GUI Scale: ${(activeInstance?.settings?.guiScale ?: 0).let { if (it == 0) "Auto (matches your screen)" else "GUI $it — render scale rises to fit it" }}",
+                        text = when {
+                            guiChoice != 0 -> "Inventory / GUI Scale: GUI $guiChoice"
+                            compactInterface -> "Inventory / GUI Scale: Compact (largest, cheapest picture)"
+                            else -> "Inventory / GUI Scale: Auto — your screen's own size"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "Resizes inventories and menus. Auto keeps Minecraft's own choice for your screen; pick a fixed size if the inventory is too small on tablets or too big on phones.",
+                        // The reason the inventory used to come out tiny, in the one place
+                        // a player would look for the fix. Minecraft clamps its GUI scale to
+                        // the window it draws into, and Kryon draws into a reduced surface:
+                        // at 60% on a 720-wide phone the game can only manage a 432-unit
+                        // interface against the panel's 360, which is the "small inventory".
+                        "Minecraft sizes its interface from the window it draws into, and Kryon " +
+                            "draws into a smaller surface for frame rate — so a low render scale can " +
+                            "come out with a visibly smaller inventory. Auto picks the render scale " +
+                            "that keeps the interface at your screen's own size (on a 720x1600 phone " +
+                            "that is 50%, not 60% — fewer pixels, same inventory). Compact keeps the " +
+                            "slider exactly and accepts the smaller interface for the most frames. A " +
+                            "fixed size always gets its size, raising the render scale if it has to.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "Auto", 1 to "Small", 2 to "Normal", 3 to "Large", 4 to "Huge").forEach { (value, label) ->
-                            if ((activeInstance?.settings?.guiScale ?: 0) == value) {
+                        if (guiChoice == 0 && !compactInterface) {
+                            Button(onClick = { onUpdateGuiScale(0) }) { Text("Auto") }
+                        } else {
+                            OutlinedButton(onClick = { onUpdateGuiScale(0) }) { Text("Auto") }
+                        }
+                        if (compactInterface) {
+                            Button(onClick = { onSetCompactInterface(true) }) { Text("Compact") }
+                        } else {
+                            OutlinedButton(onClick = { onSetCompactInterface(true) }) { Text("Compact") }
+                        }
+                        listOf(1 to "Small", 2 to "Normal", 3 to "Large", 4 to "Huge").forEach { (value, label) ->
+                            if (guiChoice == value) {
                                 Button(onClick = { onUpdateGuiScale(value) }) { Text(label) }
                             } else {
                                 OutlinedButton(onClick = { onUpdateGuiScale(value) }) { Text(label) }
@@ -927,14 +1046,17 @@ fun SettingsScreen(
                     }
                     Button(
                         onClick = {
-                            val roundedHeap = ((heapMb.roundToInt() + 32) / 64) * 64
-                            onUpdateRenderer(selectedRenderer, scalePercent.roundToInt(), roundedHeap.coerceIn(384, maxHeapCeiling))
+                            onUpdateRenderer(
+                                selectedRenderer,
+                                scalePercent.roundToInt(),
+                                snapHeapMb(heapMb).coerceIn(384, maxHeapCeiling)
+                            )
                         },
                         enabled = activeInstance != null && !state.isBusyOperation,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Profile Display & Memory")
+                        Text("Save scale & memory")
                     }
                     OutlinedButton(
                         onClick = onOpenControlsEditor,
@@ -1027,7 +1149,13 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { selectedRenderer = backend }
+                                    // A radio row that only moved a local check mark looked
+                                    // applied and was not: the check reverted on the next visit.
+                                    // Selecting a renderer now persists it immediately.
+                                    .clickable {
+                                        selectedRenderer = backend
+                                        onSelectRenderer(backend)
+                                    }
                                     .padding(vertical = 6.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1185,6 +1313,37 @@ fun SettingsScreen(
         }
     }
 
+    if (showCleanConfirm) {
+        val profileName = state.activeInstance?.name ?: "this profile"
+        AlertDialog(
+            onDismissRequest = { showCleanConfirm = false },
+            title = { Text("Free up storage space?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("This removes, from $profileName only:", fontWeight = FontWeight.SemiBold)
+                    Text("• backups older than the newest ${StorageCleaner.DEFAULT_KEEP_BACKUPS}")
+                    Text("• crash dumps and crash reports")
+                    Text("• rotated logs and leftovers from an interrupted restore")
+                    Text(
+                        "Worlds, mods, configs and play settings are untouched. There is no undo — " +
+                            "export a backup first if you might want an older one back.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showCleanConfirm = false
+                    onCleanUpStorage()
+                }) { Text("Free up space") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showAboutDialog) {
         AboutKryonDialog(onDismiss = { showAboutDialog = false })
     }
@@ -1242,4 +1401,21 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+/**
+ * Scratch state for the Settings screen's forms.
+ *
+ * These four values used to be `remember`ed inside [SettingsScreen]. Settings is one of
+ * four tabs in an `AnimatedContent`, which disposes the outgoing tab — so switching to
+ * Play and back wiped whatever had been typed. The holder lives one level up (in
+ * `KryonRootApp`, which is never disposed) and deliberately does *not* use
+ * `rememberSaveable`: one of the fields is a password and must not reach the
+ * saved-instance Bundle.
+ */
+class SettingsScratch {
+    var offlineUsername by mutableStateOf("")
+    var elyLogin by mutableStateOf("")
+    var elyTwoFactor by mutableStateOf("")
+    var elyPassword by mutableStateOf("")
 }

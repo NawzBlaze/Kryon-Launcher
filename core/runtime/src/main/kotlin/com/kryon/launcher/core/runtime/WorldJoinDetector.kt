@@ -3,32 +3,16 @@ package com.kryon.launcher.core.runtime
 /**
  * Answers one question: has the player actually entered a world?
  *
- * Why this exists (2026-12, field feedback): the touch HUD used to appear the
- * moment the engine reported a pointer grab, which on some ports happens at the
- * main menu — a joystick floating over the title screen looks unserious and
- * steals taps from the menu, and the whole session then reads as "the launcher
- * is broken". The opposite failure is worse: hiding controls until the *game*
- * says so and the game never saying it, which leaves the player unable to move.
+ * A pointer grab alone cannot answer it — some ports grab at the title screen — and hiding
+ * the HUD until the game says so is worse, because a version that never says it leaves the
+ * player unable to move. So this is one signal of several: [isWorldJoin] matches the lines
+ * Minecraft prints when a world becomes playable, and GameActivity shows the controls when
+ * this or the grab latch fires, with a timed fallback behind both.
  *
- * So this is one signal of several, never the only one: [isWorldJoin] recognises
- * the handful of lines Minecraft prints when a world becomes playable, and
- * `GameActivity` shows the controls when either this or the grab latch fires,
- * with a timed fallback so a version that prints none of them still gets a HUD.
- *
- * Every needle below is a line Minecraft itself prints on joining a world, client
- * side (single-player runs the integrated server in the same process):
- *
- * - `Preparing spawn area: 42%` — the integrated server carving out spawn chunks
- *   right before the player can move.
- * - `Time elapsed: 1234 ms` — printed when the world finishes loading.
- * - `Loaded 2458 advancements` — client-side advancement sync on join. This is
- *   deliberately NOT the bare word "Loaded": the title screen prints
- *   `Loaded 812 recipes` and thousands of resource lines, which is why matching
- *   on "loaded" alone made the HUD show up in the menu.
- * - `Changing to world` / `Joined the game` — multiplayer joins.
- *
- * Nothing here is a guess about player intent; each string is a log line, so the
- * pure function is unit-testable without Android or a running game.
+ * Matched lines: `Preparing spawn area`, `Time elapsed`, `Loaded <n> advancements`,
+ * `Changing to world`, `Joined the game`. The advancement line is matched in full on
+ * purpose: the bare word "Loaded" also appears for recipes and resources at the title
+ * screen.
  */
 object WorldJoinDetector {
 

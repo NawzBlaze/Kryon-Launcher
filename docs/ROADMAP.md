@@ -162,7 +162,7 @@ Prerequisites: Phase 1 done and Phase-0 FPS bar held on device.
 Crash triage (turn launch reports into one-line advice + safe-mode relaunch),
 world backups before risky actions, storage analyzer, instance health card.
 Deferred: command palette, window controls, themes, drag-drop, desktop perf
-budgets — desktop-only ideas, see `docs/AUDIT.md` §4.
+budgets — desktop-only ideas, see `docs/archive/AUDIT.md` §4.
 
 ---
 
@@ -181,7 +181,7 @@ budgets — desktop-only ideas, see `docs/AUDIT.md` §4.
    crash) — every new flag ships with an order-sensitive test.
 4. Keep-list: AppCDS, memory budget, DisableExplicitGC, launch timeline
    markers, log redaction, `:game` isolation.
-5. Every perf claim = before/after field benchmark (`docs/BENCHMARK_LOG.md`).
+5. Every perf claim = before/after field benchmark (`docs/archive/BENCHMARK_LOG.md`).
 6. Feature removals are total: no dead buttons, no orphan settings, no
    stranded dependencies (v0.7.17 server removal:20 files, −4688 lines).
 7. Release discipline: versionCode bump + notes + marker per release;

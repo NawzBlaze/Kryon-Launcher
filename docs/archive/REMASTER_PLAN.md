@@ -1,7 +1,7 @@
 # Kryon Launcher — 0→Z Remaster Plan
 
 > Execution blueprint for the full remaster: turning the open KRY-* backlog into shippable,
-> CI-verified waves. Companion to `docs/IMPROVEMENT_PLAN.md` (the audit); this file is the
+> CI-verified waves. Companion to `docs/archive/IMPROVEMENT_PLAN.md` (the audit); this file is the
 > build order. One wave = one reviewed commit series on `remaster`, gated by CI
 > (`test` + `assembleDebug`; release waves also run `lintVitalRelease` + signed
 > `assembleRelease` via the marker-driven Release workflow).

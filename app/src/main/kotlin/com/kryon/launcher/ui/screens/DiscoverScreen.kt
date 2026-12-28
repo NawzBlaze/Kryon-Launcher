@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -168,7 +169,8 @@ fun DiscoverScreen(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        // I-45: 8 dp padding gave a 36 dp chip; 14 dp reaches 48 dp.
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
                     )
                 }
             }
@@ -223,7 +225,8 @@ fun DiscoverScreen(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        // I-45: 6 dp padding gave a 26 dp chip; 17 dp reaches 48 dp.
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 17.dp)
                     )
                 }
             }
@@ -292,7 +295,9 @@ fun DiscoverScreen(
 
                 if (state.searchResults.isNotEmpty()) {
                     item(key = "results-header") {
-                        SectionHeader("Results (${state.searchResults.size})")
+                        // One page, most-downloaded first — say so instead of implying the whole
+                        // library was searched (the client sends index=downloads, no offset yet).
+                        SectionHeader("Top ${state.searchResults.size} by downloads")
                     }
                 }
 
@@ -347,17 +352,27 @@ fun DiscoverScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
+                            // I-17: an icon-only 40 dp button was the smallest target on the
+                            // screen and the only way to act on a result. Label + 48 dp minimum
+                            // gives it a real hit area and says what it does without a tooltip.
                             Button(
                                 onClick = { onInstallProject(project) },
                                 enabled = !state.isInstallingItem && !state.isBusyOperation &&
                                     (active != null || project.resourceKind == ResourceKind.MODPACK),
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isInstalled) Icons.Default.Check else Icons.Default.Download,
-                                    contentDescription = if (isInstalled) "Reinstall ${project.title}" else "Install ${project.title}",
+                                    contentDescription = null,
                                     modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isInstalled) "Reinstall" else "Install",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -383,11 +398,17 @@ fun DiscoverScreen(
                         )
                         DesktopClientCard(
                             name = "Dawn (ex-Feather)",
-                            blurb = "Keystrokes, CPS, reach display — desktop only. Kryon's PVP HUD covers the overlay side on Android.",
+                            blurb = "Keystrokes, CPS, reach display — desktop only, and none of those overlays exist in Kryon either.",
                             site = "https://featherclient.org"
                         )
+                        // This paragraph used to promise "keystrokes + CPS" and a "Kryon PVP Pack"
+                        // that the launcher has never shipped (the CPS/LMB widgets were removed with
+                        // their HUD widgets). Advertising a feature that does not exist is the one
+                        // thing this project cannot do, so it lists what the HUD actually provides.
                         Text(
-                            text = "Kryon's Android alternative: PVP HUD (keystrokes + CPS + FPS) in the quick menu, plus the Kryon PVP Pack on the Play screen.",
+                            text = "What Kryon has on Android instead: the Bedrock-style pad, a full HUD " +
+                                "editor with undo, an FPS chip, look sensitivity, and one-tap chat, " +
+                                "gamemode and camera keys. It does not draw keystroke, CPS or reach overlays.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -428,7 +449,10 @@ private fun DesktopClientCard(name: String, blurb: String, site: String) {
                 site.removePrefix("https://"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable { uriHandler.openUri(site) }
+                // I-45: labelSmall link, 17 dp of padding each side puts the tap at 48 dp.
+                modifier = Modifier
+                    .clickable { uriHandler.openUri(site) }
+                    .padding(vertical = 17.dp)
             )
         }
     }

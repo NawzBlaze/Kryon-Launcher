@@ -3,34 +3,18 @@ package com.kryon.launcher.core.runtime
 import com.kryon.launcher.core.model.RendererBackend
 
 /**
- * Which renderer to try next after a launch died **before its first frame**.
+ * Which renderer to try next after a launch died before its first frame.
  *
- * The launcher already arms a one-shot flip when a session dies pre-frame
- * (`renderer_fallback_pending`). The flip target used to be "the other one":
+ * The policy only walks down the capability ladder, never up, and it remembers which
+ * backends already failed for the instance, so a second crash moves one more step instead
+ * of repeating or reversing. Walking up is unsafe: MOBILE_GLUES needs a GLES 3.2 stack,
+ * while GL4ES runs down to GLES 2.0.
  *
- * ```
- * if (requested == MOBILE_GLUES) GL4ES else MOBILE_GLUES
- * ```
- *
- * That is only safe in one direction. MOBILE_GLUES needs a GLES 3.2 stack
- * (MobileGlues translates desktop GL 3.3+), while GL4ES runs on anything down to
- * GLES 2.0. So when the backend that died was GL4ES — the compatibility wrapper,
- * i.e. the *safest* backend there is — the old rule answered with the *heavier*
- * one and the next launch died the same way, on exactly the weak phones that
- * needed the wrapper. A crash that should have been a one-off became a loop.
- *
- * This policy only ever walks **down** the capability ladder, never up, and it
- * remembers which backends already failed for the instance so a second crash
- * moves one more step instead of repeating or reversing.
- *
- * Ladder:
  * - `MOBILE_GLUES` → `GL4ES`
- * - `ZINK` (experimental Vulkan/GL) → `MOBILE_GLUES` when the GPU probe proved
- *   GLES 3.2, otherwise `GL4ES`
+ * - `ZINK` → `MOBILE_GLUES` when the probe proved GLES 3.2, otherwise `GL4ES`
  * - `NG_GL4ES` → `GL4ES`
- * - `GL4ES` → nothing. It is the final rung; there is no safer backend to try,
- *   and pretending otherwise is what produced the loop above.
- * - `AUTO` (never resolved to a real library, so it cannot fail): → `GL4ES`
+ * - `GL4ES` → nothing; it is the final rung
+ * - `AUTO` → `GL4ES`
  */
 object RendererFallbackPolicy {
 

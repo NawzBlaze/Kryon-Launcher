@@ -3,29 +3,22 @@ package com.kryon.launcher.core.performance
 import java.io.File
 
 /**
- * Measured-FPS auto quality ladder.
+ * Measured-FPS auto quality ladder: render scale and render distance for the next launch.
  *
- * The launcher already measures a real 60-second window of engine frames on
- * first launch ([com.kryon.launcher.core.runtime.BenchmarkRecorder]). Until now
- * that number only fed the renderer A/B and the performance card — the player
- * still had to guess at the right render scale. This closes the loop: the
- * `:game` process writes the ladder state next to the benchmark, and the
- * launcher applies it on the following launch (video settings can only change
- * between sessions).
+ * The 60-second benchmark window runs in the `:game` process, which writes the ladder next
+ * to it; the launcher applies it on the following launch, because video settings cannot
+ * change between sessions. Steps are relative to the tuning that was measured, and the file
+ * carries absolute values, so re-applying is idempotent:
  *
- * Steps are relative to the tuning the phone was actually measured at, and the
- * state file carries the absolute values so re-applying is idempotent:
+ * - average at or above [stepUpFps] and not already past this phone's proven ceiling → +1
+ *   step (scale +8%, render distance +1 chunk).
+ * - below [stepDownFps] on [LOW_STREAK_TO_STEP_DOWN] sessions in a row → -1 step. One slow
+ *   session is usually a world load, not a verdict.
+ * - in between → hold.
  *
- * - avg >= [STEP_UP_FPS] and not already raised past what this phone has
- *   proven stable -> +1 step (scale +8%, render distance +1 chunk).
- * - avg < [STEP_DOWN_FPS] on [LOW_STREAK_TO_STEP_DOWN] sessions in a row -> -1 step.
- * - anything in between -> hold. That band is deliberate: a single slow session
- *   is usually a world load, not a permanent verdict.
- *
- * A raise that is immediately followed by a drop lowers [State.maxStep], so the
- * ladder cannot ping-pong between a setting that looked fine in a quiet moment
- * and one that collapses in a village. Deleting `quality_ladder.txt` resets
- * everything and lets a future build re-measure from scratch.
+ * Both thresholds are relative to the panel's rate, never absolute FPS. A raise that is
+ * immediately undone lowers [State.maxStep], so the ladder cannot ping-pong. Deleting
+ * `quality_ladder.txt` resets it and lets the next launch re-measure.
  *
  * File format (plain `key=value`, written by `:game`, read by the launcher):
  *
@@ -44,11 +37,38 @@ object QualityAutoPick {
 
     const val FILE_NAME = "quality_ladder.txt"
 
-    /** Measured average at or above this is headroom: spend it. */
+    /**
+     * Fallback "headroom" threshold, used only when the panel rate is unknown.
+     *
+     * The real thresholds come from [stepUpFps] / [stepDownFps], which scale with the
+     * panel. As absolute numbers these were wrong on every screen: on a 60 Hz phone a
+     * 45 FPS session counted as *headroom* and the ladder happily added another 8 % scale
+     * and a chunk — which is how a profile ends up stuck at 30-50 FPS while reporting more
+     * and more work per launch. A 60 Hz panel's own budget is the only honest reference.
+     */
     const val STEP_UP_FPS = 40
 
-    /** Measured average below this is a slideshow: cut. */
+    /** Fallback "too slow" threshold when the panel rate is unknown (see [stepUpFps]). */
     const val STEP_DOWN_FPS = 25
+
+    /**
+     * Measured average at or above which the device has headroom, for a panel of [panelHz].
+     *
+     * 95 % of the panel: anything less is not headroom, it is the normal cost of the scene.
+     * A 60 Hz phone therefore needs 57 FPS before the ladder raises anything, instead of 40.
+     */
+    fun stepUpFps(panelHz: Int): Int =
+        if (panelHz in 30..240) maxOf(STEP_UP_FPS, Math.round(panelHz * 0.95f)) else STEP_UP_FPS
+
+    /**
+     * Measured average below which the tuning is too heavy for this panel.
+     *
+     * 80 % of the panel (48 FPS on a 60 Hz screen): a device that cannot hold four frames
+     * in five is visibly slow, and one slow window is still not enough to act on — the
+     * existing two-strike rule stays.
+     */
+    fun stepDownFps(panelHz: Int): Int =
+        if (panelHz in 30..240) maxOf(STEP_DOWN_FPS, Math.round(panelHz * 0.80f)) else STEP_DOWN_FPS
 
     /** Consecutive slow sessions before a step down, so loading spikes do not count. */
     const val LOW_STREAK_TO_STEP_DOWN = 2
@@ -129,10 +149,12 @@ object QualityAutoPick {
      * whether to persist the result (an unreadable/crashed session never calls
      * this at all).
      */
-    fun fold(previous: State, averageFps: Int): Result {
+    fun fold(previous: State, averageFps: Int, panelHz: Int = 0): Result {
         val measured = previous.copy(measurements = previous.measurements + 1)
+        val headroomFps = stepUpFps(panelHz)
+        val tooSlowFps = stepDownFps(panelHz)
         return when {
-            averageFps >= STEP_UP_FPS && measured.step < measured.maxStep -> {
+            averageFps >= headroomFps && measured.step < measured.maxStep -> {
                 val next = measured.copy(
                     scalePercent = clampScale(measured.scalePercent + SCALE_STEP),
                     renderDistance = clampRd(measured.renderDistance + RD_STEP),
@@ -143,7 +165,7 @@ object QualityAutoPick {
                 Result(next, Action.STEP_UP)
             }
 
-            averageFps < STEP_DOWN_FPS -> {
+            averageFps < tooSlowFps -> {
                 val streak = measured.lowStreak + 1
                 if (streak >= LOW_STREAK_TO_STEP_DOWN && measured.step > MIN_STEP) {
                     val next = measured.copy(
@@ -201,8 +223,16 @@ object QualityAutoPick {
     fun clampRd(value: Int): Int = value.coerceIn(MIN_RD, MAX_RD)
 
     /** Human line for the performance card / banner. */
-    fun describe(result: Result, averageFps: Int): String {
+    fun describe(result: Result, averageFps: Int, panelHz: Int = 0): String {
         val s = result.state
+        val tooSlowFps = stepDownFps(panelHz)
+        // At the floor there is nothing left to cut. Saying "holding" would hide the one
+        // fact the player needs: this profile, on this phone, does not reach the panel.
+        if (result.action == Action.HOLD && averageFps < tooSlowFps && s.step <= MIN_STEP) {
+            return "Measured $averageFps FPS — already at the heaviest cut Kryon will make " +
+                "(${s.scalePercent}% scale, ${s.renderDistance} chunks)" +
+                if (panelHz in 30..240) "; this profile does not reach ${panelHz} FPS on this phone." else "."
+        }
         return when (result.action) {
             Action.STEP_UP ->
                 "Measured $averageFps FPS — headroom found, next launch renders at " +

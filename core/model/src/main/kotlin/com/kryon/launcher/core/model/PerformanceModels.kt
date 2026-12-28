@@ -14,17 +14,9 @@ enum class GpuVendor(val displayName: String) {
 /**
  * Performance tier selected for the device.
  *
- * The [displayName] is shown in the UI (instance cards, tier picker, top-bar subtitle);
- * the [summary] is shown as helper text under the tier name. Both must read as complete,
- * professional English phrases — not code identifiers.
- *
- * Phase 4 copy cleanup:
- * - POTATO displayName changed from "Minimal" to "Potato" so the enum name and the
- *   displayed label agree. Calling the lowest tier "Minimal" while the enum is POTATO
- *   and the AMOLED theme is "Potato Black" mixed metaphors and confused users.
- * - HIGH summary changed from "Higher memory and graphics settings" to "High memory and
- *   graphics settings" — "Higher" is ungrammatical as a tier adjective.
- * - All summaries now start with a consistent verb-free noun phrase.
+ * [displayName] appears in instance cards, the tier picker and the top-bar subtitle;
+ * [summary] is the helper text under it. Both are user-facing English, not identifiers, and
+ * the display name matches the enum name so the label and the code agree.
  */
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {

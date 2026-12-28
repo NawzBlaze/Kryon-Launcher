@@ -1,53 +1,27 @@
 package com.kryon.launcher.core.runtime
 
 /**
- * P1 Dynamic Resolution Scaling — decision logic (pure Kotlin, unit-tested).
+ * Dynamic resolution scaling: decides when the render scale steps down and back up.
  *
- * Why: the field brief's biggest remaining lever on 2-3 GB phones. The render
- * scale is the single largest knob on GPU fill-rate, but a static cut costs
- * quality in scenes that never needed it. DRS only borrows resolution while
- * the frame budget is actually blown, and hands it back when the scene calms.
+ * Rules:
+ * - The profile's scale is a ceiling; the controller never exceeds it. Range is
+ *   [minPercent, ceilingPercent] in [stepPercent] steps.
+ * - Input is frame time in ms, sampled from `CallbackBridge.getCurrentFps` — the same
+ *   source as the FPS chip, so no native swap hook is involved.
+ * - Hysteresis on a ~30-sample EMA (alpha 1/30): one step down after 2 consecutive
+ *   evaluations above the slow threshold, one step up after 4 below the fast threshold.
+ *   A single hitch cannot move the decision.
+ * - A normal step is 5%; a scene at 2x the slow threshold double-steps, one at 3x drops
+ *   to a step above the floor. The streak and cooldown gates still apply to every step.
+ * - Thresholds derive from the panel's target frame time: fast = 1.05x, slow = 1.25x.
+ *   They must sit above the panel rate, or a paced session can never look recoverable and
+ *   the scale never comes back.
  *
- * Quality guard (hard rule from the brief): the controller NEVER exceeds the
- * user's pinned scale — the Settings slider stays a ceiling, not a suggestion.
- * Range is [minPercent, ceilingPercent] in 5% steps.
- *
- * Signal: the caller feeds frame time in ms. Kryon's engine already exposes
- * REAL rendered frames via CallbackBridge.getCurrentFps (the same source the
- * FPS chip and the auto-benchmark sample), so no native swap hook is needed —
- * one sample per evaluation, measured, zero bridge changes.
- *
- * Hysteresis: down one step when the EMA sits above the slow threshold for
- * 2 consecutive evaluations; up one step when it sits below the fast
- * threshold for 4 consecutive evaluations. The EMA spans ~30 samples
- * (alpha = 1/30) so a single hitch cannot move the decision, and the
- * asymmetric streaks make the scale stingy about giving quality back only
- * after real headroom proves stable.
- *
- * Remaster (adaptive down-steps): a *normal* step-down is 5%, but a scene
- * at half the panel budget (EMA > 2x slow) double-steps (10%) and a
- * catastrophic scene (EMA > 3x slow — e.g. 15 FPS on a 60 Hz panel) drops
- * straight to one step above the floor. The field report had DRS inching
- * 5% every 4 s from 65% to 50% — ~18 s of 15 FPS before the floor was even
- * reached. The streak + cooldown gates still apply, so a resize storm
- * stays impossible; only the *size* of a proven down-step grows.
- *
- * Thresholds are relative to the panel's target frame time, not fixed
- * magic numbers — and the "fast" band MUST sit ABOVE the panel rate.
- * With `maxFps` paced to the refresh rate, frame time floors at the
- * panel rate (16.7 ms on 60 Hz, 8.3 ms on 120 Hz): a fast threshold
- * below the floor can never trigger, so DRS steps down and never gives
- * resolution back (the "FPS not on peak" field report). Fast = 1.05x
- * target (EMA just above panel rate still counts as recoverable), slow =
- * 1.25x target (only clearly-below-panel-rate scenes borrow resolution).
- * The 1.05–1.25 band is neutral, so a steady panel rate holds scale.
- *
- * @param ceilingPercent the user's pinned resolution scale (never exceeded)
- * @param minPercent floor the brief fixed at 50%
- * @param stepPercent one decision step (5% per spec)
- * @param targetFrameMs the panel's target frame time (1000 / refresh rate).
- *   When supplied, the slow/fast thresholds are derived from it; when null,
- *   the historical fixed 17.5 / 13.0 ms defaults apply.
+ * @param ceilingPercent the profile's resolution scale (never exceeded)
+ * @param minPercent floor for this device
+ * @param stepPercent one decision step
+ * @param targetFrameMs the panel's target frame time (1000 / refresh rate); null keeps the
+ *   fixed 17.5 / 13.0 ms defaults.
  */
 class DynamicScaleController(
     val ceilingPercent: Int,

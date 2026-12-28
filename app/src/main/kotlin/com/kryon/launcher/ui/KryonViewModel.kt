@@ -60,6 +60,7 @@ import com.kryon.launcher.core.performance.PerformanceDiagnosis
 import com.kryon.launcher.core.performance.PerformanceFeedback
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
+import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.SpeedPreset
@@ -1110,6 +1111,38 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Switch one profile's renderer and nothing else.
+     *
+     * The Settings renderer list used to be local state with a single distant save button,
+     * so a tap showed a check mark that reverted on the next visit — the row looked applied
+     * and was not. A renderer choice is one enum, so it is persisted on tap; the scale and
+     * heap keep their own save button.
+     */
+    fun updateInstanceRendererOnly(renderer: RendererBackend) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                if (current.settings.renderer == renderer) return@withLock
+                resetQualityLadder(current.id)
+                val updated = current.copy(settings = current.settings.copy(renderer = renderer))
+                app.instanceManager.saveInstance(updated)
+                val device = _uiState.value.deviceProfile
+                val updatedPlan = device?.let {
+                    val currentTier = _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO
+                    planForInstance(it, currentTier, updated)
+                }
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        optimizationPlan = updatedPlan ?: it.optimizationPlan,
+                        statusBanner = "Renderer: ${renderer.displayName} — applies on the next launch."
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstancePotatoBoostAuto(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -1313,16 +1346,52 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
                 val clamped = guiScale.coerceIn(0, 4)
-                val updated = current.copy(settings = current.settings.copy(guiScale = clamped))
+                // Any explicit size, or Auto, means "readable interface": picking a size
+                // is the opposite of asking for a smaller one.
+                val updated = current.copy(
+                    settings = current.settings.copy(guiScale = clamped, compactInterface = false)
+                )
                 app.instanceManager.saveInstance(updated)
                 applyInstanceOptions(updated)
                 _uiState.update {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
                         statusBanner = if (clamped == 0) {
-                            "Inventory scale: Auto (Minecraft decides)"
+                            "Interface: panel size — Minecraft's own scale for this screen"
                         } else {
-                            "Inventory scale: GUI $clamped"
+                            "Interface: GUI $clamped"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * "Max FPS" interface: keep the profile's render scale exactly and accept whatever
+     * GUI size Minecraft's own clamp allows in that surface.
+     *
+     * On a 720x1600 phone at 60% that is a 432-unit-wide interface against the panel's
+     * 360 — a fifth smaller, which is the reported small inventory — but it is 28% fewer
+     * pixels to fill than the readable plan's 50%. The trade is the player's to make, so
+     * it is a switch with the cost written next to it rather than a hidden default.
+     */
+    fun updateInstanceCompactInterface(compact: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(
+                    settings = current.settings.copy(compactInterface = compact)
+                )
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (compact) {
+                            "Interface: compact — smaller inventory, most frames"
+                        } else {
+                            "Interface: panel size — readable inventory at the profile's scale"
                         }
                     )
                 }
@@ -1407,19 +1476,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private data class Pacing(val mode: String, val cap: Int, val panelHz: Int)
 
     /**
-     * Decide the cadence for one launch.
+     * Decides the cadence for one launch.
      *
-     * The cap is **the panel's own rate** (60/90/120…), never a fraction of it: the
-     * launcher used to halve the cadence after a session that measured short, which
-     * silently locked a 120 Hz phone to 60 FPS for good (see
-     * [FrameStability.recommendCap]). What is measured still gets recorded and shown;
-     * it just no longer rewrites the ceiling.
+     * The cap is the panel's own rate, never a fraction of it (see
+     * [FrameStability.recommendCap]); what a session measured is recorded and displayed
+     * but does not rewrite the ceiling.
      *
-     * The panel rate itself is taken as the largest of the two sources, because they
-     * disagree in the field: the device probe often sees 60 (taken before the window
-     * asked for a fast mode, and on some OEMs `supportedModes` only lists the current
-     * one) while the session — which requested the fastest mode and then measured —
-     * wrote 120 into `session_perf.txt`.
+     * The panel rate is the larger of the device probe and the session record, because the
+     * two disagree: the probe often reads 60 (taken before the window asked for a fast mode,
+     * and some OEMs list only the current mode) while a session that requested the fastest
+     * mode and measured wrote its real rate into `session_perf.txt`.
      */
     private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pacing {
         val session = FrameStability.parseRecord(
@@ -1527,7 +1593,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 metrics.widthPixels,
                 metrics.heightPixels,
                 settings.resolutionScalePercent,
-                scale
+                scale,
+                settings.compactInterface
             )
             put("guiScale", guiPlan.guiScale.toString())
             // No banner for the interface raise. The plan already reports this scale
@@ -1591,6 +1658,51 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // is harmless because maxFpsFor returns the ceiling before looking at it.
                 maxFpsOverride = pacing.cap
             )
+        }
+        // Visual detail, re-asserted on EVERY launch. It used to be written once, while
+        // FPS Boost mods were being installed; after that anything that rewrote
+        // options.txt (the in-game video screen, a mod update, a restored backup) left the
+        // profile on Fancy graphics at full mipmaps while the launcher still said "60%
+        // scale" — 60% of the pixels for 100% of the cost, which is the 30-50 FPS report.
+        runCatching {
+            VideoDetailProfile.apply(
+                instanceDir = instanceDir,
+                quality = VideoDetailProfile.resolve(
+                    settings.graphicsQuality,
+                    _uiState.value.optimizationPlan?.tier
+                ),
+                minecraftVersion = instance.minecraftVersion,
+                deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+            )
+        }
+    }
+
+    /**
+     * Set the profile's visual-detail level ([InstanceSettings.graphicsQuality]).
+     *
+     * Written into `options.txt` by the next launch (see [VideoDetailProfile]); the banner
+     * names the level that will actually be used, because `"auto"` resolves from the tier.
+     */
+    fun updateInstanceGraphicsQuality(quality: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val normalized = quality.trim().lowercase()
+                    .takeIf { it in InstanceSettings.GRAPHICS_QUALITY_VALUES } ?: "auto"
+                if (current.settings.graphicsQuality == normalized) return@withLock
+                val updated = current.copy(settings = current.settings.copy(graphicsQuality = normalized))
+                app.instanceManager.saveInstance(updated)
+                val resolved = VideoDetailProfile.resolve(
+                    normalized,
+                    _uiState.value.optimizationPlan?.tier
+                )
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Graphics detail: ${resolved.label} — applies on the next launch."
+                    )
+                }
+            }
         }
     }
 
@@ -1962,6 +2074,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val depOutcome = installDependencySlugs(instance, slugs)
                     val installedCount = depOutcome.installed.size
                     var fixed = 0
+                    val disabledFiles = mutableListOf<String>()
                     if (targets.isNotEmpty()) {
                         // One listing decides what still needs disabling; the loop used to
                         // re-list the whole mods folder once per target file.
@@ -1974,7 +2087,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             val toggled = runCatching {
                                 app.instanceManager.toggleResource(instance.id, ResourceKind.MOD, fileName)
                             }.getOrDefault(false)
-                            if (toggled) fixed++
+                            if (toggled) {
+                                fixed++
+                                disabledFiles += fileName
+                            }
                         }
                     }
                     // One fresh listing after the repair feeds all three readers — the mod
@@ -1992,6 +2108,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             modIssues = ModHealthScanner.scan(repairedJars, instance.modLoader)
                         )
                     }
+                    // Disabling a jar is the destructive half of this button: remember what
+                    // it touched so the Play screen can put the files back.
+                    modFixUndo = if (disabledFiles.isEmpty()) null else instance.id to disabledFiles.toList()
+                    _modFixUndoAvailable.value = modFixUndo != null
                     val reason = depOutcome.failures.values.firstOrNull { it.isNotBlank() }?.take(120)
                     _uiState.update {
                         it.copy(
@@ -2009,6 +2129,54 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } finally {
                     _uiState.update { it.copy(isBusyOperation = false) }
+                }
+            }
+        }
+    }
+
+    /** Files the last mod repair disabled, kept while the Play screen can offer an undo. */
+    private var modFixUndo: Pair<String, List<String>>? = null
+    private val _modFixUndoAvailable = MutableStateFlow(false)
+    val modFixUndoAvailable: StateFlow<Boolean> = _modFixUndoAvailable.asStateFlow()
+
+    /**
+     * Put back the jars the last "Fix" disabled.
+     *
+     * The repair button used to be one-way: it disabled files and left no path back except
+     * browsing the mods folder. This re-enables exactly the files that repair touched.
+     */
+    fun undoModFix() {
+        val (instanceId, files) = modFixUndo ?: return
+        if (files.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                modFixUndo = null
+                _modFixUndoAvailable.value = false
+                var restored = 0
+                files.forEach { fileName ->
+                    val toggled = runCatching {
+                        app.instanceManager.toggleResource(instanceId, ResourceKind.MOD, fileName)
+                    }.getOrDefault(false)
+                    if (toggled) restored++
+                }
+                if (_uiState.value.activeInstance?.id == instanceId) {
+                    val mods = app.instanceManager.listResources(instanceId, ResourceKind.MOD)
+                    val jars = mods.map { mod -> ModHealthScanner.ModJar(fileName = mod.fileName, enabled = mod.enabled) }
+                    _uiState.update { current ->
+                        current.copy(
+                            instanceMods = mods,
+                            modIssues = ModHealthScanner.scan(jars, current.activeInstance?.modLoader ?: ModLoader.VANILLA)
+                        )
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        statusBanner = if (restored > 0) {
+                            "Re-enabled $restored mod file(s) — the original conflict is back."
+                        } else {
+                            "Nothing to restore — those files moved on."
+                        }
+                    )
                 }
             }
         }
@@ -2134,6 +2302,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         allowMemoryOverride = false
+
+        // I-9: set when the preflight finds nothing to fix, so the launch happens straight
+        // after the mutex is released instead of waiting for a second tap on "Start Game".
+        var autoLaunchSpec: LaunchSpec? = null
+        var autoLaunchJli: String? = null
 
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -2321,6 +2494,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val cacio8Ready = preparedFiles.requiredJavaMajor > 8 ||
                         app.rendererPackManager.hasCacio8Bridge()
 
+                    val engineOk = engineDiag.isReady && lwjglReady && cacio8Ready
                     _uiState.update {
                         it.copy(
                             instances = app.instanceManager.listInstances(),
@@ -2353,37 +2527,42 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             } else null
                         )
                     }
+                    // I-9: nothing missing and no crash-level mod issue → the tap the
+                    // player already made is the launch. Anything else keeps the dialog.
+                    val fullyReady = matchingJre != null && engineOk &&
+                        _uiState.value.modIssues.none { issue ->
+                            issue.severity == ModHealthScanner.Severity.BLOCKER
+                        }
+                    if (fullyReady) {
+                        autoLaunchSpec = spec
+                        autoLaunchJli = matchingJre?.libJliPath
+                        _uiState.update { it.copy(launchPreviewSpec = null) }
+                    }
                 } finally {
                     _installProgress.value = null
                     _uiState.update { it.copy(isBusyOperation = false) }
+                }
+            }
+            // The mutex is free again, so the real launch path can run. A checklist dialog
+            // that only says "Ready to Play!" is one tap of friction between the player and
+            // the game; it stays for the cases that have something to fix.
+            val specToLaunch = autoLaunchSpec
+            val jliToLaunch = autoLaunchJli
+            if (specToLaunch != null && jliToLaunch != null) {
+                withContext(Dispatchers.Main) {
+                    launchGameSurface(getApplication(), specToLaunch, jliToLaunch)
                 }
             }
         }
     }
 
     /**
-     * Install the hard dependencies that installed mods declare in their own
-     * `fabric.mod.json`.
+     * Delays between attempts at an automatic dependency download: 0 ms, ~1 s, ~2.4 s.
      *
-     * Field crash (2026-12-25, Minecraft 1.20.1): MoreCulling was installed by
-     * FPS Boost, cloth-config was not, and Fabric Loader aborted with exit code
-     * 1 before the window was created — a crash the user cannot read and the
-     * launcher never prevented. The jar is the source of truth here, so this
-     * reads metadata straight out of the jars and installs what is missing.
-     *
-     * @return the mod ids still missing afterwards (empty when the stack is
-     *   complete or nothing could be read).
-     */
-    /**
-     * How many times an automatic dependency download is attempted, and how long
-     * to wait before each retry.
-     *
-     * The Play flow gets exactly one chance at installing a missing dependency,
-     * and a phone on mobile data drops a request far more often than the desktop
-     * numbers Modrinth publishes assume (timeouts, 429s, a Wi-Fi/cellular handoff
-     * mid-download). One attempt turned every one of those into a permanent
-     * "fabric-api could not be installed" until the user pressed Play again, so
-     * the attempt is cheap and the retry is free: 0 ms, ~1 s, ~2.4 s.
+     * The Play flow installs a missing dependency once; a phone on mobile data drops
+     * requests far more often than the desktop figures assume (timeouts, 429s, a
+     * Wi-Fi/cellular handoff mid-download), and one attempt turns each of those into a
+     * permanent "could not be installed" until the user presses Play again.
      */
     private val dependencyInstallBackoffMs = listOf(0L, 900L, 2_400L)
 
@@ -2733,7 +2912,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             metrics.widthPixels,
             metrics.heightPixels,
             settings.resolutionScalePercent,
-            settings.guiScale
+            settings.guiScale,
+            settings.compactInterface
         ).surfacePercent
         // A modded profile needs a bigger heap than a vanilla one — and the vanilla
         // number is what the tier planner produced. Without this, a content mod added
@@ -3331,7 +3511,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         app.resources.displayMetrics.widthPixels,
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
-                        active.settings.guiScale
+                        active.settings.guiScale,
+                        active.settings.compactInterface
                     ).surfacePercent,
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,
@@ -3345,21 +3526,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     accountId = spec.accountId,
                     needsSessionToken = spec.needsSessionToken,
                     hasVoiceMod = hasVoiceMod,
-                    // DRS gate (v0.7.21): the SETTING is the only gate —
-                    // every tier gets it (field ask: "performance peak in all
-                    // modes, not just potato") and shader sessions explicitly
-                    // keep it (field ask: shaders kill even mid-end phones —
-                    // DRS borrows scale exactly when the shader pass blows the
-                    // budget, and hands it back when the scene calms). The
-                    // quality guard is unchanged: the slider (or the shader
-                    // render-scale cap, whichever is lower) stays the ceiling.
-                    // Dynamic resolution is OFF by design since 1.0.11.
-                    // Every step resized the render surface, and Minecraft
-                    // derives the GUI scale from that surface, so the
-                    // interface changed size mid-session ("inventory small at
-                    // the start, normal later") and each resize cost frames.
-                    // The session now holds one scale; the profile slider (or
-                    // its GUI-floor raise) is the FPS lever.
+                    // Dynamic resolution is off by design: every step resized the render
+                    // surface, and Minecraft derives its GUI scale from that surface, so
+                    // the interface changed size mid-session and each resize cost frames.
+                    // The session holds one scale; the profile slider (or the
+                    // interface-safe raise) is the FPS lever.
                     dynamicResolution = false,
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
                     // The cadence options.txt was paced to, so the surface can vote it
@@ -3887,7 +4058,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 res.fold(
                     onSuccess = { items -> s.copy(isSearchingMods = false, searchResults = items) },
                     onFailure = { err ->
-                        s.copy(isSearchingMods = false, statusBanner = "Modrinth error: ${err.message}")
+                        // I-20: the launcher has no connectivity check, so an offline tap
+                        // produced "UnknownHostException" in a banner that then vanished.
+                        // Say what actually happened and what still works.
+                        val offline = err is java.net.UnknownHostException ||
+                            (err is java.io.IOException && err.cause is java.net.UnknownHostException) ||
+                            err.message?.contains("Unable to resolve host", ignoreCase = true) == true
+                        s.copy(
+                            isSearchingMods = false,
+                            statusBanner = if (offline) {
+                                "You're offline — search needs internet. Installed profiles still play."
+                            } else {
+                                "Modrinth error: ${err.message}"
+                            }
+                        )
                     }
                 )
             }

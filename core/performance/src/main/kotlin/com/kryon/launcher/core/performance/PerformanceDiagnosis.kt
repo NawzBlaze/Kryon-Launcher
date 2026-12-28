@@ -3,23 +3,16 @@ package com.kryon.launcher.core.performance
 /**
  * Why a device is not reaching its panel rate — as a list of facts, not guesses.
  *
- * Field report 2026-12 (Vivo V2031 and Galaxy A14, both entry level): "FPS bohot kam aa
- * raha hai, stable bhi nahi". Two things are true at once on hardware like that:
+ * Two things are true on entry-level hardware at once: the GPU genuinely cannot push a high
+ * frame rate through a GL translation layer, and many "very low FPS" reports are not physics
+ * at all — a stale `maxFps:30` in `options.txt`, Sodium never installed, GL4ES chosen while
+ * the driver supports MobileGlues, a heap that invites the low-memory killer, a render
+ * distance set for a flagship.
  *
- *  - the phones genuinely cannot push 80–120 FPS through a GL translation layer in Minecraft
- *    Java, and telling the owner otherwise would be a lie;
- *  - a *lot* of the "very low FPS" reports are not physics at all — an old `maxFps:30` left
- *    in `options.txt`, Sodium never installed, GL4ES chosen while the driver supports
- *    MobileGlues, a heap large enough to trigger the low-memory killer, a render distance set
- *    for a flagship.
- *
- * [diagnose] separates the two: it reads what the launcher already measured (panel rate,
- * session FPS, the exact `maxFps` written to options.txt, heap, renderer, GLES level, mod
- * presence) and returns findings in priority order, each with the one action that changes it.
- * No finding is produced from a number the launcher has not observed — a "diagnosis" invented
- * from a device name would be worse than silence.
- *
- * Pure JVM so the rules are unit-tested; the Settings card is just a renderer for this list.
+ * [diagnose] separates the two. It reads only what the launcher observed (panel rate, session
+ * FPS, the `maxFps` actually written, heap, renderer, GLES level, mod presence) and returns
+ * findings in priority order, each with the action that changes it. Nothing is inferred from
+ * a device name. Pure JVM, so the rules are unit-tested; the Settings card renders the list.
  */
 object PerformanceDiagnosis {
 

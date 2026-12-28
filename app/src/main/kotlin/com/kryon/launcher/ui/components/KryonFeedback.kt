@@ -159,7 +159,9 @@ fun KryonStatusHost(
                         )
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    modifier = Modifier.size(32.dp)
+                    // I-7: 32 dp was below the 48 dp touch minimum for the only way to
+                    // rescue an error message that is about to disappear.
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Default.ContentCopy,
@@ -169,7 +171,7 @@ fun KryonStatusHost(
                     )
                 }
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = "Dismiss message",

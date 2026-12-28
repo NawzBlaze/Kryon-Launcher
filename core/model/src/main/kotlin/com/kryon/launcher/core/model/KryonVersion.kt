@@ -10,7 +10,7 @@ package com.kryon.launcher.core.model
  * User-Agent core modules send claimed another.
  *
  * To release: bump both constants, add `.github/releases/v<name>.json` whose `version`
- * matches [VERSION_NAME], and write `docs/RELEASE_NOTES_v<name>.md`. Nothing else.
+ * matches [VERSION_NAME], and write `docs/release-notes/<name>.md`. Nothing else.
  *
  * **Versioning rule (set by the project owner, 2026-12):** releases step the PATCH
  * number — 1.3.0 → 1.3.1 → 1.3.2 — not the minor. A minor bump (1.3 → 1.4) is
@@ -20,7 +20,7 @@ package com.kryon.launcher.core.model
  * every release, whatever the name.
  */
 object KryonVersion {
-    const val VERSION_NAME = "1.3.7"
-    const val VERSION_CODE = 138
+    const val VERSION_NAME = "1.3.8"
+    const val VERSION_CODE = 139
     const val USER_AGENT = "KryonLauncher/$VERSION_NAME"
 }

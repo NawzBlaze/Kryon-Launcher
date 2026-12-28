@@ -1,6 +1,6 @@
 # Kryon 1.0 Remaster — Wave 2 (whole-project pass)
 
-Follows `docs/REMASTER_v1.0.0.md`. Wave 1 built the adaptive performance
+Follows `docs/archive/REMASTER_v1.0.0.md`. Wave 1 built the adaptive performance
 layer; wave 2 remasters the rest of the codebase behind it.
 
 ## core:model
@@ -45,4 +45,4 @@ layer; wave 2 remasters the rest of the codebase behind it.
 6 new unit-test files (model, runtime, instances, auth, modplatform).
 CI channel: the GitHub Actions log download is blocked from the sandbox,
 so failures are diagnosed via check-run annotations instead. Device FPS
-benchmarks still require field runs — see `docs/BENCHMARK_LOG.md`.
+benchmarks still require field runs — see `docs/archive/BENCHMARK_LOG.md`.

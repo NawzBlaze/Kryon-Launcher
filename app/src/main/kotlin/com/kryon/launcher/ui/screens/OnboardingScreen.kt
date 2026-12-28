@@ -1,5 +1,6 @@
 package com.kryon.launcher.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -19,12 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,6 +57,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.R
@@ -97,17 +102,31 @@ fun OnboardingScreen(
 
     val totalSteps = 4
 
+    // I-4: Back used to close the app from the middle of the wizard, losing every
+    // answer typed so far. On a later step it now steps back; on the first step it is
+    // left enabled so the system can still leave the app as the player expects.
+    BackHandler(enabled = step > 0) { step -= 1 }
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
     ) {
+        // I-33: the Next/Create row used to be the last child of a scrolling column, so a
+        // 640 dp screen at a large font scale (or with the keyboard open) pushed the only
+        // way forward below the fold. The content scrolls; the footer does not.
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(24.dp)
+                .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             // Progress header: what step this is, what it is called, and how much
             // is left — a first-run wizard should tell you where you are rather
             // than show four anonymous dots.
@@ -162,10 +181,14 @@ fun OnboardingScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(onClick = onSkip) {
-                        Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Default.SkipNext, contentDescription = "Skip", modifier = Modifier.size(16.dp))
+                    // I-35: skipping on the version step silently accepted a default the
+                    // player never saw, so Skip is hidden exactly there.
+                    if (step != 2) {
+                        TextButton(onClick = onSkip) {
+                            Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Default.SkipNext, contentDescription = "Skip", modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -205,9 +228,11 @@ fun OnboardingScreen(
                 }
             }
 
-            Spacer(Modifier.height(32.dp))
+            } // scrollable content
 
-            // Navigation buttons
+            Spacer(Modifier.height(12.dp))
+
+            // Navigation buttons — pinned, always visible.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -238,13 +263,16 @@ fun OnboardingScreen(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = "Finish", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Create my world")
+                        Text("Create my profile")
                     }
                 }
             }
         }
     }
 }
+
+/** Minecraft's own ceiling for a player name; shown instead of silently truncating. */
+private const val PLAYER_NAME_MAX = 16
 
 @Composable
 private fun WelcomeStep(deviceProfile: DeviceProfile?, optimizationPlan: OptimizationPlan?) {
@@ -358,7 +386,7 @@ private fun NameStep(
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Set your player & world name",
+            text = "Set your player & profile name",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -374,17 +402,26 @@ private fun NameStep(
         Spacer(Modifier.height(24.dp))
         OutlinedTextField(
             value = playerName,
-            onValueChange = { if (it.length <= 16) onPlayerNameChange(it) },
+            // I-34: typing just stopped at 16 characters with no explanation. The limit
+            // is a real Minecraft constraint, so the field now says so.
+            onValueChange = { if (it.length <= PLAYER_NAME_MAX) onPlayerNameChange(it) },
             label = { Text("Player Name") },
             placeholder = { Text("Player") },
             singleLine = true,
+            supportingText = { Text("${playerName.length}/$PLAYER_NAME_MAX — Minecraft names are 16 characters at most") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Ascii,
+                autoCorrect = false,
+                capitalization = KeyboardCapitalization.None
+            ),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = instanceName,
             onValueChange = onNameChange,
-            label = { Text("World / Profile Name") },
+            // I-10: "World" here means the launchable profile, not a saves/ folder.
+            label = { Text("Profile Name") },
             placeholder = { Text(defaultName) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()

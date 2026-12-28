@@ -131,6 +131,60 @@ class QualityAutoPickTest {
     }
 
     @Test
+    fun `a 60 Hz panel does not treat 45 FPS as headroom`() {
+        // The old absolute threshold (40) raised the load on a phone whose own budget is
+        // 60 FPS. That is the exact path to a profile that sits at 30-50 FPS forever.
+        val start = QualityAutoPick.State.of(scalePercent = 60, renderDistance = 4)
+        val result = QualityAutoPick.fold(start, averageFps = 45, panelHz = 60)
+
+        assertEquals(QualityAutoPick.Action.HOLD, result.action)
+        assertEquals(60, result.state.scalePercent)
+        assertEquals(4, result.state.renderDistance)
+    }
+
+    @Test
+    fun `a 60 Hz panel cuts a session that misses four frames in five`() {
+        val start = QualityAutoPick.State.of(scalePercent = 60, renderDistance = 6)
+        val first = QualityAutoPick.fold(start, averageFps = 44, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.HOLD, first.action) // one strike only
+        val second = QualityAutoPick.fold(first.state, averageFps = 46, panelHz = 60)
+
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, second.action)
+        assertEquals(52, second.state.scalePercent)
+        assertEquals(5, second.state.renderDistance)
+    }
+
+    @Test
+    fun `thresholds follow the panel rate`() {
+        assertEquals(40, QualityAutoPick.stepUpFps(0))
+        assertEquals(25, QualityAutoPick.stepDownFps(0))
+        assertEquals(57, QualityAutoPick.stepUpFps(60))
+        assertEquals(48, QualityAutoPick.stepDownFps(60))
+        assertEquals(114, QualityAutoPick.stepUpFps(120))
+        assertEquals(96, QualityAutoPick.stepDownFps(120))
+    }
+
+    @Test
+    fun `120 Hz panel keeps working until it can actually hold the panel`() {
+        val start = QualityAutoPick.State.of(scalePercent = 70, renderDistance = 6)
+        // 100 FPS on a 120 Hz screen is short of the 114 FPS headroom line: hold, do not raise.
+        assertEquals(QualityAutoPick.Action.HOLD, QualityAutoPick.fold(start, 100, 120).action)
+        // 118 FPS is headroom.
+        assertEquals(QualityAutoPick.Action.STEP_UP, QualityAutoPick.fold(start, 118, 120).action)
+    }
+
+    @Test
+    fun `floor says out loud that the phone cannot reach the panel`() {
+        var state = QualityAutoPick.State.of(scalePercent = 60, renderDistance = 4).copy(step = -2)
+        val result = QualityAutoPick.fold(state, averageFps = 42, panelHz = 60)
+        state = result.state
+
+        val line = QualityAutoPick.describe(result, averageFps = 42, panelHz = 60)
+        assertTrue(line.contains("does not reach 60 FPS"))
+        assertEquals(QualityAutoPick.MIN_SCALE, state.scalePercent.coerceAtLeast(QualityAutoPick.MIN_SCALE))
+    }
+
+    @Test
     fun `ladder stops measuring once it has settled`() {
         var state = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
         assertTrue(state.wantsAnotherMeasurement)

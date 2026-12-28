@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -57,13 +58,16 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -165,11 +169,28 @@ fun BoxScope.GameKeyboardBar(
     onDraftChange: (String) -> Unit,
     onDragOffset: (Float, Float) -> Unit,
     onResizeKeyboard: (Float) -> Unit = {},
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    // Size of the HUD layer this bar floats in. Zero means "not measured yet", in which
+    // case dragging stays enabled but unclamped for that frame.
+    bounds: IntSize = IntSize.Zero
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
+    // I-36: remember how big the bar is so a drag can be stopped at the edge.
+    var barSize by remember { mutableStateOf(IntSize.Zero) }
+    val clampedDrag: (Float, Float) -> Unit = { dx, dy ->
+        if (bounds == IntSize.Zero || barSize == IntSize.Zero) {
+            onDragOffset(dx, dy)
+        } else {
+            val maxX = (bounds.width - barSize.width).toFloat()
+            val maxY = (bounds.height - barSize.height).toFloat()
+            onDragOffset(
+                clampHudDelta(dx, offsetX, 0f, maxX),
+                clampHudDelta(dy, offsetY, 0f, maxY)
+            )
+        }
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
     var showExtraKeys by remember { mutableStateOf(false) }
     var useSystemIme by remember(isGrabbed) { mutableStateOf(isGrabbed) }
@@ -246,7 +267,8 @@ fun BoxScope.GameKeyboardBar(
             },
             onSwitchToSystemIme = { useSystemIme = true },
             onDragOffset = onDragOffset,
-            onClose = onClose
+            onClose = onClose,
+            bounds = bounds
         )
         return
     }
@@ -257,6 +279,7 @@ fun BoxScope.GameKeyboardBar(
         modifier = Modifier
             .align(Alignment.TopStart)
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+            .onSizeChanged { barSize = it }
             .padding(top = 8.dp, start = 10.dp)
             .fillMaxWidth(0.54f)
             .widthIn(min = 300.dp, max = 480.dp)
@@ -274,13 +297,17 @@ fun BoxScope.GameKeyboardBar(
                     text = "⠿",
                     color = HudPalette.Slate400,
                     fontSize = 16.sp,
+                    // I-38: the handle was a 16 sp glyph with 2 dp of padding — a ~20 dp
+                    // target, and the only way to move the bar. It is a 48 dp box now.
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .pointerInput(Unit) {
+                        .size(48.dp)
+                        .pointerInput(bounds) {
                             detectDragGestures { _, dragAmount ->
-                                onDragOffset(dragAmount.x, dragAmount.y)
+                                clampedDrag(dragAmount.x, dragAmount.y)
                             }
                         }
-                        .padding(horizontal = 2.dp)
+                        .wrapContentHeight(Alignment.CenterVertically)
                 )
 
                 if (isGrabbed) {
@@ -304,7 +331,9 @@ fun BoxScope.GameKeyboardBar(
                     if (chatDraft.isEmpty()) {
                         Text(
                             text = if (isGrabbed) "Chat or /command..." else "Type text...",
-                            color = HudPalette.Slate500,
+                            // §8 of the interface audit: placeholder text has to be
+                            // readable, not decorative — Slate400 clears AA on the panel.
+                            color = HudPalette.Slate400,
                             fontSize = 12.sp,
                             maxLines = 1
                         )
@@ -422,9 +451,25 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
     onPaste: () -> Unit,
     onSwitchToSystemIme: () -> Unit,
     onDragOffset: (Float, Float) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    bounds: IntSize = IntSize.Zero
 ) {
     val upper = shiftState != KeyboardShiftState.OFF
+    // I-36: the panel is anchored to the bottom edge, so it may travel up but never down,
+    // and sideways only as far as it still overlaps the layer.
+    var panelSize by remember { mutableStateOf(IntSize.Zero) }
+    val clampedDrag: (Float, Float) -> Unit = { dx, dy ->
+        if (bounds == IntSize.Zero || panelSize == IntSize.Zero) {
+            onDragOffset(dx, dy)
+        } else {
+            val slackX = ((bounds.width - panelSize.width) / 2f).coerceAtLeast(0f)
+            val upLimit = -(bounds.height - panelSize.height).toFloat()
+            onDragOffset(
+                clampHudDelta(dx, offsetX, -slackX, slackX),
+                clampHudDelta(dy, offsetY, upLimit, 0f)
+            )
+        }
+    }
     val widthFraction = (0.76f * keyboardScale).coerceIn(0.56f, 0.96f)
     val keyHeight = (33f * keyboardScale).coerceIn(25f, 44f)
     CompositionLocalProvider(LocalKeyboardKeyHeightDp provides keyHeight) {
@@ -434,6 +479,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .onSizeChanged { panelSize = it }
                 .padding(bottom = 8.dp)
                 .fillMaxWidth(widthFraction)
                 .widthIn(min = 310.dp, max = 660.dp)
@@ -448,9 +494,9 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(Unit) {
+                        .pointerInput(bounds) {
                             detectDragGestures { _, dragAmount ->
-                                onDragOffset(dragAmount.x, dragAmount.y)
+                                clampedDrag(dragAmount.x, dragAmount.y)
                             }
                         },
                     verticalAlignment = Alignment.CenterVertically,

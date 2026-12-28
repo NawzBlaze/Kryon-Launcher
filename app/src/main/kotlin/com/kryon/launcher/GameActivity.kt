@@ -60,7 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kryon.launcher.core.model.ControlLayoutConfig
@@ -783,7 +786,15 @@ class GameActivity : ComponentActivity() {
             var chatDraft by remember { mutableStateOf("") }
             // Floating keyboard bar position (drag handle), remembered while the activity lives.
             var keyboardBarOffsetX by remember { mutableStateOf(0f) }
-            var keyboardBarOffsetY by remember { mutableStateOf(0f) }
+            // I-37: at offset 0 the bar sat exactly on the centered top bar on a 640×360 dp
+            // window, and whichever drew last won. It starts one top-bar height lower.
+            val hudDensity = LocalDensity.current
+            var keyboardBarOffsetY by remember(hudDensity) {
+                mutableStateOf(with(hudDensity) { 56.dp.toPx() })
+            }
+            // Size of the HUD layer the draggable panels float in — the chat bar and the
+            // built-in keyboard clamp their drags to it (audit I-36).
+            var hudLayerSize by remember { mutableStateOf(IntSize.Zero) }
             var sneakLocked by remember { mutableStateOf(false) }
             var sprintLocked by remember { mutableStateOf(false) }
             var selectedSlot by remember { mutableIntStateOf(0) }
@@ -1148,6 +1159,12 @@ class GameActivity : ComponentActivity() {
                     )
                 ) ?: return@LaunchedEffect
                 val avg = BenchmarkStats.average(recorder.samples)
+                // One panel-rate reading for the whole post-session decision pass: both the
+                // quality ladder and the renderer A/B are panel-relative, because an absolute
+                // FPS threshold is wrong on every screen that is not 60 Hz.
+                val sessionPanelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
+                    .getOrNull() ?: 0
+                val abTargetFps = RendererAutoPick.targetFps(sessionPanelHz)
                 // Measured-FPS auto quality ladder: the same window decides whether
                 // the next launch gets more pixels or fewer. The state file is read
                 // by the launcher process, which is the only side that may touch
@@ -1161,9 +1178,12 @@ class GameActivity : ComponentActivity() {
                     }.getOrNull() ?: 6
                     val previous = QualityAutoPick.readState(ladderDir)
                         ?: QualityAutoPick.State.of(config.scalePercent, currentRd)
-                    val result = QualityAutoPick.fold(previous, avg.toInt())
+                    val result = QualityAutoPick.fold(previous, avg.toInt(), sessionPanelHz)
                     QualityAutoPick.writeState(ladderDir, result.state)
-                    appendLog("Quality ladder: " + QualityAutoPick.describe(result, avg.toInt()))
+                    appendLog(
+                        "Quality ladder: " +
+                            QualityAutoPick.describe(result, avg.toInt(), sessionPanelHz)
+                    )
                     result
                 }.getOrNull()
                 runCatching {
@@ -1199,7 +1219,7 @@ class GameActivity : ComponentActivity() {
                     runCatching { resultFile.delete() }
                 }
                 when {
-                    abState == null && !hasGl3Mod && avg < RendererAutoPick.TARGET_FPS -> {
+                    abState == null && !hasGl3Mod && avg < abTargetFps -> {
                         val current = RendererBackend.entries.firstOrNull { it.id == config.rendererId }
                             ?: RendererBackend.AUTO
                         val probe = runCatching { GpuProbe.readCache(applicationContext) }.getOrNull()
@@ -1214,7 +1234,7 @@ class GameActivity : ComponentActivity() {
                             // re-measures instead of skipping on the marker.
                             runCatching { resultFile.delete() }
                             appendLog(
-                                "Renderer A/B: avg $avg FPS < ${RendererAutoPick.TARGET_FPS} — " +
+                                "Renderer A/B: avg $avg FPS < $abTargetFps — " +
                                     "next launch tries ${alt.displayName} (delete renderer_ab.txt to cancel)."
                             )
                         } else {
@@ -1347,20 +1367,11 @@ class GameActivity : ComponentActivity() {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
 
-                // P1 Dynamic Resolution Scaling (field brief, biggest lever):
-                // the engine already exposes REAL rendered frames via
-                // CallbackBridge.getCurrentFps (the FPS chip and the
-                // auto-benchmark sample the same counter), so DRS reads it
-                // once a second — measured, zero native swap-hook changes.
-                // 30-sample EMA of frame time; down a 5% step when > 17.5 ms
-                // twice running, up when < 13 ms four times running; range
-                // [50%, user's pinned scale]. The session always STARTS at
-                // the pinned ceiling — resuming a low persisted scale used
-                // to make players wait a minute before FPS recovered, and
-                // DRS pulls down within seconds if the scene needs it.
-                // Surface size is derived ONLY from the view's own measured
-                // width/height, so the buffer aspect always matches the
-                // on-screen view exactly: no side borders, ever.
+                // Sets the surface to `percent` of the view's own measured size, so the
+                // buffer aspect always matches the view on screen (no side borders).
+                // Dynamic resolution is normally pinned off (see PendingLaunchConfig);
+                // when it is enabled, frame time comes from CallbackBridge.getCurrentFps —
+                // the same counter the FPS chip and the benchmark read.
                 fun applySurfaceScale(view: SurfaceView, percent: Int) {
                     val physW = view.width.coerceAtLeast(1)
                     val physH = view.height.coerceAtLeast(1)
@@ -1769,6 +1780,7 @@ class GameActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .safeDrawingPadding()
+                        .onSizeChanged { hudLayerSize = it }
                 ) {
                     BedrockTopBar(
                         layoutConfig = layoutConfig,
@@ -1859,6 +1871,7 @@ class GameActivity : ComponentActivity() {
                                 keyboardBarOffsetX += dx
                                 keyboardBarOffsetY += dy
                             },
+                            bounds = hudLayerSize,
                             onResizeKeyboard = { newScale ->
                                 // Persisted by the debounced effect above, not per step.
                                 layoutConfig = layoutConfig.copy(keyboardScale = newScale)
@@ -1875,28 +1888,12 @@ class GameActivity : ComponentActivity() {
                         )
                     }
 
-                    // The touch HUD is ALWAYS on screen while controls are enabled.
-                    // Grab state used to decide whether it existed at all, so one
-                    // dropped grab callback (or a game that never reports grab)
-                    // erased the joystick and every button mid-session — and a tap
-                    // that opened a GUI erased them under the player's thumb.
-                    // It now decides interactivity only: while a GUI owns the
-                    // screen the controls stay visible but let taps pass through.
-                    // Debounced: a one-frame grab wobble must not tear down a
-                    // half-finished joystick drag (that is the "button chhodte hi
-                    // ruk jata hai" glitch — the gesture coroutine is keyed on this
-                    // flag, so flipping it cancels the press and releases the key
-                    // under the player's thumb).
-                    // Gameplay controls exist only in a world (see bridgeSilentFallback
-                    // for the safety net). Latched, so a dropped grab callback can
-                    // never erase the HUD mid-session.
-                    // Controls exist in a world, not on a title screen:
-                    // - worldJoined: the game's own log said a world is playable;
-                    // - grabEverReported: the engine grabbed the pointer, which is the
-                    //   old signal — kept so a version whose log we cannot read still
-                    //   gets a HUD, and because a dropped callback must not take the
-                    //   controls away mid-session;
-                    // - bridgeSilentFallback / editMode / preview are the safety nets.
+                    // Controls exist in a world, not on a title screen, and the HUD is
+                    // always drawn while they are enabled — grab state decides
+                    // interactivity only, so a dropped callback cannot erase the HUD
+                    // mid-session. Inputs: worldJoined (the log said a world is
+                    // playable), grabEverReported (latched, for versions whose log we
+                    // cannot read), and the fallbacks below.
                     val controlsInWorld = worldJoined || grabEverReported || editMode ||
                         isPreviewOnly || bridgeSilentFallback
                     val guiOpenNow = grabEverReported && !isGrabbed && !editMode

@@ -2,7 +2,7 @@
 
 > Snapshot: v0.7.16 (2026-12-20), branch `arena/3e2414e7`. Code-level audit of the
 > repository as it stands. Device benchmarks are tracked separately in
-> `docs/BENCHMARK_LOG.md`; every claim below is verifiable from the source.
+> `docs/archive/BENCHMARK_LOG.md`; every claim below is verifiable from the source.
 
 ## 1. What this is
 

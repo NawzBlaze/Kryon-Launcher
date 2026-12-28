@@ -226,6 +226,29 @@ val LocalReducedAnimations = staticCompositionLocalOf { false }
  * accidents; four steps plus a screen gutter keep every screen on the same
  * rhythm without rewriting each one.
  */
+/**
+ * Semantic status tones — one place for "warning", "success" and "danger".
+ *
+ * These were hardcoded hex (`#E8B44A`, `#4FD08B`, `#F5B942`) in five cards. On the dark
+ * presets that read fine; on the light Catppuccin Latte preset the amber measured
+ * 1.6–1.9:1 against the card, which is not "low contrast" but invisible (audit §8).
+ * Taking the tone from the active scheme keeps every preset above AA: the dark presets
+ * answer with their amber `tertiary`, Latte answers with its dark terracotta.
+ */
+object KryonStatus {
+    /** Warning / "playable but not smooth". */
+    val warning: Color
+        @Composable get() = MaterialTheme.colorScheme.tertiary
+
+    /** Success / "running smooth". */
+    val success: Color
+        @Composable get() = MaterialTheme.colorScheme.primary
+
+    /** Blocker / hard failure. */
+    val danger: Color
+        @Composable get() = MaterialTheme.colorScheme.error
+}
+
 object KryonSpacing {
     val sm = 8.dp
     val md = 12.dp

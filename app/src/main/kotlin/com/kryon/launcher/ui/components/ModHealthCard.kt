@@ -7,16 +7,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kryon.launcher.core.modplatform.ModHealthScanner
+import com.kryon.launcher.ui.theme.KryonStatus
 
 /**
  * "This will crash before you launch it" — the mod problems that are visible
@@ -41,9 +47,10 @@ fun ModHealthCard(
     // without either, so the card explained a crash that could actually — see the
     // Play flow — be repaired in one tap, and offered no button at all.
     val fixable = issues.any { it.disableFileNames.isNotEmpty() || it.installSlugs.isNotEmpty() }
+    var confirmFix by remember { mutableStateOf(false) }
     val accent = when (worst.severity) {
         ModHealthScanner.Severity.BLOCKER -> MaterialTheme.colorScheme.error
-        ModHealthScanner.Severity.WARNING -> Color(0xFFE8B44A)
+        ModHealthScanner.Severity.WARNING -> KryonStatus.warning
         ModHealthScanner.Severity.INFO -> MaterialTheme.colorScheme.secondary
     }
 
@@ -85,12 +92,66 @@ fun ModHealthCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                // I-43: six issues used to read as four. Say how many are folded away
+                // instead of letting the card quietly under-report the folder.
+                val hidden = issues.size - 4
+                if (hidden > 0) {
+                    Text(
+                        text = "and $hidden more issue${if (hidden == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
         if (fixable) {
-            OutlinedButton(onClick = onFix) {
+            // See the confirm matrix in docs/INTERFACE_AUDIT_2026-12.md §9: this button
+            // disables jars, so it says which ones first and the Play screen offers an undo.
+            OutlinedButton(onClick = { confirmFix = true }) {
                 Text(worst.actionLabel ?: "Fix it")
             }
         }
+    }
+
+    if (confirmFix) {
+        val disableTargets = issues.flatMap { it.disableFileNames }.distinct()
+        val installTargets = issues.flatMap { it.installSlugs }.distinct()
+        AlertDialog(
+            onDismissRequest = { confirmFix = false },
+            title = { Text("Fix these mod problems?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (disableTargets.isNotEmpty()) {
+                        Text(
+                            text = "Disables ${disableTargets.size} file" +
+                                (if (disableTargets.size == 1) "" else "s") + ":\n" +
+                                disableTargets.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (installTargets.isNotEmpty()) {
+                        Text(
+                            text = "Installs: " + installTargets.joinToString(),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(
+                        text = "Disabled files stay on disk — Undo on this screen turns them back on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmFix = false
+                    onFix()
+                }) { Text("Fix now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmFix = false }) { Text("Cancel") }
+            }
+        )
     }
 }
