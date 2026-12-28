@@ -1418,7 +1418,12 @@ fun BoxScope.BedrockHudEditorPanel(
     // This one spends width instead: a vertical rail plus one narrow inspector, docked
     // to the half of the screen that does *not* hold the control being edited.
     var tab by remember { mutableStateOf(HudEditorTab.CONTROLS) }
-    var panelOpen by remember { mutableStateOf(true) }
+    // The editor opens with the inspector *closed*. The panel is 268 dp wide out of a
+    // landscape phone's ~740, so starting it open covered a third of the HUD the player
+    // came here to arrange — and the controls it covered were the ones being dragged.
+    // The rail is the whole editor until a tab is tapped; the hint below the rail says
+    // what to do with the controls that are now all visible.
+    var panelOpen by remember { mutableStateOf(false) }
 
     val hideableHudIds = remember {
         setOf("crouch", "attack", "use", "offhand", "sprint", "voice", "hotbar", "topbar")
@@ -1966,6 +1971,33 @@ fun BoxScope.BedrockHudEditorPanel(
                     rail()
                 }
                 if (panelOpen) inspector()
+            }
+        }
+
+        // First-run hint, six seconds, then gone: the editor now opens with every control
+        // visible, and "the buttons can be dragged" is not something a screen full of
+        // buttons communicates on its own. It sits at the top because the bottom strip
+        // belongs to the hotbar the player is also allowed to drag.
+        var showHint by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            delay(6_000)
+            showHint = false
+        }
+        if (showHint) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(HudPalette.InkPanelAltF2)
+                    .border(1.dp, HudPalette.Sky33, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "Drag any control to move it — the rail sizes, restyles and resets",
+                    color = HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }

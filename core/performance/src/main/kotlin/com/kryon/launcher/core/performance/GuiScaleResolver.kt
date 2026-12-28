@@ -9,9 +9,22 @@ package com.kryon.launcher.core.performance
  * surface, so a low render scale shrinks the interface with it: on a 720x1600 phone a 60 %
  * surface can only host GUI 1, which shows 432 units across against the panel's own 360.
  *
- * The plan therefore keeps the interface at least as large as the panel's, choosing the
+ * The plan therefore keeps the interface at the size the full panel gives, choosing the
  * render scale that delivers it. Fewer GUI units across the screen means larger elements;
  * [GuiPlan.guiUnits] is the meter and [GuiPlan.nativeUnits] the reference.
+ *
+ * Two rules keep that honest:
+ *
+ * 1. **The game runs in landscape.** The panel's own proportions are portrait, but Minecraft
+ *    is handed the long side as its window width, and the GUI is laid out against that. A
+ *    plan computed from portrait numbers matched nothing: a 1080x2400 phone planned as if it
+ *    were 1080 wide chose 60 % (needs 640 px to host GUI 2), and the landscape surface that
+ *    the game actually got (1440x648) then drew GUI 2 over 720 units instead of the panel's
+ *    600 — the "inventory still looks small in Potato" report.
+ * 2. **Matching the panel is a window, not an equality.** Integer GUI scales land the
+ *    interface on coarse steps, so the plan accepts anything within
+ *    [UNIT_TOLERANCE_UP]..[UNIT_TOLERANCE_DOWN] of the panel's density and takes the
+ *    cheapest render scale in that window, which is also the fastest one.
  */
 data class GuiPlan(
     /** Render scale this session must actually run at. */
@@ -25,6 +38,15 @@ data class GuiPlan(
     /** GUI units the full panel would give — the size everything is compared to. */
     val nativeUnits: Int = 0
 ) {
+    /**
+     * True when this plan is the size the full panel would draw, within
+     * [GuiScaleResolver.UNIT_TOLERANCE_UP] / [GuiScaleResolver.UNIT_TOLERANCE_DOWN] of it.
+     */
+    val interfaceMatched: Boolean
+        get() = nativeUnits > 0 &&
+            guiUnits <= (nativeUnits * GuiScaleResolver.UNIT_TOLERANCE_UP).toInt() &&
+            guiUnits >= (nativeUnits * GuiScaleResolver.UNIT_TOLERANCE_DOWN).toInt()
+
     /** True when the interface forced more pixels than the profile asked for. */
     val raisedForInterface: Boolean get() = surfacePercent > profilePercent
 
@@ -43,6 +65,19 @@ object GuiScaleResolver {
     /** Minecraft's own auto rule: the GUI must fit at least this many units. */
     const val MIN_GUI_WIDTH = 320
     const val MIN_GUI_HEIGHT = 240
+
+    /** Lowest and highest render scale the surface helper will produce. */
+    const val MIN_SURFACE_PERCENT = 35
+    const val MAX_SURFACE_PERCENT = 100
+
+    /**
+     * How far the interface may sit from the panel's own density before the plan moves the
+     * render scale: at most 5 % *smaller* elements (more GUI units across) and at most 25 %
+     * bigger ones. Below the lower bound the UI would waste screen; above the upper bound it
+     * is the reported "everything is tiny" case.
+     */
+    const val UNIT_TOLERANCE_UP = 1.08f
+    const val UNIT_TOLERANCE_DOWN = 0.80f
 
     /**
      * @param userChoice the profile setting: 0 = auto, 1..4 = explicit
@@ -114,84 +149,76 @@ object GuiScaleResolver {
     /**
      * One render scale and one GUI scale for the whole session.
      *
-     * Integer GUI scales quantise the interface: elements are `scale` pixels
-     * per GUI unit, so the on-screen density is decided by
-     * `surfaceWidth / scale`. Rendering below the size a scale needs makes the
-     * GUI jump as the surface grows — the surface therefore stays put, and the
-     * scale is chosen for it. [surfacePercent] is the profile's render scale
-     * raised, only when necessary, to the smallest value that still fits the
-     * interface at the density the full panel would give.
-     */
-    fun plan(panelWidthPx: Int, panelHeightPx: Int, profilePercent: Int): GuiPlan =
-        plan(panelWidthPx, panelHeightPx, profilePercent, AUTO)
-
-    /**
-     * @param desired the profile's GUI-scale choice: 0 = auto (density-matched
-     *   to the full panel), 1..4 = the player picked a size and gets exactly it,
-     *   with the render scale raised as far as needed to host it.
-     */
-    fun plan(panelWidthPx: Int, panelHeightPx: Int, profilePercent: Int, desired: Int): GuiPlan =
-        plan(panelWidthPx, panelHeightPx, profilePercent, desired, preferCompact = false)
-
-    /**
+     * Integer GUI scales quantise the interface: elements are `scale` pixels per GUI unit, so
+     * the on-screen density is `surfaceWidth / scale`. The surface therefore stays put for the
+     * session and the scale is chosen for it — see the object KDoc for why the panel is read
+     * in the game's own landscape orientation and why "the panel's size" is a window.
+     *
+     * @param panelWidthPx physical panel width in pixels, in either orientation: the plan
+     *   normalises to the landscape surface Minecraft is actually handed.
+     * @param profilePercent the profile's render scale.
+     * @param desired the profile's GUI-scale choice: 0 = auto (size-matched to the full
+     *   panel), 1..4 = the player picked a size and gets exactly it, with the render scale
+     *   raised as far as needed to host it.
      * @param preferCompact keep the profile's render scale exactly and accept whatever
-     *   interface size that window allows. This is the "max FPS" choice: on a 720x1600
-     *   phone at 60 % the game can only manage GUI 1 (432 units across instead of the
-     *   panel's 360), so the inventory is visibly smaller. It is a choice, not a bug.
+     *   interface size that window allows — the "max FPS, smaller menus" choice.
      */
     fun plan(
         panelWidthPx: Int,
         panelHeightPx: Int,
         profilePercent: Int,
-        desired: Int,
-        preferCompact: Boolean
+        desired: Int = AUTO,
+        preferCompact: Boolean = false
     ): GuiPlan {
-        val base = profilePercent.coerceIn(35, 100)
-        if (panelWidthPx > 0 && panelHeightPx > 0 && desired in 1..MAX_SCALE) {
-            // Minecraft only applies scale N when the window is at least
-            // N*320 x N*240; anything smaller is silently clamped down.
-            val neededW = desired * MIN_GUI_WIDTH
-            val neededH = desired * MIN_GUI_HEIGHT
-            val percentW = (100 * neededW + panelWidthPx - 1) / panelWidthPx
-            val percentH = (100 * neededH + panelHeightPx - 1) / panelHeightPx
-            val percent = maxOf(base, percentW, percentH).coerceIn(35, 100)
-            val scale = resolveForSurface(desired, panelWidthPx * percent / 100, panelHeightPx * percent / 100)
-            val units = (panelWidthPx * percent / 100) / scale
-            return GuiPlan(percent, scale, base, units, panelWidthPx / resolve(AUTO, panelWidthPx, panelHeightPx))
-        }
+        val base = profilePercent.coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
         if (panelWidthPx <= 0 || panelHeightPx <= 0) return GuiPlan(base, 1, base)
-        val nativeScale = resolve(AUTO, panelWidthPx, panelHeightPx)
-        val nativeUnits = (panelWidthPx / nativeScale).coerceAtLeast(1)
+        // The launcher is portrait, the game is landscape: the GUI is laid out against the
+        // long side, so that is the width everything here is measured in.
+        val width = maxOf(panelWidthPx, panelHeightPx)
+        val height = minOf(panelWidthPx, panelHeightPx)
+
+        fun surfaceAt(percent: Int): Pair<Int, Int> =
+            (width * percent / 100) to (height * percent / 100)
 
         fun planAt(percent: Int): GuiPlan {
-            val width = panelWidthPx * percent / 100
-            val height = panelHeightPx * percent / 100
-            val scale = resolveForSurface(MAX_SCALE, width, height)
-            return GuiPlan(percent, scale, base, width / scale, nativeUnits)
+            val (w, h) = surfaceAt(percent)
+            val scale = resolveForSurface(MAX_SCALE, w, h)
+            return GuiPlan(percent, scale, base, w / scale.coerceAtLeast(1), width / resolve(AUTO, width, height))
         }
 
+        if (desired in 1..MAX_SCALE) {
+            // Minecraft only applies scale N when the window is at least N*320 x N*240;
+            // anything smaller is silently clamped down. Raise the render scale until the
+            // chosen size is hostable, never lower it.
+            val percentW = (100 * desired * MIN_GUI_WIDTH + width - 1) / width
+            val percentH = (100 * desired * MIN_GUI_HEIGHT + height - 1) / height
+            val percent = maxOf(base, percentW, percentH)
+                .coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
+            return planAt(percent)
+        }
+
+        val nativeUnits = (width / resolve(AUTO, width, height).coerceAtLeast(1)).coerceAtLeast(1)
+        val minUnits = (nativeUnits * UNIT_TOLERANCE_DOWN).toInt()
+        val maxUnits = (nativeUnits * UNIT_TOLERANCE_UP).toInt()
+
+        // The "max FPS" choice: the slider is the truth, the interface shrinks with it.
         if (preferCompact) return planAt(base)
 
-        // Readable interface: the GUI must never be drawn SMALLER than it would be on
-        // the full panel, and it should stay as close to that size as the render scale
-        // allows. Both meters are "GUI units across the screen": fewer units means
-        // bigger buttons, and the full panel is the reference everything is compared to.
-        //
-        // Searching DOWNWARD from the profile is what makes this cheap: on a 720x1600
-        // phone a 60 % surface shows 432 units (a fifth smaller than the panel's 360, the
-        // reported small inventory) while 50 % shows exactly 360 at a scale 1 — so the fix
-        // for the interface is also 28 % fewer pixels to fill. Only when no scale at or
-        // below the profile can host the panel's density is the render scale raised, which
-        // is the 1080p @ 50 % case (needs 60 % to host scale 2).
-        for (percent in base downTo 35) {
-            val candidate = planAt(percent)
-            if (candidate.guiUnits <= nativeUnits) return candidate
+        // Every render scale, then the ones whose interface lands in the window.
+        val candidates = (MIN_SURFACE_PERCENT..MAX_SURFACE_PERCENT).map(::planAt)
+        val matching = candidates.filter { it.guiUnits in minUnits..maxUnits }
+        if (matching.isNotEmpty()) {
+            // Closest to the scale the player chose, so the slider is only moved as far as
+            // the interface demands; ties go to the cheaper (looser) scale, which is also
+            // the faster one.
+            return matching.minWithOrNull(
+                compareBy({ kotlin.math.abs(it.surfacePercent - base) }, { it.surfacePercent })
+            )!!
         }
-        for (percent in base + 1..100) {
-            val candidate = planAt(percent)
-            if (candidate.guiUnits <= nativeUnits) return candidate
-        }
-        return planAt(100)
+
+        // No render scale lands inside the window on this panel (very short or very narrow
+        // screens). Report the closest interface the integer ladder can offer.
+        return candidates.minByOrNull { kotlin.math.abs(it.guiUnits - nativeUnits) }!!
     }
 
     /** Human label for Settings ("Auto (2)", "Large (3)"). */
