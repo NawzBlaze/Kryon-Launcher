@@ -4,6 +4,10 @@
 **Reviewer's seat:** a player, not an engineer. Same hands, same phone, same impatience.
 **Repo at audit time:** 12 Gradle modules · 197 Kotlin files · 48,208 lines · 77 test files · `minSdk 26` / `targetSdk 35`
 
+> **Second pass:** `docs/USER_NEEDS_DEEP_DIVE_2026-12.md` goes below the screens (installers, launch
+> preparation, storage layout, accounts, HUD input) and **corrects three claims** in this document —
+> see its §7.
+
 ---
 
 ## 0. How this review was done — and what it is not
@@ -75,11 +79,14 @@ what it unlocks, or (b) delete the dead state + functions and put one honest sen
 Accounts card: *"Online servers & Realms need a Microsoft account — not supported yet. Ely.by works
 for servers that accept it."* Leaving dead-but-real-looking auth code is the worst of both worlds.
 
-### P0-2 · An install can be started but never stopped
+### P0-2 · An install can be started but never stopped (and the dialog traps you)
 `InstancesScreen.kt:151` computes `actionsLocked = state.isBusyOperation || installProgress != null`
 and disables every button on the screen while a download runs. `KryonViewModel` cancels exactly
 three kinds of job — `microsoftLoginJob` (`:3620`, `:3679`) and the two search jobs (`:3848-3869`).
-There is **no cancel path for an install**, no pause, no resume.
+There is **no cancel path for an install**; and during the engine/runtime download the dialog is
+explicitly made unescapable — `dismissOnClickOutside = false`, `dismissOnBackPress = false`
+(`InstancesScreen.kt:893-900`) and the Cancel button is removed (`:983-986`). Resume, at least, does
+exist: finished files are sha1-verified and kept, so pressing Install again continues where it stopped.
 
 *Why it hurts:* a 400 MB modpack on patchy mobile data is the normal case, not the edge case. The
 only exits are wait it out or kill the app — and killing mid-install is exactly when players get
@@ -167,32 +174,25 @@ can find, and there is no HUD button for it.
 image and one line of context (device, tier, current FPS). On a crash, offer the same for a
 "HUD + log" composite so bug reports get real.
 
-### P1-9 · A controller is detected and then ignored
-`GameActivity.kt:728-751` walks `inputManager.inputDeviceIds` and builds `hardwareKeyboard`,
-`hardwareMouse` — gamepads are only used to **exclude** a device from counting as a keyboard. There is
-no `KEYCODE_BUTTON_*`, no `SOURCE_GAMEPAD` axis read, no mapping UI anywhere in `app/src/main`.
+### P1-9 · A controller works, but the launcher never says so
+**Corrected in the deep pass** (`docs/USER_NEEDS_DEEP_DIVE_2026-12.md`, D13): gamepad buttons, both
+sticks, both triggers and mouse events *are* mapped (`GameActivity.kt:2255-2360` via
+`GlfwInputMapper`). What is missing is everything around it: `hardwarePcMode` is `keyboard && mouse`
+only (`:766-770`), so with a controller and no keyboard the **touch pad stays on screen over the
+controller-driven camera**; there is no "controller connected" indicator, no remapping, no rumble.
 
-*Why it hurts:* the launcher advertises PvP/mobile parity; a controller player (the most likely person
-to try a Java launcher on a phone with a gamepad clip) gets a pad that does nothing while the touch HUD
-politely disappears.
+*Fix:* a `hardwareGamepad` state that hides the pad (with the existing manual override), one HUD chip
+naming the controller, and a remap sheet over the already-present `GlfwInputMapper`.
 
-*Fix:* map gamepad buttons/axes onto the existing GLFW key bridge that `BedrockHudChrome`/`GameKeyboard`
-already use (the seam exists — physical keys already dispatch through `dispatchKeyEvent`,
-`GameActivity.kt:2248`), right-stick → look deltas with the existing sensitivity value, and a HUD line
-*"Controller detected — enable mapping"* instead of silence. Ship it read-only first (fixed Xbox layout)
-if a full remapper is too big.
+### P1-10 · Discover is one page, one sort, and it never retries
+**Corrected in the deep pass** (D11): `ModrinthClient.search()` already sends `index=downloads`
+(`:119`), so popular-first is what players get — there is no way to choose another sort, and the UI
+never sends an `offset`, so **every search is page 1 and nothing more** (`DiscoverScreen.kt:155-228`).
+A 429 or flaky connection surfaces as `"Modrinth error: … (429): {json}"` in a banner that clears
+itself, with no retry in the client.
 
-### P1-10 · Discover has no sorting and no paging
-`DiscoverScreen.kt:155-228` gives category pills and five quick presets, then results. No sort
-(downloads / updated / newest), no result count control, no "load more" — search returns one page and
-stops.
-
-*Why it hurts:* the Modrinth default ordering is relevance, which for a player means "the same five
-famous mods" forever. Sorting by downloads is how people find the *actually* used mods; sorting by
-updated is how they find the alive ones.
-
-*Fix:* a two-chip sort row (Popular / Recently updated) mapped to the API params the client already
-passes, plus "Load more" — small surface, large discovery gain.
+*Fix:* sort chips (downloads / updated / newest), offset + "Load more", one retry with backoff, and a
+rate-limit-specific line.
 
 ### P2-11 · Errors are one-line, raw, and they vanish
 Install failures pipe exception text straight to the banner:
@@ -230,13 +230,14 @@ sizes. `iconName` was deliberately deleted as dead code, so there is no badge, c
 *Fix:* derive a stable colour + initial tile from the instance id (no assets, no new fields). Four
 profiles become glanceable, and the Play tab stops reading like a list of identical rectangles.
 
-### P2-15 · No size is ever shown before a download
-No `estimatedSize` / `downloadSize` anywhere in the tree. Mods, packs, engines and Java runtimes all
-start at "unknown" and become "storage full" later.
+### P2-15 · Download sizes are stated in exactly one place
+**Refined in the deep pass:** the runtime/engine dialog does say *"roughly 250 MB of free storage"*
+(`InstancesScreen.kt:942`). Everything else is silent — the ~650 MB base game
+(`MojangInstaller.FRESH_INSTALL_BYTES`) is never mentioned before the first Play, and mods/packs carry
+no size at all (no `estimatedSize` in the tree).
 
-*Fix:* Modrinth's version endpoint returns file sizes — show "≈ 12 MB" on the install confirm sheet and
-"≈ 380 MB" on the pack row; show the engine/JRE total on the launch preview. Players on 32 GB phones
-plan around this.
+*Fix:* state the first-launch total ("about 900 MB: game, Java and engine") on the launch preview, and
+"≈ 12 MB" on the install confirm sheet from Modrinth's version endpoint.
 
 ### P2-16 · "Install skin support (CustomSkinLoader)" is an unexplained extra step
 `SkinsScreen.kt:184`. A player picks a skin, then learns they need a mod for it to appear.
