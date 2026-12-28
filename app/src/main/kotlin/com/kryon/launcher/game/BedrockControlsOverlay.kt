@@ -2,6 +2,7 @@ package com.kryon.launcher.game
 
 import com.kryon.launcher.core.runtime.InputMath
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -350,39 +351,36 @@ fun BedrockControlsOverlay(
             }
     } else Modifier
 
-    // In edit mode a drag that starts on empty space moves the SELECTED control. The
-    // HUD buttons are 40-56 dp targets; hunting for the exact one you meant, on a
-    // screen full of them, is most of what made placement feel fiddly. Controls claim
-    // their own downs (see hudDragModifier), so `awaitFirstDown()` with the default
-    // requireUnconsumed=true skips them and only true empty space reaches this handler.
-    val emptySpaceDrag = if (editMode) {
-        Modifier.pointerInput("hudEditSurface") {
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                down.consume()
-                // Captured once, at down: the control this gesture will move cannot
-                // change halfway through, even if a selection lands mid-drag.
-                val id = currentLayoutConfig.let { selectedHudId }
-                val start = currentLayoutConfig.slotFor(id)
-                var travelledX = 0f
-                var travelledY = 0f
-                drag(down.id) { change ->
-                    change.consume()
-                    val delta = change.positionChange()
-                    travelledX += delta.x
-                    travelledY += delta.y
-                    dragHudSlot(id, start.offsetX, start.offsetY, travelledX, travelledY)
-                }
-            }
-        }
-    } else {
-        Modifier
-    }
+    // Empty-space drag used to move whichever control was selected. That is the single
+    // most confusing thing the editor did: touching the sky shifted a button somewhere
+    // else, and on a screen where the controls cover a third of the surface, "empty
+    // space" is easy to hit by accident. Drags now only move the control you grabbed;
+    // the inspector's nudge arrows exist for pixel-exact work.
+    val emptySpaceDrag = Modifier
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().then(emptySpaceDrag)) {
         val overlayWidthDp = maxWidth
         val overlayHeightDp = maxHeight
         val density = LocalDensity.current
+        // "Snap to grid" was invisible: the controls landed on multiples of 8 dp with no
+        // way to see where those lines are. The grid is drawn only while editing, at an
+        // alpha low enough to read the HUD through it.
+        if (editMode && layoutConfig.snapToGrid) {
+            val gridPx = HudGeometry.GRID_DP * density.density
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val line = HudPalette.Slate40044
+                var x = 0f
+                while (x < size.width) {
+                    drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                    x += gridPx
+                }
+                var y = 0f
+                while (y < size.height) {
+                    drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                    y += gridPx
+                }
+            }
+        }
 
         // 1. Left-hand Movement: Smooth Joystick or Bedrock Classic D-Pad
         val joySlot = layoutConfig.slotFor("joystick")

@@ -1578,7 +1578,8 @@ fun BoxScope.BedrockHudEditorPanel(
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
-                                    text = "Drag the control, or drag empty space to move it.",
+                                    text = "Drag the control itself. The arrows move it one step; " +
+                                        "snap keeps every control on the same 8 dp grid.",
                                     color = HudPalette.TextSoft,
                                     style = MaterialTheme.typography.labelSmall
                                 )

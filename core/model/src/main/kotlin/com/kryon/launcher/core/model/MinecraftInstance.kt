@@ -83,7 +83,19 @@ data class InstanceSettings(
      * Applied at every launch, so a change takes effect on the next start without touching
      * the rest of options.txt. Uncapped is opt-in: it costs heat and battery.
      */
-    val framePacing: String = "peak"
+    val framePacing: String = "peak",
+    /**
+     * How much visual detail the launcher writes into `options.txt` on every launch:
+     * `"auto"` (follow the device tier), `"performance"`, `"balanced"` or `"quality"`.
+     *
+     * The tuning itself already existed — but it only ran at the moment FPS Boost mods were
+     * installed. Any later rewrite of options.txt (in-game settings, a mod update with its
+     * own defaults, a restored backup) left the profile on Fancy and full mipmaps while the
+     * launcher still reported "60% scale": 60% of the pixels, 100% of the per-frame cost.
+     * Field reports of "60% but only 30-50 FPS" are exactly that state, so the detail level
+     * is now a setting that is re-asserted at launch instead of a one-shot side effect.
+     */
+    val graphicsQuality: String = "auto"
 ) {
     /**
      * Kryon 1.0 wave 2 — clamp every range-bound setting to the values the
@@ -97,8 +109,15 @@ data class InstanceSettings(
         resolutionScalePercent = resolutionScalePercent.coerceIn(35, 100),
         targetFpsCap = targetFpsCap.coerceIn(30, 260),
         renderDistance = renderDistance.coerceIn(2, 32),
-        guiScale = guiScale.coerceIn(0, 4)
+        guiScale = guiScale.coerceIn(0, 4),
+        graphicsQuality = graphicsQuality.trim().lowercase()
+            .takeIf { it in GRAPHICS_QUALITY_VALUES } ?: "auto"
     )
+
+    companion object {
+        /** Accepted values of [graphicsQuality]; anything else falls back to `"auto"`. */
+        val GRAPHICS_QUALITY_VALUES = setOf("auto", "performance", "balanced", "quality")
+    }
 }
 
 @Serializable

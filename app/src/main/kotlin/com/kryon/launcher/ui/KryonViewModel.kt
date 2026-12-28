@@ -60,6 +60,7 @@ import com.kryon.launcher.core.performance.PerformanceDiagnosis
 import com.kryon.launcher.core.performance.PerformanceFeedback
 import com.kryon.launcher.core.performance.PotatoBoostCatalog
 import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
+import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.SpeedPreset
@@ -1623,6 +1624,51 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // is harmless because maxFpsFor returns the ceiling before looking at it.
                 maxFpsOverride = pacing.cap
             )
+        }
+        // Visual detail, re-asserted on EVERY launch. It used to be written once, while
+        // FPS Boost mods were being installed; after that anything that rewrote
+        // options.txt (the in-game video screen, a mod update, a restored backup) left the
+        // profile on Fancy graphics at full mipmaps while the launcher still said "60%
+        // scale" — 60% of the pixels for 100% of the cost, which is the 30-50 FPS report.
+        runCatching {
+            VideoDetailProfile.apply(
+                instanceDir = instanceDir,
+                quality = VideoDetailProfile.resolve(
+                    settings.graphicsQuality,
+                    _uiState.value.optimizationPlan?.tier
+                ),
+                minecraftVersion = instance.minecraftVersion,
+                deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+            )
+        }
+    }
+
+    /**
+     * Set the profile's visual-detail level ([InstanceSettings.graphicsQuality]).
+     *
+     * Written into `options.txt` by the next launch (see [VideoDetailProfile]); the banner
+     * names the level that will actually be used, because `"auto"` resolves from the tier.
+     */
+    fun updateInstanceGraphicsQuality(quality: String) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val normalized = quality.trim().lowercase()
+                    .takeIf { it in InstanceSettings.GRAPHICS_QUALITY_VALUES } ?: "auto"
+                if (current.settings.graphicsQuality == normalized) return@withLock
+                val updated = current.copy(settings = current.settings.copy(graphicsQuality = normalized))
+                app.instanceManager.saveInstance(updated)
+                val resolved = VideoDetailProfile.resolve(
+                    normalized,
+                    _uiState.value.optimizationPlan?.tier
+                )
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Graphics detail: ${resolved.label} — applies on the next launch."
+                    )
+                }
+            }
         }
     }
 

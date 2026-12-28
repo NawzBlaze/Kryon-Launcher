@@ -72,6 +72,7 @@ import com.kryon.launcher.core.model.ThemePreset
 import com.kryon.launcher.core.performance.FrameStability
 import com.kryon.launcher.core.performance.PerformanceDiagnosis
 import com.kryon.launcher.core.instances.StorageCleaner
+import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.ui.KryonUiState
@@ -109,6 +110,7 @@ fun SettingsScreen(
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
     onSetFramePacing: (String) -> Unit,
+    onSelectGraphicsQuality: (String) -> Unit = {},
     onOpenControlsEditor: () -> Unit,
     onInstallRecommendedJre: (Int) -> Unit,
     onImportLocalJreUri: (Uri) -> Unit,
@@ -836,6 +838,40 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // Detail level: the half of the per-frame cost that resolution cannot
+                    // buy back. On an entry GPU, Fancy graphics + full mipmaps + clouds at
+                    // 60% scale runs slower than Fast graphics at 80% — and looks worse.
+                    val qualitySetting = activeInstance?.settings?.graphicsQuality ?: "auto"
+                    val resolvedQuality = VideoDetailProfile.resolve(
+                        qualitySetting,
+                        state.optimizationPlan?.tier
+                    )
+                    Text(
+                        "Graphics detail: ${resolvedQuality.label}" +
+                            if (qualitySetting == "auto") " (auto)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        resolvedQuality.blurb + " Written into the profile's options.txt on every " +
+                            "launch, so an in-game change or a mod update cannot silently undo it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "auto" to "Auto",
+                            "performance" to "Performance",
+                            "balanced" to "Balanced",
+                            "quality" to "Quality"
+                        ).forEach { (id, label) ->
+                            if (qualitySetting == id) {
+                                Button(onClick = { onSelectGraphicsQuality(id) }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { onSelectGraphicsQuality(id) }) { Text(label) }
+                            }
+                        }
+                    }
                     val panelHz = state.deviceProfile?.refreshRateHz
                     val hasPanel = panelHz != null && panelHz in 30..240
                     val pacingId = activeInstance?.settings?.framePacing ?: "peak"
