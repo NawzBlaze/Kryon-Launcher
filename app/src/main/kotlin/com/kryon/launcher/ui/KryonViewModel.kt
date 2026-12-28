@@ -3035,7 +3035,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // may lower it (a cheaper surface at the same interface size) or raise it (to
             // host the GUI size the player chose), and the card has to say the same number
             // the launch config will carry.
-            resolutionScalePercent = interfaceSafeScale.coerceIn(35, 100),
+            resolutionScalePercent = interfaceSafeScale.coerceIn(30, 100),
             // Never below 30 and never "capped at 120": the legacy 60/120 instance
             // values are lifted to the 260 engine ceiling (see applyInstanceOptions).
             targetFpsCap = when (settings.targetFpsCap) {

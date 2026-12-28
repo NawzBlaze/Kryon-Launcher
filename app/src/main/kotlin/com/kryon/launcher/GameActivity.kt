@@ -1463,7 +1463,7 @@ class GameActivity : ComponentActivity() {
 
             // Floor 50 → 35: the low-end shader path passes 40%. Manual slider
             // values are still ≥50 by construction.
-            val scalePercent = config.scalePercent.coerceIn(35, 100)
+            val scalePercent = config.scalePercent.coerceIn(30, 100)
             // P1 DRS: the LIVE scale. Starts at the user's pinned value (the
             // hard quality ceiling) and only ever steps down toward the
             // controller's50% floor. Every surface/touch path reads THIS so
