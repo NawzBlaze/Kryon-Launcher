@@ -1,0 +1,6 @@
+{
+  "version": "1.3.12",
+  "tag": "v1.3.12",
+  "title": "Kryon Launcher v1.3.12 — Potato launches no longer die silently at 'Starting JVM...'",
+  "notes": "docs/release-notes/1.3.12.md"
+}
