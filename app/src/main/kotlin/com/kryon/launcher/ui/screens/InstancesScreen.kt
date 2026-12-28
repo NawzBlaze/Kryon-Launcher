@@ -112,6 +112,9 @@ fun InstancesScreen(
     onBlockedPlay: () -> Unit = {},
     onApplyPerformanceAdvice: () -> Unit = {},
     onRerunBenchmark: () -> Unit = {},
+    onSendPerformanceFeedback: (String) -> Unit = {},
+    isSendingPerformanceFeedback: Boolean = false,
+    performanceFeedbackSent: Boolean = false,
     onFixModIssues: () -> Unit = {},
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -400,7 +403,10 @@ fun InstancesScreen(
                 advice = state.performanceAdvice,
                 onApplyAdvice = onApplyPerformanceAdvice,
                 onRerun = onRerunBenchmark,
-                autoQualityLine = state.autoQualityLine
+                autoQualityLine = state.autoQualityLine,
+                onSendFeedback = onSendPerformanceFeedback,
+                isSendingFeedback = isSendingPerformanceFeedback,
+                feedbackSent = performanceFeedbackSent
             )
         }
 

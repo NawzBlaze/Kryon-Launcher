@@ -4970,6 +4970,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackSendState.value = FeedbackSendState.NothingMeasured
                 return@launch
             }
+            // The 60-second in-game benchmark, when the phone has one. One FPS number
+            // says little; p1/p95, stutter seconds and the verdict say whether it was
+            // actually smooth. Rides along with this payload instead of a second sender.
+            val benchmark = _uiState.value.activeBenchmark
             val payload = org.json.JSONObject().apply {
                 // The endpoint's documented `type` enum is crash|error|anr|feedback, and the
                 // Pages function is not part of this repo — so the report travels as
@@ -4993,6 +4997,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     put("minecraftVersion", report.profile.minecraftVersion)
                     put("loader", report.profile.loader)
                 })
+                benchmark?.let { bench ->
+                    put("benchmark", org.json.JSONObject().apply {
+                        put("verdict", bench.verdict.name)
+                        put("averageFps", bench.averageFps)
+                        put("minimumFps", bench.minimumFps)
+                        put("p1LowFps", bench.p1LowFps)
+                        put("p95Fps", bench.p95Fps)
+                        put("stutterSeconds", bench.stutterSeconds)
+                        put("durationSeconds", bench.durationSeconds)
+                        put("scalePercent", bench.scalePercent)
+                        put("renderer", bench.renderer)
+                        put("samples", org.json.JSONArray(bench.samples.takeLast(120)))
+                    })
+                }
             }
             val ok = runCatching { postReport(payload) }.getOrDefault(false)
             if (ok) {

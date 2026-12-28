@@ -178,6 +178,11 @@ a dashboard can group without parsing `logcat`. Nothing identifying is included:
 no world name, no server address, no file paths, no install id. A session shorter than 10
 one-second samples is never sent — it says nothing about frame rate.
 
+When the phone has run the 60-second in-game benchmark, a top-level `benchmark` object is added
+next to `device`/`instance` — `verdict`, `averageFps`, `minimumFps`, `p1LowFps`, `p95Fps`,
+`stutterSeconds`, `durationSeconds`, `scalePercent`, `renderer` and the last 120 one-second
+`samples`. One FPS number says little; p1/p95 and stutter seconds say whether it was smooth.
+
 The player can also use **Share instead**, which hands the same text to any app; that path
 needs no server.
 
