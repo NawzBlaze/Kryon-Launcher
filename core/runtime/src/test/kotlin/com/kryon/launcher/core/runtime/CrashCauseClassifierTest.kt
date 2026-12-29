@@ -121,4 +121,23 @@ class CrashCauseClassifierTest {
         """.trimIndent()
         assertEquals(CrashCauseClassifier.Cause.UNKNOWN, CrashCauseClassifier.causeOf(report))
     }
+
+    @Test
+    fun `sdl refusing to start is the window backend, never out of memory`() {
+        // Field, 2026-12-29: MC 26.4.1 on two phones (3.4 GB and 7.7 GB), same stack, and the
+        // dialog said "the game ran out of memory" — which pointed at the heap slider while
+        // the actual failure was SDL3 refusing to initialise from a launcher-hosted JVM.
+        val report = """
+            === Minecraft JVM Exit (-1) ===
+            JVM memory arg: -Xmx2126M
+            java.lang.IllegalStateException: Unable to initialize SDL: Application didn't
+            initialize properly, did you include SDL_main.h in the file containing your main()
+                at com.mojang.blaze3d.systems.RenderSystem.initBackendSystem(RenderSystem.java:225)
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.WINDOW_BACKEND, CrashCauseClassifier.causeOf(report))
+        assertTrue(
+            CrashCauseClassifier.explain(CrashCauseClassifier.Cause.WINDOW_BACKEND)
+                .contains("SDL3")
+        )
+    }
 }

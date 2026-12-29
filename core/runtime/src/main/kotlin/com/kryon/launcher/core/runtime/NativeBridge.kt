@@ -45,5 +45,24 @@ object NativeBridge {
         if (loaded) nativePinCurrentThreadToBigCluster()
     }
 
+    /**
+     * Declare SDL ready in the SDL3 library at [libraryPath] before Minecraft's window layer
+     * initialises it.
+     *
+     * Minecraft 26.x draws through LWJGL 3.4.1's SDL3 binding, and SDL refuses to initialise
+     * from a host that did not enter through `SDL_main` — the game then dies in
+     * `RenderSystem.initBackendSystem` with "Unable to initialize SDL: Application didn't
+     * initialize properly". `SDL_SetMainReady()` is the documented call for an embedding host
+     * such as a launcher. Returns false (never throws) when the file or the symbol is missing,
+     * which is the normal case for the GLFW-based versions.
+     */
+    fun sdlSetMainReady(libraryPath: String): Boolean =
+        if (loaded && libraryPath.isNotBlank()) {
+            runCatching { nativeSdlSetMainReady(libraryPath) }.getOrDefault(false)
+        } else {
+            false
+        }
+
     private external fun nativePinCurrentThreadToBigCluster()
+    private external fun nativeSdlSetMainReady(libraryPath: String): Boolean
 }

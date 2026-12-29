@@ -1,10 +1,18 @@
 /*
  * libkryon_bridge — the only native code Kryon itself ships.
  *
- * WHAT THIS FILE IS: one function. `pinCurrentThreadToBigCluster` sets the CPU
- * affinity of the thread that is about to become Minecraft's main render/tick
- * thread. That is the whole contract: `NativeBridge.pinCurrentThreadToBigCluster`
- * in Kotlin, called once from `GameActivity` right before the JVM launch.
+ * WHAT THIS FILE IS: two functions, both called once from `GameActivity` right before the
+ * JVM launch. `pinCurrentThreadToBigCluster` sets the CPU affinity of the thread that is
+ * about to become Minecraft's main render/tick thread, and `sdlSetMainReady` calls
+ * `SDL_SetMainReady` in the SDL3 library the game will later load.
+ *
+ * WHY `SDL_SetMainReady` IS HERE (field, 2026-12-29): Minecraft 26.x draws through LWJGL
+ * 3.4.1's SDL3 binding. SDL refuses to initialise from a program that did not enter through
+ * `SDL_main` — it prints "Application didn't initialize properly, did you include
+ * SDL_main.h in the file containing your main() function?" and `SDL_Init` fails, so the game
+ * dies in `RenderSystem.initBackendSystem` before its first frame. A launcher starts
+ * Minecraft through `JLI_Launch`, never through `SDL_main`, so the embedding host is the one
+ * that has to declare SDL ready. That is the documented call for exactly this case.
  *
  * WHAT THIS FILE USED TO BE, AND WHY THAT WAS DEAD (audit A18, 2026-12): this file
  * also carried a second JVM launcher (`nativeLaunchJvm` + `preload_jre_libs`, a
@@ -37,6 +45,7 @@
 #endif
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -132,4 +141,41 @@ Java_com_kryon_launcher_core_runtime_NativeBridge_nativePinCurrentThreadToBigClu
         LOGI("bigcore: pinned launch thread to %d/%d big-cluster cpus (max %lu kHz)",
              picked, ncpu, maxFreq);
     }
+}
+
+/*
+ * Declare SDL ready in the library Minecraft 26.x will load.
+ *
+ * `SDL_SetMainReady()` is the documented way to embed SDL in a host that does not provide
+ * SDL's `main` (a launcher starting the game through JLI_Launch). Without it SDL_Init fails
+ * with "Application didn't initialize properly" and the game dies before its first frame.
+ *
+ * The library is opened RTLD_GLOBAL so LWJGL's later dlopen of the same path returns this
+ * handle and finds the flag already set. A missing file, a missing symbol or a non-SDL
+ * library is a logged false, never a crash: GLFW-based versions never call this.
+ */
+JNIEXPORT jboolean JNICALL
+Java_com_kryon_launcher_core_runtime_NativeBridge_nativeSdlSetMainReady(
+    JNIEnv* env, jobject thiz, jstring library_path) {
+    (void)thiz;
+    if (library_path == NULL) return JNI_FALSE;
+    const char* path = (*env)->GetStringUTFChars(env, library_path, NULL);
+    if (path == NULL) return JNI_FALSE;
+
+    void* handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    if (handle == NULL) {
+        LOGI("sdl: cannot open %s (%s)", path, dlerror());
+        (*env)->ReleaseStringUTFChars(env, library_path, path);
+        return JNI_FALSE;
+    }
+    void (*set_main_ready)(void) = (void (*)(void))dlsym(handle, "SDL_SetMainReady");
+    if (set_main_ready == NULL) {
+        LOGI("sdl: %s has no SDL_SetMainReady", path);
+        (*env)->ReleaseStringUTFChars(env, library_path, path);
+        return JNI_FALSE;
+    }
+    set_main_ready();
+    LOGI("sdl: SDL_SetMainReady called for %s", path);
+    (*env)->ReleaseStringUTFChars(env, library_path, path);
+    return JNI_TRUE;
 }

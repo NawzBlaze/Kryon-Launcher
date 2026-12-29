@@ -19,6 +19,7 @@ object CrashCauseClassifier {
         MOD_CONFLICT,
         MOD_VERSION_MISMATCH,
         RENDERER,
+        WINDOW_BACKEND,
         OUT_OF_MEMORY,
         NATIVE_CRASH,
         ENGINE_AGENT,
@@ -49,6 +50,17 @@ object CrashCauseClassifier {
                 "mixin.apply" in text ||
                 "mixin transformation" in text ||
                 "mixin.injection" in text -> Cause.MOD_CONFLICT
+
+            // Field report (v1.3.13, 2026-12-29): MC 26.4.1, Java 25, MobileGlues, two
+            // different devices (3.4 GB and 7.7 GB), both died in
+            // RenderSystem.initBackendSystem with "Unable to initialize SDL: Application
+            // didn't initialize properly, did you include SDL_main.h…". That is the SDL3
+            // window backend refusing to start from a launcher-hosted JVM — not a heap
+            // problem and not the player's mods — and it used to be reported as "ran out of
+            // memory", which sent them to the wrong setting.
+            "unable to initialize sdl" in text ||
+                "didn't initialize properly" in text ||
+                "sdl_main.h" in text -> Cause.WINDOW_BACKEND
 
             "outofmemoryerror" in text ||
                 "java heap space" in text ||
@@ -144,6 +156,11 @@ object CrashCauseClassifier {
         Cause.RENDERER ->
             "The graphics layer could not initialise on this device. Switch the renderer in " +
                 "Settings → Advanced (MobileGlues ↔ NG-GL4ES) and retry."
+
+        Cause.WINDOW_BACKEND ->
+            "The game's window backend (SDL3) refused to start, so Minecraft stopped before " +
+                "its first frame — no mod and no heap setting is involved. Update Kryon and " +
+                "relaunch; this is the launcher's hand-off, not your profile."
 
         Cause.NATIVE_CRASH ->
             "A native crash inside the graphics driver or a mod's native library. Trying the other " +
