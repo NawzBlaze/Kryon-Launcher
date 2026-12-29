@@ -699,7 +699,14 @@ class GameActivity : ComponentActivity() {
         setContent {
             val uiScope = androidx.compose.runtime.rememberCoroutineScope()
             var layoutConfig by remember { mutableStateOf(initialLayout) }
-            var editMode by remember { mutableStateOf(false) }
+            // The launcher's "Edit HUD" entry point starts this Activity with
+            // EXTRA_PREVIEW_ONLY and nothing else: no game, just the controls. It used to
+            // begin with editMode = false, so `hudDragModifier` returned a plain Modifier
+            // and *nothing in the overlay was draggable* — every finger landed on a button
+            // that behaved like a game key. That is the "I cannot drag the buttons" report,
+            // and the move bar was a workaround for it. Entering the editor is now the same
+            // thing as being in edit mode.
+            var editMode by remember { mutableStateOf(isPreviewOnly) }
             var selectedHudId by remember { mutableStateOf("joystick") }
             // Undo/redo for HUD editing. Every path that moves, resizes or resets a
             // control goes through applyHudEdit, including the drag handlers inside
@@ -958,6 +965,9 @@ class GameActivity : ComponentActivity() {
                             ControlLayoutStore.save(filesDir, layoutConfig)
                             showHudMenu = false
                             editMode = false
+                            // The preview screen is the editor; without this, Back saved
+                            // and dropped the player onto a HUD with no way back in.
+                            if (isPreviewOnly) exitToLauncher(config)
                         }
                         isPreviewOnly -> exitToLauncher(config)
                         jvmExitedCode != null -> exitToLauncher(config)
@@ -2139,19 +2149,21 @@ class GameActivity : ComponentActivity() {
                     // so it stacks naturally above them (no zIndex hack), and
                     // it docks at the top — the controls below stay visible
                     // and draggable in edit mode.
+                    val finishHudEdit: () -> Unit = {
+                        releaseAllKeys()
+                        layoutDirty.set(false)
+                        ControlLayoutStore.save(filesDir, layoutConfig)
+                        showHudMenu = false
+                        editMode = false
+                        if (isPreviewOnly) exitToLauncher(config)
+                    }
                     if (editMode) {
                         BedrockHudEditorPanel(
                             layoutConfig = layoutConfig,
                             selectedHudId = selectedHudId,
                             onSelectHudId = { selectedHudId = it },
                             onUpdateLayout = { applyHudEdit(it) },
-                            onSaveAndClose = {
-                                releaseAllKeys()
-                                layoutDirty.set(false)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                                showHudMenu = false
-                                editMode = false
-                            },
+                            onSaveAndClose = finishHudEdit,
                             canUndo = hudUndoDepth > 0,
                             canRedo = hudRedoDepth > 0,
                             onUndo = { undoHudEdit() },
@@ -2165,13 +2177,7 @@ class GameActivity : ComponentActivity() {
                             layoutConfig = layoutConfig,
                             selectedHudId = selectedHudId,
                             onUpdateLayout = { applyHudEdit(it) },
-                            onDone = {
-                                releaseAllKeys()
-                                layoutDirty.set(false)
-                                ControlLayoutStore.save(filesDir, layoutConfig)
-                                showHudMenu = false
-                                editMode = false
-                            }
+                            onDone = finishHudEdit
                         )
                     }
 
