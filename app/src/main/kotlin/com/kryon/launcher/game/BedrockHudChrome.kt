@@ -2010,6 +2010,108 @@ fun BoxScope.BedrockHudEditorPanel(
  * sliders and buttons, and a panel that moves when you drag its body is how you get
  * sliders that teleport the whole editor instead of changing a value.
  */
+/**
+ * The always-available way to move a control.
+ *
+ * Dragging the control itself is the fast path, but it asks for a finger exactly on a 46-54 dp
+ * button that is already under the player's thumb — and the floating dock can sit on top of the
+ * very control being moved. This bar is docked to the bottom edge, names the selected control,
+ * shows where it is in dp, and moves it in 4 dp steps (hold an arrow to repeat) so a control can
+ * always be placed, whether or not the drag lands. Done saves and closes the editor.
+ */
+@Composable
+fun BoxScope.BedrockHudMoveBar(
+    layoutConfig: ControlLayoutConfig,
+    selectedHudId: String,
+    onUpdateLayout: (ControlLayoutConfig) -> Unit,
+    onDone: () -> Unit
+) {
+    val density = LocalDensity.current.density
+    val slot = layoutConfig.slotFor(selectedHudId)
+    val step = 4f * density
+    val label = hudControlLabel(layoutConfig, selectedHudId)
+
+    fun write(next: HudButtonSlot) {
+        onUpdateLayout(
+            layoutConfig.copy(buttonSlots = layoutConfig.buttonSlots + (selectedHudId to next))
+        )
+    }
+
+    Surface(
+        color = HudPalette.InkPanelAltF2,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.width(96.dp)) {
+                Text(
+                    text = label,
+                    color = HudPalette.SkyLight,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${(slot.offsetX / density).roundToInt()}, " +
+                        "${(slot.offsetY / density).roundToInt()} dp",
+                    color = HudPalette.TextSoft,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                HoldRepeatButton(Icons.Default.KeyboardArrowUp, "Move $label up") {
+                    write(slot.copy(offsetY = slot.offsetY - step))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    HoldRepeatButton(Icons.Default.KeyboardArrowLeft, "Move $label left") {
+                        write(slot.copy(offsetX = slot.offsetX - step))
+                    }
+                    HoldRepeatButton(Icons.Default.KeyboardArrowDown, "Move $label down") {
+                        write(slot.copy(offsetY = slot.offsetY + step))
+                    }
+                    HoldRepeatButton(Icons.Default.KeyboardArrowRight, "Move $label right") {
+                        write(slot.copy(offsetX = slot.offsetX + step))
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                HoldRepeatButton(Icons.Default.Add, "Bigger $label") {
+                    write(slot.copy(scale = (slot.scale + 0.1f).coerceAtMost(1.8f)))
+                }
+                HoldRepeatButton(Icons.Default.Remove, "Smaller $label") {
+                    write(slot.copy(scale = (slot.scale - 0.1f).coerceAtLeast(0.6f)))
+                }
+            }
+            SmallHudPill("Done", HudPalette.EmeraldCC) { onDone() }
+        }
+    }
+}
+
+/** Human name for a control id, for the bar that moves it. */
+private fun hudControlLabel(layoutConfig: ControlLayoutConfig, id: String): String {
+    layoutConfig.extraKeys.firstOrNull { it.id == id }?.let { return "${it.label} key" }
+    return when (id) {
+        "joystick" -> "Move pad"
+        "jump" -> "Jump"
+        "crouch" -> "Sneak"
+        "attack" -> "Attack"
+        "use" -> "Use"
+        "offhand" -> "Offhand"
+        "sprint" -> "Sprint"
+        "voice" -> "Voice"
+        "hotbar" -> "Hotbar"
+        "topbar" -> "Top bar"
+        else -> id
+    }
+}
+
 @Composable
 private fun HudDockGrip(onDrag: (Float) -> Unit) {
     val latestOnDrag by rememberUpdatedState(onDrag)

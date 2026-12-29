@@ -92,6 +92,7 @@ import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.core.runtime.WorldJoinDetector
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
+import com.kryon.launcher.game.BedrockHudMoveBar
 import com.kryon.launcher.game.WorldSettleNotice
 import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
@@ -2156,6 +2157,21 @@ class GameActivity : ComponentActivity() {
                             onUndo = { undoHudEdit() },
                             onRedo = { redoHudEdit() },
                             onResetLayout = { applyHudEdit(layoutConfig.resetAllSlots()) }
+                        )
+                        // Docked to the bottom edge and independent of the floating dock: even
+                        // if a drag misses, the arrow pad moves the selected control 4 dp at a
+                        // time. This is the answer to "edit HUD mein move nahi kar pa raha".
+                        BedrockHudMoveBar(
+                            layoutConfig = layoutConfig,
+                            selectedHudId = selectedHudId,
+                            onUpdateLayout = { applyHudEdit(it) },
+                            onDone = {
+                                releaseAllKeys()
+                                layoutDirty.set(false)
+                                ControlLayoutStore.save(filesDir, layoutConfig)
+                                showHudMenu = false
+                                editMode = false
+                            }
                         )
                     }
 
