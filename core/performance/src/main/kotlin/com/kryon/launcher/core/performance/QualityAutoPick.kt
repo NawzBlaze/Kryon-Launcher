@@ -80,7 +80,15 @@ object QualityAutoPick {
     const val SCALE_STEP = 8
     const val RD_STEP = 1
 
-    const val MIN_SCALE = 35
+    /**
+     * Lowest scale the ladder may walk to.
+     *
+     * 35 was chosen before the comfort GUI plan settled at a 30 % floor for weak panels
+     * (v1.3.13). With a 35 % clamp the ladder silently *raised* a 30 % launch back to 35 %
+     * on the next boot — the auto-tuning undoing the launcher's own optimisation, adding
+     * ~36 % more pixels to exactly the phones that cannot afford them.
+     */
+    const val MIN_SCALE = 30
     const val MAX_SCALE = 100
     const val MIN_RD = 3
     const val MAX_RD = 12

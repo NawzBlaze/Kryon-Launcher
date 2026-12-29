@@ -414,6 +414,12 @@ object LaunchArgsBuilder {
                     put("POJAV_RENDERER", "opengles3_desktopgl_zink_kopper")
                     put("LIBGL_ES", "3")
                     put("POJAVEXEC_EGL", "libEGL_mesa.so")
+                    // Same rule as the GL backends: let the game present as soon as it has a
+                    // frame. Without these two, zink inherits the driver's vblank wait, so
+                    // every frame costs a full refresh interval no matter how fast the GPU is
+                    // — 60 FPS on a 120 Hz panel, 30 on a 60 Hz one.
+                    put("vblank_mode", "0")
+                    put("MESA_VK_WSI_PRESENT_MODE", "immediate")
                     engineDir?.takeIf { it.isNotBlank() }?.let { dir ->
                         val eglFile = File(dir, "libEGL_mesa.so")
                         if (eglFile.isFile) put("SDL_EGL_LIBRARY", eglFile.absolutePath)
