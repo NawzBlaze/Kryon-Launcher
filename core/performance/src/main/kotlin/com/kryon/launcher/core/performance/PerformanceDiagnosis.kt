@@ -90,8 +90,10 @@ object PerformanceDiagnosis {
                 else -> out += Finding(
                     severity = Severity.WARNING,
                     title = "Sustained ${facts.sustainedFps} of $panel FPS (${pct}%)",
-                    detail = "Average ${facts.averageFps}, worst second ${facts.worstFps}. The game is " +
-                        "render-bound: the GPU is spending more time per frame than one refresh interval.",
+                    detail = "Average ${facts.averageFps}, worst second ${facts.worstFps}. Frames take " +
+                        "longer than one refresh interval — GPU fill, chunk building, or both; on " +
+                        "entry hardware it is usually the CPU-bound chunk meshing, which render " +
+                        "scale alone cannot fix.",
                     action = "Fix the blockers below in order, then measure again."
                 )
             }
@@ -167,13 +169,14 @@ object PerformanceDiagnosis {
 
         // 6. Render distance and scale are the two dials that buy frames.
         val lowTier = facts.tier == "POTATO" || facts.tier == "LOW"
-        if (lowTier && facts.renderDistance > 8) {
+        if (lowTier && facts.renderDistance > 4) {
             out += Finding(
                 severity = Severity.WARNING,
                 title = "Render distance ${facts.renderDistance} chunks on a $facts.tier device",
-                detail = "Each extra chunk multiplies the geometry the translated driver has to push. " +
-                    "This is the cheapest frame-rate trade available.",
-                action = "Settings → Render distance: 4–6 chunks."
+                detail = "Each extra chunk multiplies the geometry the translated driver has to push " +
+                    "and the meshes the entry CPU has to build. This is the cheapest frame-rate " +
+                    "trade available.",
+                action = "Settings → Render distance: 3 chunks on Potato/Low (4 is the Balanced default)."
             )
         }
         if (lowTier && facts.renderScalePercent > 80) {
@@ -181,8 +184,10 @@ object PerformanceDiagnosis {
                 severity = Severity.INFO,
                 title = "Render scale ${facts.renderScalePercent}%",
                 detail = "Fill rate is what an entry-level GPU runs out of first; the scale is a direct " +
-                    "multiplier on it.",
-                action = "Try 60–70%; the UI stays crisp, the world gets cheaper."
+                    "multiplier on it. Kryon's Auto GUI plan already launches weak tiers below the " +
+                    "slider when the panel allows it — a stored value this high means the profile " +
+                    "was raised by hand or by an old default.",
+                action = "Settings → Game Resolution Scale: 60% or lower on this tier."
             )
         }
 

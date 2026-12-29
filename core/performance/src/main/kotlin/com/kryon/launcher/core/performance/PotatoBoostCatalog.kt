@@ -121,6 +121,19 @@ object PotatoBoostCatalog {
             summary = "Skips hidden blocks/entities you cannot see",
             supportedLoaders = setOf(ModLoader.FABRIC),
             minMcVersion = "1.17"
+        ),
+        // Block entities (chests, furnaces, signs) re-render every frame in
+        // vanilla; in a base or village they are a measurable slice of an entry
+        // GPU's frame. EBE caches their rendering — identical visuals when the
+        // block is closed/still, a fraction of the draw cost. Version-gated by
+        // the installer like the rest of the catalog (no matching release =
+        // skipped, never a failure).
+        PotatoBoostMod(
+            modrinthSlug = "enhanced-block-entities",
+            displayName = "Enhanced Block Entities",
+            summary = "Caches chest/furnace rendering instead of redrawing every frame",
+            supportedLoaders = setOf(ModLoader.FABRIC),
+            minMcVersion = "1.16"
         )
     )
 

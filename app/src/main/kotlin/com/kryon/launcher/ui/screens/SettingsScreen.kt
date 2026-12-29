@@ -820,11 +820,12 @@ fun SettingsScreen(
                     Slider(
                         value = scalePercent,
                         onValueChange = { scalePercent = it },
-                        // Matches the storage clamp (35–100%): weak devices can
-                        // deliberately run below the old 50% floor.
-                        valueRange = 35f..100f,
-                        // 13 intermediate stops made the label read "44%"; 12 gives 35/40/45…100.
-                        steps = 12
+                        // Matches the storage clamp (30–100%): weak devices can
+                        // deliberately run at the 30% floor, where the Auto GUI
+                        // plan also lands the comfort-sized interface.
+                        valueRange = 30f..100f,
+                        // 14 intermediate stops made the label read "44%"; 13 gives 30/35/40…100.
+                        steps = 13
                     )
                     // There used to be a "Dynamic Resolution" switch here. The launch path
                     // pins `dynamicResolution = false` by design (each DRS step resized the

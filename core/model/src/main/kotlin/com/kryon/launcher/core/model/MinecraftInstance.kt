@@ -119,7 +119,7 @@ data class InstanceSettings(
      */
     fun sanitized(): InstanceSettings = copy(
         maxMemoryMb = maxMemoryMb.coerceIn(384, 3584),
-        resolutionScalePercent = resolutionScalePercent.coerceIn(35, 100),
+        resolutionScalePercent = resolutionScalePercent.coerceIn(30, 100),
         targetFpsCap = targetFpsCap.coerceIn(30, 260),
         renderDistance = renderDistance.coerceIn(2, 32),
         guiScale = guiScale.coerceIn(0, 4),

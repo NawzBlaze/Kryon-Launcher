@@ -72,6 +72,7 @@ import com.kryon.launcher.core.model.syncedModKeys
 import com.kryon.launcher.core.model.resetAllSlots
 import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.performance.GpuProbe
+import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.ShaderSafety
@@ -1596,6 +1597,23 @@ class GameActivity : ComponentActivity() {
                         // streak + cooldown gates still prevent resize storms.
                         emaAlpha = 1f / 10f
                     )
+                    // GUI-band lock (1.3.18): DRS may step down freely inside the
+                    // GUI scale the launch surface hosts (the interface grows
+                    // smoothly), but crossing into the next integer GUI step would
+                    // halve/double the inventory mid-session. Frame-time steps
+                    // therefore stop at this floor; thermal caps bypass it (heat
+                    // outranks menu stability), and the between-launch quality
+                    // ladder re-plans scale + GUI together when DRS runs out of band.
+                    val drsGuiFloorPercent = GuiScaleResolver.sameGuiScaleFloorPercent(
+                        resources.displayMetrics.widthPixels,
+                        resources.displayMetrics.heightPixels,
+                        // The surface actually running (Battery Game Mode may have
+                        // already capped it below the config percent): anchoring on
+                        // the config value could clamp a step UP to a percent the
+                        // battery cap just forbade.
+                        drsCeiling,
+                        configuredGuiScale
+                    )
                     // Start at the pinned ceiling every session: the previous
                     // resume-from-persisted behaviour started low and climbed
                     // slowly, so good FPS took a minute. DRS now pulls down
@@ -1687,7 +1705,16 @@ class GameActivity : ComponentActivity() {
                         // Thermal caps act immediately (above); only the
                         // frame-time EMA feed is suppressed during stalls.
                         if (isStall && thermalNewScale == null) continue
-                        val newScale = thermalNewScale ?: (controller.onSample(frameTimeMs) ?: continue)
+                        val rawNewScale = thermalNewScale ?: (controller.onSample(frameTimeMs) ?: continue)
+                        // Band-locked frame-time steps (see drsGuiFloorPercent): a
+                        // step that would cross the GUI integer boundary is held at
+                        // the band floor — and when the floor IS the current scale
+                        // the equality check below turns it into a no-op.
+                        val newScale = if (thermalNewScale == null) {
+                            maxOf(rawNewScale, drsGuiFloorPercent)
+                        } else {
+                            rawNewScale
+                        }
                         if (newScale == activeScalePercent) continue
                         val view = gameSurfaceView ?: continue
                         val previousScale = activeScalePercent

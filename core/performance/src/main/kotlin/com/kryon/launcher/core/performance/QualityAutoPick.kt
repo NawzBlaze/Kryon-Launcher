@@ -14,6 +14,10 @@ import java.io.File
  *   step (scale +8%, render distance +1 chunk).
  * - below [stepDownFps] on [LOW_STREAK_TO_STEP_DOWN] sessions in a row → -1 step. One slow
  *   session is usually a world load, not a verdict.
+ * - a *severe* miss (under half the panel, e.g. ~20 FPS on a 60 Hz phone) skips the
+ *   strike rule and steps down **twice** in one window (1.3.18): at that frame rate
+ *   another 60-second session at the same tuning is two minutes of slideshow to
+ *   learn what the first minute already proved.
  * - in between → hold.
  *
  * Both thresholds are relative to the panel's rate, never absolute FPS. A raise that is
@@ -90,7 +94,17 @@ object QualityAutoPick {
      */
     const val MIN_SCALE = 30
     const val MAX_SCALE = 100
-    const val MIN_RD = 3
+
+    /**
+     * Lowest render distance the ladder may walk to. Was 3: with sim distance
+     * floored at 3 by the game, RD3 was already "render what you tick". RD2 is
+     * the ladder's last resort (1.3.18) for a profile that still cannot hold
+     * even 80 % of its panel at RD3 — meshing/drawing 25 chunks instead of 49 is
+     * the single biggest CPU cut left, and a player at 20 FPS would rather see
+     * 32 blocks clearly than 48 blocks as a slideshow. Simulation stays at the
+     * game's 3-chunk floor, so ticking cost does not grow.
+     */
+    const val MIN_RD = 2
     const val MAX_RD = 12
 
     /** Stop measuring after this many windows; the ladder has found its level. */
@@ -180,14 +194,22 @@ object QualityAutoPick {
                 // minutes of slideshow to learn what the first minute said.
                 val severe = panelHz in 30..240 && averageFps * 2 < panelHz
                 if ((streak >= LOW_STREAK_TO_STEP_DOWN || severe) && measured.step > MIN_STEP) {
+                    // Severe misses step twice (see the class doc): the tuning that
+                    // produced ~20 FPS on a 60 Hz panel is not one notch too heavy,
+                    // it is two. Clamps keep the double step inside playable bounds.
+                    val stepsDown = if (severe) 2 else 1
                     val next = measured.copy(
-                        scalePercent = clampScale(measured.scalePercent - SCALE_STEP),
-                        renderDistance = clampRd(measured.renderDistance - RD_STEP),
-                        step = measured.step - 1,
+                        scalePercent = clampScale(measured.scalePercent - SCALE_STEP * stepsDown),
+                        renderDistance = clampRd(measured.renderDistance - RD_STEP * stepsDown),
+                        step = (measured.step - stepsDown).coerceAtLeast(MIN_STEP),
                         lowStreak = 0,
                         // A raise we had to undo is a ceiling for this phone: do
                         // not walk back into the setting that just collapsed.
-                        maxStep = if (measured.lastAction == "up") measured.step - 1 else measured.maxStep,
+                        maxStep = if (measured.lastAction == "up") {
+                            (measured.step - stepsDown).coerceIn(MIN_STEP, MAX_STEP)
+                        } else {
+                            measured.maxStep
+                        },
                         lastAction = "down"
                     )
                     Result(next, Action.STEP_DOWN)

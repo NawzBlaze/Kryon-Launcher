@@ -141,13 +141,13 @@ class PerformanceDiagnosisTest {
         )
         val offer = slow.first { it.title.startsWith("Max speed mode") }
         assertEquals(PerformanceDiagnosis.Severity.WARNING, offer.severity)
-        assertTrue(offer.title.contains("35% scale"))
+        assertTrue(offer.title.contains("30% scale"))
         assertTrue(offer.detail.contains("measured 22 of 60 FPS"))
 
         // Already at the preset: nothing to offer.
         assertFalse(
             PerformanceDiagnosis.diagnose(
-                facts(panelHz = 60, totalRamMb = 2048, renderScalePercent = 35, renderDistance = 2, sustainedFps = 22)
+                facts(panelHz = 60, totalRamMb = 2048, renderScalePercent = 30, renderDistance = 2, sustainedFps = 22)
             ).any { it.title.startsWith("Max speed mode") }
         )
         // A device holding its panel is not nagged with it either.

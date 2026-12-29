@@ -27,6 +27,26 @@ class SurfaceAndBridgeContractTest {
     }
 
     @Test
+    fun `surface floor never silently raises a deliberate low scale on small panels`() {
+        // 854x480 landscape at 30%: the old 480x270 floor forced a 56% surface
+        // (480px wide) no matter what the profile asked for. The 256x144 floor
+        // lets the requested scale through: 256x144.
+        val small = SurfaceScaleHelper.computeScaledSize(854, 480, 30)
+        assertEquals(256, small.gameWidth)
+        assertEquals(144, small.gameHeight)
+
+        // Aspect-preserving path agrees on the same panel.
+        val preserved = SurfaceScaleHelper.computeScaledSizePreserveAspect(854, 480, 30)
+        assertEquals(256, preserved.gameWidth)
+        assertEquals(144, preserved.gameHeight)
+
+        // 720p-class panels are untouched by the floor at 30% (480x216).
+        val phone = SurfaceScaleHelper.computeScaledSizePreserveAspect(1600, 720, 30)
+        assertEquals(480, phone.gameWidth)
+        assertEquals(216, phone.gameHeight)
+    }
+
+    @Test
     fun `CriticalNativeTest and Zalith bridge classes expose exact required JNI methods`() {
         val loader = this::class.java.classLoader
         val criticalTestCls = Class.forName("com.movtery.zalithlauncher.game.input.CriticalNativeTest", false, loader)

@@ -106,9 +106,17 @@ object VideoDetailProfile {
                     put("particles", PARTICLES_MINIMAL)
                     put("entityShadows", "false")
                     put("mipmapLevels", if (lowVram) "0" else "2")
+                    // View-bobbing and full-strength screen/FOV effects are per-frame
+                    // camera/overlay work with zero gameplay value on a phone; the
+                    // creation-time tuner already wrote them, but nothing re-asserted
+                    // them after an in-game options rewrite (1.3.18).
+                    put("bobView", "false")
                     if (modern) {
                         put("entityDistanceScaling", "0.4")
                         put("biomeBlendRadius", "0")
+                        put("screenEffectScale", "0.0")
+                        put("fovEffectScale", "0.0")
+                        put("glintStrength", "0.0")
                     }
                     put("attackIndicator", "0")
                     if (supportsSyncChunkWrites) put("syncChunkWrites", "false")

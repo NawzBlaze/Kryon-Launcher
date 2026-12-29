@@ -131,8 +131,11 @@ object AdaptivePerformanceEngine {
             gpu.maxRecommendedScalePercent,
             thermalCapped,
             socTuning?.startingScaleCap
-        ).min().coerceIn(35, 100)
-        val minScale = minOf(50, initialScale - 20).coerceAtLeast(35)
+        ).min().coerceIn(30, 100)
+        // 30, not 35 (1.3.18): the launch GUI plan can legitimately start a weak
+        // tier at the 30 % floor, and this card must not claim a 35 % start the
+        // session never runs at.
+        val minScale = minOf(50, initialScale - 20).coerceAtLeast(30)
         val baseRenderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
             plan.tier, device.totalRamMb
         )
