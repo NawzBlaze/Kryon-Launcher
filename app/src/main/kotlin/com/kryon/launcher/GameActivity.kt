@@ -2717,6 +2717,22 @@ class GameActivity : ComponentActivity() {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             }
 
+            // Minecraft 26.x draws through LWJGL 3.4.1's SDL3 binding, and SDL refuses to
+            // initialise from a launcher-hosted JVM until the host declares itself ready:
+            // without this the game dies in RenderSystem.initBackendSystem with "Unable to
+            // initialize SDL: Application didn't initialize properly, did you include
+            // SDL_main.h…" — before its first frame, on every device, at any heap size.
+            val sdlLibraryPath = scaledLaunchArgs
+                .firstOrNull { it.startsWith("-Dorg.lwjgl.sdl.libname=") }
+                ?.substringAfter('=')
+                ?.takeIf { it.isNotBlank() }
+                ?: config.nativeEngineDir.takeIf { it.isNotBlank() }?.let { "$it/libSDL3.so" }
+            if (sdlLibraryPath != null && NativeBridge.sdlSetMainReady(sdlLibraryPath)) {
+                log("Phase 5/5: SDL3 marked ready for $sdlLibraryPath")
+            } else {
+                log("Phase 5/5: no SDL3 library to mark ready (GLFW path or older version).")
+            }
+
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
             launchStage = "VMLauncher returned with code $code"
             bootMark("VMLauncher returned with code $code")
