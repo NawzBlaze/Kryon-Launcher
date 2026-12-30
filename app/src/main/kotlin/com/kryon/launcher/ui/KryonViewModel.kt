@@ -72,6 +72,8 @@ import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.SpeedPreset
+import com.kryon.launcher.core.performance.C2meMobileProfile
+import com.kryon.launcher.core.performance.EntityCullingMobileProfile
 import com.kryon.launcher.core.performance.RenderScaleMobileProfile
 import com.kryon.launcher.core.performance.SodiumMobileProfile
 import com.kryon.launcher.core.performance.QualityAutoPick
@@ -3975,6 +3977,28 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         freshDevice.cpuCores,
                         PotatoOptimizer.isEntryLevelSoc(freshDevice.gpuRendererName)
                     )
+                }
+                // Task 5 (sec.21): tuned configs for the other boost mods,
+                // each jar-gated inside its profile writer. C2ME's worker
+                // cap only where upstream's own default expression can
+                // overshoot (entry silicon with >= 4 GB RAM — smaller
+                // phones already evaluate to 1-2 workers, and forcing 2
+                // there could only raise the count). EntityCulling's
+                // trace distance matched to the tier's view distance.
+                runCatching {
+                    if (PotatoOptimizer.isEntryLevelSoc(freshDevice.gpuRendererName) &&
+                        freshDevice.totalRamMb >= 4096
+                    ) {
+                        C2meMobileProfile.apply(spec.workingDir, workerThreads = 2)
+                    }
+                    val ecTracingDistance = when (state.optimizationPlan?.tier) {
+                        PerformanceTier.POTATO, PerformanceTier.LOW -> 48
+                        PerformanceTier.BALANCED -> 64
+                        else -> 0
+                    }
+                    if (ecTracingDistance > 0) {
+                        EntityCullingMobileProfile.apply(spec.workingDir, ecTracingDistance)
+                    }
                 }
 
                 val internalActive = internalScalingActive(active)
