@@ -86,9 +86,12 @@ class PerformanceDiagnosisTest {
             it.severity == PerformanceDiagnosis.Severity.INFO && it.title.contains("Lithium")
         })
         // A vanilla profile (no mods at all) is not nagged about Sodium.
+        val vanillaFindings = PerformanceDiagnosis.diagnose(
+            facts(modCount = 0, hasSodium = false, hasLithium = false)
+        )
         assertFalse(
-            PerformanceDiagnosis.diagnose(facts(modCount = 0, hasSodium = false, hasLithium = false))
-                .any { it.title.contains("Sodium") }
+            "titles were: " + vanillaFindings.joinToString { it.title },
+            vanillaFindings.any { it.title.contains("Sodium") }
         )
     }
 

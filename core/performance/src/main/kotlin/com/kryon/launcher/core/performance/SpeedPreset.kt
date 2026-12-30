@@ -59,5 +59,9 @@ object SpeedPreset {
         return scalePercent <= target.scalePercent && renderDistance <= target.renderDistance
     }
 
-    private const val MIN_SCALE = 35
+    // The launcher-wide scale floor (1.3.18 unified it at 30: storage clamp,
+    // slider, GUI plan, ladder). This private floor used to sit at 35 and
+    // silently clamped both preset constants back up — the preset claimed
+    // 30% in docs while `maxSpeed()` returned 35% (caught by CI, PR #154).
+    private const val MIN_SCALE = 30
 }
