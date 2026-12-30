@@ -475,6 +475,10 @@ class PotatoOptimizerTest {
         assertFalse("phosphor" in b1201)
         assertTrue("noisium" in b1201)
         assertTrue("moreculling" in b1201)
+        // Round-2 additions must be offered wherever the rest of the pack is.
+        assertTrue("enhanced-block-entities" in b1201)
+        assertTrue("memoryleakfix" in b1201)
+        assertTrue("memoryleakfix" in b1165)
         // Dynamic FPS's unfocused cap misfired under our overlay window setup
         // ("stuck at ~17 FPS until the session settles") — must stay gone.
         assertFalse("dynamic-fps" in b1201)

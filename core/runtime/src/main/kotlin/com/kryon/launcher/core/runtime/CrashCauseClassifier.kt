@@ -20,6 +20,7 @@ object CrashCauseClassifier {
         MOD_VERSION_MISMATCH,
         RENDERER,
         WINDOW_BACKEND,
+        SDL_NATIVE_CRASH,
         OUT_OF_MEMORY,
         NATIVE_CRASH,
         ENGINE_AGENT,
@@ -87,6 +88,15 @@ object CrashCauseClassifier {
                 "unsupportedclassversionerror" in text ||
                 "nosuchmethoderror" in text ||
                 "no such method" in text -> Cause.MOD_VERSION_MISMATCH
+
+            // Field reports (2026-12-30): two Adreno 61x devices on MC 26.x,
+            // the JVM dies with SIGSEGV inside libSDL3.so at the same offset
+            // on both — SDL3 (26.x's window layer) faults natively before any
+            // Java frame exists. Must precede the generic sigsegv rule: the
+            // generic "try the other renderer" advice is wrong here, SDL3
+            // owns the window on 26.x whatever renderer is picked.
+            "libsdl3" in text &&
+                ("sigsegv" in text || "problematic frame" in text) -> Cause.SDL_NATIVE_CRASH
 
             "sigsegv" in text ||
                 "exception_access_violation" in text ||
@@ -162,6 +172,14 @@ object CrashCauseClassifier {
                 "its first frame — no mod and no heap setting is involved. Update Kryon and " +
                 "relaunch; this is the launcher's hand-off, not your profile."
 
+        Cause.SDL_NATIVE_CRASH ->
+            "Native crash inside libSDL3, the window layer Minecraft 26.x draws through: " +
+                "the SDL3 library faulted (SIGSEGV) before Java could report anything, so " +
+                "this is not your mods or heap. The next Play already tries the other " +
+                "renderer; if it repeats, launch a 1.21.x profile instead (that path uses " +
+                "GLFW, no SDL3), and send the full report — its 'Native frames' section " +
+                "near the top names the exact SDL function."
+
         Cause.NATIVE_CRASH ->
             "A native crash inside the graphics driver or a mod's native library. Trying the other " +
                 "renderer is the first step; if it repeats, send this report."
@@ -172,4 +190,38 @@ object CrashCauseClassifier {
 
     /** Convenience: classify and explain in one call. */
     fun summarise(crashText: String): String = explain(causeOf(crashText))
+
+    /**
+     * The slice of an `hs_err` fatal-error log that is actually worth sending.
+     *
+     * Field lesson (2026-12-30): both report paths shipped `takeLast(6000)` —
+     * the meminfo/cpuinfo TAIL — while everything diagnostic (Problematic
+     * frame, Command Line, Current thread, Native frames) sits near the HEAD.
+     * Two libSDL3 SIGSEGV reports arrived as hundreds of lines of memory stats
+     * with the faulting frame classified away to UNKNOWN. This excerpt keeps
+     * the head (fault + command line), the Current-thread/Native-frames
+     * window (the call stack that names the faulting function), and a short
+     * tail (host/SoC lines), and marks the omissions honestly.
+     */
+    fun fatalLogExcerpt(text: String, maxChars: Int = 9000): String {
+        if (text.length <= maxChars) return text
+        val headLen = 2400
+        val framesLen = 3200
+        val tailLen = 1200
+        val framesAnchor = listOf("Current thread", "Native frames", "Problematic frame")
+            .firstNotNullOfOrNull { marker ->
+                text.indexOf(marker).takeIf { it >= 0 }
+            } ?: headLen
+        val framesStart = maxOf(headLen, framesAnchor - 120)
+        val framesEnd = minOf(text.length, framesStart + framesLen)
+        return buildString {
+            append(text.take(headLen))
+            append("\n[... hs_err excerpt: middle omitted ...]\n")
+            if (framesEnd > framesStart) {
+                append(text.substring(framesStart, framesEnd))
+                append("\n[... hs_err excerpt: middle omitted ...]\n")
+            }
+            append(text.takeLast(tailLen))
+        }
+    }
 }

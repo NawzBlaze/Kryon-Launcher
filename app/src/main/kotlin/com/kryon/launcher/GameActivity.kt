@@ -71,6 +71,8 @@ import com.kryon.launcher.core.model.ModKeyCatalog
 import com.kryon.launcher.core.model.syncedModKeys
 import com.kryon.launcher.core.model.resetAllSlots
 import com.kryon.launcher.core.model.RendererBackend
+import com.kryon.launcher.core.model.KryonVersion
+import com.kryon.launcher.core.runtime.CrashCauseClassifier
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.QualityAutoPick
@@ -3012,12 +3014,27 @@ class GameActivity : ComponentActivity() {
             val crashDir = File(filesDir, "crashes").apply { mkdirs() }
             val stamp = System.currentTimeMillis()
             val outFile = File(crashDir, "crash_$stamp.txt")
+            val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Build.SOC_MODEL
+            } else {
+                Build.HARDWARE
+            }
             val content = buildString {
                 appendLine("=== $header ===")
                 appendLine("TimestampMs: $stamp")
                 appendLine("Instance: ${config.instanceName} (${config.instanceId.ifBlank { "preview" }})")
                 appendLine("Minecraft: ${config.minecraftVersion.ifBlank { "unknown" }} | Java ${config.javaMajor}")
                 appendLine("Renderer: ${config.rendererId} | ABI: ${AbiUtils.activeProcessAbi()}")
+                // Identity header (field ask 2026-12-30): a pasted hs_err alone
+                // carries CPU part numbers but not the phone, Android release
+                // or Kryon build — every report now opens with all three so a
+                // single copy-paste is enough to fix from.
+                appendLine("Kryon: ${KryonVersion.VERSION_NAME} (${KryonVersion.VERSION_CODE})")
+                appendLine(
+                    "Device: ${Build.MANUFACTURER} ${Build.MODEL} | " +
+                        "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | " +
+                        "SoC: $socModel (${Build.HARDWARE})"
+                )
                 appendLine("Launch stage: $launchStage")
                 // Heap + live RAM at crash time: "-Xmx too large for this device's free
                 // memory" and OOM-at-boot become visible directly in the report instead of
@@ -3079,10 +3096,17 @@ class GameActivity : ComponentActivity() {
                     val hsErrTail = File(config.workingDir)
                         .listFiles { f -> f.isFile && f.name.startsWith("hs_err_pid") }
                         ?.maxByOrNull { it.lastModified() }
-                        ?.let { f -> f.readText().takeLast(6000) }
+                        ?.let { f ->
+                            // Excerpt, not tail: the diagnostic sections (fault,
+                            // command line, native frames) sit near the HEAD of
+                            // hs_err; the tail is meminfo. See fatalLogExcerpt.
+                            CrashCauseClassifier.fatalLogExcerpt(
+                                runCatching { f.readText() }.getOrDefault("")
+                            )
+                        }
                     if (!hsErrTail.isNullOrBlank()) {
                         appendLine()
-                        appendLine("=== JVM fatal-error log (tail, newest hs_err_pid*) ===")
+                        appendLine("=== JVM fatal-error log (excerpt: fault + frames, newest hs_err_pid*) ===")
                         appendLine(hsErrTail)
                     }
                 }

@@ -140,4 +140,54 @@ class CrashCauseClassifierTest {
                 .contains("SDL3")
         )
     }
+
+    @Test
+    fun `a sigsegv inside libSDL3 is its own cause, not the generic native bucket`() {
+        // Field, 2026-12-30: two Adreno 61x phones, MC 26.x, hs_err shows
+        // "Problematic frame: C [libSDL3.so+0xb699c]" on both. The generic
+        // NATIVE_CRASH advice ("try the other renderer") is wrong here —
+        // SDL3 owns the window on 26.x regardless of renderer — so the
+        // classifier needs the specific family with the 1.21.x escape hatch.
+        val hsErr = """
+            # A fatal error has been detected by the Java Runtime Environment:
+            #  SIGSEGV (0xb) at pc=0x0000007a1d03699c, pid=30426, tid=32184
+            # Problematic frame:
+            # C  [libSDL3.so+0xb699c]
+            Current thread (0x0000007a1d03699c):  JavaThread "MinecraftServer" daemon [_thread_in_native, id=32184]
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.SDL_NATIVE_CRASH, CrashCauseClassifier.causeOf(hsErr))
+        val why = CrashCauseClassifier.summarise(hsErr)
+        assertTrue(why.contains("libSDL3"))
+        assertTrue(why.contains("1.21.x"))
+        // A sigsegv with no SDL3 frame stays the generic native bucket.
+        assertEquals(
+            CrashCauseClassifier.Cause.NATIVE_CRASH,
+            CrashCauseClassifier.causeOf("SIGSEGV (0xb) at pc=0x0000007f8a2b1c40 in libMali.so")
+        )
+    }
+
+    @Test
+    fun `the fatal log excerpt keeps the fault and the frames, not just the tail`() {
+        // Regression (2026-12-30): reports shipped takeLast(6000) — meminfo —
+        // while Problematic frame / Native frames sit near the head, so the
+        // classifier saw UNKNOWN on an SDL3 crash.
+        val filler = "x".repeat(4000)
+        val tailFiller = "y".repeat(8000)
+        val hsErr = "SIGSEGV\nProblematic frame: libSDL3.so+0xb699c\n" + filler +
+            "\nCurrent thread (0x1): JavaThread \"Render thread\"\n" +
+            "Native frames: libSDL3.so+0xb699c\n" + tailFiller + "\nHardware: Qualcomm SM6150\nEND."
+        val excerpt = CrashCauseClassifier.fatalLogExcerpt(hsErr)
+        assertTrue(excerpt.contains("Problematic frame"))
+        assertTrue(excerpt.contains("Native frames"))
+        assertTrue(excerpt.contains("Hardware: Qualcomm"))
+        assertTrue(excerpt.length < hsErr.length)
+        // Short logs pass through untouched.
+        val short = "SIGSEGV libSDL3.so"
+        assertEquals(short, CrashCauseClassifier.fatalLogExcerpt(short))
+        // The excerpt itself still classifies as the SDL3 crash.
+        assertEquals(
+            CrashCauseClassifier.Cause.SDL_NATIVE_CRASH,
+            CrashCauseClassifier.causeOf(excerpt)
+        )
+    }
 }

@@ -134,6 +134,18 @@ object PotatoBoostCatalog {
             summary = "Caches chest/furnace rendering instead of redrawing every frame",
             supportedLoaders = setOf(ModLoader.FABRIC),
             minMcVersion = "1.16"
+        ),
+        // MemoryLeakFix (MLFIX): vanilla leaks display-list/GUI/font objects on
+        // every world load, inventory open and chunk unload. On a 1-1.5 GB heap
+        // that growth is what turns minute 20 into a GC storm that reads as
+        // "FPS fell off a cliff". Every field phone pack ships it; Kryon's
+        // catalog was the hole. No dependencies, version-gated like the rest.
+        PotatoBoostMod(
+            modrinthSlug = "memoryleakfix",
+            displayName = "MemoryLeakFix",
+            summary = "Fixes Minecraft's memory leaks so the heap stops growing while you play",
+            supportedLoaders = setOf(ModLoader.FABRIC),
+            minMcVersion = "1.16"
         )
     )
 
