@@ -550,3 +550,13 @@ SodiumMobileProfile house pattern throughout.
   worker-priority key, stock 4) is noted as a future lever and left
   alone here — priority effects on Android-spawned JVM threads are
   unmeasured.
+
+## 22. v1.3.22 release + full UI/engineering audit (2026-12-30)
+
+Ships §21 (C2ME worker cap, EntityCulling trace distance) as
+**v1.3.22 / versionCode 153**. The Task 0 device baseline is still the
+missing input for every number in §§19-21; nothing here claims
+measured FPS. Same day: a full UI and engineering audit pass was run
+over the launcher (screens, ViewModel hot paths, build config) —
+findings and fixes are recorded in the audit section that follows
+this release entry in the changelog of the fix PR.
