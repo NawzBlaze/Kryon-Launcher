@@ -209,12 +209,21 @@ object QualityAutoPick {
      * Fold one measured window into the ladder. Pure — the caller decides
      * whether to persist the result (an unreadable/crashed session never calls
      * this at all).
+     *
+     * [holdScaleSteps] is the internal-scaling hold: while the Render Scale
+     * mod owns the pixels (surface pinned at 100%), the ladder must not
+     * resize anything — two systems scaling at once fight, and the surface
+     * scale the classifier would compare against never changes anyway, so
+     * its evidence is meaningless in that mode. Scale steps are suppressed
+     * (a step-down spends itself on render distance instead, exactly like
+     * the CPU-bound spend); render-distance steps still move.
      */
     fun fold(
         previous: State,
         averageFps: Int,
         panelHz: Int = 0,
-        p1LowFps: Int = averageFps
+        p1LowFps: Int = averageFps,
+        holdScaleSteps: Boolean = false
     ): Result {
         // Stutter-aware slow check: the average can pass while the worst
         // seconds collapse. A 1% low under half the panel (and below the
@@ -253,22 +262,36 @@ object QualityAutoPick {
         val tooSlowFps = stepDownFps(panelHz)
         return when {
             averageFps >= headroomFps && measured.step < measured.maxStep -> {
-                val next = measured.copy(
-                    scalePercent = clampScale(measured.scalePercent + SCALE_STEP),
-                    // CPU-bound evidence: pixels are not the limit, so the
-                    // raise spends itself on resolution only. Raising render
-                    // distance would add meshing work to the side that is
-                    // already the wall.
-                    renderDistance = if (bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM) {
-                        measured.renderDistance
-                    } else {
-                        clampRd(measured.renderDistance + RD_STEP)
-                    },
-                    step = measured.step + 1,
-                    lowStreak = 0,
-                    lastAction = "up"
-                )
-                Result(next, Action.STEP_UP, bottleneck)
+                // CPU-bound evidence: pixels are not the limit, so the
+                // raise spends itself on resolution only. Raising render
+                // distance would add meshing work to the side that is
+                // already the wall. Under the internal-scaling hold the
+                // resolution half is suppressed the same way.
+                val raisedScale = if (holdScaleSteps) {
+                    measured.scalePercent
+                } else {
+                    clampScale(measured.scalePercent + SCALE_STEP)
+                }
+                val raisedRd = if (bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM) {
+                    measured.renderDistance
+                } else {
+                    clampRd(measured.renderDistance + RD_STEP)
+                }
+                if (raisedScale == measured.scalePercent && raisedRd == measured.renderDistance) {
+                    // Nowhere legal to spend the headroom (held scale on a
+                    // CPU-bound verdict): record the measurement, move
+                    // nothing, and do not burn ladder steps pretending.
+                    Result(measured.copy(lowStreak = 0), Action.HOLD, bottleneck)
+                } else {
+                    val next = measured.copy(
+                        scalePercent = raisedScale,
+                        renderDistance = raisedRd,
+                        step = measured.step + 1,
+                        lowStreak = 0,
+                        lastAction = "up"
+                    )
+                    Result(next, Action.STEP_UP, bottleneck)
+                }
             }
 
             averageFps < tooSlowFps || stutterSlow -> {
@@ -291,7 +314,10 @@ object QualityAutoPick {
                     val cpuLimited = bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM &&
                         measured.renderDistance > MIN_RD
                     val next = measured.copy(
-                        scalePercent = if (cpuLimited) {
+                        // The internal-scaling hold spends the step on
+                        // render distance exactly like the CPU-bound case:
+                        // the scale belongs to the mod this session.
+                        scalePercent = if (cpuLimited || holdScaleSteps) {
                             measured.scalePercent
                         } else {
                             clampScale(measured.scalePercent - SCALE_STEP * stepsDown)

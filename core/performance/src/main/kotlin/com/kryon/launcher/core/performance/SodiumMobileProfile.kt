@@ -36,7 +36,8 @@ object SodiumMobileProfile {
     const val RENDER_AHEAD_LIMIT = 3
 
     /** Keys written into Sodium's `performance` object, in write order. */
-    private fun desired(cpuCores: Int) = desiredWithThreads(chunkBuilderThreads(cpuCores))
+    private fun desired(cpuCores: Int, entryLevelSoc: Boolean = false) =
+        desiredWithThreads(chunkBuilderThreads(cpuCores, entryLevelSoc))
 
     private fun desiredWithThreads(threads: Int) = linkedMapOf(
         "chunk_builder_threads" to threads.coerceIn(1, 4).toString(),
@@ -54,7 +55,16 @@ object SodiumMobileProfile {
      * chip (the researched mobile value); a 12+ core flagship gets one more
      * for big-core headroom, never more.
      */
-    fun chunkBuilderThreads(cpuCores: Int): Int = when {
+    fun chunkBuilderThreads(cpuCores: Int, entryLevelSoc: Boolean = false): Int = when {
+        // Entry-level silicon (T606 class: only TWO big cores in total) caps
+        // at 2 builders whatever the advertised core count says: 3 builder
+        // threads + render thread + integrated-server tick oversubscribe
+        // those two cores and starve exactly the threads that present
+        // frames. Every mobile pack ships 2 for this reason; Kryon's
+        // original 3-on-8 choice optimised initial meshing speed and was
+        // never A/B-measured on this silicon, so the launch path passes
+        // the entry check and the packs' measured value wins there.
+        entryLevelSoc -> 2
         // Sodium's `auto` = physical cores, which on big.LITTLE piles workers
         // onto the little cores and starves the big one. But 2 (the value the
         // phone modpacks ship for 4-6 GB devices) is too few on an 8-core
@@ -75,7 +85,7 @@ object SodiumMobileProfile {
      * @return the new file text, or null when nothing needs to change (no
      *   `performance` object, already tuned, or the merge failed validation).
      */
-    fun merge(existing: String, cpuCores: Int): String? {
+    fun merge(existing: String, cpuCores: Int, entryLevelSoc: Boolean = false): String? {
         val key = "\"performance\""
         val keyIndex = existing.indexOf(key)
         if (keyIndex < 0) return null
@@ -84,7 +94,7 @@ object SodiumMobileProfile {
 
         var body = existing.substring(braceIndex + 1)
         var changed = false
-        val keys = desired(cpuCores)
+        val keys = desired(cpuCores, entryLevelSoc)
         keys.forEach { (name, wanted) ->
             val pattern = Regex("\"${Regex.escape(name)}\"\\s*:\\s*([^,}\\s]+)")
             val match = pattern.find(body)
@@ -114,7 +124,7 @@ object SodiumMobileProfile {
      *
      * @return true when the file changed on disk.
      */
-    fun apply(instanceDir: File, cpuCores: Int): Boolean {
+    fun apply(instanceDir: File, cpuCores: Int, entryLevelSoc: Boolean = false): Boolean {
         val file = File(instanceDir, "config/sodium-options.json")
         // Only once Sodium exists in this instance — an empty config would be
         // picked up by a later Sodium install as its own settings file and
@@ -124,14 +134,14 @@ object SodiumMobileProfile {
             // Sodium has not written its defaults yet: seed the minimal,
             // field-proven shape (the same one ShaderMobileTuner ships) so
             // the first run already starts on mobile thread counts.
-            val seeded = seedJson(chunkBuilderThreads(cpuCores))
+            val seeded = seedJson(chunkBuilderThreads(cpuCores, entryLevelSoc))
             return runCatching {
                 file.parentFile?.mkdirs()
                 file.writeText(seeded)
             }.isSuccess
         }
         val existing = runCatching { file.readText() }.getOrNull() ?: return false
-        val merged = merge(existing, cpuCores) ?: return false
+        val merged = merge(existing, cpuCores, entryLevelSoc) ?: return false
         return runCatching {
             file.copyTo(File(file.parentFile, "sodium-options.json.bak"), overwrite = true)
             val tmp = File(file.parentFile, "sodium-options.json.tmp")
