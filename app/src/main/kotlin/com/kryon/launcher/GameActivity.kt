@@ -396,12 +396,15 @@ class GameActivity : ComponentActivity() {
                 }
                 existing
             } else {
-                val tid = findThreadTid("Render thread") ?: run {
+                val tid = findThreadTid("Render thread")
+                if (tid == null) {
                     // One-time diagnostic: if Minecraft's render work does
                     // not run on a thread literally named "Render thread"
                     // in this process (Pojav-style launches have differed),
                     // the session would retry forever in silence. Name the
                     // threads once so the device log says what to target.
+                    // Logcat, not the console drawer: appendLog is scoped
+                    // to the composition (line ~962), this runs outside it.
                     if (perfHintMissLogged.compareAndSet(false, true)) {
                         runCatching {
                             val names = File("/proc/self/task").listFiles()
@@ -411,7 +414,10 @@ class GameActivity : ComponentActivity() {
                                 ?.distinct()
                                 ?.take(40)
                                 ?.joinToString(", ")
-                            appendLog("ADPF: no 'Render thread' found in :game process; threads: $names")
+                            android.util.Log.i(
+                                "KryonGame",
+                                "ADPF: no 'Render thread' found in :game process; threads: $names"
+                            )
                         }
                     }
                     return
@@ -450,19 +456,20 @@ class GameActivity : ComponentActivity() {
     /**
      * Request/release Android's sustained-performance mode (API 31+):
      * the HAL trades peak clocks for sustainable ones — Android's own
-     * canonical example is "45 steady instead of 60-then-30". Support is
-     * logged on every request: Unisoc-class HALs may report unsupported
-     * or silently ignore the call, and the log line is the only evidence
-     * either way. Never enabled by default and never throws — a hint
-     * must never break a launch.
+     * canonical example is "45 steady instead of 60-then-30". The setter
+     * is the only API surface (there is no support query in the SDK 35
+     * stubs; devices whose HAL ignores the request simply never change
+     * clocks), so every request is logged to logcat as the evidence the
+     * pref reached the window. Never enabled by default and never
+     * throws — a hint must never break a launch.
      */
     private fun applySustainedPerformanceMode(enabled: Boolean) {
         if (Build.VERSION.SDK_INT < 31) return
         runCatching {
-            val supported = window.isSustainedPerformanceModeSupported
-            appendLog(
-                "Sustained performance mode: supported=$supported, " +
-                    "requesting=${if (enabled) "on" else "off"}"
+            android.util.Log.i(
+                "KryonGame",
+                "Sustained performance mode: requesting=${if (enabled) "on" else "off"} " +
+                    "(HAL may ignore this request)"
             )
             window.setSustainedPerformanceMode(enabled)
             sustainedModeApplied = enabled
