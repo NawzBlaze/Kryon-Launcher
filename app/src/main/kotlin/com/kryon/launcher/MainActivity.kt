@@ -102,17 +102,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // KRY-S6: a previous JVM crash can leave hs_err*.log holding the session token
-        // verbatim (HotSpot records the java_command line). Scrub at every launcher start
-        // so nothing shareable persists on disk (covers cold start and relaunch-on-exit).
-        Thread { CrashLogScrubber.scrubAppStorage(filesDir) }.start()
-
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
         setContent {
             KryonRootApp()
+        }
+
+        // KRY-S6: a previous JVM crash can leave hs_err*.log holding the session token
+        // verbatim (HotSpot records the java_command line). Scrub at every launcher start
+        // so nothing shareable persists on disk (covers cold start and relaunch-on-exit) —
+        // but deferred past the first frame: cold start is exactly when a weak CPU is
+        // busiest composing the first screen, and a storage scan competing with it makes
+        // the launch itself feel laggy. decorView.post runs after the window attaches,
+        // so the scrub still happens on every start, just off the critical path.
+        window.decorView.post {
+            Thread { CrashLogScrubber.scrubAppStorage(filesDir) }.start()
         }
     }
 }
