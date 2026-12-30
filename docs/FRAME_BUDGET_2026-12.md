@@ -507,3 +507,14 @@ same spot; delete `benchmark/latest.json`, 60 s standing + 60 s
 sprinting into new terrain; sanity-check `options.txt` keys after one
 launch; send one Performance Feedback. Every future perf change
 compares against that table at the ±5% noise band.
+
+## 20. v1.3.21 release (2026-12-30)
+
+Ships §19 (internal scaling, entry-SoC Sodium threads, always-on ADPF
+hints, sustained-performance pref, CPU-aware version suggestion) as
+**v1.3.21 / versionCode 152** so the changes can be measured on the
+device they were tuned for (Task 0 baseline protocol, §19). No FPS
+claim is made for any of it until that baseline exists. Still
+outstanding after this release: Task 5 (per-mod config seeding,
+one mod at a time, schemas verified upstream) and Task 4 (renderer
+pack refresh — only on Kryon's own A/B, never on say-so).
