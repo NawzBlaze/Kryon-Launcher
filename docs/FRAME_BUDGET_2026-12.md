@@ -431,3 +431,17 @@ inverse of the max-speed preset.
   the Performance check card, sharing the max-speed undo slot. The ladder
   automates the same trade on measured evidence (§15); this is the one-tap
   version before the evidence exists.
+
+## 18. v1.3.20 consolidated release (2026-12-30)
+
+The v1.3.20 release PR prepared on the old branch (version bump + notes
+for §15/§16) was never merged — its CI run stalled and the branch
+went stale. Rather than ship the ladder without the HUD/Sharp fixes
+that field reports demanded in the same breath, the release was cut
+once, consolidated: §15 (bottleneck ladder + 1%-low strikes), §16
+(predictive back, scrubber off the cold path), and §17 (HUD drag/Done/
+sliders, Sharp preset) all ship as **v1.3.20 / versionCode 151**. The
+stale release PR was closed as superseded; its notes file was reused
+verbatim as the base of the consolidated notes, with HUD/Sharp
+sections added. English remains the default; Hinglish stays a planned
+Settings opt-in, never automatic (standing decision 2026-12-30).
