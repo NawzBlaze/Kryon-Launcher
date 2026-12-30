@@ -160,6 +160,15 @@ class LatestReleaseFetcher(
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
+
+        /** Parse the release workflow's `hash  filename` checksum asset. */
+        fun parseSha256(text: String?): String? {
+            val candidate = text?.trim()?.split(Regex("[ \t]+"))?.firstOrNull()
+                ?.lowercase() ?: return null
+            return candidate.takeIf { value ->
+                value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+            }
+        }
     }
 }
 
@@ -177,39 +186,53 @@ object GithubReleaseJsonParser {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun parse(payload: String): AvailableUpdate? {
-        val root = runCatching { json.parseToJsonElement(payload).jsonObject }
-            .getOrNull() ?: return null
-        val tag = root["tag_name"]?.jsonPrimitive?.contentOrNull
-            ?.takeIf { it.isNotBlank() } ?: return null
+        val root = runCatching {
+            json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
+        }.getOrNull() ?: return null
+        if (root["draft"]?.toString() == "true" || root["prerelease"]?.toString() == "true") {
+            return null
+        }
+        val tag = runCatching {
+            root["tag_name"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
         val versionName = UpdatePolicy.normalize(tag)
         if (versionName.isBlank()) return null
 
-        val assets: JsonArray = root["assets"] as? JsonArray ?: return null
-        var apkName: String? = null
+        val assets = root["assets"] as? JsonArray ?: return null
+        // The workflow names both assets from the tag. Requiring that exact
+        // pair prevents a release with several APKs from offering the wrong one.
+        val expectedApkName = "KryonLauncher-$tag.apk"
         var apkUrl: String? = null
         var shaUrl: String? = null
         for (asset in assets) {
             val obj = runCatching { asset.jsonObject }.getOrNull() ?: continue
-            val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
-            val url = obj["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: continue
-            if (apkName == null && name.startsWith("KryonLauncher-") && name.endsWith(".apk")) {
-                apkName = name
-                apkUrl = url
-            } else if (name.endsWith(".apk.sha256")) {
-                shaUrl = url
+            val name = runCatching {
+                obj["name"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull() ?: continue
+            val url = runCatching {
+                obj["browser_download_url"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull() ?: continue
+            when (name) {
+                expectedApkName -> apkUrl = url
+                "$expectedApkName.sha256" -> shaUrl = url
             }
         }
-        val apkAssetName = apkName ?: return null
         val apkDownloadUrl = apkUrl ?: return null
+        // Checksums are part of the install contract, not an optional extra.
+        val checksumUrl = shaUrl ?: return null
 
         return AvailableUpdate(
             versionName = versionName,
             tag = tag,
             apkUrl = apkDownloadUrl,
-            apkAssetName = apkAssetName,
-            sha256Url = shaUrl,
-            releaseUrl = root["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            notes = root["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            apkAssetName = expectedApkName,
+            sha256Url = checksumUrl,
+            releaseUrl = runCatching {
+                root["html_url"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull().orEmpty(),
+            notes = runCatching {
+                root["body"]?.jsonPrimitive?.contentOrNull
+            }.getOrNull().orEmpty()
         )
     }
 }

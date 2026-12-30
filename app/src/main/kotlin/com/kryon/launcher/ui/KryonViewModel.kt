@@ -473,21 +473,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val expectedSha = update.sha256Url?.let { url ->
-                    updateFetcher.downloadText(url)?.trim()?.substringBefore(' ')?.lowercase()
+                    LatestReleaseFetcher.parseSha256(updateFetcher.downloadText(url))
                 }
-                if (!expectedSha.isNullOrBlank()) {
-                    val actualSha = runCatching { LatestReleaseFetcher.sha256Hex(dest) }
-                        .getOrDefault("")
-                    if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                        runCatching { dest.delete() }
-                        _uiState.update {
-                            it.copy(
-                                updateDownloadProgress = null,
-                                statusBanner = "Downloaded update failed its checksum check and was deleted. Please try again."
-                            )
-                        }
-                        return@launch
+                if (expectedSha == null) {
+                    // Never install an unverified binary, even for a cached or
+                    // manually constructed update with no checksum URL.
+                    runCatching { dest.delete() }
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            statusBanner = "Update download could not be verified (missing or invalid SHA-256). The APK was deleted."
+                        )
                     }
+                    return@launch
+                }
+                val actualSha = runCatching { LatestReleaseFetcher.sha256Hex(dest) }.getOrNull()
+                if (!expectedSha.equals(actualSha, ignoreCase = true)) {
+                    runCatching { dest.delete() }
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            statusBanner = "Downloaded update failed its checksum check and was deleted. Please try again."
+                        )
+                    }
+                    return@launch
                 }
                 _uiState.update { it.copy(updateDownloadProgress = null) }
                 // The prompt clears only once the system installer actually
@@ -527,7 +536,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return false
             }
-            val uri = FileProvider.getUriForFile(app, "com.kryon.launcher.fileprovider", apk)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apk)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
