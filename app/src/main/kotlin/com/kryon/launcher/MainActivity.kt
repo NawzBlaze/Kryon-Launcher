@@ -417,6 +417,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             onSendPerformanceFeedback = { note -> viewModel.sendPerformanceFeedback(note) },
                             onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
                             onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset,
+                            onApplySharpPreset = viewModel::applySharpPreset,
                             maxSpeedUndoAvailable = maxSpeedUndoAvailable,
                             onUndoMaxSpeedPreset = viewModel::undoMaxSpeedPreset,
                             scratch = settingsScratch

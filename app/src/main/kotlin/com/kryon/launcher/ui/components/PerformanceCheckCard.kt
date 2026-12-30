@@ -55,9 +55,11 @@ fun PerformanceCheckCard(
     maxSpeedOffer: MaxSpeedOffer? = null,
     onApplyMaxSpeed: () -> Unit = {},
     onUndoMaxSpeed: () -> Unit = {},
+    sharpOffer: MaxSpeedOffer? = null,
+    onApplySharp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    if (findings.isEmpty() && maxSpeedOffer == null) return
+    if (findings.isEmpty() && maxSpeedOffer == null && sharpOffer == null) return
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
         shape = RoundedCornerShape(16.dp),
@@ -135,6 +137,38 @@ fun PerformanceCheckCard(
                 ) {
                     Button(onClick = onApplyMaxSpeed) { Text("Apply") }
                     if (maxSpeedOffer.canUndo) {
+                        TextButton(onClick = onUndoMaxSpeed) { Text("Undo") }
+                    }
+                }
+            }
+
+            if (sharpOffer != null) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                )
+                Text(
+                    text = "Sharp mode (CPU-bound phones)",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "${sharpOffer.scalePercent}% render scale and " +
+                        "${sharpOffer.renderDistance} chunks for this profile. On a phone whose " +
+                        "CPU is the limit, pixels are cheap and chunks are expensive — so this " +
+                        "trades view distance for a sharper image instead of shrinking the " +
+                        "picture for the same frame rate. Your FPS cap stays at the screen's rate.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(onClick = onApplySharp) { Text("Apply") }
+                    if (sharpOffer.canUndo) {
                         TextButton(onClick = onUndoMaxSpeed) { Text("Undo") }
                     }
                 }

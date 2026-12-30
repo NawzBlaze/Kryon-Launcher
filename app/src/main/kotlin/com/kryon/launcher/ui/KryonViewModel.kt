@@ -5485,6 +5485,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The profile settings from before the last "max speed" tap, while it can be undone. */
     private var maxSpeedUndo: Pair<Int, Int>? = null
+    private var presetUndoLabel: String = "Max speed mode"
 
     private val _maxSpeedUndoAvailable = MutableStateFlow(false)
     val maxSpeedUndoAvailable: StateFlow<Boolean> = _maxSpeedUndoAvailable.asStateFlow()
@@ -5524,6 +5525,41 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * device actually holds is measured, not asserted. Everything else about the profile
      * (heap, renderer, GUI scale, mods) is left untouched.
      */
+    /**
+     * Sharp mode: the CPU-bound trade (see SpeedPreset.sharp) — more pixels,
+     * fewer chunks. Shares the max-speed undo slot: one preset at a time is
+     * undoable per session, and the banner says which one ran.
+     */
+    fun applySharpPreset() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val values = SpeedPreset.sharp(current.settings.resolutionScalePercent)
+                maxSpeedUndo = current.settings.resolutionScalePercent to current.settings.renderDistance
+                presetUndoLabel = "Sharp mode"
+                _maxSpeedUndoAvailable.value = true
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        resolutionScalePercent = values.scalePercent,
+                        renderDistance = values.renderDistance
+                    ).sanitized()
+                )
+                app.instanceManager.saveInstance(updated)
+                applyInstanceOptions(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = "Sharp mode: ${values.scalePercent}% scale and " +
+                            "${values.renderDistance} chunks — more resolution, less view " +
+                            "distance (the CPU-bound trade). Launch once and the Performance " +
+                            "check shows what this phone actually holds."
+                    )
+                }
+                _performanceCheck.value = PerformanceDiagnosis.diagnose(performanceFacts())
+            }
+        }
+    }
+
     fun applyMaxSpeedPreset() {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -5532,6 +5568,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // Remember what the player had, so the tap is reversible for this session —
                 // a preset that changes three settings with no way back is a trap.
                 maxSpeedUndo = current.settings.resolutionScalePercent to current.settings.renderDistance
+                presetUndoLabel = "Max speed mode"
                 _maxSpeedUndoAvailable.value = true
                 val updated = current.copy(
                     settings = current.settings.copy(
@@ -5577,7 +5614,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         instances = app.instanceManager.listInstances(),
-                        statusBanner = "Max speed mode undone — back to ${previous.first}% scale " +
+                        statusBanner = "$presetUndoLabel undone — back to ${previous.first}% scale " +
                             "and ${previous.second} chunks."
                     )
                 }

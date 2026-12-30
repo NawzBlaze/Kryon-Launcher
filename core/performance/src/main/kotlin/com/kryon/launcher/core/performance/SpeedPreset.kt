@@ -59,6 +59,42 @@ object SpeedPreset {
         return scalePercent <= target.scalePercent && renderDistance <= target.renderDistance
     }
 
+    /** Sharp preset: render distance for the CPU-bound trade. */
+    const val SHARP_RENDER_DISTANCE = 3
+
+    /** Sharp never offers a scale below this — the point is pixels UP. */
+    const val SHARP_MIN_SCALE = 55
+
+    /** ...and never above this — past here fill-rate becomes the wall again. */
+    const val SHARP_MAX_SCALE = 70
+
+    /**
+     * The "sharp" trade for CPU-bound phones (1.3.21): the opposite lever
+     * from [maxSpeed]. Where the CPU is the wall (chunk meshing through a GL
+     * translator), pixels are comparatively cheap and chunks are expensive —
+     * so the preset *raises* render scale for a sharper image and pays for
+     * it with render distance 3. A scale already at or above
+     * [SHARP_MAX_SCALE] is kept as-is: lowering the player's own scale is
+     * never this preset's job, and the ladder (BottleneckClassifier) makes
+     * the same trade automatically once it has measured evidence.
+     */
+    fun sharp(currentScalePercent: Int): Values {
+        val target = if (currentScalePercent >= SHARP_MAX_SCALE) {
+            currentScalePercent
+        } else {
+            (currentScalePercent + 15).coerceAtLeast(SHARP_MIN_SCALE)
+                .coerceAtMost(SHARP_MAX_SCALE)
+        }
+        return Values(
+            scalePercent = target.coerceIn(MIN_SCALE, 100),
+            renderDistance = SHARP_RENDER_DISTANCE
+        )
+    }
+
+    /** Whether a profile already has the sharp trade (scale up, distance down). */
+    fun isAlreadySharp(scalePercent: Int, renderDistance: Int): Boolean =
+        scalePercent >= SHARP_MIN_SCALE && renderDistance <= SHARP_RENDER_DISTANCE
+
     // The launcher-wide scale floor (1.3.18 unified it at 30: storage clamp,
     // slider, GUI plan, ladder). This private floor sat at 35 and silently
     // clamped both preset constants back to 35% — docs said 30%, the preset
