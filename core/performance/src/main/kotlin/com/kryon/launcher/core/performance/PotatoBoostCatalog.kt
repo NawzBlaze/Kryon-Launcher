@@ -56,6 +56,20 @@ object PotatoBoostCatalog {
             supportedLoaders = setOf(ModLoader.FABRIC),
             minMcVersion = "1.16"
         ),
+        // RenderScale: renders the 3D view into a scaled internal target and
+        // blits it to the full surface, so GUI/inventory stay native-sharp.
+        // Kryon only writes its config when the profile's internal scaling
+        // setting is on; at the mod's own default scale (1.0) it is inert,
+        // which is what makes catalog auto-install safe for profiles that
+        // never enable the setting. Schema verified upstream
+        // (markuslool/SuperRenderScale, config/renderscale.json5).
+        PotatoBoostMod(
+            modrinthSlug = "renderscale",
+            displayName = "Render Scale",
+            summary = "Scales the 3D view only; menus and inventory stay sharp (activates via Kryon internal scaling)",
+            supportedLoaders = setOf(ModLoader.FABRIC),
+            minMcVersion = "1.20.1"
+        ),
         // Dynamic FPS removed (field report: "starting stuck at ~17 FPS, only
         // settles later"): its unfocused/background cap (~20 FPS) can misfire
         // under our Compose-over-GLSurfaceView window setup, and a battery
@@ -187,6 +201,7 @@ object PotatoBoostCatalog {
             names.any { "enhancedblockentities" in it || "enhanced-block-entities" in it }
         "memoryleakfix" ->
             names.any { "memoryleakfix" in it || "memory-leak-fix" in it }
+        "renderscale" -> names.any { "renderscale" in it }
         else -> names.any { slug in it }
     }
 }

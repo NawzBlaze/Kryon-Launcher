@@ -22,7 +22,7 @@ object PotatoOptimizer {
      * no performance mods for it".
      */
     private val VERSION_LADDER = listOf(
-        "1.21.1", "1.20.4", "1.19.4", "1.18.2", "1.16.5"
+        "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5"
     )
 
     /**
@@ -81,7 +81,13 @@ object PotatoOptimizer {
      * weakest Mali-G5x tokens. Deliberately conservative: mid/strong chips
      * (SM6150+, Dimensity MT68xx/69xx, Helio G9x) must keep their Balanced plan.
      */
-    internal fun isEntryLevelSoc(hint: String): Boolean {
+    /**
+     * True for entry-level SoC hints (T606/SM6115 class). Public (not
+     * internal) because the :app launch path needs the same predicate for
+     * Sodium builder-thread sizing — one definition of "entry silicon"
+     * across the repo, never two token lists drifting apart.
+     */
+    fun isEntryLevelSoc(hint: String): Boolean {
         if (hint.isBlank()) return false
         val h = hint.lowercase()
         return ENTRY_SOC_TOKENS.any { it in h }
@@ -123,10 +129,21 @@ object PotatoOptimizer {
      * died before the title screen. If nothing in the ladder fits, the lightest
      * supported build is returned and the memory verdict explains the rest.
      */
-    internal fun suggestVersionFor(tier: PerformanceTier, heapMb: Int): String {
-        val preferred = when (tier) {
-            PerformanceTier.POTATO, PerformanceTier.LOW -> "1.21.1"
-            PerformanceTier.BALANCED, PerformanceTier.HIGH -> "1.21.4"
+    internal fun suggestVersionFor(
+        tier: PerformanceTier,
+        heapMb: Int,
+        entryLevelSoc: Boolean = false
+    ): String {
+        // Entry silicon (T606 class) is CPU-bound, not heap-bound: 1.20.1's
+        // mature Sodium stack and lighter meshing hold a steadier frame at
+        // larger render distances there than 1.21.1 does, so entry-tier
+        // plans start one step older. Suggestion only — the player can pick
+        // any version from the list, and the heap-fit walk below still
+        // applies, so this can never suggest an unlaunchable build.
+        val preferred = when {
+            entryLevelSoc && (tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW) -> "1.20.1"
+            tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW -> "1.21.1"
+            else -> "1.21.4"
         }
         if (fitsWithinHeap(preferred, heapMb)) return preferred
         val preferredVersion = MinecraftVersion.parseOrNull(preferred)
@@ -320,7 +337,10 @@ object PotatoOptimizer {
         // heap in this very plan, so Play starts something that can actually boot.
         // The render distance, scale and heap still do the performance work, and
         // the player can pick any version from the list.
-        val suggestedMc = suggestVersionFor(tier, finalHeapMb)
+        val suggestedMc = suggestVersionFor(
+            tier, finalHeapMb,
+            entryLevelSoc = isEntryLevelSoc(device.gpuRendererName)
+        )
 
         val jvmArgs = buildJvmArgs(
             heapMb = finalHeapMb,

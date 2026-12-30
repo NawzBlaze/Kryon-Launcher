@@ -445,3 +445,65 @@ stale release PR was closed as superseded; its notes file was reused
 verbatim as the base of the consolidated notes, with HUD/Sharp
 sections added. English remains the default; Hinglish stays a planned
 Settings opt-in, never automatic (standing decision 2026-12-30).
+
+## 19. Internal scaling, entry-SoC Sodium threads, sustained mode (2026-12-30)
+
+An external AI handoff (V2031-class performance work) was verified claim
+by claim against this tree before any of it was implemented. Most of it
+checked out; two corrections are recorded below. Implemented here:
+Tasks 1, 2, 3 and 6 of that handoff. Task 0 (on-device baseline) cannot
+be done from CI — the protocol is at the end of this section and the
+numbers are still owed by the device. Task 4 (renderer pack refresh) is
+deliberately untouched: the pin only moves on Kryon's own A/B. Task 5
+(seeding configs for C2ME/EntityCulling/etc.) is deferred to its own
+follow-up, one mod per change, each schema verified upstream first.
+Nothing in this section is measured; no FPS number below is a claim.
+
+- **Internal (mod-side) scaling (Task 1).** New per-profile setting
+  `internalRenderScalePercent` (0 = off, 30..90 = on; default off).
+  `RenderScaleMobileProfile` writes the Render Scale mod's own config
+  (`config/renderscale.json5`, Cloth/Jankson — schema read from upstream
+  `markuslool/SuperRenderScale` source, never invented: `scale` float +
+  `forceLinear`, FSR keys only on >= 1.21.11 builds where upstream has
+  them). While active the launch surface plans at 100% at all three
+  `GuiScaleResolver.plan` sites, DRS is gated off, and the quality
+  ladder holds its scale steps (`QualityAutoPick.fold` gained
+  `holdScaleSteps`; render-distance steps still move). Presets
+  (Sharp/Max speed) move the internal percent while active and restore
+  it on undo. Catalog gains `renderscale` (Fabric, >= 1.20.1) — which
+  means the FPS-Boost auto-install now installs it like every other
+  catalog mod; safety rests on the mod being inert at its own default
+  scale 1.0 while Kryon's setting is off, plus a reset-to-1.0 write
+  when a shader pack forces internal scaling off for a launch.
+  Correction to the handoff: no Fabulous guard was needed —
+  `VideoDetailProfile` only ever writes graphicsMode 0/1 and re-asserts
+  it every launch, so Fabulous cannot survive into a Kryon launch.
+- **Sodium chunk-builder threads on entry silicon (Task 2).**
+  `chunkBuilderThreads(cores, entryLevelSoc)`: entry SoCs (T606 class,
+  two big cores total) cap at 2 builders; the previous 3-on-8-core
+  choice stays for non-entry chips. The launch path passes
+  `PotatoOptimizer.isEntryLevelSoc` (now public — one definition of
+  "entry silicon" repo-wide). This is the mobile packs' measured
+  value, adopted as data; the on-device A/B (sprint into ungenerated
+  terrain, Task 0 protocol) is still owed before anyone calls it a win.
+- **ADPF hints always-on + sustained-performance pref (Task 3).** Hint
+  reporting moved from the DRS loop into the always-on session
+  measurement loop, so profiles with DRS off get hints too (they got
+  none before). Session creation still targets the thread named
+  "Render thread"; if that name is absent in the :game process, the
+  comm names are now logged once instead of retrying silently forever.
+  New per-profile `sustainedPerformanceMode` (default off): requested
+  on the window before JVM launch, released on destroy, support logged
+  either way — Unisoc HALs may ignore it, and the log is the evidence.
+- **CPU-aware version suggestion (Task 6).** `suggestVersionFor` gains
+  an `entryLevelSoc` input: POTATO/LOW on entry silicon now suggests
+  1.20.1 (lighter meshing, mature Sodium) instead of 1.21.1.
+  Suggestion only, heap-fit walk unchanged, 1.20.1 added to
+  `VERSION_LADDER` so the walk can land on it.
+
+**Task 0 baseline protocol (owed by the device, unchanged):** confirm
+the V2031 variant (SoC + GL_RENDERER + RAM); cool phone, unplugged,
+same spot; delete `benchmark/latest.json`, 60 s standing + 60 s
+sprinting into new terrain; sanity-check `options.txt` keys after one
+launch; send one Performance Feedback. Every future perf change
+compares against that table at the ±5% noise band.

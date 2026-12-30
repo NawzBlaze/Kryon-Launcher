@@ -72,6 +72,7 @@ import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.performance.RendererAutoPick
 import com.kryon.launcher.core.performance.SpeedPreset
+import com.kryon.launcher.core.performance.RenderScaleMobileProfile
 import com.kryon.launcher.core.performance.SodiumMobileProfile
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.ShaderMobileTuner
@@ -1566,6 +1567,63 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Internal (mod-side) render scaling: 0 = off (surface scaling as
+     * always), 30..90 = on. Clamped into range here and again by
+     * sanitized() on save, so slider stops can fire raw. Takes effect on
+     * the next launch — the mod config is written on the launch path, and
+     * only while [internalScalingActive] holds (Fabric, mod present, no
+     * shader pack); otherwise the profile simply behaves as today.
+     */
+    fun updateInstanceInternalScaling(percent: Int) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val clamped = if (percent == 0) 0 else percent.coerceIn(30, 90)
+                val updated = current.copy(
+                    settings = current.settings.copy(
+                        internalRenderScalePercent = clamped
+                    ).sanitized()
+                )
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (clamped == 0) {
+                            "Internal scaling off: the launcher surface scales the view as before."
+                        } else {
+                            "Internal scaling $clamped%: the 3D view renders small inside a " +
+                                "full-size surface (needs the Render Scale mod; no effect with shaders)."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /** Sustained-performance request (API 31+), per profile, default off. */
+    fun updateInstanceSustainedPerformance(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val current = _uiState.value.activeInstance ?: return@withLock
+                val updated = current.copy(
+                    settings = current.settings.copy(sustainedPerformanceMode = enabled)
+                )
+                app.instanceManager.saveInstance(updated)
+                _uiState.update {
+                    it.copy(
+                        instances = app.instanceManager.listInstances(),
+                        statusBanner = if (enabled) {
+                            "Sustained performance on: steadier clocks late in a session (some chips ignore this)."
+                        } else {
+                            "Sustained performance off."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun updateInstanceGuiScale(guiScale: Int) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
@@ -1790,6 +1848,25 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             tier == PerformanceTier.LOW ||
             (totalRamMb ?: 0) in 1..4200)
 
+    /**
+     * Internal (mod-side) scaling is live for this launch when the profile
+     * asks for it, the loader is Fabric, no shader pack is active, and an
+     * enabled Render Scale jar is actually in mods/. The jar check is the
+     * filesystem ([RenderScaleMobileProfile.isEnabledIn]) — the same
+     * ground truth SodiumMobileProfile uses — because a missing mod must
+     * fall back to today's surface scaling silently, never plan a 100%
+     * surface with nothing upscaling into it. Shaders force it off: the
+     * pack brings its own AA and the mod's linear upscale fights it.
+     */
+    private fun internalScalingActive(instance: MinecraftInstance): Boolean {
+        val settings = instance.settings
+        if (settings.internalRenderScalePercent <= 0) return false
+        if (instance.modLoader != ModLoader.FABRIC) return false
+        val dir = app.instanceManager.instanceDir(instance.id)
+        if (ShaderMobileTuner.hasActiveShaderPack(dir)) return false
+        return RenderScaleMobileProfile.isEnabledIn(dir)
+    }
+
     private fun applyInstanceOptions(source: MinecraftInstance) {
         val sourceDir = app.instanceManager.instanceDir(source.id)
         val shadersActive = ShaderMobileTuner.hasActiveShaderPack(sourceDir)
@@ -1797,9 +1874,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // window into quality_ladder.txt, and video settings can only change
         // between sessions — so the level it settled on is applied to the profile
         // here, on every launch path, and the player is told what changed.
+        val internalActive = internalScalingActive(source)
         val instance = QualityAutoPick.pendingTuning(
             sourceDir,
-            source.settings.resolutionScalePercent,
+            // While internal scaling owns the pixels, the ladder's scale
+            // column tracks the internal percent (GameActivity seeds and
+            // holds it that way), so compare against it — the dormant
+            // surface percent must not trigger or receive ladder writes.
+            if (internalActive) source.settings.internalRenderScalePercent
+            else source.settings.resolutionScalePercent,
             source.settings.renderDistance
         )?.let { pending ->
             // With a shader pack on, the world budget has a ceiling that the
@@ -1813,16 +1896,42 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             val tuned = source.copy(
                 settings = source.settings.copy(
-                    resolutionScalePercent = pending.scalePercent,
+                    // Held while internal scaling is active: the ladder
+                    // spends its steps on render distance only (see
+                    // QualityAutoPick.fold's holdScaleSteps).
+                    resolutionScalePercent = if (internalActive) {
+                        source.settings.resolutionScalePercent
+                    } else {
+                        pending.scalePercent
+                    },
                     renderDistance = ladderRd
                 )
             )
+            if (internalActive) {
+                // Re-seed the ladder's scale column to the internal
+                // percent: a state written before this mode existed was
+                // seeded from the surface percent and would otherwise
+                // mismatch on every launch (banner spam, no convergence).
+                QualityAutoPick.writeState(
+                    sourceDir,
+                    pending.copy(
+                        scalePercent = source.settings.internalRenderScalePercent,
+                        renderDistance = ladderRd
+                    )
+                )
+            }
             runCatching { app.instanceManager.saveInstance(tuned) }
             _uiState.update {
                 it.copy(
                     instances = app.instanceManager.listInstances(),
-                    statusBanner = "Auto quality: ${pending.scalePercent}% scale and " +
-                        "${pending.renderDistance} chunks after measuring this phone once."
+                    statusBanner = if (internalActive) {
+                        "Auto quality: render distance now ${pending.renderDistance} chunks " +
+                            "(internal scaling holds resolution at " +
+                            "${source.settings.internalRenderScalePercent}%)."
+                    } else {
+                        "Auto quality: ${pending.scalePercent}% scale and " +
+                            "${pending.renderDistance} chunks after measuring this phone once."
+                    }
                 )
             }
             tuned
@@ -1865,7 +1974,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val guiPlan = GuiScaleResolver.plan(
                 metrics.widthPixels,
                 metrics.heightPixels,
-                settings.resolutionScalePercent,
+                // Internal scaling: the surface is the full panel and the
+                // mod renders the world inside it, so the GUI resolves at
+                // 100% instead of at the profile percent.
+                if (internalActive) 100 else settings.resolutionScalePercent,
                 scale,
                 preferCompact = preferCompactInterface(settings),
                 neverRaiseForInterface = interfaceNeverRaise(
@@ -3263,7 +3375,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val interfaceSafeScale = GuiScaleResolver.plan(
             metrics.widthPixels,
             metrics.heightPixels,
-            settings.resolutionScalePercent,
+            if (internalScalingActive(instance)) 100 else settings.resolutionScalePercent,
             settings.guiScale,
             preferCompact = preferCompactInterface(settings),
             neverRaiseForInterface = interfaceNeverRaise(tier, device.totalRamMb),
@@ -3858,7 +3970,28 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // or the config already matches. Frame pacing is applied earlier
                 // by applyInstanceOptions().
                 runCatching {
-                    SodiumMobileProfile.apply(spec.workingDir, freshDevice.cpuCores)
+                    SodiumMobileProfile.apply(
+                        spec.workingDir,
+                        freshDevice.cpuCores,
+                        PotatoOptimizer.isEntryLevelSoc(freshDevice.gpuRendererName)
+                    )
+                }
+
+                val internalActive = internalScalingActive(active)
+                if (internalActive) {
+                    RenderScaleMobileProfile.apply(
+                        spec.workingDir,
+                        active.settings.internalRenderScalePercent,
+                        preferFsr = MinecraftVersion.isAtLeast(active.minecraftVersion, "1.21.11")
+                    )
+                } else if (active.settings.internalRenderScalePercent > 0 &&
+                    RenderScaleMobileProfile.isEnabledIn(spec.workingDir)
+                ) {
+                    // The profile asks for internal scaling but this launch
+                    // cannot honour it (shader pack active): restore the
+                    // mod to full-size so it stops scaling under the pack
+                    // instead of silently keeping last launch's fraction.
+                    RenderScaleMobileProfile.apply(spec.workingDir, 100, preferFsr = false)
                 }
 
                 val config = PendingLaunchConfig(
@@ -3868,7 +4001,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     javaMajor = matchedJre.majorVersion,
                     rendererId = spec.activeRenderer.id,
                     rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
-                    scalePercent = GuiScaleResolver.plan(
+                    scalePercent = if (internalActive) 100 else GuiScaleResolver.plan(
                         app.resources.displayMetrics.widthPixels,
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
@@ -3900,7 +4033,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // down toward the SoC floor under proven load. Strong
                     // devices keep the fixed surface (no mid-session resizes
                     // for a GUI that was never going to change size anyway).
-                    dynamicResolution = dynamicResolutionEnabled(
+                    // Internal scaling owns resolution while active: the
+                    // mod's framebuffer must not fight Kryon's surface
+                    // resizes (any dynamic scaling there is the mod's own).
+                    dynamicResolution = !internalActive && dynamicResolutionEnabled(
                         state.optimizationPlan?.tier,
                         freshDevice.totalRamMb,
                         active.settings
@@ -3908,7 +4044,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
                     // The cadence options.txt was paced to, so the surface can vote it
                     // to SurfaceFlinger instead of voting the panel rate it cannot hold.
-                    targetFpsCap = pacingFor(spec.workingDir, active.settings).cap
+                    targetFpsCap = pacingFor(spec.workingDir, active.settings).cap,
+                    internalScalingActive = internalActive,
+                    internalScalePercent = if (internalActive) active.settings.internalRenderScalePercent else 0,
+                    sustainedPerformanceMode = active.settings.sustainedPerformanceMode
                 )
                 val writeResult = writeLaunchConfigAtomically(config)
                 if (writeResult.isFailure) {
@@ -5486,6 +5625,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     /** The profile settings from before the last "max speed" tap, while it can be undone. */
     private var maxSpeedUndo: Pair<Int, Int>? = null
     private var presetUndoLabel: String = "Max speed mode"
+    /** Internal percent before the last preset tap, restored with [maxSpeedUndo]. */
+    private var presetUndoInternal: Int? = null
 
     private val _maxSpeedUndoAvailable = MutableStateFlow(false)
     val maxSpeedUndoAvailable: StateFlow<Boolean> = _maxSpeedUndoAvailable.asStateFlow()
@@ -5534,13 +5675,32 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             operationMutex.withLock {
                 val current = _uiState.value.activeInstance ?: return@withLock
-                val values = SpeedPreset.sharp(current.settings.resolutionScalePercent)
+                // While internal scaling is active the preset moves the
+                // mod's internal percent; the dormant surface percent is
+                // left exactly as the player set it.
+                val internalActive = internalScalingActive(current)
+                val currentScale = if (internalActive) {
+                    current.settings.internalRenderScalePercent
+                } else {
+                    current.settings.resolutionScalePercent
+                }
+                val values = SpeedPreset.sharp(currentScale)
                 maxSpeedUndo = current.settings.resolutionScalePercent to current.settings.renderDistance
+                presetUndoInternal = current.settings.internalRenderScalePercent
                 presetUndoLabel = "Sharp mode"
                 _maxSpeedUndoAvailable.value = true
                 val updated = current.copy(
                     settings = current.settings.copy(
-                        resolutionScalePercent = values.scalePercent,
+                        resolutionScalePercent = if (internalActive) {
+                            current.settings.resolutionScalePercent
+                        } else {
+                            values.scalePercent
+                        },
+                        internalRenderScalePercent = if (internalActive) {
+                            values.scalePercent
+                        } else {
+                            current.settings.internalRenderScalePercent
+                        },
                         renderDistance = values.renderDistance
                     ).sanitized()
                 )
@@ -5567,12 +5727,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val values = SpeedPreset.maxSpeed(_uiState.value.deviceProfile?.totalRamMb ?: 0)
                 // Remember what the player had, so the tap is reversible for this session —
                 // a preset that changes three settings with no way back is a trap.
+                // While internal scaling is active, the scale half of the
+                // preset moves the mod's percent instead (30% internal is
+                // the same picture as 30% surface, GUI still sharp).
+                val internalActive = internalScalingActive(current)
                 maxSpeedUndo = current.settings.resolutionScalePercent to current.settings.renderDistance
+                presetUndoInternal = current.settings.internalRenderScalePercent
                 presetUndoLabel = "Max speed mode"
                 _maxSpeedUndoAvailable.value = true
                 val updated = current.copy(
                     settings = current.settings.copy(
-                        resolutionScalePercent = values.scalePercent,
+                        resolutionScalePercent = if (internalActive) {
+                            current.settings.resolutionScalePercent
+                        } else {
+                            values.scalePercent
+                        },
+                        internalRenderScalePercent = if (internalActive) {
+                            values.scalePercent
+                        } else {
+                            current.settings.internalRenderScalePercent
+                        },
                         renderDistance = values.renderDistance
                     ).sanitized()
                 )
@@ -5606,9 +5780,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val updated = current.copy(
                     settings = current.settings.copy(
                         resolutionScalePercent = previous.first,
+                        internalRenderScalePercent = presetUndoInternal
+                            ?: current.settings.internalRenderScalePercent,
                         renderDistance = previous.second
                     ).sanitized()
                 )
+                presetUndoInternal = null
                 app.instanceManager.saveInstance(updated)
                 applyInstanceOptions(updated)
                 _uiState.update {

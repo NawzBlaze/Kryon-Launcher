@@ -108,7 +108,23 @@ data class InstanceSettings(
      * restored backup) would otherwise leave the profile on Fancy with full mipmaps while it
      * still reported a reduced scale: reduced pixels at full per-frame cost.
      */
-    val graphicsQuality: String = "auto"
+    val graphicsQuality: String = "auto",
+    /**
+     * Internal (mod-side) render scale percent for the Render Scale mod:
+     * 0 = off (launcher surface scaling, the historical behaviour). When
+     * 30..90 and the mod is present and enabled, the 3D view renders at
+     * this fraction inside a full-size surface while GUI stays at native
+     * panel sharpness. Written into the mod's own config at launch by
+     * RenderScaleMobileProfile; the launcher surface then plans at 100%.
+     */
+    val internalRenderScalePercent: Int = 0,
+    /**
+     * Asks the system for sustained-performance mode (API 31+): steadier
+     * clocks late in a session instead of peak-then-throttle. Off by
+     * default — some HALs ignore it entirely (the log line in GameActivity
+     * is how support is detected), and it must never be enabled on a guess.
+     */
+    val sustainedPerformanceMode: Boolean = false
 ) {
     /**
      * Kryon 1.0 wave 2 — clamp every range-bound setting to the values the
@@ -124,7 +140,9 @@ data class InstanceSettings(
         renderDistance = renderDistance.coerceIn(2, 32),
         guiScale = guiScale.coerceIn(0, 4),
         graphicsQuality = graphicsQuality.trim().lowercase()
-            .takeIf { it in GRAPHICS_QUALITY_VALUES } ?: "auto"
+            .takeIf { it in GRAPHICS_QUALITY_VALUES } ?: "auto",
+        internalRenderScalePercent = if (internalRenderScalePercent == 0) 0
+            else internalRenderScalePercent.coerceIn(30, 90)
     )
 
     companion object {

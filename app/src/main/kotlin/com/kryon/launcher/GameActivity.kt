@@ -166,7 +166,20 @@ data class PendingLaunchConfig(
      * guesses from present timestamps, mis-detects the layer's rate, and buffers
      * frames ahead of vsync ("buffer stuffing") — visible as judder at any FPS.
      */
-    val targetFpsCap: Int = 0
+    val targetFpsCap: Int = 0,
+    /**
+     * Internal (mod-side) scaling owned this launch: the surface runs at
+     * 100% ([scalePercent]) and the Render Scale mod renders the 3D view
+     * small inside it. GameActivity keeps Kryon's own resolution systems
+     * out of the mod's way while active: the quality ladder holds its
+     * scale steps (see QualityAutoPick.fold), and DRS is already gated
+     * off at the launch site.
+     */
+    val internalScalingActive: Boolean = false,
+    /** The internal percent the mod was configured with (0 when inactive). */
+    val internalScalePercent: Int = 0,
+    /** Ask the system for sustained-performance mode (API 31+); see InstanceSettings. */
+    val sustainedPerformanceMode: Boolean = false
 )
 
 class GameActivity : ComponentActivity() {
@@ -318,13 +331,18 @@ class GameActivity : ComponentActivity() {
      * tid directory under /proc/self/task with its name in the comm file, and
      * Minecraft's render thread has used the stable name "Render thread" since
      * 1.9 (fits the 15-char comm field).
-     * Created lazily once the thread exists; the DRS sampler feeds the real
-     * frame time every second so the scheduler holds boost clocks on exactly
+     * Created lazily once the thread exists; the always-on session sampler
+     * feeds the averaged frame time every second (hints must also flow
+     * with DRS off, so reporting does not live in the DRS loop) so the
+     * scheduler holds boost clocks on exactly
      * the cores running the game. No-op below API 31; any failure is silent —
      * a missing hint session must never break a launch.
      */
     @Volatile
     private var perfHintSession: android.os.PerformanceHintManager.Session? = null
+
+    /** One-shot guard for the ADPF thread-name diagnostic log line. */
+    private val perfHintMissLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** The cadence options.txt was paced to (0 = unknown); the ADPF target follows it. */
     @Volatile
@@ -378,7 +396,32 @@ class GameActivity : ComponentActivity() {
                 }
                 existing
             } else {
-                val tid = findThreadTid("Render thread") ?: return
+                val tid = findThreadTid("Render thread")
+                if (tid == null) {
+                    // One-time diagnostic: if Minecraft's render work does
+                    // not run on a thread literally named "Render thread"
+                    // in this process (Pojav-style launches have differed),
+                    // the session would retry forever in silence. Name the
+                    // threads once so the device log says what to target.
+                    // Logcat, not the console drawer: appendLog is scoped
+                    // to the composition (line ~962), this runs outside it.
+                    if (perfHintMissLogged.compareAndSet(false, true)) {
+                        runCatching {
+                            val names = File("/proc/self/task").listFiles()
+                                ?.mapNotNull { dir ->
+                                    runCatching { File(dir, "comm").readText().trim() }.getOrNull()
+                                }
+                                ?.distinct()
+                                ?.take(40)
+                                ?.joinToString(", ")
+                            android.util.Log.i(
+                                "KryonGame",
+                                "ADPF: no 'Render thread' found in :game process; threads: $names"
+                            )
+                        }
+                    }
+                    return
+                }
                 // Same string-service pattern the rest of this file uses; the
                 // Class overload resolves unreliably against these stubs; keep
                 // the as? on ONE line — getSystemService(String) is <T>-generic
@@ -406,6 +449,33 @@ class GameActivity : ComponentActivity() {
      * permission; GC threads are deliberately untouched (the G1 pause targets
      * already cover them). Re-applied after world load as a guard.
      */
+    /** True while this activity holds a sustained-performance request. */
+    @Volatile
+    private var sustainedModeApplied = false
+
+    /**
+     * Request/release Android's sustained-performance mode (API 31+):
+     * the HAL trades peak clocks for sustainable ones — Android's own
+     * canonical example is "45 steady instead of 60-then-30". The setter
+     * is the only API surface (there is no support query in the SDK 35
+     * stubs; devices whose HAL ignores the request simply never change
+     * clocks), so every request is logged to logcat as the evidence the
+     * pref reached the window. Never enabled by default and never
+     * throws — a hint must never break a launch.
+     */
+    private fun applySustainedPerformanceMode(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < 31) return
+        runCatching {
+            android.util.Log.i(
+                "KryonGame",
+                "Sustained performance mode: requesting=${if (enabled) "on" else "off"} " +
+                    "(HAL may ignore this request)"
+            )
+            window.setSustainedPerformanceMode(enabled)
+            sustainedModeApplied = enabled
+        }
+    }
+
     private fun boostMainThreadPriority() {
         runCatching {
             Process.setThreadPriority(Process.myTid(), Process.THREAD_PRIORITY_URGENT_DISPLAY)
@@ -585,6 +655,13 @@ class GameActivity : ComponentActivity() {
         }
         relaunchOnExit = config.relaunchLauncherOnExit
         pacedFpsCap = config.targetFpsCap
+        // Sustained-performance mode must be requested before the JVM (and
+        // its sustained load) starts; the support answer is logged either
+        // way so an ignoring HAL is visible in the device log. Cleared in
+        // onDestroy. No-op below API 31.
+        if (config.sustainedPerformanceMode) {
+            applySustainedPerformanceMode(true)
+        }
         if (config.libJliPath.isNotBlank()) {
             saveLaunchCheckpoint(config, "GameActivity opened; preparing Minecraft runtime")
         }
@@ -1246,8 +1323,19 @@ class GameActivity : ComponentActivity() {
                             .firstOrNull { it.startsWith("renderDistance:") }
                             ?.substringAfter(':')?.trim()?.toIntOrNull()
                     }.getOrNull() ?: 6
+                    // While internal scaling owns the pixels, the ladder
+                    // seeds and holds its scale column at the internal
+                    // percent (the surface is pinned at 100 and never
+                    // changes, so surface-scale evidence would be fiction).
+                    val ladderSeedScale = if (config.internalScalingActive &&
+                        config.internalScalePercent > 0
+                    ) {
+                        config.internalScalePercent
+                    } else {
+                        config.scalePercent
+                    }
                     val previous = QualityAutoPick.readState(ladderDir)
-                        ?: QualityAutoPick.State.of(config.scalePercent, currentRd)
+                        ?: QualityAutoPick.State.of(ladderSeedScale, currentRd)
                     val result = QualityAutoPick.fold(
                         previous,
                         avg.toInt(),
@@ -1255,12 +1343,18 @@ class GameActivity : ComponentActivity() {
                         // 1% low from the same samples: a window whose average
                         // passes but whose worst seconds collapse still earns
                         // a slow strike (see QualityAutoPick.fold).
-                        BenchmarkStats.p1Low(recorder.samples)
+                        BenchmarkStats.p1Low(recorder.samples),
+                        holdScaleSteps = config.internalScalingActive
                     )
                     QualityAutoPick.writeState(ladderDir, result.state)
                     appendLog(
                         "Quality ladder: " +
-                            QualityAutoPick.describe(result, avg.toInt(), sessionPanelHz)
+                            QualityAutoPick.describe(result, avg.toInt(), sessionPanelHz) +
+                            if (config.internalScalingActive) {
+                                " (Scale steps held: internal scaling owns resolution.)"
+                            } else {
+                                ""
+                            }
                     )
                     result
                 }.getOrNull()
@@ -1525,6 +1619,13 @@ class GameActivity : ComponentActivity() {
                         if (fps <= 1 || !isGrabbed) continue
                         val idleMs = android.os.SystemClock.elapsedRealtime() - lastInputAtMs
                         if (idleMs > 45_000L) continue
+                        // P6b ADPF hint: feed the scheduler from the always-on
+                        // measurement loop so hints flow whether or not DRS
+                        // is running (profiles with DRS off previously got
+                        // no hint session at all). Averaged 1 s frame time —
+                        // coarse, but honest; per-frame reporting would need
+                        // a callback on the render thread itself.
+                        reportFrameToScheduler(1000.0 / fps)
                         samples += fps
                         // Refresh the record every 30 s so a session that ends abruptly
                         // (LMK, force stop) still leaves a usable measurement.
@@ -1674,10 +1775,8 @@ class GameActivity : ComponentActivity() {
                         val isStall = fps < 4
                         if (!isStall) stallTicks = 0 else stallTicks++
                         val frameTimeMs = 1000.0 / fps
-                        // P6b: hand the real frame time to the scheduler hint
-                        // session (API 31+, lazily created once the render
-                        // thread is up); retries itself every second.
-                        reportFrameToScheduler(frameTimeMs)
+                        // (ADPF hint reporting lives in the always-on session
+                        // loop: hints must flow with DRS off too.)
                         // Only gameplay says anything about load. Minecraft caps its
                         // menus at 60 FPS and 26.x drops to 30 after a minute without
                         // input; the first seconds in a world are terrain generation.
@@ -2405,6 +2504,9 @@ class GameActivity : ComponentActivity() {
         releaseAllInputsAction?.invoke()
         setBackgroundAudioMuted(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (sustainedModeApplied) {
+            applySustainedPerformanceMode(false)
+        }
         ZLNativeInvoker.sExitListener = null
         ZLNativeInvoker.sClipboardHandler = null
         ZLNativeInvoker.sLinkHandler = null

@@ -337,4 +337,44 @@ class QualityAutoPickTest {
         assertTrue(QualityAutoPick.writeState(dir, state))
         assertEquals(state, QualityAutoPick.readState(dir))
     }
+
+    @Test
+    fun `internal-scaling hold keeps scale on a step-up but still raises distance`() {
+        // The mod owns the pixels; the ladder may still spend headroom on
+        // render distance (the CPU lever), just never on scale.
+        val start = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
+        val result = QualityAutoPick.fold(start, averageFps = 58, panelHz = 60, holdScaleSteps = true)
+        assertEquals(QualityAutoPick.Action.STEP_UP, result.action)
+        assertEquals(55, result.state.scalePercent)
+        assertEquals(7, result.state.renderDistance)
+    }
+
+    @Test
+    fun `internal-scaling hold spends a step-down on render distance only`() {
+        val start = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
+        val strike = QualityAutoPick.fold(start, averageFps = 30, panelHz = 60, holdScaleSteps = true)
+        val cut = QualityAutoPick.fold(strike.state, averageFps = 30, panelHz = 60, holdScaleSteps = true)
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, cut.action)
+        assertEquals(55, cut.state.scalePercent)
+        assertEquals(5, cut.state.renderDistance)
+    }
+
+    @Test
+    fun `internal-scaling hold with cpu evidence and headroom moves nothing`() {
+        // Proven CPU-bound (same recipe as the CPU-spend tests): scale
+        // held by the internal hold, distance raises refused by the
+        // verdict — a headroom window correctly folds to HOLD.
+        val start = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
+        val strike = QualityAutoPick.fold(start, averageFps = 30, panelHz = 60)
+        val firstCut = QualityAutoPick.fold(strike.state, averageFps = 31, panelHz = 60)
+        val proven = QualityAutoPick.fold(firstCut.state, averageFps = 31, panelHz = 60)
+        assertEquals(BottleneckClassifier.Bottleneck.CPU_SIM, proven.bottleneck)
+
+        val held = QualityAutoPick.fold(
+            proven.state, averageFps = 58, panelHz = 60, holdScaleSteps = true
+        )
+        assertEquals(QualityAutoPick.Action.HOLD, held.action)
+        assertEquals(proven.state.scalePercent, held.state.scalePercent)
+        assertEquals(proven.state.renderDistance, held.state.renderDistance)
+    }
 }

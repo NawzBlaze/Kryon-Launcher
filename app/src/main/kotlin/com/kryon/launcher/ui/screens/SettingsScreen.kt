@@ -104,6 +104,8 @@ fun SettingsScreen(
     onUpdateRenderer: (RendererBackend, Int, Int) -> Unit,
     onSelectRenderer: (RendererBackend) -> Unit = {},
     onUpdateSfpew: (Boolean) -> Unit = {},
+    onUpdateInternalScaling: (Int) -> Unit = {},
+    onUpdateSustainedPerformance: (Boolean) -> Unit = {},
     onUpdateGuiScale: (Int) -> Unit,
     onSetCompactInterface: (Boolean) -> Unit = {},
     onUpdateRenderDistance: (Int) -> Unit,
@@ -1224,6 +1226,75 @@ fun SettingsScreen(
                                 onCheckedChange = onUpdateSfpew
                             )
                         }
+
+                        // Internal (mod-side) scaling: the 3D view renders
+                        // small inside a full-size surface; menus stay sharp.
+                        val internalPercent = activeInstance?.settings?.internalRenderScalePercent ?: 0
+                        val internalOn = internalPercent > 0
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Internal scaling (sharp menus)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Renders the 3D view at a smaller internal size and upscales it, so inventory and menus stay native-sharp. Needs the Render Scale mod (installed with FPS Boost); turns itself off with shader packs.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = internalOn,
+                                enabled = activeInstance != null,
+                                onCheckedChange = { on ->
+                                    // 55% is the CPU-bound starting point for
+                                    // weak phones (pixels cheap, chunks dear).
+                                    onUpdateInternalScaling(if (on) 55 else 0)
+                                }
+                            )
+                        }
+                        if (internalOn) {
+                            var internalScale by remember(activeInstance?.id, internalPercent) {
+                                mutableFloatStateOf(internalPercent.toFloat())
+                            }
+                            Text(
+                                text = "Internal scale: ${internalScale.roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            Slider(
+                                value = internalScale,
+                                onValueChange = { internalScale = it },
+                                onValueChangeFinished = {
+                                    onUpdateInternalScaling(internalScale.roundToInt())
+                                },
+                                valueRange = 30f..90f,
+                                steps = 11,
+                                enabled = activeInstance != null
+                            )
+                        }
+
+                        // Sustained performance mode: steadier late-session clocks.
+                        val sustainedOn = activeInstance?.settings?.sustainedPerformanceMode ?: false
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Sustained performance mode", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Asks the system for steadier clocks late in a session instead of peak-then-throttle (Android 12+). Some chips ignore it. Off by default.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = sustainedOn,
+                                enabled = activeInstance != null,
+                                onCheckedChange = onUpdateSustainedPerformance
+                            )
+                        }
                     }
                 }
             }
@@ -1244,8 +1315,15 @@ fun SettingsScreen(
             LaunchedEffect(state.selectedInstanceId) { onRefreshPerformanceFeedback() }
             val preset = SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0)
             val lowTier = state.optimizationPlan?.tier?.name in setOf("POTATO", "LOW")
-            val stillHeavy = (activeInstance?.settings?.resolutionScalePercent ?: 100) > preset.scalePercent
-            val currentScale = activeInstance?.settings?.resolutionScalePercent ?: 100
+            // Presets move whichever scale currently owns the pixels:
+            // the internal percent while internal scaling is on (the
+            // ViewModel re-checks mod presence before writing), else the
+            // surface percent.
+            val effectiveScale = (activeInstance?.settings?.internalRenderScalePercent ?: 0)
+                .takeIf { it > 0 }
+                ?: (activeInstance?.settings?.resolutionScalePercent ?: 100)
+            val stillHeavy = effectiveScale > preset.scalePercent
+            val currentScale = effectiveScale
             val currentRd = activeInstance?.settings?.renderDistance ?: 6
             val sharpValues = SpeedPreset.sharp(currentScale)
             val offerSharp = lowTier && activeInstance != null &&

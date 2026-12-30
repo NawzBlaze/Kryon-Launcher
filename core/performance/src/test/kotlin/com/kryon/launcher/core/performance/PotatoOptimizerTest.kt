@@ -95,6 +95,20 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `entry-level silicon is suggested the lighter 1_20_1 build`() {
+        // CPU-bound class: 1.20.1's mature stack holds steadier frames at
+        // larger render distances than 1.21.1 on the same silicon. This is
+        // a suggestion only; the player can still pick any version.
+        assertEquals("1.20.1", PotatoOptimizer.suggestVersionFor(PerformanceTier.POTATO, 1400, entryLevelSoc = true))
+        assertEquals("1.20.1", PotatoOptimizer.suggestVersionFor(PerformanceTier.LOW, 1400, entryLevelSoc = true))
+        // Higher tiers keep their modern suggestion even with an entry hint.
+        assertEquals("1.21.4", PotatoOptimizer.suggestVersionFor(PerformanceTier.BALANCED, 2560, entryLevelSoc = true))
+        // Heap fit still gates the suggestion: too small for 1.20.1 walks
+        // the ladder exactly as before.
+        assertEquals("1.18.2", PotatoOptimizer.suggestVersionFor(PerformanceTier.POTATO, 512, entryLevelSoc = true))
+    }
+
+    @Test
     fun `2GB device selects Potato Mode, uncapped 260 FPS ceiling, tiny-G1, full tiered JIT, and live-RAM heap budget`() {
         val potatoPhone = DeviceProfile(
             deviceName = "Redmi 9A",

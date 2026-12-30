@@ -100,4 +100,23 @@ class SodiumMobileProfileTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `entry-level silicon caps sodium builders at two threads`() {
+        // T606 class: two big cores in total. Three builders plus the
+        // render thread and the integrated-server tick oversubscribe
+        // them; every mobile pack ships 2 for exactly this silicon.
+        assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(8, entryLevelSoc = true))
+        assertEquals(2, SodiumMobileProfile.chunkBuilderThreads(4, entryLevelSoc = true))
+        // Non-entry 8-core phones keep the previous balance.
+        assertEquals(3, SodiumMobileProfile.chunkBuilderThreads(8, entryLevelSoc = false))
+        // The merge path carries the same cap into the written config.
+        val merged = SodiumMobileProfile.merge(
+            "{ \"performance\": { \"chunk_builder_threads\": 8 } }",
+            cpuCores = 8,
+            entryLevelSoc = true
+        )
+        assertNotNull(merged)
+        assertTrue(merged!!.contains("\"chunk_builder_threads\": 2"))
+    }
 }
