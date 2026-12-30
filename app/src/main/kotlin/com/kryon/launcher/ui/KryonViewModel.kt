@@ -2760,10 +2760,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             return@withLock
                         }
                         // Reload in case validateSession refreshed the Microsoft token on disk.
-                        activeAccount = app.accountRepository.loadAccounts()
-                            .find { it.id == activeAccount.id }
+                        val refreshedAccounts = app.accountRepository.loadAccounts()
+                        activeAccount = refreshedAccounts.find { it.id == activeAccount.id }
                             ?: activeAccount
-                        _uiState.update { it.copy(accounts = app.accountRepository.loadAccounts()) }
+                        _uiState.update { it.copy(accounts = refreshedAccounts) }
                     }
 
                     val vanillaResult = app.mojangInstaller.installVanilla(instance.minecraftVersion) { prog ->
@@ -4321,9 +4321,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // Disk + Keystore writes: never on the main thread (ANR risk on 2 GB devices).
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val account = app.accountRepository.addOfflineAccount(username)
+            val accounts = app.accountRepository.loadAccounts()
             _uiState.update {
                 it.copy(
-                    accounts = app.accountRepository.loadAccounts(),
+                    accounts = accounts,
                     statusBanner = "Offline profile '${account.username}' ready."
                 )
             }
@@ -4365,6 +4366,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val authResult = app.accountRepository.completeMicrosoftDeviceCode(deviceCode) {
                 microsoftLoginJob?.isActive != true
             }
+            val refreshedAccounts = if (authResult.isSuccess) app.accountRepository.loadAccounts() else null
             _uiState.update { state ->
                 authResult.fold(
                     onSuccess = { acc ->
@@ -4373,7 +4375,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             isWaitingForMicrosoftLogin = false,
                             microsoftDeviceCode = null,
                             microsoftVerificationUrl = null,
-                            accounts = app.accountRepository.loadAccounts(),
+                            accounts = refreshedAccounts ?: state.accounts,
                             statusBanner = "Signed into Microsoft as ${acc.username}!"
                         )
                     },
@@ -4414,12 +4416,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 login = login,
                 password = password
             )
+            val refreshedAccounts = if (result.isSuccess) app.accountRepository.loadAccounts() else null
             _uiState.update { state ->
                 result.fold(
                     onSuccess = { acc ->
                         state.copy(
                             isBusyAuthOrSkin = false,
-                            accounts = app.accountRepository.loadAccounts(),
+                            accounts = refreshedAccounts ?: state.accounts,
                             statusBanner = "Signed into Ely.by as ${acc.username}"
                         )
                     },
@@ -4447,14 +4450,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectAccount(accountId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            _uiState.update { it.copy(accounts = app.accountRepository.selectAccount(accountId)) }
+            val accounts = app.accountRepository.selectAccount(accountId)
+            _uiState.update { it.copy(accounts = accounts) }
             maybeAutoFetchActiveAccountSkin()
         }
     }
 
     fun removeAccount(accountId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            _uiState.update { it.copy(accounts = app.accountRepository.removeAccount(accountId)) }
+            val accounts = app.accountRepository.removeAccount(accountId)
+            _uiState.update { it.copy(accounts = accounts) }
         }
     }
 
@@ -4462,12 +4467,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchOnlineSkin(username, model)
+            val refreshedSkins = if (res.isSuccess) app.skinRepository.loadSkins() else null
             _uiState.update { state ->
                 res.fold(
                     onSuccess = { profile ->
                         state.copy(
                             isBusyAuthOrSkin = false,
-                            skins = app.skinRepository.loadSkins(),
+                            skins = refreshedSkins ?: state.skins,
                             statusBanner = "Applied skin '${profile.name}'!"
                         )
                     },
@@ -4486,12 +4492,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             _uiState.update { it.copy(isBusyAuthOrSkin = true) }
             val res = app.skinRepository.fetchFromElyBy(username)
+            val refreshedSkins = if (res.isSuccess) app.skinRepository.loadSkins() else null
             _uiState.update { state ->
                 res.fold(
                     onSuccess = { profile ->
                         state.copy(
                             isBusyAuthOrSkin = false,
-                            skins = app.skinRepository.loadSkins(),
+                            skins = refreshedSkins ?: state.skins,
                             statusBanner = "Fetched Ely.by skin for ${profile.elyByUsername}"
                         )
                     },
@@ -4529,11 +4536,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun importLocalSkin(name: String, pngBytes: ByteArray, model: SkinModel) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val res = app.skinRepository.importLocalPng(name, pngBytes, model)
+            val refreshedSkins = if (res.isSuccess) app.skinRepository.loadSkins() else null
             _uiState.update { state ->
                 res.fold(
                     onSuccess = { profile ->
                         state.copy(
-                            skins = app.skinRepository.loadSkins(),
+                            skins = refreshedSkins ?: state.skins,
                             statusBanner = "Imported skin '${profile.name}'"
                         )
                     },
@@ -4547,13 +4555,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setActiveSkin(skinId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            _uiState.update { it.copy(skins = app.skinRepository.setActiveSkin(skinId)) }
+            val skins = app.skinRepository.setActiveSkin(skinId)
+            _uiState.update { it.copy(skins = skins) }
         }
     }
 
     fun deleteSkin(skinId: String) {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            _uiState.update { it.copy(skins = app.skinRepository.deleteSkin(skinId)) }
+            val skins = app.skinRepository.deleteSkin(skinId)
+            _uiState.update { it.copy(skins = skins) }
         }
     }
 

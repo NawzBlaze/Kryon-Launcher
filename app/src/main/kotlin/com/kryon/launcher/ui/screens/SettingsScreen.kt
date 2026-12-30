@@ -198,6 +198,10 @@ fun SettingsScreen(
     var heapMb by remember(activeInstance?.id, activeInstance?.settings?.maxMemoryMb) {
         mutableFloatStateOf((activeInstance?.settings?.maxMemoryMb ?: 1024).coerceIn(384, maxHeapCeiling).toFloat())
     }
+    // The label and save path must use the same clamped value. A 32-bit
+    // device can have a 700 MB ceiling; snapping 700 to 704 for the label
+    // while saving 700 made the UI report a setting that was not saved.
+    val savedHeapMb = snapHeapMb(heapMb).coerceIn(384, maxHeapCeiling)
     var renderDistance by remember(activeInstance?.id, activeInstance?.settings?.renderDistance) {
         mutableFloatStateOf((activeInstance?.settings?.renderDistance ?: 6).toFloat())
     }
@@ -802,7 +806,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Memory, Display & Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "Memory for Minecraft: ${snapHeapMb(heapMb)} MB",
+                        "Memory for Minecraft: $savedHeapMb MB",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
@@ -1024,9 +1028,9 @@ fun SettingsScreen(
                             "and the render scale decide the frame rate, not render distance. This " +
                             "preset keeps a 6-chunk world and a 55% render scale, and at launch Kryon " +
                             "selects the pack's lowest profile that still has shadows (Complementary " +
-                            "'Very Low' = 4-chunk shadows, reflections, no volumetrics). Expect 25-40 " +
-                            "FPS on an Adreno 618 with a mid pack and 40-55 with a light one. For 60, " +
-                            "drop to the pack's 'Potato' profile or turn shaders off.",
+                            "'Very Low' = 4-chunk shadows, reflections, no volumetrics). The pack and " +
+                            "phone decide the result; use the benchmark or Performance Feedback to compare " +
+                            "a lighter pack profile with shaders off.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1078,7 +1082,7 @@ fun SettingsScreen(
                             onUpdateRenderer(
                                 selectedRenderer,
                                 scalePercent.roundToInt(),
-                                snapHeapMb(heapMb).coerceIn(384, maxHeapCeiling)
+                                savedHeapMb
                             )
                         },
                         enabled = activeInstance != null && !state.isBusyOperation,

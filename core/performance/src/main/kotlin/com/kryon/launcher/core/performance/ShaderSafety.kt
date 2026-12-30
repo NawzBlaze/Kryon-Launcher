@@ -199,14 +199,13 @@ object ShaderSafety {
                     runs = false,
                     headline = "Not runnable on this device",
                     detail = "This pack path-traces the world. It needs hardware ray-tracing throughput that " +
-                        "entry GPUs do not have — at any setting it lands in single-digit FPS, which is why " +
-                        "Kryon will not apply it here."
+                        "entry GPUs do not have. Kryon will not apply it here; choose a shadow-map pack instead."
                 )
                 mid -> Compatibility(
                     runs = true,
                     headline = "Very heavy for this device",
-                    detail = "Path tracing on a mid-range mobile GPU: expect roughly 10-20 FPS at the lowest " +
-                        "profile with a reduced render scale. Playable as a demo, not for survival."
+                    detail = "Path tracing is very heavy on a mid-range mobile GPU. Kryon can apply the lowest " +
+                        "profile and reduced render scale, but your benchmark must decide whether it is usable."
                 )
                 else -> Compatibility(
                     runs = true,
@@ -225,8 +224,8 @@ object ShaderSafety {
                 mid -> Compatibility(
                     runs = true,
                     headline = "Heavy for this device",
-                    detail = "Voxel GI on a mid-range GPU lands around 15-25 FPS at the lowest profile. " +
-                        "Kryon keeps the shadow budget low; expect to drop render distance."
+                    detail = "Voxel GI is very heavy on a mid-range GPU. Kryon keeps the shadow budget low; " +
+                        "lower render distance if your benchmark shows stutter."
                 )
                 else -> Compatibility(
                     runs = true,
@@ -240,18 +239,18 @@ object ShaderSafety {
                     runs = true,
                     headline = "Runs at the lowest profile",
                     detail = "Kryon applies this pack's cheapest profile with a 1024px shadow map and short " +
-                        "shadow distance. Expect roughly 20-30 FPS and a cool phone."
+                        "shadow distance. Check the benchmark for stutter and thermal throttling."
                 )
                 mid -> Compatibility(
                     runs = true,
-                    headline = "Runs well",
-                    detail = "This is the pack class mobile GPUs are built for: expect roughly 40-60 FPS at " +
-                        "the tuned profile."
+                    headline = "Tuned for this device",
+                    detail = "This is the pack class mobile GPUs are built for. Kryon applies its tuned " +
+                        "low-cost profile; use the benchmark to confirm the result."
                 )
                 else -> Compatibility(
                     runs = true,
                     headline = "Runs",
-                    detail = "Plenty of headroom on this GPU; Kryon's profile is a floor, not a limit."
+                    detail = "Kryon keeps the profile conservative; your benchmark is the final check."
                 )
             }
         }
