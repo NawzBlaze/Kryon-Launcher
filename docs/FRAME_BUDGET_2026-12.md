@@ -402,3 +402,23 @@ Not done here: PerformanceDiagnosis surfacing the stored verdict (the
 ladder's own log line already explains the spend), and frame-time
 percentiles finer than the per-second samples — stated honestly in the
 benchmark JSON schema.
+
+## 16. v1.3.20 release + P0 cold-path polish (2026-12-30)
+
+Version bump 1.3.19/150 → 1.3.20/151 carrying §15 (bottleneck-aware ladder,
+1%-low strikes) plus two verified cheap wins from the deep review:
+predictive back enabled in the manifest, and the KRY-S6 crash-log scrub
+moved off the cold path (`window.decorView.post` after first frame; the
+scrub still runs every start).
+
+First release that the §13 update prompt can actually announce: installs on
+1.3.19 carry the checker, so this is the version they will be told about
+in-app — the feature's first real-world test, on the maintainer's own
+device first.
+
+Deliberately deferred, each needing its own verification pass: baseline
+profile + Macrobenchmark (emulator CI infra), R8 blanket-keep trim,
+ABI splits (asset naming must stay compatible with UpdatePolicy's
+`KryonLauncher-v<version>.apk` matcher), and the i18n ratchet — with the
+owner's locked language design: English always default, Hinglish only as
+an in-Settings opt-in, never auto-applied from the device locale.
