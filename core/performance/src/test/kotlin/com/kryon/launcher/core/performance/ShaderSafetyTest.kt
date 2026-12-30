@@ -91,23 +91,29 @@ class ShaderSafetyTest {
     fun `path-traced packs are refused on entry GPUs and only warned about on mid`() {
         val weak = ShaderSafety.verdict(ShaderSafety.RuntimeClass.PATH_TRACED, GpuClass.WEAK)
         assertFalse("an Adreno 610 cannot path-trace", weak.runs)
-        assertTrue(weak.detail.contains("single-digit"))
+        assertTrue(weak.detail.contains("hardware ray-tracing"))
 
         val mid = ShaderSafety.verdict(ShaderSafety.RuntimeClass.PATH_TRACED, GpuClass.MID)
-        assertTrue("mid-range may try, with honest numbers", mid.runs)
+        assertTrue("mid-range may try, with honest guidance", mid.runs)
         assertTrue(mid.headline.contains("Very heavy"))
     }
 
     @Test
-    fun `ordinary packs run everywhere and never claim exact fps`() {
-        GpuClass.entries.forEach { gpu ->
-            val v = ShaderSafety.verdict(ShaderSafety.RuntimeClass.DEFERRED, gpu)
-            assertTrue("a shadow-map pack must stay applicable on $gpu", v.runs)
-            // Wherever a number is mentioned it has to read as an estimate; the
-            // strong-GPU branch deliberately makes no FPS claim at all.
-            if ('F' in v.detail) assertTrue("the wording must be an estimate", v.detail.contains("roughly"))
+    fun `verdict copy never promises an unmeasured frame rate`() {
+        ShaderSafety.RuntimeClass.entries.forEach { packClass ->
+            GpuClass.entries.forEach { gpu ->
+                val verdict = ShaderSafety.verdict(packClass, gpu)
+                assertFalse(
+                    "no FPS promise for $packClass on $gpu: ${verdict.detail}",
+                    verdict.detail.contains("FPS", ignoreCase = true)
+                )
+            }
         }
-        // Voxel GI is impossible on weak hardware only.
+        // Ordinary packs remain applicable everywhere; only path tracing and
+        // voxel GI are refused on the weakest GPU class.
+        GpuClass.entries.forEach { gpu ->
+            assertTrue(ShaderSafety.verdict(ShaderSafety.RuntimeClass.DEFERRED, gpu).runs)
+        }
         assertFalse(ShaderSafety.verdict(ShaderSafety.RuntimeClass.VOXEL_GI, GpuClass.LEGACY).runs)
         assertTrue(ShaderSafety.verdict(ShaderSafety.RuntimeClass.VOXEL_GI, GpuClass.STRONG).runs)
     }

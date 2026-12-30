@@ -417,6 +417,7 @@ class AccountRepository(
         return normalized
     }
 
+    @Synchronized
     private fun upsertAndSelect(newAccount: Account) {
         val existing = loadAccounts()
             .filterNot { it.username.equals(newAccount.username, ignoreCase = true) && it.authType == newAccount.authType }

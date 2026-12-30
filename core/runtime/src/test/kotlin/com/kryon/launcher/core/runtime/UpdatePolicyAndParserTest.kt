@@ -189,6 +189,37 @@ class UpdatePolicyAndParserTest {
     }
 
     @Test
+    fun `sha256 text parser accepts only a complete hexadecimal digest`() {
+        val hash = "a".repeat(64)
+        assertEquals(hash, LatestReleaseFetcher.parseSha256("$hash  KryonLauncher-v1.3.19.apk"))
+        assertEquals(hash, LatestReleaseFetcher.parseSha256(hash.uppercase() + "\n"))
+        assertNull(LatestReleaseFetcher.parseSha256("not a checksum"))
+        assertNull(LatestReleaseFetcher.parseSha256("a".repeat(63)))
+        assertNull(LatestReleaseFetcher.parseSha256("g".repeat(64)))
+        assertNull(LatestReleaseFetcher.parseSha256(null))
+    }
+
+    @Test
+    fun `a release without its matching checksum is not installable`() {
+        val payload = """
+            {
+              "tag_name": "v1.3.19",
+              "assets": [
+                {
+                  "name": "KryonLauncher-v1.3.19.apk",
+                  "browser_download_url": "https://example.invalid/KryonLauncher-v1.3.19.apk"
+                },
+                {
+                  "name": "KryonLauncher-v1.3.18.apk.sha256",
+                  "browser_download_url": "https://example.invalid/wrong.sha256"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertNull(GithubReleaseJsonParser.parse(payload))
+    }
+
+    @Test
     fun `a release without the launcher apk offers nothing`() {
         val payload = """
             {

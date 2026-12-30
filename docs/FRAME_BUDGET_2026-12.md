@@ -560,3 +560,29 @@ measured FPS. Same day: a full UI and engineering audit pass was run
 over the launcher (screens, ViewModel hot paths, build config) —
 findings and fixes are recorded in the audit section that follows
 this release entry in the changelog of the fix PR.
+
+## 23. Update and state-safety audit fixes (2026-12-30)
+
+A focused follow-up to the UI/engineering audit, kept separate from a
+release bump:
+
+- Update offers now require the tag-matching APK and checksum assets;
+  malformed, draft/prerelease, missing-checksum and wrong-tag payloads are
+  rejected. Download verification fails closed and deletes an unverified
+  APK instead of handing it to Android's installer.
+- FileProvider authority follows `applicationId`, so the debug
+  applicationId suffix and release build do not collide.
+- Account and skin repository mutations now finish before `_uiState.update`;
+  CAS retries can no longer repeat a delete/select/write. Account upsert is
+  one synchronized read/modify/write section.
+- The heap label and save path share one clamped value, crash-report actions
+  wrap on narrow screens, and the themed-window lookup unwraps Activity
+  context correctly.
+- Shader guidance no longer presents unmeasured FPS ranges as promises;
+  ShaderSafety has a regression test for that copy contract.
+
+Validation still required: GitHub Android CI (compile + unit tests) and an
+on-device update/install smoke test. No FPS or device-performance claim is
+made by this pass. Remaining audit work includes instance reads inside
+`update` lambdas, AtomicFileWriter fallback/fsync review, bounded skin
+downloads, and GameActivity lifecycle testing.

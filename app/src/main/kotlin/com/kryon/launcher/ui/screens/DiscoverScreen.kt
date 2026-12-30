@@ -73,7 +73,7 @@ fun DiscoverScreen(
         }
     }
 
-    // Shader install on a weak tier: warn first with measured numbers, offer the
+    // Shader install on a weak tier: warn first without inventing measurements, offer the
     // one-tap switch to Balanced (the right tier for shaders), or proceed anyway.
     state.pendingShaderInstall?.let { pending ->
         val tier = state.performanceTier
@@ -85,9 +85,9 @@ fun DiscoverScreen(
             text = {
                 Text(
                     if (tier == PerformanceTier.POTATO) {
-                        "Measured on this device class: shaders run at about 4-8 FPS on Potato — unplayable, and the visuals turn muddy. Balanced is the right tier for shaders: much smoother with decent quality."
+                        "Shader packs are much heavier on Potato and can make the game unplayable. Balanced is the recommended tier: it keeps more detail without the same shader cost. Your own benchmark is the final check."
                     } else {
-                        "Shaders are heavy on the Low preset — expect low FPS and muddy visuals. Balanced is the recommended tier for shaders."
+                        "Shaders are heavy on the Low preset and can make the game stutter or look muddy. Balanced is the recommended tier; your benchmark is the final check."
                     }
                 )
             },

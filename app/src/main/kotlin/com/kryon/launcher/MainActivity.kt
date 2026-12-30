@@ -14,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
@@ -158,6 +160,7 @@ private enum class KryonTab(val labelRes: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, Icons.Default.Settings)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val context = LocalContext.current
@@ -200,7 +203,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     }
 
     SideEffect {
-        val window = (context as? Activity)?.window ?: return@SideEffect
+        // LocalContext is commonly a ContextWrapper around the Activity; use
+        // the same unwrapping as the lifecycle observer or themed status-bar
+        // icon colors silently stop being applied.
+        val window = (findLifecycleOwner(context) as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = state.themePreset.isLight
             isAppearanceLightNavigationBars = state.themePreset.isLight
@@ -590,7 +596,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextButton(onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("KryonCrashLog", report))
