@@ -368,3 +368,37 @@ only functional delta. The prompt announces releases *after* this one —
 did not exist in that build to tell them). Known issue carried over, still
 open: Minecraft 26.x libSDL3 SIGSEGV at +0xb699c; §12's richer reports are
 the instrument for pinning it, 1.21.x/GLFW remains the workaround.
+
+## 15. Bottleneck-aware ladder + 1%-low strikes (2026-12-30)
+
+Two evidence upgrades to the measured quality ladder, from the same field
+lesson as §10: on V2031-class phones the wall is CPU chunk meshing, not
+pixels — and a ladder that only knows "average FPS" keeps paying for scale
+cuts that buy nothing.
+
+- **BottleneckClassifier** (`core:performance`): compares consecutive
+  measured windows by frame-time responsiveness to pixel change
+  (ΔframeTime / Δpixels). ≈1.0 = GPU_FILL, ≈0 = CPU_SIM, between = MIXED;
+  thin, confounded, or panel-capped evidence = UNKNOWN (behave exactly as
+  before). The ladder's own steps move scale+RD together, so confounded
+  pairs are asymmetric: both-cuts-bought-nothing proves CPU_SIM; any gain
+  stays UNKNOWN rather than inventing attribution. Verdicts persist in
+  `quality_ladder.txt` (`lastMeasuredFps/Scale/Rd` + `bottleneck`), and the
+  last proven verdict carries across same-scale windows until fresh
+  evidence supersedes it.
+- **Ladder spend:** on CPU_SIM evidence a step-down holds render scale and
+  spends the step on render distance (the CPU-side lever); a step-up raises
+  scale only and holds RD. At the RD floor the normal cut resumes.
+  `describe()` tells the player which lever was spent and why.
+- **1%-low strikes:** `fold()` now takes the benchmark's `p1LowFps`
+  (GameActivity passes `BenchmarkStats.p1Low` of the same samples). A window
+  whose worst seconds fall under half the panel counts slow even when its
+  average passes — the stutter is what the player feels. Callers without
+  percentiles pass p1 == average and see no change. The benchmark JSON
+  already carried p1Low/p95/stutter/verdict (recorder/analyzer); this round
+  wires the percentile into decisions instead of only display.
+
+Not done here: PerformanceDiagnosis surfacing the stored verdict (the
+ladder's own log line already explains the spend), and frame-time
+percentiles finer than the per-second samples — stated honestly in the
+benchmark JSON schema.

@@ -217,4 +217,124 @@ class QualityAutoPickTest {
         assertFalse(state.wantsAnotherMeasurement)
         assertEquals(QualityAutoPick.MAX_MEASUREMENTS, state.measurements)
     }
+
+    @Test
+    fun `cpu-bound evidence holds scale and spends the step on render distance`() {
+        // The V2031 shape at a 60 Hz panel: 55%/6 chunks measures ~30 FPS,
+        // the ladder's normal step-down to 47%/5 buys nothing (31 FPS), and
+        // that flat answer *is* the bottleneck evidence. From then on the
+        // ladder must stop shrinking pixels and trim chunks instead.
+        val start = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
+        val strike = QualityAutoPick.fold(start, averageFps = 30, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.HOLD, strike.action)
+
+        val firstCut = QualityAutoPick.fold(strike.state, averageFps = 31, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, firstCut.action)
+        assertEquals(47, firstCut.state.scalePercent)
+        assertEquals(5, firstCut.state.renderDistance)
+
+        // Same slow FPS after the combined cut: CPU_SIM is now proven.
+        val proven = QualityAutoPick.fold(firstCut.state, averageFps = 31, panelHz = 60)
+        assertEquals(
+            BottleneckClassifier.Bottleneck.CPU_SIM, proven.bottleneck
+        )
+
+        // Next step-down: scale holds at 47%, render distance pays the step.
+        val cpuCut = QualityAutoPick.fold(proven.state, averageFps = 30, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, cpuCut.action)
+        assertEquals(47, cpuCut.state.scalePercent)
+        assertEquals(4, cpuCut.state.renderDistance)
+        assertEquals(-2, cpuCut.state.step)
+        assertEquals(
+            BottleneckClassifier.Bottleneck.CPU_SIM, cpuCut.bottleneck
+        )
+        assertTrue(
+            QualityAutoPick.describe(cpuCut, averageFps = 30, panelHz = 60)
+                .contains("CPU-bound")
+        )
+    }
+
+    @Test
+    fun `cpu-bound evidence raises only scale, never render distance`() {
+        val start = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
+        val strike = QualityAutoPick.fold(start, averageFps = 30, panelHz = 60)
+        val firstCut = QualityAutoPick.fold(strike.state, averageFps = 31, panelHz = 60)
+        val proven = QualityAutoPick.fold(firstCut.state, averageFps = 31, panelHz = 60)
+        assertEquals(BottleneckClassifier.Bottleneck.CPU_SIM, proven.bottleneck)
+
+        // Headroom returns, but on a CPU-bound phone extra chunks are extra
+        // meshing work: the raise goes to pixels only.
+        val raised = QualityAutoPick.fold(proven.state, averageFps = 58, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.STEP_UP, raised.action)
+        assertEquals(55, raised.state.scalePercent)
+        assertEquals(5, raised.state.renderDistance)
+    }
+
+    @Test
+    fun `a combined cut that works keeps the normal ladder`() {
+        // Severe miss at 63%/7 -> double step to 47%/5, and FPS answers
+        // (24 -> 44): improvement after both levers moved proves nothing
+        // about the bottleneck, so the next step-down is the normal one.
+        val start = QualityAutoPick.State.of(scalePercent = 63, renderDistance = 7)
+            .copy(step = 1)
+        val severe = QualityAutoPick.fold(start, averageFps = 24, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, severe.action)
+        assertEquals(47, severe.state.scalePercent)
+
+        val answered = QualityAutoPick.fold(severe.state, averageFps = 44, panelHz = 60)
+        assertEquals(
+            BottleneckClassifier.Bottleneck.UNKNOWN, answered.bottleneck
+        )
+        val strike = QualityAutoPick.fold(answered.state, averageFps = 43, panelHz = 60)
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, strike.action)
+        assertEquals(39, strike.state.scalePercent)
+        assertEquals(4, strike.state.renderDistance)
+    }
+
+    @Test
+    fun `a collapsed 1 percent low earns slow strikes the average cannot see`() {
+        // 55 FPS average on a 60 Hz panel is inside every band — but the
+        // worst seconds at 20 FPS are the stutter the player actually feels.
+        val start = QualityAutoPick.State.of(scalePercent = 55, renderDistance = 6)
+        val first = QualityAutoPick.fold(
+            start, averageFps = 55, panelHz = 60, p1LowFps = 20
+        )
+        assertEquals(QualityAutoPick.Action.HOLD, first.action)
+        assertEquals(1, first.state.lowStreak)
+        assertEquals(55, first.state.scalePercent)
+
+        val second = QualityAutoPick.fold(
+            first.state, averageFps = 54, panelHz = 60, p1LowFps = 22
+        )
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, second.action)
+        assertEquals(47, second.state.scalePercent)
+        assertEquals(5, second.state.renderDistance)
+
+        // The same averages with p1 == average (no percentile data) hold.
+        val calm = QualityAutoPick.fold(
+            start, averageFps = 55, panelHz = 60, p1LowFps = 55
+        )
+        assertEquals(QualityAutoPick.Action.HOLD, calm.action)
+        assertEquals(0, calm.state.lowStreak)
+    }
+
+    @Test
+    fun `measurement memory and bottleneck verdict round-trip the state file`() {
+        val dir = tempFolder.newFolder("bottleneck-state")
+        val state = QualityAutoPick.State(
+            scalePercent = 47,
+            renderDistance = 4,
+            step = -2,
+            lowStreak = 0,
+            maxStep = 2,
+            measurements = 4,
+            lastAction = "down",
+            lastMeasuredFps = 30,
+            lastMeasuredScale = 47,
+            lastMeasuredRd = 5,
+            bottleneck = "cpu_sim"
+        )
+        assertTrue(QualityAutoPick.writeState(dir, state))
+        assertEquals(state, QualityAutoPick.readState(dir))
+    }
 }
