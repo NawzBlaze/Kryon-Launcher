@@ -328,3 +328,34 @@ preserved): the exact SDL3 function at `+0xb699c`. If it repeats on the same
 offset with frames visible, the fix belongs in the SDL3 hand-off
 (`org.lwjgl.sdl.libname` / `nativeEngineDir/libSDL3.so` ->
 `sdlSetMainReady`) or the bundled libSDL3 build.
+
+## 13. In-app update prompt (2026-12-30, player-requested)
+
+When a new Kryon release is published, installs on older builds now learn
+about it from inside the app — politely, and never as a forced gate.
+
+- **Source of truth is the release itself.** `LatestReleaseFetcher`
+  (core:runtime) reads the GitHub `releases/latest` payload for
+  `NawzBlaze/Kryon-Launcher`; `GithubReleaseJsonParser` picks out the
+  `KryonLauncher-v<version>.apk` asset and its `.sha256` sibling by the
+  release workflow's own naming. No server, no extra dependency (OkHttp and
+  the existing `KryonVersion.USER_AGENT` were already in place). Every
+  failure mode (offline, rate-limited, malformed) fails soft to "no update".
+- **Decision logic is pure and unit-tested** (`UpdatePolicy`): a network
+  check at most once per 24 h (timestamp stamped only on a successful
+  fetch, so offline launches retry next time), version-tag comparison
+  against the running `VERSION_NAME`.
+- **Prompt etiquette:** one dialog at the root of the launcher, only on a
+  strictly newer release. "Later" snoozes 7 days (dialog dismiss / back
+  press counts as Later), "Skip this version" silences that exact tag
+  forever, and an install clears it. Nothing ever blocks play.
+- **Install path:** tap "Update now" downloads the APK in-app with progress
+  in the same dialog (cancellable), verifies the published SHA-256, then
+  opens the system installer through a narrowly-scoped FileProvider
+  (cache `updates/` only) with `REQUEST_INSTALL_PACKAGES`. Without
+  Android's per-app install grant, the player is sent to that one settings
+  screen and the downloaded APK is kept for the retry tap.
+- **Disk hygiene:** `cacheDir/updates` is swept on every startup check —
+  a downloaded APK is deleted once the installed build catches up with it,
+  or after 7 days uninstalled, whichever comes first. Partial `.part`
+  downloads are reaped after a day.
