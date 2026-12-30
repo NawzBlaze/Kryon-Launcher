@@ -359,3 +359,12 @@ about it from inside the app — politely, and never as a forced gate.
   a downloaded APK is deleted once the installed build catches up with it,
   or after 7 days uninstalled, whichever comes first. Partial `.part`
   downloads are reaped after a day.
+
+## 14. v1.3.19 release (2026-12-30)
+
+Version bump 1.3.18/149 → 1.3.19/150 carrying §13's update prompt as the
+only functional delta. The prompt announces releases *after* this one —
+1.3.18 installs are never told 1.3.19 exists, by construction (the checker
+did not exist in that build to tell them). Known issue carried over, still
+open: Minecraft 26.x libSDL3 SIGSEGV at +0xb699c; §12's richer reports are
+the instrument for pinning it, 1.21.x/GLFW remains the workaround.
