@@ -149,4 +149,32 @@ object PotatoBoostCatalog {
     }
 
     fun forLoader(loader: ModLoader): List<PotatoBoostMod> = forLoaderAndVersion(loader)
+
+    /**
+     * Is a jar for [slug] already sitting in [fileNames] (a mods-directory
+     * listing)? The boost self-heal used to check only for Sodium, so every
+     * mod added to this catalog after a profile's first boost (Enhanced Block
+     * Entities in 1.3.18, MemoryLeakFix after it) silently never reached
+     * existing profiles. Matching is by jar-name fragment because Modrinth
+     * file names are not the slug: `ferritecore-7.0.1-fabric.jar`,
+     * `enhancedblockentities-fabric-…jar`. A `.disabled` jar still counts as
+     * present — disabling a boost mod is a choice the self-heal respects.
+     * Pure and file-system free so the matching rules are unit-testable.
+     */
+    fun isPresentAsFile(slug: String, fileNames: Collection<String>): Boolean =
+        isPresentInNames(slug, fileNames.map { it.lowercase() })
+
+    private fun isPresentInNames(slug: String, names: List<String>): Boolean = when (slug) {
+        // `sodium-extra-….jar` must not satisfy plain Sodium (and vice versa).
+        "sodium" -> names.any {
+            "sodium" in it && "sodiumextra" !in it && "sodium-extra" !in it
+        }
+        "sodium-extra" -> names.any { "sodiumextra" in it || "sodium-extra" in it }
+        "ferrite-core" -> names.any { "ferrite" in it }
+        "enhanced-block-entities" ->
+            names.any { "enhancedblockentities" in it || "enhanced-block-entities" in it }
+        "memoryleakfix" ->
+            names.any { "memoryleakfix" in it || "memory-leak-fix" in it }
+        else -> names.any { slug in it }
+    }
 }

@@ -2794,26 +2794,40 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * and the vanilla→Fabric conversion path.
      */
     private suspend fun applyFpsBoostMods(target: MinecraftInstance, plan: OptimizationPlan): Boolean {
-        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
-        // Self-heal: the one-shot flag alone can lie (mods deleted, a half-written
-        // batch, a restored backup). Sodium is the marker mod — if it vanished
-        // entirely, reinstall even when the flag says done. A user-disabled
-        // (.disabled) Sodium still counts as present: that choice is respected.
-        val sodiumPresent = destDir.listFiles()?.any {
-            it.name.contains("sodium", ignoreCase = true)
-        } == true
-        if (target.settings.potatoBoostApplied && sodiumPresent) {
-            return true
-        }
+        // Opt-out first: a player who manages mods themselves must never get a
+        // "missing" mod topped back up, whatever the catalog grows later.
         if (!target.settings.potatoBoostAutoInstall) {
             return target.settings.potatoBoostApplied
         }
+        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
         val recommended = PotatoBoostCatalog.forLoaderAndVersion(target.modLoader, target.minecraftVersion)
         if (recommended.isEmpty()) return false
-        _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
+        // Self-heal, completed (1.3.18 round 2): the old check verified only
+        // Sodium, so the one-shot applied flag froze every profile's boost at
+        // whatever the catalog held on its first launch — Enhanced Block
+        // Entities and MemoryLeakFix would never have reached existing
+        // profiles. Now EVERY catalog mod is accounted for: tracked records
+        // (slug keys, file verified on disk incl. .disabled) plus jar-name
+        // fragments for untracked jars. A user-disabled mod counts as present.
         val existing = buildExistingMap(target.id)
+        val fileNames = destDir.listFiles()?.map { it.name } ?: emptyList()
+        val missing = recommended.filter { mod ->
+            mod.modrinthSlug !in existing &&
+                !PotatoBoostCatalog.isPresentAsFile(mod.modrinthSlug, fileNames)
+        }
+        if (missing.isEmpty()) {
+            // Everything is in place; heal a stale applied=false (half-written
+            // batch whose files actually landed) so we stop re-checking.
+            if (!target.settings.potatoBoostApplied) {
+                app.instanceManager.saveInstance(
+                    target.copy(settings = target.settings.copy(potatoBoostApplied = true))
+                )
+            }
+            return true
+        }
+        _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, missing.size)
         val outcome = modCoordinator.installBatch(
-            targets = recommended.map { it.modrinthSlug to it.displayName },
+            targets = missing.map { it.modrinthSlug to it.displayName },
             minecraftVersion = target.minecraftVersion,
             modLoader = target.modLoader,
             resourceKind = ResourceKind.MOD,
@@ -2852,8 +2866,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // long before the final "Java & engine verified" banner is built, so a
         // failure here used to disappear without a trace.
         launchNotes += when {
-            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() ->
+            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() &&
+                missing.any { it.modrinthSlug == "sodium" } ->
                 "FPS Boost active — ${outcome.installed.size} performance mods. "
+            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() ->
+                "FPS Boost updated — added ${outcome.installed.joinToString { it.title }}. "
             outcome.failed.isEmpty() ->
                 "FPS Boost verified — performance mods in place. "
             else ->

@@ -258,3 +258,33 @@ than on pixels and chunks the CPU cannot afford. Verify on device: Settings →
 Performance check should show sustained FPS climbing session over session as
 the ladder settles, and `options.txt` should read `guiScale:1` with the
 profile card showing the planned 30 % surface on a 720p panel.
+
+## 11. Round 2 (same v1.3.18 release) — delivery, not just defaults
+
+§10 changed defaults; this round closes the two delivery gaps that would have
+kept them from landing:
+
+1. **The FPS Boost self-heal only checked for Sodium.** `applyFpsBoostMods`
+   early-returned on `potatoBoostApplied && sodiumPresent`, freezing every
+   existing profile's mod set at first-boost time. Enhanced Block Entities
+   (§10's catalog addition) and MemoryLeakFix (added here: vanilla GUI/font
+   leaks grow the heap until old-gen GC reads as an FPS cliff on 1–1.5 GB
+   heaps) would never have arrived. The check now verifies *every* catalog
+   mod — tracked slug records (file-on-disk proof, `.disabled` respected)
+   plus `PotatoBoostCatalog.isPresentAsFile` jar-name fragments
+   (`ferritecore-…`, `enhancedblockentities-…`; Sodium and Sodium Extra kept
+   strictly separate) — and installs only the missing subset. The first-boost
+   scale clamp now fires only when Sodium itself was missing, so a top-up
+   never silently lowers a slider the player raised.
+2. **Stale Settings copy claimed "Kryon no longer resizes mid-game"** while
+   band-locked DRS (§10.3) does exactly that on weak tiers. Copy corrected;
+   the removed DRS switch stays removed (the slider is the ceiling DRS
+   borrows down from).
+
+Deliberately *not* changed after re-audit: Sodium chunk-builder threads stay
+at 3 on 8-core chips (the field evidence cuts both ways and the in-file
+rationale documents the pop-in failure of 2), the big-cluster affinity pin
+already no-ops on 2+6 layouts (picked == ncpu guard in kryon_bridge.c), and
+Zink stays out of the Sodium path — hosting Sodium on an unmeasured backend
+risks a black-screen loop the fallback policy cannot escape while a GL3 mod
+forces the renderer. Those need device measurements, not confident guesses.

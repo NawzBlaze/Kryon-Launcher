@@ -483,8 +483,37 @@ class PotatoOptimizerTest {
         assertTrue("sodium" in b263)
         assertTrue("lithium" in b263)
         assertTrue("ferrite-core" in b263)
+        assertTrue("memoryleakfix" in b263)
         assertFalse("starlight" in b263)
         assertFalse("phosphor" in b263)
+    }
+
+    @Test
+    fun `boost self-heal recognises real jar names and keeps sodium separate from sodium-extra`() {
+        // The fragments are the whole point of the 1.3.18 round-2 self-heal:
+        // Modrinth file names are not slugs, and a miss here means either a
+        // needless reinstall loop or a catalog mod an existing profile never gets.
+        val files = listOf(
+            "sodium-fabric-0.5.11+mc1.21.1.jar",
+            "sodium-extra-fabric-0.6.0+mc1.21.1.jar",
+            "lithium-fabric-mc1.21.1-0.15.0.jar",
+            "ferritecore-7.0.1-fabric.jar",
+            "enhancedblockentities-fabric-1.6.2+1.21.jar",
+            "memoryleakfix-fabric-0.5.3+1.21.1.jar",
+            "c2me-fabric-mc1.21.1-0.3.0.jar.disabled"
+        )
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("sodium", files))
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("sodium-extra", files))
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("lithium", files))
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("ferrite-core", files))
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("enhanced-block-entities", files))
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("memoryleakfix", files))
+        // A player-disabled jar counts as present: the self-heal respects the choice.
+        assertTrue(PotatoBoostCatalog.isPresentAsFile("c2me", files))
+        // Sodium Extra alone must not satisfy plain Sodium, and vice versa.
+        assertFalse(PotatoBoostCatalog.isPresentAsFile("sodium", listOf("sodium-extra-fabric-0.6.0.jar")))
+        assertFalse(PotatoBoostCatalog.isPresentAsFile("sodium-extra", listOf("sodium-fabric-0.5.11.jar")))
+        assertFalse(PotatoBoostCatalog.isPresentAsFile("noisium", files))
     }
 
     // --- New tests for the Phase 2 performance pass ---
