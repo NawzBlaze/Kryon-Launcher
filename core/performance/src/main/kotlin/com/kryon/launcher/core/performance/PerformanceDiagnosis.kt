@@ -172,7 +172,11 @@ object PerformanceDiagnosis {
         if (lowTier && facts.renderDistance > 4) {
             out += Finding(
                 severity = Severity.WARNING,
-                title = "Render distance ${facts.renderDistance} chunks on a $facts.tier device",
+                // ${facts.tier} with braces: `$facts.tier` interpolates the whole
+                // Facts object ("...on a Facts(...hasSodium=false...).tier device")
+                // — garbage in the player's diagnosis card, caught by CI when the
+                // RD>4 threshold started firing this title in the vanilla test.
+                title = "Render distance ${facts.renderDistance} chunks on a ${facts.tier} device",
                 detail = "Each extra chunk multiplies the geometry the translated driver has to push " +
                     "and the meshes the entry CPU has to build. This is the cheapest frame-rate " +
                     "trade available.",

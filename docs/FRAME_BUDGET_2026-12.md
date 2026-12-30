@@ -288,3 +288,43 @@ already no-ops on 2+6 layouts (picked == ncpu guard in kryon_bridge.c), and
 Zink stays out of the Sodium path — hosting Sodium on an unmeasured backend
 risks a black-screen loop the fallback policy cannot escape while a GL3 mod
 forces the renderer. Those need device measurements, not confident guesses.
+
+## 12. Post-merge CI fixes, libSDL3 crash family, self-identifying reports (2026-12-30)
+
+Post-merge `main` CI for #154 failed on three defects that were not in the
+merged tree (edits lost in transit) plus one latent string bug:
+
+1. **`PerformanceDiagnosis` `$facts.tier` interpolation.** The RD>4 title read
+   `"...on a $facts.tier device"`, which dumps the whole `Facts` data class
+   (`...hasSodium=false...`) into the player's diagnosis card. Fixed to
+   `${facts.tier}`. This is why CI complained about "Sodium" appearing in a
+   vanilla diagnosis — the object dump, not the logic.
+2. **`SpeedPreset.MIN_SCALE` left at 35.** Round 1 unified every other scale
+   floor at 30%, but the preset's private clamp stayed 35, so `maxSpeed()`
+   shipped 35% while docs/tests said 30%. Now 30.
+3. **MemoryLeakFix catalog entry missing** from `PotatoBoostCatalog` (the
+   `isPresentInNames` branch survived; the entry did not). Restored with its
+   test asserts.
+
+**Field crash family — `libSDL3.so+0xb699c` SIGSEGV (two phones, MC 26.x).**
+Two hs_err reports (SM6150 and BENGAL/Adreno 61x) died at the identical
+libSDL3 offset with healthy host headroom (~800 MB RSS, ~2 GB free) — same
+native SDL3 path, not OOM, not driver-specific. `CrashCauseClassifier` now
+has a dedicated `SDL_NATIVE_CRASH` family (libSDL3 + sigsegv/problematic
+frame, checked before the generic native rule) with honest advice instead of
+"try the other renderer" (useless when SDL3 owns the window on 26.x) and the
+1.21.x/GLFW escape hatch.
+
+**Reports are now self-identifying.** Both report paths used to append only
+`hs_err.takeLast(6000)` — the meminfo tail — while the fault line and native
+frames sit near the head. They now use `CrashCauseClassifier.fatalLogExcerpt`
+(head + fault/frames window + tail, omissions marked) and open with a context
+header: Kryon version + code, device manufacturer/model, Android release +
+API, SoC (`Build.SOC_MODEL`/`HARDWARE`), plus RAM/cores/panel/ABI/GL probe on
+the recovered-report path. One pasted report is now enough to fix from.
+
+Not fixed here (needs the next field report's Native-frames section, now
+preserved): the exact SDL3 function at `+0xb699c`. If it repeats on the same
+offset with frames visible, the fix belongs in the SDL3 hand-off
+(`org.lwjgl.sdl.libname` / `nativeEngineDir/libSDL3.so` ->
+`sdlSetMainReady`) or the bundled libSDL3 build.

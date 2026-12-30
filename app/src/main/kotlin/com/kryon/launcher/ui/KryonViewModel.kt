@@ -7,6 +7,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
@@ -25,6 +26,8 @@ import com.kryon.launcher.core.model.AuthType
 import com.kryon.launcher.core.model.DeviceProfile
 import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.JnaVersionPins
+import com.kryon.launcher.core.model.KryonVersion
+import com.kryon.launcher.core.runtime.CrashCauseClassifier
 import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.ProfileNaming
 import com.kryon.launcher.core.model.MinecraftInstance
@@ -5022,8 +5025,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (hsErr?.isFile == true) {
                             appendLine()
-                            appendLine("=== JVM fatal-error log (tail) ===")
-                            appendLine(runCatching { hsErr.readText().takeLast(6000) }.getOrDefault(""))
+                            appendLine("=== JVM fatal-error log (excerpt: fault + frames) ===")
+                            appendLine(
+                                CrashCauseClassifier.fatalLogExcerpt(
+                                    runCatching { hsErr.readText() }.getOrDefault("")
+                                )
+                            )
                         }
                     }
                     // One plain-language line at the top, from the same
@@ -5039,6 +5046,25 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // died" — so the log gets its own pass before anything is shown.
                     val shaderFailure = ShaderSafety.diagnose(logTail)
                     val reportBody = buildString {
+                        // Context header first (field ask 2026-12-30): a pasted
+                        // hs_err alone says CPU part numbers, not the phone,
+                        // Android release or Kryon build — every recovered
+                        // report now opens with the full picture so one
+                        // copy-paste is enough to fix from.
+                        appendLine("=== Kryon crash context ===")
+                        appendLine("Kryon: ${KryonVersion.VERSION_NAME} (${KryonVersion.VERSION_CODE})")
+                        _uiState.value.deviceProfile?.let { dev ->
+                            appendLine(
+                                "Device: ${dev.deviceName} | Android ${Build.VERSION.RELEASE} " +
+                                    "(API ${dev.androidApiLevel}) | RAM ${dev.totalRamMb} MB | " +
+                                    "${dev.cpuCores} cores | panel ${dev.refreshRateHz} Hz | ABI ${dev.primaryAbi}"
+                            )
+                            appendLine(
+                                "SoC hint: ${dev.gpuRendererName} | GL renderer: ${dev.gpuGlRendererName} | " +
+                                    "GLES ${dev.gpuGlEsVersion} | lowRamDevice=${dev.isLowRamDevice}"
+                            )
+                        }
+                        _uiState.value.optimizationPlan?.tier?.let { appendLine("Tier: $it") }
                         if (why.isNotBlank()) appendLine("=== Why: $why ===")
                         if (shaderFailure.isShaderFailure) {
                             appendLine("=== Shader check: ${shaderFailure.failure} ===")
