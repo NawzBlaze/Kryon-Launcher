@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Served through FileProvider. Only the updates cache is exposed: the
+     in-app updater downloads the new APK there and hands the system
+     installer a content:// URI for it. Nothing else in the cache dir
+     (profile working copies, temp downloads) is reachable. -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

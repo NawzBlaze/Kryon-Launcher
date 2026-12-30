@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -81,6 +82,7 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.StatusClassifier
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.core.model.KryonVersion
 import com.kryon.launcher.ui.KryonViewModel
 import com.kryon.launcher.ui.components.KryonStatusHost
 import com.kryon.launcher.ui.components.KryonTopBar
@@ -470,8 +472,85 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             )
         }
 
-        crashReport?.let { report ->
-            var crashNote by remember(report) { mutableStateOf("") }
+        // Update prompt: at most once per release (UpdatePolicy decides),
+        // never forced. Back/dismiss counts as "Later" (7-day snooze); while
+        // the APK downloads, this same dialog becomes the progress surface.
+        state.pendingUpdate?.let { update ->
+            val progress = state.updateDownloadProgress
+            AlertDialog(
+                onDismissRequest = { if (progress == null) viewModel.dismissUpdateLater() },
+                title = {
+                    Text("Kryon ${update.versionName} is ready", fontWeight = FontWeight.Bold)
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            "You are on Kryon ${KryonVersion.VERSION_NAME}. This update is optional — " +
+                                "your current version keeps working, and you can install this whenever it suits you."
+                        )
+                        val notesLines = update.notes.lineSequence()
+                            .map { it.trim().trimStart('#', '-', '*', ' ').trim() }
+                            .filter { it.isNotBlank() }
+                            .take(8)
+                            .toList()
+                        if (notesLines.isNotEmpty()) {
+                            Text("What's new", fontWeight = FontWeight.SemiBold)
+                            notesLines.forEach { line ->
+                                Text("• $line", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (progress != null) {
+                            if (progress >= 0f) {
+                                LinearProgressIndicator(
+                                    progress = { progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    "Downloading update… ${(progress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    "Downloading update…",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (progress != null) {
+                        TextButton(onClick = { viewModel.cancelUpdateDownload() }) {
+                            Text("Cancel")
+                        }
+                    } else {
+                        Button(onClick = { viewModel.downloadAndInstallUpdate() }) {
+                            Text("Update now")
+                        }
+                    }
+                },
+                dismissButton = {
+                    if (progress == null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { viewModel.dismissUpdateSkip() }) {
+                                Text("Skip this version")
+                            }
+                            TextButton(onClick = { viewModel.dismissUpdateLater() }) {
+                                Text("Later")
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        crashReport?.let { report ->            var crashNote by remember(report) { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { viewModel.dismissCrashReport(deleteLogs = false) },
                 title = { Text(stringResource(R.string.crash_dialog_title), fontWeight = FontWeight.Bold) },

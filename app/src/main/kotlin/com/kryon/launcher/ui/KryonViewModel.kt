@@ -8,8 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.os.Process
 import android.provider.DocumentsContract
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kryon.launcher.GameActivity
@@ -28,6 +30,9 @@ import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.KryonVersion
 import com.kryon.launcher.core.runtime.CrashCauseClassifier
+import com.kryon.launcher.core.runtime.AvailableUpdate
+import com.kryon.launcher.core.runtime.LatestReleaseFetcher
+import com.kryon.launcher.core.runtime.UpdatePolicy
 import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.ProfileNaming
 import com.kryon.launcher.core.model.MinecraftInstance
@@ -89,6 +94,7 @@ import com.kryon.launcher.core.runtime.SessionPerformanceReportParser
 import com.kryon.launcher.core.runtime.RendererPackStatus
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -197,6 +203,10 @@ data class KryonUiState(
     val microsoftVerificationUrl: String? = null,
     val isWaitingForMicrosoftLogin: Boolean = false,
     val statusBanner: String? = null,
+    /** Newer Kryon release awaiting the player's Update/Later/Skip choice (null = no prompt). */
+    val pendingUpdate: AvailableUpdate? = null,
+    /** 0f..1f while the update APK downloads; negative = size unknown; null = idle. */
+    val updateDownloadProgress: Float? = null,
     val preparedGameFiles: PreparedGameFiles? = null,
     val launchPreviewSpec: LaunchSpec? = null,
     val readyLibJliPath: String? = null,
@@ -279,6 +289,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as KryonApplication
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
+    private val updateFetcher = LatestReleaseFetcher()
+    private var updateDownloadJob: Job? = null
     private val operationMutex = Mutex()
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
@@ -334,6 +346,196 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+        // Update check on its own track: a slow or failed GitHub call must
+        // never delay bootstrap, and bootstrap failing must not swallow it.
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            runCatching { checkForAppUpdate() }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // App-update prompt (GitHub latest release; decisions in UpdatePolicy)
+    // ---------------------------------------------------------------
+
+    private fun updatesDir(): File = File(app.cacheDir, "updates")
+
+    /**
+     * Once-a-day check for a newer Kryon release. Runs at startup off the
+     * bootstrap path; every failure is silent (the player keeps the current
+     * version). Only a *successful* fetch stamps the throttle timestamp, so
+     * an offline launch retries next time instead of locking itself out.
+     */
+    private suspend fun checkForAppUpdate() {
+        val now = System.currentTimeMillis()
+        cleanupDownloadedUpdateApks(now)
+        if (!UpdatePolicy.shouldCheck(now, prefs.getLong("update_last_check_ms", 0L))) return
+        val update = updateFetcher.fetchLatest() ?: return
+        prefs.edit().putLong("update_last_check_ms", now).apply()
+        val decision = UpdatePolicy.decide(
+            currentVersionName = KryonVersion.VERSION_NAME,
+            update = update,
+            snoozedUntilMs = prefs.getLong("update_snoozed_until_ms", 0L),
+            skippedTag = prefs.getString("update_skipped_tag", null),
+            nowMs = now
+        )
+        if (decision == UpdatePolicy.PromptDecision.SHOW) {
+            _uiState.update { it.copy(pendingUpdate = update) }
+        }
+    }
+
+    /**
+     * Removes downloaded update APKs that are no longer needed: the
+     * installed build caught up with them, or they sat uninstalled for a
+     * week. Runs before the daily check so cleanup happens even on days
+     * when the network check is throttled away.
+     */
+    private fun cleanupDownloadedUpdateApks(nowMs: Long) {
+        val dir = updatesDir()
+        val files = runCatching { dir.listFiles() }.getOrNull() ?: return
+        for (file in files) {
+            if (!file.isFile) continue
+            val ageMs = nowMs - file.lastModified()
+            val version = when {
+                file.name.endsWith(".part") -> {
+                    if (ageMs >= UpdatePolicy.CHECK_INTERVAL_MS) file.delete()
+                    continue
+                }
+                file.name.startsWith("KryonLauncher-v") && file.name.endsWith(".apk") ->
+                    file.name.removePrefix("KryonLauncher-v").removeSuffix(".apk")
+                else -> null
+            }
+            if (UpdatePolicy.shouldDeleteDownloadedApk(version, KryonVersion.VERSION_NAME, ageMs)) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    /** "Later": quiet for a week. Also the dialog's dismiss / back-press path. */
+    fun dismissUpdateLater() {
+        prefs.edit()
+            .putLong(
+                "update_snoozed_until_ms",
+                UpdatePolicy.snoozeUntil(System.currentTimeMillis())
+            )
+            .apply()
+        cancelUpdateDownloadInternal()
+        _uiState.update { it.copy(pendingUpdate = null, updateDownloadProgress = null) }
+    }
+
+    /** "Skip this version": never ask about this exact release again. */
+    fun dismissUpdateSkip() {
+        val tag = _uiState.value.pendingUpdate?.tag
+        if (!tag.isNullOrBlank()) {
+            prefs.edit().putString("update_skipped_tag", tag).apply()
+        }
+        cancelUpdateDownloadInternal()
+        _uiState.update { it.copy(pendingUpdate = null, updateDownloadProgress = null) }
+    }
+
+    fun cancelUpdateDownload() {
+        cancelUpdateDownloadInternal()
+        _uiState.update { it.copy(updateDownloadProgress = null) }
+    }
+
+    private fun cancelUpdateDownloadInternal() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    /**
+     * Downloads the pending update inside the app, verifies it against the
+     * release's published SHA-256, then hands it to the system installer.
+     * The APK lives in the cache updates dir and is removed by
+     * [cleanupDownloadedUpdateApks] once the installed build supersedes it
+     * (or after a week) — a downloaded update never lingers as disk use.
+     */
+    fun downloadAndInstallUpdate() {
+        val update = _uiState.value.pendingUpdate ?: return
+        if (updateDownloadJob?.isActive == true) return
+        updateDownloadJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            try {
+                _uiState.update { it.copy(updateDownloadProgress = 0f) }
+                val dest = File(updatesDir(), update.apkAssetName)
+                val downloaded = updateFetcher.downloadApk(update, dest) { fraction ->
+                    _uiState.update { it.copy(updateDownloadProgress = fraction) }
+                }
+                if (!downloaded || !dest.isFile) {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            statusBanner = "Update download failed — check your connection and try again."
+                        )
+                    }
+                    return@launch
+                }
+                val expectedSha = update.sha256Url?.let { url ->
+                    updateFetcher.downloadText(url)?.trim()?.substringBefore(' ')?.lowercase()
+                }
+                if (!expectedSha.isNullOrBlank()) {
+                    val actualSha = runCatching { LatestReleaseFetcher.sha256Hex(dest) }
+                        .getOrDefault("")
+                    if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                        runCatching { dest.delete() }
+                        _uiState.update {
+                            it.copy(
+                                updateDownloadProgress = null,
+                                statusBanner = "Downloaded update failed its checksum check and was deleted. Please try again."
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                _uiState.update { it.copy(updateDownloadProgress = null) }
+                // The prompt clears only once the system installer actually
+                // opened; if Android first needs its install permission, the
+                // dialog is still there when the player comes back.
+                if (launchUpdateInstaller(dest)) {
+                    _uiState.update { it.copy(pendingUpdate = null) }
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(updateDownloadProgress = null) }
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Opens the system installer for a verified APK. On Android 8+ the
+     * per-app "install unknown apps" grant is required first; without it we
+     * open that settings screen and keep the downloaded file (cleanup keeps
+     * a fresh newer APK for a week), so a second tap finishes the job.
+     * Returns true only when the installer intent actually fired.
+     */
+    private fun launchUpdateInstaller(apk: File): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !app.packageManager.canRequestPackageInstalls()
+            ) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(intent)
+                _uiState.update {
+                    it.copy(
+                        statusBanner = "One Android setting is needed to install updates — allow Kryon, then tap Update again."
+                    )
+                }
+                return false
+            }
+            val uri = FileProvider.getUriForFile(app, "com.kryon.launcher.fileprovider", apk)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(statusBanner = "Couldn't open the installer: ${e.message ?: "unknown error"}")
+            }
+            false
         }
     }
 
