@@ -155,6 +155,22 @@ class QualityAutoPickTest {
     }
 
     @Test
+    fun `a severe miss steps down twice in one window`() {
+        // ~20 FPS on a 60 Hz panel (the V2031-class field report): under half the
+        // panel is a verdict, not a strike. One benchmark window must land the
+        // profile on the floor settings instead of making the player survive
+        // four more 60-second measurement sessions to get there.
+        val start = QualityAutoPick.State.of(scalePercent = 45, renderDistance = 4)
+        val result = QualityAutoPick.fold(start, averageFps = 20, panelHz = 60)
+
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, result.action)
+        assertEquals(30, result.state.scalePercent)
+        assertEquals(2, result.state.renderDistance)
+        assertEquals(-2, result.state.step)
+        assertEquals(0, result.state.lowStreak)
+    }
+
+    @Test
     fun `thresholds follow the panel rate`() {
         assertEquals(40, QualityAutoPick.stepUpFps(0))
         assertEquals(25, QualityAutoPick.stepDownFps(0))

@@ -45,6 +45,12 @@ class VideoDetailProfileTest {
         assertEquals("2", keys["particles"])
         assertEquals("false", keys["entityShadows"])
         assertEquals("0.4", keys["entityDistanceScaling"])
+        // 1.3.18: view-bobbing and full-strength screen/FOV effects are re-asserted
+        // on Performance (were creation-time only, lost on any options rewrite).
+        assertEquals("false", keys["bobView"])
+        assertEquals("0.0", keys["screenEffectScale"])
+        assertEquals("0.0", keys["fovEffectScale"])
+        assertEquals("0.0", keys["glintStrength"])
         // Mipmaps stay: they cut sampling cost at distance. Only sub-3 GB loses them.
         assertEquals("2", keys["mipmapLevels"])
         assertEquals("0", VideoDetailProfile.keysFor(VideoDetailProfile.Quality.PERFORMANCE, "1.21.1", 2048)["mipmapLevels"])

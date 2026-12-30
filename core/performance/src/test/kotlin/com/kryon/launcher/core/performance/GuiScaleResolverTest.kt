@@ -136,6 +136,98 @@ class GuiScaleSurfaceTest {
     }
 
     @Test
+    fun `weak tiers never raise and land on the comfort window at the floor`() {
+        // 1.3.18 regression (Vivo V2031 class, 720x1600): the old forced-compact
+        // plan froze a 45% Low profile at GUI 1 over a 720-px surface — 720 units,
+        // the smallest inventory Minecraft can draw. Never-raise searches down
+        // only and lands on 30% / 480 units: 50% bigger inventory, 56% fewer pixels.
+        val low = GuiScaleResolver.plan(
+            720, 1600, 45, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(45, low.profilePercent)
+        assertEquals(30, low.surfacePercent)
+        assertEquals(1, low.guiScale)
+        assertEquals(480, low.guiUnits)
+        assertEquals(420, low.targetUnits)
+        assertEquals(533, low.nativeUnits)
+        assertTrue(low.interfaceMatched)
+        assertTrue(low.loweredForInterface)
+
+        // Potato 40% on the same panel lands on the same rung.
+        val potato = GuiScaleResolver.plan(
+            720, 1600, 40, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(30, potato.surfacePercent)
+        assertEquals(480, potato.guiUnits)
+
+        // On a 1080p panel no percent at or under 40% reaches the window (GUI 2
+        // needs a 480-px-tall surface = 45%), so the fallback keeps the cheapest
+        // surface — 30%, GUI 1, 720 units against a 600-unit native interface.
+        val potato1080 = GuiScaleResolver.plan(
+            1080, 2400, 40, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(30, potato1080.surfacePercent)
+        assertEquals(1, potato1080.guiScale)
+        assertEquals(720, potato1080.guiUnits)
+        assertEquals(600, potato1080.nativeUnits)
+        assertFalse(potato1080.interfaceMatched)
+    }
+
+    @Test
+    fun `never-raise with the quality span keeps the slider sharpness`() {
+        // Span 15 at 60% on a 720p panel: no rung in 45..60 reaches the 420-unit
+        // window, so the fallback takes the closest density in range (45%, 720
+        // units) instead of raising to 67% for GUI 2 or collapsing to 30%.
+        val plan = GuiScaleResolver.plan(
+            720, 1600, 60, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 15
+        )
+        assertEquals(45, plan.surfacePercent)
+        assertEquals(1, plan.guiScale)
+        assertEquals(720, plan.guiUnits)
+    }
+
+    @Test
+    fun `legacy fallback takes the cheapest near-closest surface, not 100 percent`() {
+        // Balanced 60% on a 720p panel (legacy path): no rung in 45..100 lands in
+        // the 420-unit window. The closest density is 100% (533 units, 2.2x the
+        // pixels of 67%); the epsilon rule must keep the 67% GUI-2 surface.
+        val plan = GuiScaleResolver.plan(720, 1600, 60)
+        assertEquals(67, plan.surfacePercent)
+        assertEquals(2, plan.guiScale)
+        assertEquals(536, plan.guiUnits)
+    }
+
+    @Test
+    fun `comfort target follows the panel size`() {
+        assertEquals(420, GuiScaleResolver.targetUnitsForLandscapeWidth(1600, 533))
+        assertEquals(480, GuiScaleResolver.targetUnitsForLandscapeWidth(2400, 800))
+        // Never more than the panel's own density.
+        assertEquals(400, GuiScaleResolver.targetUnitsForLandscapeWidth(1600, 400))
+    }
+
+    @Test
+    fun `DRS band floor stops at the GUI integer boundary`() {
+        // 1080p at 45%: GUI 2 (1080x486). One percent lower (1056x475) cannot host
+        // GUI 2, so DRS must stop at 45 — crossing would halve the inventory.
+        assertEquals(2, GuiScaleResolver.guiScaleAtPercent(1080, 2400, 45))
+        assertEquals(1, GuiScaleResolver.guiScaleAtPercent(1080, 2400, 44))
+        assertEquals(45, GuiScaleResolver.sameGuiScaleFloorPercent(1080, 2400, 45))
+
+        // Explicit GUI 1 on a 720p panel: every percent hosts GUI 1, full range.
+        assertEquals(30, GuiScaleResolver.sameGuiScaleFloorPercent(720, 1600, 45, requested = 1))
+
+        // 1080p at 89% hosts GUI 4; 88% drops to GUI 3 — the band is a single point.
+        assertEquals(89, GuiScaleResolver.sameGuiScaleFloorPercent(1080, 2400, 89))
+
+        // Explicit GUI 2 on a 720p panel needs 67%+; DRS cannot step below launch.
+        assertEquals(67, GuiScaleResolver.sameGuiScaleFloorPercent(720, 1600, 67, requested = 2))
+    }
+
+    @Test
     fun `a plan never asks for more than 4x or less than 1x`() {
         val heavy = GuiScaleResolver.plan(2400, 1080, 35)
         assertTrue(heavy.guiScale in 1..4)

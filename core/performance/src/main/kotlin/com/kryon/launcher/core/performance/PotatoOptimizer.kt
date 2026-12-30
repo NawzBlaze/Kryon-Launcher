@@ -439,7 +439,7 @@ object PotatoOptimizer {
             maxMemoryMb = maxOf(settings.maxMemoryMb, recommendedHeapMb.coerceIn(384, 3584)),
             resolutionScalePercent = minOf(
                 settings.resolutionScalePercent,
-                recommendedScalePercent.coerceIn(35, 100)
+                recommendedScalePercent.coerceIn(30, 100)
             ),
             targetFpsCap = normalizedCap,
             renderDistance = renderDistance.coerceIn(2, 32)

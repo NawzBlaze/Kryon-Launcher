@@ -222,3 +222,69 @@ The quality ladder (§8) still steps scale in ±8-point moves; when a step lands
 dead zone the launch uses the interface-safe scale instead, so the ladder's own file can
 read 58 % while the session runs at 50 %. The measurement is taken at the real scale, so the
 ladder's verdict is about the session that actually ran.
+
+## 10. Addendum 2026-12-29 (v1.3.18) — "20 FPS on Low, inventory tiny" on a V2031
+
+Field report: vivo V2031, Low mode, ~20 FPS, inventory feels very small. Both
+symptoms were launcher decisions, and §9's plan was not the one Low actually ran:
+
+1. **Forced compact froze Low at the worst GUI rung.** `preferCompactInterface`
+   returned true for every POTATO/LOW/≤4.2 GB profile, so §9's walk-down never
+   ran there: 45 % surface (720×324 landscape) → GUI 1 → **720 units**, the
+   smallest inventory Minecraft can draw, *below* the panel's own 533. The fix
+   is a never-raise search: Auto may lower the surface (never raise it) looking
+   for the comfort window — 420 units on ≤1700 px landscape panels, 480 above —
+   taking the largest surface still inside it. On 720p that is the 30 % floor
+   (480 units, ~37 % of screen width for the inventory) at 44 % of the pixels
+   of the old 45 %. Explicit GUI choices still raise; Compact still freezes.
+2. **RD4 meshing, not fill, was the 20 FPS.** At 640×288-class surfaces fill is
+   trivial even for Mali-G52/Adreno-610; building 81 chunks through a translator
+   on a 1.6–1.8 GHz entry CPU is not. LOW is now RD3 (49 chunks), POTATO RD3 to
+   4 GB, and a v3 one-time retune rewrites stored profiles (defaults alone
+   never reach a saved profile). The quality ladder's RD floor dropped 3 → 2,
+   and a severe miss (<½ panel) steps **twice in one measured window** instead
+   of −1 step per two sessions.
+3. **DRS could resize the inventory mid-session.** Frame-time DRS now stops at
+   `sameGuiScaleFloorPercent` — the lowest percent hosting the launch GUI scale.
+   Thermal caps bypass it; the ladder re-plans GUI+scale between launches.
+4. **The 480×270 surface floor silently overrode small panels** (a chosen 30 %
+   on 854×480 ran at 56 %). Floor is now 256×144.
+
+What this does not change: §1. The V2031 panel is 60 Hz, so 60 FPS held steady
+is the ceiling that exists on that phone; 120 needs a 120 Hz panel *and* a GPU
+that fills it. These fixes spend the existing budget on holding the panel rate
+(Sodium running, RD3 meshing, GUI-1-floor surface, panel-paced `maxFps`) rather
+than on pixels and chunks the CPU cannot afford. Verify on device: Settings →
+Performance check should show sustained FPS climbing session over session as
+the ladder settles, and `options.txt` should read `guiScale:1` with the
+profile card showing the planned 30 % surface on a 720p panel.
+
+## 11. Round 2 (same v1.3.18 release) — delivery, not just defaults
+
+§10 changed defaults; this round closes the two delivery gaps that would have
+kept them from landing:
+
+1. **The FPS Boost self-heal only checked for Sodium.** `applyFpsBoostMods`
+   early-returned on `potatoBoostApplied && sodiumPresent`, freezing every
+   existing profile's mod set at first-boost time. Enhanced Block Entities
+   (§10's catalog addition) and MemoryLeakFix (added here: vanilla GUI/font
+   leaks grow the heap until old-gen GC reads as an FPS cliff on 1–1.5 GB
+   heaps) would never have arrived. The check now verifies *every* catalog
+   mod — tracked slug records (file-on-disk proof, `.disabled` respected)
+   plus `PotatoBoostCatalog.isPresentAsFile` jar-name fragments
+   (`ferritecore-…`, `enhancedblockentities-…`; Sodium and Sodium Extra kept
+   strictly separate) — and installs only the missing subset. The first-boost
+   scale clamp now fires only when Sodium itself was missing, so a top-up
+   never silently lowers a slider the player raised.
+2. **Stale Settings copy claimed "Kryon no longer resizes mid-game"** while
+   band-locked DRS (§10.3) does exactly that on weak tiers. Copy corrected;
+   the removed DRS switch stays removed (the slider is the ceiling DRS
+   borrows down from).
+
+Deliberately *not* changed after re-audit: Sodium chunk-builder threads stay
+at 3 on 8-core chips (the field evidence cuts both ways and the in-file
+rationale documents the pop-in failure of 2), the big-cluster affinity pin
+already no-ops on 2+6 layouts (picked == ncpu guard in kryon_bridge.c), and
+Zink stays out of the Sodium path — hosting Sodium on an unmeasured backend
+risks a black-screen loop the fallback policy cannot escape while a GL3 mod
+forces the renderer. Those need device measurements, not confident guesses.

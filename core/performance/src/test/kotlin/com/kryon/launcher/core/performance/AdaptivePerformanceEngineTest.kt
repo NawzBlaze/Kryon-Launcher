@@ -51,7 +51,7 @@ class AdaptivePerformanceEngineTest {
     fun `weak GPU caps a too-optimistic plan scale`() {
         val profile = AdaptivePerformanceEngine.profile(potato, plan(PerformanceTier.BALANCED, 65))
         assertEquals(55, profile.initialScalePercent)
-        assertTrue(profile.minScalePercent in 35..50)
+        assertTrue(profile.minScalePercent in 30..50)
         assertTrue(profile.minScalePercent < profile.initialScalePercent)
     }
 

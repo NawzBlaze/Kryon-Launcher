@@ -47,13 +47,23 @@ object PotatoMinecraftOptionsTuner {
      * settings, because the launcher rewrites options.txt from those on every launch.
      */
     fun renderDistanceFor(tier: PerformanceTier, deviceTotalRamMb: Int?): Int = when (tier) {
-        // 2 GB-class POTATO phones: RD3 (49 chunks vs 81 at RD4) with sim distance
+        // POTATO phones up to 4 GB: RD3 (49 chunks vs 81 at RD4) with sim distance
         // pinned at 3 by simulationDistanceFor — the difference between a
         // slideshow and a playable 60 FPS target on a 512 MB heap. Minecraft
-        // accepts 2, but RD3 keeps terrain visible while walking.
+        // accepts 2, but RD3 keeps terrain visible while walking. A >4 GB device
+        // that still plans as Potato (low-RAM certified, 32-bit) keeps RD4.
         PerformanceTier.POTATO ->
-            if (deviceTotalRamMb != null && deviceTotalRamMb <= 2500) 3 else 4
-        PerformanceTier.LOW, PerformanceTier.BALANCED -> 4
+            if (deviceTotalRamMb != null && deviceTotalRamMb <= 4000) 3 else 4
+        // LOW (1.3.18): RD3, was RD4. Field report (Vivo V2031 class, ~20 FPS on
+        // Low): at RD4 the translated renderer builds and draws 81 chunks through
+        // a GL wrapper on a 1.6–1.8 GHz entry CPU — chunk meshing, not fill rate,
+        // is the wall, and render scale cannot buy it back. RD3 draws 49 chunks
+        // (−40 % geometry and mesh work) while the 48-block view stays ahead of
+        // sprint speed at the fog the Performance detail profile ships. Players
+        // who want RD4 can still raise the slider; the retune only lowers the
+        // stored default once (see KryonViewModel legacy retune v3).
+        PerformanceTier.LOW -> 3
+        PerformanceTier.BALANCED -> 4
         PerformanceTier.HIGH ->
             if (deviceTotalRamMb != null && deviceTotalRamMb < 6000) 8 else 12
     }

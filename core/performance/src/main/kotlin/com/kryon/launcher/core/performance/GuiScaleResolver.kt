@@ -25,6 +25,17 @@ package com.kryon.launcher.core.performance
  *    interface on coarse steps, so the plan accepts anything within
  *    [UNIT_TOLERANCE_UP]..[UNIT_TOLERANCE_DOWN] of the panel's density and takes the
  *    cheapest render scale in that window, which is also the fastest one.
+ *
+ * 3. **Weak devices never pay pixels for the interface (1.3.18).** The old compact
+ *    escape hatch froze the render scale at the profile value — on a 720p phone at
+ *    45 % that is 720 GUI units across (GUI 1 over a 720-px surface), the smallest
+ *    inventory Minecraft can draw: the "inventory feels very small" report, on
+ *    exactly the phones that got the compact treatment. But lowering the surface
+ *    within GUI 1 makes the interface *bigger* on screen (fewer units across the
+ *    same panel) *and* cheaper to fill, so for Auto the weak-tier plan searches
+ *    **downward only** — never above the profile scale — for the largest surface
+ *    still inside the comfort window. Only an explicit GUI choice (2/3/4) may
+ *    raise the surface, because the player asked for that size by name.
  */
 data class GuiPlan(
     /** Render scale this session must actually run at. */
@@ -36,7 +47,9 @@ data class GuiPlan(
     /** GUI units across the screen. Native (full panel) is [nativeUnits]. */
     val guiUnits: Int = 0,
     /** GUI units the full panel would give — the size everything is compared to. */
-    val nativeUnits: Int = 0
+    val nativeUnits: Int = 0,
+    /** The comfort target this plan aimed at (0 = legacy 480-unit rule). */
+    val targetUnits: Int = 0
 ) {
     /**
      * True when this plan is the size the full panel would draw, within
@@ -44,7 +57,8 @@ data class GuiPlan(
      */
     val interfaceMatched: Boolean
         get() = nativeUnits > 0 && run {
-            val target = minOf(nativeUnits, GuiScaleResolver.COMFORT_UNITS)
+            val comfort = if (targetUnits > 0) targetUnits else GuiScaleResolver.COMFORT_UNITS
+            val target = minOf(nativeUnits, comfort)
             guiUnits <= (target * GuiScaleResolver.UNIT_TOLERANCE_UP).toInt() &&
                 guiUnits >= (target * GuiScaleResolver.UNIT_TOLERANCE_DOWN).toInt()
         }
@@ -99,11 +113,49 @@ object GuiScaleResolver {
     const val COMFORT_UNITS = 480
 
     /**
+     * Comfort target for small landscape panels (720p-class phones, at most
+     * [SMALL_PANEL_MAX_LANDSCAPE_WIDTH] px on the long side). 420 units across a
+     * 1600-px panel puts the 176-unit inventory at ~37 % of the screen width —
+     * Bedrock-sized and fingertip-pressable — where Minecraft's own 533 units
+     * (720p native) and the old compact plan's 720 units (45 % surface, GUI 1)
+     * both read as tiny. It also happens to be the *cheapest* surface: on a
+     * 1600×720 panel the 420-unit window's only GUI-1 rung at or under any weak
+     * profile is the 30 % floor (480 units), so the bigger inventory and the
+     * higher frame rate are the same surface.
+     */
+    const val COMFORT_UNITS_SMALL_PANEL = 420
+
+    /** Long-side landscape width at or below which the small-panel comfort target applies. */
+    const val SMALL_PANEL_MAX_LANDSCAPE_WIDTH = 1700
+
+    /**
+     * How far the closest-interface fallback may sit from the exact target density
+     * (in GUI units) before a cheaper surface wins the tie. Without it, a fallback
+     * can pick a 100 % surface whose units land 3 units closer to the target than
+     * the 67 % surface — more than double the pixels for an invisible difference.
+     */
+    const val FALLBACK_EPSILON_UNITS = 16
+
+    /**
      * How far below the profile's own scale the comfort search may go. Without a floor, a HIGH
      * profile at 100 % could be dropped to the cheapest rung that reaches the menu target
      * (45 % on a 1080p phone) — a quality choice silently thrown away.
      */
     const val COMFORT_SEARCH_SPAN = 15
+
+    /**
+     * The comfort target for a panel [landscapeWidthPx] px on its long side whose
+     * own (full-resolution) density is [nativeUnits]: the small-panel target on
+     * 720p-class phones, [COMFORT_UNITS] above that, never more than the panel gives.
+     */
+    fun targetUnitsForLandscapeWidth(landscapeWidthPx: Int, nativeUnits: Int): Int {
+        val comfort = if (landscapeWidthPx in 1..SMALL_PANEL_MAX_LANDSCAPE_WIDTH) {
+            COMFORT_UNITS_SMALL_PANEL
+        } else {
+            COMFORT_UNITS
+        }
+        return minOf(nativeUnits.coerceAtLeast(1), comfort)
+    }
 
     /**
      * @param userChoice the profile setting: 0 = auto, 1..4 = explicit
@@ -188,13 +240,24 @@ object GuiScaleResolver {
      *   raised as far as needed to host it.
      * @param preferCompact keep the profile's render scale exactly and accept whatever
      *   interface size that window allows — the "max FPS, smaller menus" choice.
+     * @param neverRaiseForInterface Auto must never render *more* pixels than the
+     *   profile asked for just to host a bigger interface (weak tiers, 1.3.18). The
+     *   search then runs downward only and takes the largest surface still inside
+     *   the comfort window — the sharpest picture that keeps the menus finger-sized.
+     *   An explicit [desired] size is unaffected: naming GUI 2/3/4 still raises.
+     * @param interfaceSearchSpan how far below [profilePercent] the Auto search may
+     *   look. Weak tiers pass a span that reaches the 30 % floor: on a 720p panel
+     *   the comfort window lives at the floor, and the old 15-point span (which
+     *   kept a 45 % Low profile at 45 %) is precisely what made its inventory tiny.
      */
     fun plan(
         panelWidthPx: Int,
         panelHeightPx: Int,
         profilePercent: Int,
         desired: Int = AUTO,
-        preferCompact: Boolean = false
+        preferCompact: Boolean = false,
+        neverRaiseForInterface: Boolean = false,
+        interfaceSearchSpan: Int = COMFORT_SEARCH_SPAN
     ): GuiPlan {
         val base = profilePercent.coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
         if (panelWidthPx <= 0 || panelHeightPx <= 0) return GuiPlan(base, 1, base)
@@ -203,13 +266,16 @@ object GuiScaleResolver {
         val width = maxOf(panelWidthPx, panelHeightPx)
         val height = minOf(panelWidthPx, panelHeightPx)
 
+        val nativeUnits = (width / resolve(AUTO, width, height).coerceAtLeast(1)).coerceAtLeast(1)
+        val targetUnits = targetUnitsForLandscapeWidth(width, nativeUnits)
+
         fun surfaceAt(percent: Int): Pair<Int, Int> =
             (width * percent / 100) to (height * percent / 100)
 
         fun planAt(percent: Int): GuiPlan {
             val (w, h) = surfaceAt(percent)
             val scale = resolveForSurface(MAX_SCALE, w, h)
-            return GuiPlan(percent, scale, base, w / scale.coerceAtLeast(1), width / resolve(AUTO, width, height))
+            return GuiPlan(percent, scale, base, w / scale.coerceAtLeast(1), nativeUnits, targetUnits)
         }
 
         if (desired in 1..MAX_SCALE) {
@@ -223,32 +289,98 @@ object GuiScaleResolver {
             return planAt(percent)
         }
 
-        val nativeUnits = (width / resolve(AUTO, width, height).coerceAtLeast(1)).coerceAtLeast(1)
-        // Aim at [COMFORT_UNITS], but never at a *smaller* interface than the panel's own.
-        val targetUnits = minOf(nativeUnits, COMFORT_UNITS)
+        // Aim at the panel-aware comfort target ([targetUnitsForLandscapeWidth]),
+        // but never at a *smaller* interface than the panel's own.
         val minUnits = (targetUnits * UNIT_TOLERANCE_DOWN).toInt()
         val maxUnits = (targetUnits * UNIT_TOLERANCE_UP).toInt()
 
         // The "max FPS" choice: the slider is the truth, the interface shrinks with it.
         if (preferCompact) return planAt(base)
 
-        // Every render scale, then the ones whose interface lands in the window.
-        val candidates = (MIN_SURFACE_PERCENT..MAX_SURFACE_PERCENT).map(::planAt)
+        // The search range. The floor stops the comfort hunt from silently throwing
+        // away a quality-first profile; the cap is the profile itself on the
+        // never-raise (weak-tier) path, the full ladder otherwise.
+        val floor = (base - interfaceSearchSpan).coerceAtLeast(MIN_SURFACE_PERCENT)
+        val cap = if (neverRaiseForInterface) base else MAX_SURFACE_PERCENT
+        val candidates = (floor..cap).map(::planAt)
         val matching = candidates.filter { it.guiUnits in minUnits..maxUnits }
         if (matching.isNotEmpty()) {
-            // Among the scales that reach the target interface, take the cheapest one that is
-            // not a cliff below the profile: `COMFORT_SEARCH_SPAN` points. Cheapest is both
-            // the fastest surface and the biggest menus, which is why a 40 % Potato profile
-            // comes out at 30-32 % (480-512 units) rather than at the 544 units a
-            // closest-to-the-slider rule would settle for.
-            val floor = (base - COMFORT_SEARCH_SPAN).coerceAtLeast(MIN_SURFACE_PERCENT)
-            return matching.filter { it.surfacePercent >= floor }.minByOrNull { it.surfacePercent }
-                ?: matching.minByOrNull { kotlin.math.abs(it.surfacePercent - base) }!!
+            // Legacy (strong tiers): among the scales that reach the target interface,
+            // take the cheapest one that is not a cliff below the profile. Cheapest is
+            // both the fastest surface and the biggest menus, which is why a 40 %
+            // Potato profile comes out at 30 % (480 units) rather than at the 544
+            // units a closest-to-the-slider rule would settle for.
+            // Never-raise (weak tiers): take the *largest* surface still inside the
+            // window — the sharpest picture the comfort size allows at or under the
+            // slider. On a 720p panel that is the 30 % floor for both 40 % and 45 %
+            // profiles: 480 units (a 37 %-wide inventory) instead of the 640–720
+            // units (GUI 1 at the slider surface) that made menus tiny.
+            return if (neverRaiseForInterface) {
+                matching.maxByOrNull { it.surfacePercent }!!
+            } else {
+                matching.minByOrNull { it.surfacePercent }!!
+            }
         }
 
-        // No render scale lands inside the window on this panel (very short or very narrow
-        // screens). Report the closest interface the integer ladder can offer.
-        return candidates.minByOrNull { kotlin.math.abs(it.guiUnits - targetUnits) }!!
+        // No render scale in range lands inside the window on this panel (very short
+        // or very narrow screens). Report the closest interface the integer ladder
+        // can offer — cheapest surface within [FALLBACK_EPSILON_UNITS] of the closest
+        // density, so a few units of GUI size never cost double the pixels.
+        val bestDistance = candidates.minOf { kotlin.math.abs(it.guiUnits - targetUnits) }
+        return candidates
+            .filter { kotlin.math.abs(it.guiUnits - targetUnits) <= bestDistance + FALLBACK_EPSILON_UNITS }
+            .minByOrNull { it.surfacePercent }!!
+    }
+
+    /**
+     * The GUI scale Minecraft will draw at [percent] of this panel when the option
+     * is [requested] (0 = auto). The public window into [resolveForSurface] with the
+     * landscape normalisation [plan] uses, so the DRS band lock and the launch plan
+     * can never disagree about which GUI size a surface hosts.
+     */
+    fun guiScaleAtPercent(
+        panelWidthPx: Int,
+        panelHeightPx: Int,
+        percent: Int,
+        requested: Int = AUTO
+    ): Int {
+        if (panelWidthPx <= 0 || panelHeightPx <= 0) return 1
+        val width = maxOf(panelWidthPx, panelHeightPx)
+        val height = minOf(panelWidthPx, panelHeightPx)
+        val safePercent = percent.coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
+        return resolveForSurface(
+            requested,
+            width * safePercent / 100,
+            height * safePercent / 100
+        )
+    }
+
+    /**
+     * Lowest render percent at or below [launchPercent] that still draws at the
+     * same GUI scale as the launch surface. Dynamic resolution may step down to
+     * this floor freely — the interface grows smoothly as pixels shrink — but
+     * crossing it drops an integer GUI step and the inventory suddenly halves or
+     * doubles, which is the mid-session resize players read as "the game changed
+     * size". DRS therefore stops at this band floor; the measured quality ladder
+     * re-plans scale + GUI together on the next launch instead.
+     */
+    fun sameGuiScaleFloorPercent(
+        panelWidthPx: Int,
+        panelHeightPx: Int,
+        launchPercent: Int,
+        requested: Int = AUTO
+    ): Int {
+        val launch = launchPercent.coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
+        val target = guiScaleAtPercent(panelWidthPx, panelHeightPx, launch, requested)
+        var floor = launch
+        for (percent in launch - 1 downTo MIN_SURFACE_PERCENT) {
+            if (guiScaleAtPercent(panelWidthPx, panelHeightPx, percent, requested) == target) {
+                floor = percent
+            } else {
+                break
+            }
+        }
+        return floor
     }
 
     /** Human label for Settings ("Auto (2)", "Large (3)"). */

@@ -11,9 +11,12 @@ package com.kryon.launcher.core.performance
  *  - **render scale** (the pixels the GPU fills), and
  *  - **render distance** (the chunks it draws and the CPU builds).
  *
- * At 50% scale a 720p panel already renders 360p; 40% renders ~288p, and 2 chunks is a
- * fraction of the geometry of 4. Together those are the difference between a slideshow and
- * something that moves, and they cost nothing but view.
+ * At 50% scale a 720p panel already renders 360p; 30% renders 480×216 — the lowest
+ * surface the launcher allows, and (1.3.18) the one whose GUI-1 window also lands
+ * on the 420-unit comfort target, so max-speed mode gets the *largest* inventory
+ * as a side effect. 2 chunks is a fraction of the geometry of 4. Together those
+ * are the difference between a slideshow and something that moves, and they cost
+ * nothing but view.
  *
  * This object owns the numbers so the preset in Settings, the diagnosis nudge and the tests
  * all agree — and so they can be changed in one place after a device report.
@@ -23,11 +26,11 @@ package com.kryon.launcher.core.performance
  */
 object SpeedPreset {
 
-    /** Scale for a device with room to spare (3 GB+): still a big fill-rate cut. */
-    const val SCALE_PERCENT = 40
+    /** Scale for a device with room to spare (3 GB+): the launcher floor (1.3.18). */
+    const val SCALE_PERCENT = 30
 
-    /** Scale for a 2 GB device: the lowest the launcher allows. */
-    const val SCALE_PERCENT_TINY_RAM = 35
+    /** Scale for a 2 GB device: also the floor — there is nothing cheaper that still hosts GUI 1. */
+    const val SCALE_PERCENT_TINY_RAM = 30
 
     /** Chunks. Minecraft rejects anything below 2. */
     const val RENDER_DISTANCE = 2

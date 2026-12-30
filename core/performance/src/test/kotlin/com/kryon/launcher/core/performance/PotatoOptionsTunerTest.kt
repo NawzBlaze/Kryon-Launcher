@@ -269,7 +269,12 @@ class PotatoOptionsTunerTest {
     fun `render and simulation distance helpers cover the tiers and the game limits`() {
         // 2 GB POTATO phones plan RD3: 49 chunks is the playable-60 budget there.
         assertEquals(3, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.POTATO, 2048))
-        assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.LOW, 3000))
+        // 1.3.18: Potato extends RD3 to 4 GB-class devices (was ≤2500 MB), and
+        // LOW drops from RD4 to RD3 — the V2031-class ~20 FPS report was chunk
+        // meshing at 81 chunks on an entry CPU, not fill rate.
+        assertEquals(3, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.POTATO, 3000))
+        assertEquals(3, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.LOW, 3000))
+        assertEquals(3, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.LOW, 6144))
         assertEquals(4, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.BALANCED, 5697))
         assertEquals(8, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 5000))
         assertEquals(12, PotatoMinecraftOptionsTuner.renderDistanceFor(PerformanceTier.HIGH, 8000))

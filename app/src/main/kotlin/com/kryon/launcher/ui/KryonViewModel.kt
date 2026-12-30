@@ -253,6 +253,14 @@ private const val SAFE_LAUNCH_PENDING = "safe_launch_pending"
 /** One-shot pref: older profiles have been retuned onto the current tier defaults. */
 private const val LEGACY_RETUNE_DONE = "legacy_profile_retune_v2_done"
 
+/**
+ * 1.3.18 retune: LOW/POTATO render distance drops to 3 chunks and the stored
+ * scale floor becomes 30 %. Existing profiles keep their stored values until
+ * retuned, so without this pass a V2031-class phone would keep its old RD4
+ * default forever — the plan change alone never reaches a saved profile.
+ */
+private const val LEGACY_RETUNE_V3_DONE = "legacy_profile_retune_v3_done"
+
 /** Where crash reports and the opt-in performance report are posted (docs/site/LAUNCHER-API.md). */
 private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-reports"
 private const val REPORT_TOKEN = "kryon-reports-2026"
@@ -1102,7 +1110,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     settings = current.settings.copy(
                         maxMemoryMb = safeMem,
                         renderer = renderer,
-                        resolutionScalePercent = scalePercent.coerceIn(35, 100)
+                        resolutionScalePercent = scalePercent.coerceIn(30, 100)
                     )
                 )
                 app.instanceManager.saveInstance(updated)
@@ -1530,23 +1538,42 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun panelHzOr(): Int = _uiState.value.deviceProfile?.refreshRateHz?.coerceIn(30, 240) ?: 60
 
     /**
-     * Whether the render surface must stay at the profile's exact scale
-     * instead of being raised to keep the interface panel-sized
-     * (GuiScaleResolver). On POTATO/LOW (and <=4.2 GB) devices the raise was
-     * the FPS killer: a 55% profile on a 720x1600 panel became a ~67%
-     * surface just to host GUI 3, and with DRS off the session lived there
-     * permanently at 30-55 FPS. Weak tiers + live DRS take the compact plan:
-     * the slider scale is the truth, the interface takes what that window
-     * hosts. Strong devices keep the panel-matched interface.
+     * The player's explicit "max FPS, smaller menus" choice: keep the slider
+     * scale exactly and accept whatever interface that window hosts. This is
+     * now ONLY the per-profile toggle — it used to also be forced on every
+     * POTATO/LOW device, which pinned a 45 % Low profile to GUI 1 over a
+     * 720-px surface (720 units across, the smallest inventory Minecraft can
+     * draw) and caused the 1.3.18 "inventory feels very small" report.
      */
-    private fun preferCompactInterface(
+    private fun preferCompactInterface(settings: InstanceSettings): Boolean =
+        settings.compactInterface
+
+    /**
+     * Weak-tier Auto planning (1.3.18): the GUI plan may lower the surface to
+     * reach the comfort window but must never *raise* it above the slider to
+     * host a bigger interface. Lowering within GUI 1 makes menus bigger on
+     * screen and cheaper to fill at the same time, so this is strictly better
+     * than the old forced-compact freeze for both FPS and inventory size.
+     * Strong devices keep the panel-matched plan (which may raise).
+     */
+    private fun interfaceNeverRaise(
         tier: PerformanceTier?,
-        totalRamMb: Int?,
-        settings: InstanceSettings
-    ): Boolean = settings.compactInterface ||
-        tier == PerformanceTier.POTATO ||
+        totalRamMb: Int?
+    ): Boolean = tier == PerformanceTier.POTATO ||
         tier == PerformanceTier.LOW ||
         (totalRamMb ?: 0) in 1..4200
+
+    /**
+     * How far below the slider the Auto GUI search may look. Weak tiers search
+     * the whole way to the 30 % floor (the comfort window on a 720p panel lives
+     * there); strong tiers keep the 15-point quality span.
+     */
+    private fun interfaceSearchSpan(tier: PerformanceTier?, totalRamMb: Int?): Int =
+        if (interfaceNeverRaise(tier, totalRamMb)) {
+            GuiScaleResolver.COMFORT_SEARCH_SPAN + GuiScaleResolver.MAX_SURFACE_PERCENT
+        } else {
+            GuiScaleResolver.COMFORT_SEARCH_SPAN
+        }
 
     /** Live DRS is enabled where it is needed most: weak tiers / small RAM. */
     private fun dynamicResolutionEnabled(
@@ -1635,10 +1662,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 metrics.heightPixels,
                 settings.resolutionScalePercent,
                 scale,
-                preferCompactInterface(
+                preferCompact = preferCompactInterface(settings),
+                neverRaiseForInterface = interfaceNeverRaise(
                     _uiState.value.optimizationPlan?.tier,
-                    _uiState.value.deviceProfile?.totalRamMb,
-                    settings
+                    _uiState.value.deviceProfile?.totalRamMb
+                ),
+                interfaceSearchSpan = interfaceSearchSpan(
+                    _uiState.value.optimizationPlan?.tier,
+                    _uiState.value.deviceProfile?.totalRamMb
                 )
             )
             put("guiScale", guiPlan.guiScale.toString())
@@ -2763,26 +2794,40 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * and the vanilla→Fabric conversion path.
      */
     private suspend fun applyFpsBoostMods(target: MinecraftInstance, plan: OptimizationPlan): Boolean {
-        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
-        // Self-heal: the one-shot flag alone can lie (mods deleted, a half-written
-        // batch, a restored backup). Sodium is the marker mod — if it vanished
-        // entirely, reinstall even when the flag says done. A user-disabled
-        // (.disabled) Sodium still counts as present: that choice is respected.
-        val sodiumPresent = destDir.listFiles()?.any {
-            it.name.contains("sodium", ignoreCase = true)
-        } == true
-        if (target.settings.potatoBoostApplied && sodiumPresent) {
-            return true
-        }
+        // Opt-out first: a player who manages mods themselves must never get a
+        // "missing" mod topped back up, whatever the catalog grows later.
         if (!target.settings.potatoBoostAutoInstall) {
             return target.settings.potatoBoostApplied
         }
+        val destDir = app.instanceManager.resourceDir(target.id, ResourceKind.MOD)
         val recommended = PotatoBoostCatalog.forLoaderAndVersion(target.modLoader, target.minecraftVersion)
         if (recommended.isEmpty()) return false
-        _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, recommended.size)
+        // Self-heal, completed (1.3.18 round 2): the old check verified only
+        // Sodium, so the one-shot applied flag froze every profile's boost at
+        // whatever the catalog held on its first launch — Enhanced Block
+        // Entities and MemoryLeakFix would never have reached existing
+        // profiles. Now EVERY catalog mod is accounted for: tracked records
+        // (slug keys, file verified on disk incl. .disabled) plus jar-name
+        // fragments for untracked jars. A user-disabled mod counts as present.
         val existing = buildExistingMap(target.id)
+        val fileNames = destDir.listFiles()?.map { it.name } ?: emptyList()
+        val missing = recommended.filter { mod ->
+            mod.modrinthSlug !in existing &&
+                !PotatoBoostCatalog.isPresentAsFile(mod.modrinthSlug, fileNames)
+        }
+        if (missing.isEmpty()) {
+            // Everything is in place; heal a stale applied=false (half-written
+            // batch whose files actually landed) so we stop re-checking.
+            if (!target.settings.potatoBoostApplied) {
+                app.instanceManager.saveInstance(
+                    target.copy(settings = target.settings.copy(potatoBoostApplied = true))
+                )
+            }
+            return true
+        }
+        _installProgress.value = InstallProgress("Installing FPS Boost mods (Sodium, Lithium)...", 0, missing.size)
         val outcome = modCoordinator.installBatch(
-            targets = recommended.map { it.modrinthSlug to it.displayName },
+            targets = missing.map { it.modrinthSlug to it.displayName },
             minecraftVersion = target.minecraftVersion,
             modLoader = target.modLoader,
             resourceKind = ResourceKind.MOD,
@@ -2821,8 +2866,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // long before the final "Java & engine verified" banner is built, so a
         // failure here used to disappear without a trace.
         launchNotes += when {
-            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() ->
+            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() &&
+                missing.any { it.modrinthSlug == "sodium" } ->
                 "FPS Boost active — ${outcome.installed.size} performance mods. "
+            outcome.failed.isEmpty() && outcome.installed.isNotEmpty() ->
+                "FPS Boost updated — added ${outcome.installed.joinToString { it.title }}. "
             outcome.failed.isEmpty() ->
                 "FPS Boost verified — performance mods in place. "
             else ->
@@ -2933,7 +2981,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One-time legacy retune (see [LEGACY_RETUNE_DONE]): maps every existing
+     * One-time legacy retune (see [LEGACY_RETUNE_V3_DONE]): maps every existing
      * profile's stored scale/RD/heap onto the current tier plan. Runs during
      * bootstrap, before the first plan is published, and only ever lowers the
      * weak tiers' ceilings / raises a too-small heap toward the plan — the
@@ -2944,7 +2992,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         device: DeviceProfile,
         tier: PerformanceTier
     ): List<MinecraftInstance> {
-        if (prefs.getBoolean(LEGACY_RETUNE_DONE, false)) return instances
+        if (prefs.getBoolean(LEGACY_RETUNE_V3_DONE, false)) return instances
         var allSaved = true
         val tuned = instances.map { instance ->
             val plan = PotatoOptimizer.buildPlanForTier(
@@ -2978,7 +3026,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // Only latch the flag when every retune persisted; a failed save
         // retries on the next bootstrap (the mapping is idempotent).
         if (allSaved) {
-            prefs.edit().putBoolean(LEGACY_RETUNE_DONE, true).apply()
+            prefs.edit()
+                .putBoolean(LEGACY_RETUNE_DONE, true)
+                .putBoolean(LEGACY_RETUNE_V3_DONE, true)
+                .apply()
         }
         return tuned
     }
@@ -3009,7 +3060,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             metrics.heightPixels,
             settings.resolutionScalePercent,
             settings.guiScale,
-            preferCompactInterface(tier, device.totalRamMb, settings)
+            preferCompact = preferCompactInterface(settings),
+            neverRaiseForInterface = interfaceNeverRaise(tier, device.totalRamMb),
+            interfaceSearchSpan = interfaceSearchSpan(tier, device.totalRamMb)
         ).surfacePercent
         // A modded profile needs a bigger heap than a vanilla one — and the vanilla
         // number is what the tier planner produced. Without this, a content mod added
@@ -3189,7 +3242,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             effectiveInstance = effectiveInstance.copy(
                 settings = effectiveInstance.settings.copy(
                     resolutionScalePercent = effectiveInstance.settings.resolutionScalePercent
-                        .coerceIn(35, 75)
+                        .coerceIn(30, 75)
                 )
             )
             val reverted = runCatching { ShaderMobileTuner.revertKryonShaderOverrides(dir) }
@@ -3615,10 +3668,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
                         active.settings.guiScale,
-                        preferCompactInterface(
+                        preferCompact = preferCompactInterface(active.settings),
+                        neverRaiseForInterface = interfaceNeverRaise(
                             state.optimizationPlan?.tier,
-                            freshDevice.totalRamMb,
-                            active.settings
+                            freshDevice.totalRamMb
+                        ),
+                        interfaceSearchSpan = interfaceSearchSpan(
+                            state.optimizationPlan?.tier,
+                            freshDevice.totalRamMb
                         )
                     ).surfacePercent,
                     workingDir = spec.workingDir.absolutePath,

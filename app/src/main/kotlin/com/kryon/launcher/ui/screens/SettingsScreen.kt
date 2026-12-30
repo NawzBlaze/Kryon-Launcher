@@ -820,22 +820,27 @@ fun SettingsScreen(
                     Slider(
                         value = scalePercent,
                         onValueChange = { scalePercent = it },
-                        // Matches the storage clamp (35–100%): weak devices can
-                        // deliberately run below the old 50% floor.
-                        valueRange = 35f..100f,
-                        // 13 intermediate stops made the label read "44%"; 12 gives 35/40/45…100.
-                        steps = 12
+                        // Matches the storage clamp (30–100%): weak devices can
+                        // deliberately run at the 30% floor, where the Auto GUI
+                        // plan also lands the comfort-sized interface.
+                        valueRange = 30f..100f,
+                        // 14 intermediate stops made the label read "44%"; 13 gives 30/35/40…100.
+                        steps = 13
                     )
-                    // There used to be a "Dynamic Resolution" switch here. The launch path
-                    // pins `dynamicResolution = false` by design (each DRS step resized the
-                    // render surface, and Minecraft takes the interface size from that
-                    // surface), so the switch wrote a setting nothing read — a control that
-                    // looked alive and did nothing. Removed instead of faked; the render-scale
-                    // slider above is the real FPS lever, and it says so.
+                    // There used to be a "Dynamic Resolution" switch here. It was
+                    // removed when the launch path pinned DRS off entirely (each
+                    // step resized the surface Minecraft takes its GUI size
+                    // from, so inventories changed size mid-game). Since 1.3.18
+                    // the band lock (GuiScaleResolver.sameGuiScaleFloorPercent)
+                    // confines weak-tier DRS steps to the launch GUI size, so the
+                    // resize is safe again and runs automatically on Potato/Low
+                    // profiles — the slider above stays the ceiling it borrows
+                    // down from, never above it.
                     Text(
-                        "One resolution for the whole session. Lower the slider above for more " +
-                            "frames on a heavy pack; Kryon no longer resizes mid-game, because " +
-                            "the resize also resized inventories and menus.",
+                        "On Potato/Low phones Kryon also borrows resolution during heavy " +
+                            "scenes — stepping down and back up inside the same GUI size, " +
+                            "so your inventory never changes size mid-game. Lower the " +
+                            "slider above for a permanently lighter session.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

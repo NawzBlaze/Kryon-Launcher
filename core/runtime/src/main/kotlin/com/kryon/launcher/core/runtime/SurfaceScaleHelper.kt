@@ -11,6 +11,17 @@ data class ScaledSurfaceSize(
 
 object SurfaceScaleHelper {
 
+    /**
+     * Smallest buffer either sizing path will produce. Was 480×270: on a small
+     * panel (854×480 landscape) that floor is 56 % of the width, so a deliberate
+     * 30 % scale silently ran at 56 % — more than triple the pixels asked for —
+     * on exactly the phones the low scales exist for. 256×144 is small enough
+     * to never override any panel Kryon targets (30 % of 800 px is already
+     * 240 px) while keeping the buffer a plausible GL viewport.
+     */
+    const val MIN_GAME_WIDTH = 256
+    const val MIN_GAME_HEIGHT = 144
+
     fun computeScaledSize(
         physicalWidth: Int,
         physicalHeight: Int,
@@ -18,14 +29,9 @@ object SurfaceScaleHelper {
     ): ScaledSurfaceSize {
         val safePhysW = physicalWidth.coerceAtLeast(1)
         val safePhysH = physicalHeight.coerceAtLeast(1)
-        // Floor 50 → 35 so the low-end shader profile (40% render scale) actually
-        // reaches the surface; the manual slider still starts at 50.
         val scale = scalePercent.coerceIn(30, 100) / 100f
-        // 480×270 (was 640×360): the old floor equals exactly 50% of a 720p
-        // display, so it pinned any lower scale back up and silently cancelled
-        // the low-end shader cut on the very phones it targets.
-        val minW = minOf(480, safePhysW)
-        val minH = minOf(270, safePhysH)
+        val minW = minOf(MIN_GAME_WIDTH, safePhysW)
+        val minH = minOf(MIN_GAME_HEIGHT, safePhysH)
         val gameW = (safePhysW * scale).roundToInt().coerceIn(minW, safePhysW)
         val gameH = (safePhysH * scale).roundToInt().coerceIn(minH, safePhysH)
         return ScaledSurfaceSize(
@@ -56,8 +62,8 @@ object SurfaceScaleHelper {
         val safePhysW = physicalWidth.coerceAtLeast(1)
         val safePhysH = physicalHeight.coerceAtLeast(1)
         val scale = scalePercent.coerceIn(30, 100) / 100f
-        val minW = minOf(480, safePhysW)
-        val minH = minOf(270, safePhysH)
+        val minW = minOf(MIN_GAME_WIDTH, safePhysW)
+        val minH = minOf(MIN_GAME_HEIGHT, safePhysH)
         val gameW = (safePhysW * scale).roundToInt().coerceIn(minW, safePhysW)
         // Height from width: aspect preserved by construction.
         val gameH = (gameW.toFloat() * safePhysH / safePhysW).roundToInt()
