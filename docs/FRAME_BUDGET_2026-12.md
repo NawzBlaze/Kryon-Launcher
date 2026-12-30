@@ -518,3 +518,35 @@ claim is made for any of it until that baseline exists. Still
 outstanding after this release: Task 5 (per-mod config seeding,
 one mod at a time, schemas verified upstream) and Task 4 (renderer
 pack refresh — only on Kryon's own A/B, never on say-so).
+
+## 21. Task 5: seeded configs for C2ME + EntityCulling (2026-12-30)
+
+Two more boost mods get launch-time mobile profiles, each schema read
+from upstream source first (RelativityMC/C2ME-fabric `dev/1.21.4`
+ModuleEntryPoint/ConfigSystem; tr7zw/EntityCulling versionless
+Config/EntityCullingVersionlessBase). Jar-present gate, merge-only or
+minimal seed, brace/root validation, `.bak` + atomic rename — the
+SodiumMobileProfile house pattern throughout.
+
+- **EntityCulling** (`config/entityculling.json`, Gson): Kryon owns
+  `tracingDistance` (stock 128). POTATO/LOW get 48 (their 3-chunk
+  view), BALANCED 64, HIGH+ untouched. Trace volume grows with
+  distance squared, so this cuts background occlusion work several-fold
+  at view distances where a 128-block trace buys nothing on screen.
+  Seeding a one-key file is safe: Gson fills the rest from the Config
+  constructor defaults and the missing `configVersion` keeps the
+  current-version initializer.
+- **C2ME** (`config/c2me.toml`, NightConfig): Kryon owns the root key
+  `globalExecutorParallelism` — and the verification changed the plan.
+  Upstream's stock default is already an expression
+  (`min(cpus/1.3 - 1, (heapGb - 1)/0.6)`), evaluating to 1-2 workers on
+  2-3 GB phones but 3-5 on 4-6 GB entry phones — more workers than the
+  two big cores such chips have. So the cap (2) is written only for
+  entry-level SoCs with >= 4 GB RAM, the exact region where stock
+  overshoots; smaller phones keep upstream's own smaller default
+  (forcing 2 there could *raise* their worker count). Merge-only, no
+  seed: the file's root `version` key must match the installed build
+  or C2ME resets the whole config. `threadPoolPriority` (upstream
+  worker-priority key, stock 4) is noted as a future lever and left
+  alone here — priority effects on Android-spawned JVM threads are
+  unmeasured.
