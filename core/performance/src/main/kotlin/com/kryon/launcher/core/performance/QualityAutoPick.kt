@@ -277,10 +277,16 @@ object QualityAutoPick {
                 } else {
                     clampRd(measured.renderDistance + RD_STEP)
                 }
-                if (raisedScale == measured.scalePercent && raisedRd == measured.renderDistance) {
-                    // Nowhere legal to spend the headroom (held scale on a
+                if (holdScaleSteps &&
+                    raisedScale == measured.scalePercent && raisedRd == measured.renderDistance
+                ) {
+                    // Under the internal-scaling hold there is nowhere
+                    // legal to spend the headroom (held scale on a
                     // CPU-bound verdict): record the measurement, move
                     // nothing, and do not burn ladder steps pretending.
+                    // Without the hold the historical behaviour stands:
+                    // clamped raises still count as steps (the ladder's
+                    // memory of proven headroom, gated by maxStep).
                     Result(measured.copy(lowStreak = 0), Action.HOLD, bottleneck)
                 } else {
                     val next = measured.copy(
