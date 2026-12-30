@@ -24,6 +24,13 @@ import java.io.File
  * immediately undone lowers [State.maxStep], so the ladder cannot ping-pong. Deleting
  * `quality_ladder.txt` resets it and lets the next launch re-measure.
  *
+ * Bottleneck awareness (1.3.20): the ladder now remembers the last measured window
+ * and, via [BottleneckClassifier], watches how frame time answered the previous
+ * scale change. On CPU-bound evidence a step-down holds the scale and spends itself
+ * on render distance instead of shrinking the picture for nothing, and a step-up
+ * raises only the scale. A session whose 1 % low collapses (worst seconds under
+ * half the panel) counts as slow even when its average passes.
+ *
  * File format (plain `key=value`, written by `:game`, read by the launcher):
  *
  * ```
@@ -119,12 +126,32 @@ object QualityAutoPick {
         val lowStreak: Int = 0,
         val maxStep: Int = MAX_STEP,
         val measurements: Int = 0,
-        val lastAction: String = "none"
+        val lastAction: String = "none",
+        /** Last measured window's FPS (0 = never measured): classifier memory. */
+        val lastMeasuredFps: Int = 0,
+        /** Render scale that produced [lastMeasuredFps]. */
+        val lastMeasuredScale: Int = 0,
+        /** Render distance that produced [lastMeasuredFps]. */
+        val lastMeasuredRd: Int = 0,
+        /** [BottleneckClassifier.Bottleneck] name from the last fold ("unknown" until proven). */
+        val bottleneck: String = "unknown"
     ) {
         /** True while another measurement window could still change something. */
         val wantsAnotherMeasurement: Boolean
             get() = measurements < MAX_MEASUREMENTS &&
                 (step < maxStep || step > MIN_STEP)
+
+        /** The stored measurement, or null when no window has been folded yet. */
+        fun lastMeasurement(): BottleneckClassifier.Measurement? =
+            if (lastMeasuredFps > 0 && lastMeasuredScale > 0) {
+                BottleneckClassifier.Measurement(
+                    scalePercent = lastMeasuredScale,
+                    averageFps = lastMeasuredFps,
+                    renderDistance = lastMeasuredRd
+                )
+            } else {
+                null
+            }
 
         fun toFile(): String = buildString {
             appendLine("version=1")
@@ -135,6 +162,10 @@ object QualityAutoPick {
             appendLine("maxStep=$maxStep")
             appendLine("measurements=$measurements")
             appendLine("lastAction=$lastAction")
+            appendLine("lastMeasuredFps=$lastMeasuredFps")
+            appendLine("lastMeasuredScale=$lastMeasuredScale")
+            appendLine("lastMeasuredRd=$lastMeasuredRd")
+            appendLine("bottleneck=$bottleneck")
         }
 
         companion object {
@@ -158,36 +189,89 @@ object QualityAutoPick {
                     lowStreak = (map["lowStreak"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
                     maxStep = (map["maxStep"]?.toIntOrNull() ?: MAX_STEP).coerceIn(MIN_STEP, MAX_STEP),
                     measurements = (map["measurements"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
-                    lastAction = map["lastAction"] ?: "none"
+                    lastAction = map["lastAction"] ?: "none",
+                    lastMeasuredFps = (map["lastMeasuredFps"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
+                    lastMeasuredScale = (map["lastMeasuredScale"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
+                    lastMeasuredRd = (map["lastMeasuredRd"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
+                    bottleneck = map["bottleneck"] ?: "unknown"
                 )
             }
         }
     }
 
-    data class Result(val state: State, val action: Action)
+    data class Result(
+        val state: State,
+        val action: Action,
+        val bottleneck: BottleneckClassifier.Bottleneck = BottleneckClassifier.Bottleneck.UNKNOWN
+    )
 
     /**
      * Fold one measured window into the ladder. Pure — the caller decides
      * whether to persist the result (an unreadable/crashed session never calls
      * this at all).
      */
-    fun fold(previous: State, averageFps: Int, panelHz: Int = 0): Result {
-        val measured = previous.copy(measurements = previous.measurements + 1)
+    fun fold(
+        previous: State,
+        averageFps: Int,
+        panelHz: Int = 0,
+        p1LowFps: Int = averageFps
+    ): Result {
+        // Stutter-aware slow check: the average can pass while the worst
+        // seconds collapse. A 1% low under half the panel (and below the
+        // average) counts as a slow session. Callers without percentile data
+        // pass p1 == average and get no strikes from this rule.
+        val stutterSlow = panelHz in 30..240 && p1LowFps > 0 &&
+            p1LowFps < averageFps && p1LowFps * 2 < panelHz
+        // What limited the window just measured, from how frame time answered
+        // the last scale change. A same-scale window carries no signal and
+        // classifies UNKNOWN; the last proven verdict stays in force then
+        // (it is one session old, and fresh evidence supersedes it).
+        val freshBottleneck = BottleneckClassifier.classify(
+            previous = previous.lastMeasurement(),
+            current = BottleneckClassifier.Measurement(
+                scalePercent = previous.scalePercent,
+                averageFps = averageFps,
+                renderDistance = previous.renderDistance
+            ),
+            panelHz = panelHz
+        )
+        val bottleneck = if (freshBottleneck != BottleneckClassifier.Bottleneck.UNKNOWN) {
+            freshBottleneck
+        } else {
+            runCatching {
+                BottleneckClassifier.Bottleneck.valueOf(previous.bottleneck.uppercase())
+            }.getOrDefault(BottleneckClassifier.Bottleneck.UNKNOWN)
+        }
+        val measured = previous.copy(
+            measurements = previous.measurements + 1,
+            lastMeasuredFps = averageFps,
+            lastMeasuredScale = previous.scalePercent,
+            lastMeasuredRd = previous.renderDistance,
+            bottleneck = bottleneck.name.lowercase()
+        )
         val headroomFps = stepUpFps(panelHz)
         val tooSlowFps = stepDownFps(panelHz)
         return when {
             averageFps >= headroomFps && measured.step < measured.maxStep -> {
                 val next = measured.copy(
                     scalePercent = clampScale(measured.scalePercent + SCALE_STEP),
-                    renderDistance = clampRd(measured.renderDistance + RD_STEP),
+                    // CPU-bound evidence: pixels are not the limit, so the
+                    // raise spends itself on resolution only. Raising render
+                    // distance would add meshing work to the side that is
+                    // already the wall.
+                    renderDistance = if (bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM) {
+                        measured.renderDistance
+                    } else {
+                        clampRd(measured.renderDistance + RD_STEP)
+                    },
                     step = measured.step + 1,
                     lowStreak = 0,
                     lastAction = "up"
                 )
-                Result(next, Action.STEP_UP)
+                Result(next, Action.STEP_UP, bottleneck)
             }
 
-            averageFps < tooSlowFps -> {
+            averageFps < tooSlowFps || stutterSlow -> {
                 val streak = measured.lowStreak + 1
                 // Severe miss (under half the panel): one window is verdict
                 // enough. Waiting for a second 60 s window at ~25 FPS is two
@@ -198,8 +282,20 @@ object QualityAutoPick {
                     // produced ~20 FPS on a 60 Hz panel is not one notch too heavy,
                     // it is two. Clamps keep the double step inside playable bounds.
                     val stepsDown = if (severe) 2 else 1
+                    // Bottleneck-aware spend of the step: when the evidence says
+                    // frame time ignored the last scale change, cutting pixels
+                    // again only makes the game smaller at the same FPS. Hold
+                    // the scale and spend the step on render distance — the
+                    // CPU-side lever — instead. At the RD floor there is
+                    // nothing left to hold for, so the normal cut takes over.
+                    val cpuLimited = bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM &&
+                        measured.renderDistance > MIN_RD
                     val next = measured.copy(
-                        scalePercent = clampScale(measured.scalePercent - SCALE_STEP * stepsDown),
+                        scalePercent = if (cpuLimited) {
+                            measured.scalePercent
+                        } else {
+                            clampScale(measured.scalePercent - SCALE_STEP * stepsDown)
+                        },
                         renderDistance = clampRd(measured.renderDistance - RD_STEP * stepsDown),
                         step = (measured.step - stepsDown).coerceAtLeast(MIN_STEP),
                         lowStreak = 0,
@@ -212,16 +308,17 @@ object QualityAutoPick {
                         },
                         lastAction = "down"
                     )
-                    Result(next, Action.STEP_DOWN)
+                    Result(next, Action.STEP_DOWN, bottleneck)
                 } else {
                     Result(
                         measured.copy(lowStreak = streak.coerceAtMost(LOW_STREAK_TO_STEP_DOWN)),
-                        Action.HOLD
+                        Action.HOLD,
+                        bottleneck
                     )
                 }
             }
 
-            else -> Result(measured.copy(lowStreak = 0), Action.HOLD)
+            else -> Result(measured.copy(lowStreak = 0), Action.HOLD, bottleneck)
         }
     }
 
@@ -269,12 +366,25 @@ object QualityAutoPick {
         }
         return when (result.action) {
             Action.STEP_UP ->
-                "Measured $averageFps FPS — headroom found, next launch renders at " +
-                    "${s.scalePercent}% scale and ${s.renderDistance} chunks."
+                if (result.bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM) {
+                    "Measured $averageFps FPS — headroom found, and resolution is not this " +
+                        "phone's limit, so next launch renders at ${s.scalePercent}% scale " +
+                        "(render distance held at ${s.renderDistance} chunks)."
+                } else {
+                    "Measured $averageFps FPS — headroom found, next launch renders at " +
+                        "${s.scalePercent}% scale and ${s.renderDistance} chunks."
+                }
 
             Action.STEP_DOWN ->
-                "Measured $averageFps FPS — too slow, next launch renders at " +
-                    "${s.scalePercent}% scale and ${s.renderDistance} chunks."
+                if (result.bottleneck == BottleneckClassifier.Bottleneck.CPU_SIM) {
+                    "Measured $averageFps FPS — too slow, and resolution cuts stopped " +
+                        "helping on this phone (CPU-bound), so next launch holds " +
+                        "${s.scalePercent}% scale and trims render distance to " +
+                        "${s.renderDistance} chunks."
+                } else {
+                    "Measured $averageFps FPS — too slow, next launch renders at " +
+                        "${s.scalePercent}% scale and ${s.renderDistance} chunks."
+                }
 
             Action.HOLD ->
                 "Measured $averageFps FPS — holding ${s.scalePercent}% scale and " +

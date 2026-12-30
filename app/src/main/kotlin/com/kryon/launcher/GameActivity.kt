@@ -1248,7 +1248,15 @@ class GameActivity : ComponentActivity() {
                     }.getOrNull() ?: 6
                     val previous = QualityAutoPick.readState(ladderDir)
                         ?: QualityAutoPick.State.of(config.scalePercent, currentRd)
-                    val result = QualityAutoPick.fold(previous, avg.toInt(), sessionPanelHz)
+                    val result = QualityAutoPick.fold(
+                        previous,
+                        avg.toInt(),
+                        sessionPanelHz,
+                        // 1% low from the same samples: a window whose average
+                        // passes but whose worst seconds collapse still earns
+                        // a slow strike (see QualityAutoPick.fold).
+                        BenchmarkStats.p1Low(recorder.samples)
+                    )
                     QualityAutoPick.writeState(ladderDir, result.state)
                     appendLog(
                         "Quality ladder: " +
