@@ -43,4 +43,30 @@ class SpeedPresetTest {
         // An unknown previous scale cannot produce a ratio, and must not divide by zero.
         assertEquals(1f, values.relativeScale(0), 0.001f)
     }
+
+    @Test
+    fun `sharp raises scale toward the window and trims distance to 3`() {
+        // The CPU-bound trade: pixels up (sharper image), chunks down (the
+        // CPU wall gets smaller). From a 30% potato profile that lands 55%/3.
+        assertEquals(55, SpeedPreset.sharp(30).scalePercent)
+        assertEquals(60, SpeedPreset.sharp(45).scalePercent)
+        assertEquals(70, SpeedPreset.sharp(55).scalePercent)
+        assertEquals(70, SpeedPreset.sharp(65).scalePercent)
+        assertEquals(3, SpeedPreset.sharp(30).renderDistance)
+        assertEquals(3, SpeedPreset.sharp(90).renderDistance)
+    }
+
+    @Test
+    fun `sharp never lowers a scale the player already chose`() {
+        assertEquals(70, SpeedPreset.sharp(70).scalePercent)
+        assertEquals(100, SpeedPreset.sharp(100).scalePercent)
+    }
+
+    @Test
+    fun `a profile is sharp only when scale is up and distance is down`() {
+        assertTrue(SpeedPreset.isAlreadySharp(55, 3))
+        assertTrue(SpeedPreset.isAlreadySharp(70, 2))
+        assertFalse(SpeedPreset.isAlreadySharp(45, 3))
+        assertFalse(SpeedPreset.isAlreadySharp(60, 4))
+    }
 }

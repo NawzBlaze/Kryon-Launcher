@@ -132,6 +132,7 @@ fun SettingsScreen(
     onSendPerformanceFeedback: (String) -> Unit = {},
     onSharePerformanceFeedback: () -> Unit = {},
     onApplyMaxSpeedPreset: () -> Unit = {},
+    onApplySharpPreset: () -> Unit = {},
     maxSpeedUndoAvailable: Boolean = false,
     onUndoMaxSpeedPreset: () -> Unit = {},
     // I-2: owned by the caller (KryonRootApp) so the half-typed forms survive a tab
@@ -1244,6 +1245,11 @@ fun SettingsScreen(
             val preset = SpeedPreset.maxSpeed(state.deviceProfile?.totalRamMb ?: 0)
             val lowTier = state.optimizationPlan?.tier?.name in setOf("POTATO", "LOW")
             val stillHeavy = (activeInstance?.settings?.resolutionScalePercent ?: 100) > preset.scalePercent
+            val currentScale = activeInstance?.settings?.resolutionScalePercent ?: 100
+            val currentRd = activeInstance?.settings?.renderDistance ?: 6
+            val sharpValues = SpeedPreset.sharp(currentScale)
+            val offerSharp = lowTier && activeInstance != null &&
+                !SpeedPreset.isAlreadySharp(currentScale, currentRd)
             val offerMaxSpeed = maxSpeedUndoAvailable ||
                 performanceCheck.any { it.title.startsWith("Max speed mode") } ||
                 (lowTier && stillHeavy)
@@ -1259,7 +1265,17 @@ fun SettingsScreen(
                     null
                 },
                 onApplyMaxSpeed = onApplyMaxSpeedPreset,
-                onUndoMaxSpeed = onUndoMaxSpeedPreset
+                onUndoMaxSpeed = onUndoMaxSpeedPreset,
+                sharpOffer = if (offerSharp) {
+                    MaxSpeedOffer(
+                        scalePercent = sharpValues.scalePercent,
+                        renderDistance = sharpValues.renderDistance,
+                        canUndo = maxSpeedUndoAvailable
+                    )
+                } else {
+                    null
+                },
+                onApplySharp = onApplySharpPreset
             )
         }
 

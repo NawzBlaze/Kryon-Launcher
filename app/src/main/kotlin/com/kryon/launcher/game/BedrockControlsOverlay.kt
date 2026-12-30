@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -297,29 +298,30 @@ fun BedrockControlsOverlay(
      * grid cell. This is the "buttons barely move / teleport" complaint.
      */
     fun dragHudSlot(id: String, startXPx: Float, startYPx: Float, travelledX: Float, travelledY: Float) {
-        var nextX = startXPx + travelledX
-        var nextY = startYPx + travelledY
-        if (currentLayoutConfig.snapToGrid) {
-            nextX = HudGeometry.snapToGrid(nextX, HudGeometry.GRID_DP, overlayDensity)
-            nextY = HudGeometry.snapToGrid(nextY, HudGeometry.GRID_DP, overlayDensity)
-        }
-        placeHudSlot(id, nextX, nextY)
+        // Free placement while the finger is down; the grid snap lands once,
+        // on release (moveHudSlotBy(id, 0, 0) from the drag-end callback).
+        // Snapping every delta rounded the first millimetres of travel
+        // straight back to the origin — on top of touch slop that dead zone
+        // read as "this button will not move", which is the field report
+        // that brought the arrow pad back as the only working mover.
+        placeHudSlot(id, startXPx + travelledX, startYPx + travelledY)
     }
 
     /**
-     * Drag-to-place for one control.
+     * Drag-to-place for one control, via the standard [detectDragGestures]
+     * detector (the same one the top bar uses).
      *
-     * The gesture is claimed at the DOWN event (`down.consume()`), not at the first
-     * drag delta. That single change is what made placement feel broken: the
-     * overlay's empty-space drag below also saw the same down, so a drag that
-     * started on a button moved the *selected* control as well as the one under the
-     * finger — two controls chasing one thumb, each moving half as far as the finger did.
-     * Claiming the down means the empty-space handler's `awaitFirstDown()` (which
-     * requires an unconsumed pointer) never fires for this gesture at all.
-     *
-     * The control is also selected on touch-down rather than on drag start, so the
-     * inspector switches to the control you are actually holding even if the finger
-     * never travels past touch slop.
+     * History in one paragraph, because this modifier has been "fixed" twice
+     * already: an earlier empty-space drag moved the *selected* control as
+     * well as the grabbed one (two controls chasing one thumb); then a
+     * hand-rolled awaitEachGesture + drag() detector, combined with snapping
+     * every delta to the 8 dp grid, left a touch-slop-plus-snap dead zone in
+     * which the control visibly refused to move and players fell back to the
+     * arrow pad. The answer is boring on purpose: standard detector, free
+     * 1:1 tracking while dragging, snap once on release. In edit mode the
+     * controls' own game-input handlers are not installed (every call site
+     * passes enabled = !editMode && inputEnabled), so nothing competes for
+     * the gesture. Selection switches on drag start.
      */
     fun hudDragModifier(id: String): Modifier = if (editMode) {
         val isSelected = selectedHudId == id
@@ -336,25 +338,30 @@ fun BedrockControlsOverlay(
                 shape = RoundedCornerShape(14.dp)
             )
             .pointerInput("drag_$id") {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    onSelectHudId(id)
-                    val start = currentLayoutConfig.slotFor(id)
-                    var travelledX = 0f
-                    var travelledY = 0f
-                    drag(down.id) { change ->
+                var startXPx = 0f
+                var startYPx = 0f
+                var travelledX = 0f
+                var travelledY = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        onSelectHudId(id)
+                        val start = currentLayoutConfig.slotFor(id)
+                        startXPx = start.offsetX
+                        startYPx = start.offsetY
+                        travelledX = 0f
+                        travelledY = 0f
+                    },
+                    onDrag = { change, dragAmount ->
                         change.consume()
-                        // positionChange() is the delta since the previous event for
-                        // THIS pointer, so the accumulated travel equals finger movement
-                        // exactly — no drift, no snapping back to a stale base, and the
-                        // grid is applied once per event to the accumulated position.
-                        val delta = change.positionChange()
-                        travelledX += delta.x
-                        travelledY += delta.y
-                        dragHudSlot(id, start.offsetX, start.offsetY, travelledX, travelledY)
-                    }
-                }
+                        travelledX += dragAmount.x
+                        travelledY += dragAmount.y
+                        dragHudSlot(id, startXPx, startYPx, travelledX, travelledY)
+                    },
+                    // Snap once, on release, by re-placing through the
+                    // grid-aware mover with a zero delta.
+                    onDragEnd = { moveHudSlotBy(id, 0f, 0f) },
+                    onDragCancel = { moveHudSlotBy(id, 0f, 0f) }
+                )
             }
     } else Modifier
 

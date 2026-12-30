@@ -402,3 +402,32 @@ Not done here: PerformanceDiagnosis surfacing the stored verdict (the
 ladder's own log line already explains the spend), and frame-time
 percentiles finer than the per-second samples — stated honestly in the
 benchmark JSON schema.
+
+## 17. HUD editor drag/Done/slider fixes + Sharp preset (2026-12-30)
+
+Field reports from the V2031: in Edit HUD, controls could not be dragged
+directly (only the arrow move-pad worked), the top-bar Done tap was eaten
+by the bar's own drag detector, and size/opacity sliders lived in the
+editor panel instead of next to the selected control. Same session: at
+4 chunks / low scale the game looked bad and FPS swung 30–60 — because on
+this class of phone pixels are cheap and chunks are dear, the exact
+inverse of the max-speed preset.
+
+- **Drag-to-place rewritten** on the standard detector: free 1:1 tracking
+  during the drag, grid snap once on release. The previous hand-rolled
+  awaitEachGesture+drag() combined with per-delta snapping left a
+  touch-slop-plus-snap dead zone in which the control visibly refused to
+  move. (All controls' own game-input handlers were already gated off in
+  edit mode; the detector itself was the problem.)
+- **Top-bar Done un-stolen:** the drag detector lived on the whole bar
+  Surface, so a tap on Done whose finger drifted past touch slop became a
+  drag and the click died. The detector now lives only on a grip handle;
+  Done sits outside any drag surface.
+- **Move-bar sliders:** `BedrockHudMoveBar` gains Size and Opacity
+  `HudSliderRow`s for the selected control (same 5% quantisation as the
+  panel), in a width-bounded surface so the tracks have room.
+- **Sharp preset** (`SpeedPreset.sharp`): the manual CPU-bound trade —
+  scale raised toward 55–70%, render distance 3 — offered on Potato/Low in
+  the Performance check card, sharing the max-speed undo slot. The ladder
+  automates the same trade on measured evidence (§15); this is the one-tap
+  version before the evidence exists.

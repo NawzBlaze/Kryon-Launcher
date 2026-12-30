@@ -56,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
@@ -794,24 +795,6 @@ fun BoxScope.BedrockTopBar(
                 color = if (editMode) HudPalette.Sky else HudPalette.Slate4004D,
                 shape = RoundedCornerShape(16.dp)
             )
-            .then(
-                if (editMode) {
-                    Modifier.pointerInput("dragTopbar") {
-                        detectDragGestures { _, dragAmount ->
-                            val cur = currentLayoutConfig.slotFor("topbar")
-                            val updated = cur.copy(
-                                offsetX = cur.offsetX + dragAmount.x,
-                                offsetY = cur.offsetY + dragAmount.y
-                            )
-                            currentOnUpdateLayout(
-                                currentLayoutConfig.copy(
-                                    buttonSlots = currentLayoutConfig.buttonSlots + ("topbar" to updated)
-                                )
-                            )
-                        }
-                    }
-                } else Modifier
-            )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
@@ -819,6 +802,39 @@ fun BoxScope.BedrockTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (editMode) {
+                // Drag handle: the detector lives ONLY on this grip, never on
+                // the whole bar. The old whole-surface detector stole taps
+                // from Done whenever the finger drifted past touch slop,
+                // which read as "Done does nothing".
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(HudPalette.SlateBlue70077)
+                        .pointerInput("dragTopbarGrip") {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val cur = currentLayoutConfig.slotFor("topbar")
+                                val updated = cur.copy(
+                                    offsetX = cur.offsetX + dragAmount.x,
+                                    offsetY = cur.offsetY + dragAmount.y
+                                )
+                                currentOnUpdateLayout(
+                                    currentLayoutConfig.copy(
+                                        buttonSlots = currentLayoutConfig.buttonSlots + ("topbar" to updated)
+                                    )
+                                )
+                            }
+                        }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = "Drag top bar",
+                        tint = HudPalette.TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 SmallHudPill(
                     label = "Done",
                     bgColor = HudPalette.EmeraldCC,
@@ -2042,10 +2058,18 @@ fun BoxScope.BedrockHudMoveBar(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = 6.dp)
+            .padding(bottom = 6.dp, start = 8.dp, end = 8.dp)
+            // Bounded width so the size/opacity sliders below get a real
+            // track to fill instead of collapsing to their intrinsic size.
+            .fillMaxWidth(0.96f)
+            .widthIn(max = 640.dp)
     ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -2090,6 +2114,33 @@ fun BoxScope.BedrockHudMoveBar(
                 }
             }
             SmallHudPill("Done", HudPalette.EmeraldCC) { onDone() }
+        }
+            // Size + opacity for the selected control, right here in the bar:
+            // the editor panel has the same sliders, but reaching them meant
+            // leaving the control being adjusted to open a section. Here the
+            // selected control, its arrows and its sliders are one surface.
+            // Quantised to 5% like the panel, so controls matched by eye in
+            // either place really are the same size/opacity.
+            HudSliderRow(
+                label = "Size",
+                valueText = "${(slot.scale * 100).roundToInt()}%",
+                value = slot.scale.coerceIn(0.5f, 1.8f),
+                range = 0.5f..1.8f,
+                steps = 25
+            ) { raw ->
+                val quantised = (raw * 20f).roundToInt() / 20f
+                write(slot.copy(scale = quantised.coerceIn(0.5f, 1.8f)))
+            }
+            HudSliderRow(
+                label = "Opacity",
+                valueText = "${(slot.opacity * 100).roundToInt()}%",
+                value = slot.opacity.coerceIn(0.10f, 1.0f),
+                range = 0.10f..1.0f,
+                steps = 17
+            ) { raw ->
+                val quantised = (raw * 20f).roundToInt() / 20f
+                write(slot.copy(opacity = quantised.coerceIn(0.10f, 1.0f)))
+            }
         }
     }
 }
