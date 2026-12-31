@@ -2,6 +2,7 @@ package com.kryon.launcher.core.runtime
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -52,5 +53,38 @@ class MobileGluesConfigTest {
         val dir = File(tempFolder.root, "mobileglues")
         MobileGluesConfig.write(dir, "MALI")
         assertEquals(MobileGluesConfig.json("MALI"), File(dir, "config.json").readText())
+    }
+
+    @Test
+    fun `write merges managed keys and preserves unrelated JSON`() {
+        val dir = tempFolder.newFolder()
+        val target = File(dir, MobileGluesConfig.FILE_NAME)
+        target.writeText(
+            """{"playerSetting":42,"enableANGLE":1,"nested":{"keep":true}}"""
+        )
+
+        MobileGluesConfig.write(dir, "ADRENO")
+
+        val written = Json.parseToJsonElement(target.readText()).jsonObject
+        assertEquals(42, written.getValue("playerSetting").jsonPrimitive.int)
+        assertEquals(0, written.getValue("enableANGLE").jsonPrimitive.int)
+        assertEquals(1, written.getValue("enableExtTimerQuery").jsonPrimitive.int)
+        assertTrue(written.getValue("nested").jsonObject.getValue("keep").jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun `write is idempotent and leaves invalid JSON untouched`() {
+        val dir = tempFolder.newFolder()
+        val target = File(dir, MobileGluesConfig.FILE_NAME)
+        MobileGluesConfig.write(dir, "MALI")
+        val first = target.readText()
+        MobileGluesConfig.write(dir, "MALI")
+        assertEquals(first, target.readText())
+
+        val invalidDir = tempFolder.newFolder()
+        val invalid = File(invalidDir, MobileGluesConfig.FILE_NAME)
+        invalid.writeText("{not valid json")
+        MobileGluesConfig.write(invalidDir, "MALI")
+        assertEquals("{not valid json", invalid.readText())
     }
 }

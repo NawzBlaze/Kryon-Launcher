@@ -639,3 +639,17 @@ the existing caps. No FPS improvement is claimed. Task 0's same-spot on-device
 baseline and the ±5% noise protocol are still required, and renderer A/B remains deferred.
 The separate MobileGlues whole-file JSON writer audit is intentionally not
 bundled into this patch; it needs its own merge/idempotence change and tests.
+
+## 26. MobileGlues JSON ownership (2026-12-29)
+
+`MobileGluesConfig.write` now merges Kryon's existing MobileGlues keys into a
+valid existing JSON object instead of replacing the whole file. Unknown keys
+and nested player settings survive, while the declared integer values are
+re-asserted. Repeated launches are no-ops once the merged object matches, and
+writes use the shared `AtomicFileWriter`. Malformed or non-object JSON is left
+byte-identical rather than destroyed. Regression tests cover preservation,
+idempotence, and invalid-input safety.
+
+This is a configuration-safety fix, not a performance lever. No FPS improvement
+is claimed; the Task 0 same-spot device baseline and ±5% noise protocol remain
+required, and renderer A/B remains deferred.
