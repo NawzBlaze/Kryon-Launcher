@@ -1,5 +1,9 @@
 package com.kryon.launcher.core.runtime
 
+import com.kryon.launcher.core.model.AtomicFileWriter
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 
 /**
@@ -43,8 +47,34 @@ object MobileGluesConfig {
         }
     }
 
+    /**
+     * Merge Kryon's existing MobileGlues keys into an existing JSON object.
+     * Unknown keys and nested player settings are retained. Returns null when
+     * the input is not a JSON object or when the merged value is unchanged.
+     */
+    fun merge(existing: String, gpuVendor: String): String? {
+        val existingObject = runCatching {
+            Json.parseToJsonElement(existing) as? JsonObject
+        }.getOrNull() ?: return null
+        val managed = Json.parseToJsonElement(json(gpuVendor)).jsonObject
+        val merged = JsonObject(existingObject + managed)
+        return if (merged == existingObject) null else merged.toString()
+    }
+
+    /**
+     * Write the launch-time configuration without destroying unrelated JSON.
+     * A malformed or non-object existing file is left byte-identical: replacing
+     * it would discard settings that Kryon cannot safely parse.
+     */
     fun write(directory: File, gpuVendor: String) {
         directory.mkdirs()
-        File(directory, FILE_NAME).writeText(json(gpuVendor))
+        val target = File(directory, FILE_NAME)
+        val existing = if (target.isFile) target.readText() else null
+        if (existing == null) {
+            AtomicFileWriter.writeText(target, json(gpuVendor))
+            return
+        }
+        val merged = merge(existing, gpuVendor) ?: return
+        AtomicFileWriter.writeText(target, merged)
     }
 }
