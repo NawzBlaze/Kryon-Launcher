@@ -61,8 +61,9 @@ object ShaderPackProfileTuner {
 
     /**
      * Merge mobile overrides and, for the active Iris pack, the selected
-     * profile's constraints through the one canonical writer. Mobile caps win
-     * collisions; profile-only constraints remain in place.
+     * profile's constraints through the one canonical writer. Compatible
+     * profile constraints are applied last; a profile that conflicts with a
+     * device shadow cap is skipped in favour of the safe mobile baseline.
      */
     internal fun writeMobileOptions(
         shaderpacksDir: File,

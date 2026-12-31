@@ -632,9 +632,10 @@ repeated launch re-assertion idempotent. Crash-safe revert removes only
 Kryon-owned entries and retains player lines. OptiFine profile selection is
 not invented or reasserted by this Iris fix.
 
-This is a configuration-correctness fix, not a new performance lever: the
-existing render-distance, shadow, effect, and renderer values are unchanged.
-No FPS improvement is claimed. Task 0's same-spot on-device baseline and the
-±5% noise protocol are still required, and renderer A/B remains deferred.
+This is a configuration-correctness fix, not a new performance lever: no new
+render-distance tier, shadow cap, effect catalogue, or renderer default was
+introduced. The persisted values now reflect the pack's declared profile and
+the existing caps. No FPS improvement is claimed. Task 0's same-spot on-device
+baseline and the ±5% noise protocol are still required, and renderer A/B remains deferred.
 The separate MobileGlues whole-file JSON writer audit is intentionally not
 bundled into this patch; it needs its own merge/idempotence change and tests.
