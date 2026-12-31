@@ -176,7 +176,7 @@ fun SettingsScreen(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) onSaveData(uri) }
     val dataImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
+        ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) onRestoreData(uri) }
     // Profile sizes are walked on IO in the ViewModel; scan when Settings opens (the only
     // screen that shows them) instead of on every resume, which would cost a full walk of
