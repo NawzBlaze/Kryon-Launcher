@@ -265,7 +265,9 @@ data class ControlLayoutConfig(
 
     fun slotFor(id: String): HudButtonSlot = buttonSlots[id] ?: HudButtonSlot(
         opacity = opacity,
-        visible = id !in setOf("voice", "offhand")
+        // Offhand is a primary touch action, not a quick-menu-only shortcut. Voice
+        // remains optional because it depends on an installed voice-chat mod.
+        visible = id != "voice"
     )
 
     /**

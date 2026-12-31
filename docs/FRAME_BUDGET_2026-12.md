@@ -586,3 +586,22 @@ on-device update/install smoke test. No FPS or device-performance claim is
 made by this pass. Remaining audit work includes instance reads inside
 `update` lambdas, AtomicFileWriter fallback/fsync review, bounded skin
 downloads, and GameActivity lifecycle testing.
+
+## 24. Potato interface sizing and portable profile backup (2026-12-29)
+
+Weak-tier Auto interface planning can now use a 25% surface floor and chooses
+the cheapest surface inside the existing comfort window. On the 720x1600
+regression case this changes the planned GUI density from 480 to 400 units,
+making the inventory about 20% larger on screen; the explicit profile slider
+still starts at 30%. Surface/DRS clamps were aligned so the planned value is
+the value the game actually receives. This is a visual sizing change only:
+no FPS improvement is claimed, and the Task 0 same-spot device baseline and
+±5% noise protocol remain required before any performance conclusion.
+
+The HUD editor no longer has the duplicate bottom move bar; controls are
+moved by dragging them directly, while the existing inspector retains size,
+opacity and reset controls. Offhand is a direct HUD action by default, with
+voice chat still optional. Settings also has a manual full-profile ZIP save
+and restore flow: portable worlds/mods/configs/packs use the existing
+`kryon.json` metadata, restore creates a new profile, and existing worlds are
+never overwritten. JREs, renderer packs, logs and cache are excluded.

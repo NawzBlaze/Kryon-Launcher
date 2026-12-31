@@ -137,18 +137,18 @@ class GuiScaleSurfaceTest {
 
     @Test
     fun `weak tiers never raise and land on the comfort window at the floor`() {
-        // 1.3.18 regression (Vivo V2031 class, 720x1600): the old forced-compact
-        // plan froze a 45% Low profile at GUI 1 over a 720-px surface — 720 units,
-        // the smallest inventory Minecraft can draw. Never-raise searches down
-        // only and lands on 30% / 480 units: 50% bigger inventory, 56% fewer pixels.
+        // Weak-tier Auto searches down only and now uses the 25% floor: on this
+        // 720x1600 panel that is 400 GUI units instead of the old 480, so the
+        // inventory is about 20% larger on screen. This is a visual assertion,
+        // not an FPS measurement.
         val low = GuiScaleResolver.plan(
             720, 1600, 45, GuiScaleResolver.AUTO,
             neverRaiseForInterface = true, interfaceSearchSpan = 1000
         )
         assertEquals(45, low.profilePercent)
-        assertEquals(30, low.surfacePercent)
+        assertEquals(25, low.surfacePercent)
         assertEquals(1, low.guiScale)
-        assertEquals(480, low.guiUnits)
+        assertEquals(400, low.guiUnits)
         assertEquals(420, low.targetUnits)
         assertEquals(533, low.nativeUnits)
         assertTrue(low.interfaceMatched)
@@ -159,19 +159,19 @@ class GuiScaleSurfaceTest {
             720, 1600, 40, GuiScaleResolver.AUTO,
             neverRaiseForInterface = true, interfaceSearchSpan = 1000
         )
-        assertEquals(30, potato.surfacePercent)
-        assertEquals(480, potato.guiUnits)
+        assertEquals(25, potato.surfacePercent)
+        assertEquals(400, potato.guiUnits)
 
         // On a 1080p panel no percent at or under 40% reaches the window (GUI 2
         // needs a 480-px-tall surface = 45%), so the fallback keeps the cheapest
-        // surface — 30%, GUI 1, 720 units against a 600-unit native interface.
+        // surface — 25%, GUI 1, 600 units against a 600-unit native interface.
         val potato1080 = GuiScaleResolver.plan(
             1080, 2400, 40, GuiScaleResolver.AUTO,
             neverRaiseForInterface = true, interfaceSearchSpan = 1000
         )
-        assertEquals(30, potato1080.surfacePercent)
+        assertEquals(25, potato1080.surfacePercent)
         assertEquals(1, potato1080.guiScale)
-        assertEquals(720, potato1080.guiUnits)
+        assertEquals(600, potato1080.guiUnits)
         assertEquals(600, potato1080.nativeUnits)
         assertFalse(potato1080.interfaceMatched)
     }

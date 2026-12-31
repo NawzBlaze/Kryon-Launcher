@@ -29,7 +29,7 @@ object SurfaceScaleHelper {
     ): ScaledSurfaceSize {
         val safePhysW = physicalWidth.coerceAtLeast(1)
         val safePhysH = physicalHeight.coerceAtLeast(1)
-        val scale = scalePercent.coerceIn(30, 100) / 100f
+        val scale = scalePercent.coerceIn(25, 100) / 100f
         val minW = minOf(MIN_GAME_WIDTH, safePhysW)
         val minH = minOf(MIN_GAME_HEIGHT, safePhysH)
         val gameW = (safePhysW * scale).roundToInt().coerceIn(minW, safePhysW)
@@ -61,7 +61,7 @@ object SurfaceScaleHelper {
     ): ScaledSurfaceSize {
         val safePhysW = physicalWidth.coerceAtLeast(1)
         val safePhysH = physicalHeight.coerceAtLeast(1)
-        val scale = scalePercent.coerceIn(30, 100) / 100f
+        val scale = scalePercent.coerceIn(25, 100) / 100f
         val minW = minOf(MIN_GAME_WIDTH, safePhysW)
         val minH = minOf(MIN_GAME_HEIGHT, safePhysH)
         val gameW = (safePhysW * scale).roundToInt().coerceIn(minW, safePhysW)

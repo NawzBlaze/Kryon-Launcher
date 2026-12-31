@@ -692,7 +692,8 @@ fun BedrockControlsOverlay(
             }
         }
 
-        // Optional Offhand (F) — hidden by default
+        // Offhand (F) is a direct HUD action. It stays visible by default so players
+        // do not have to open the quick-action menu just to swap the held item.
         val offhandSlot = layoutConfig.slotFor("offhand")
         if (editMode || offhandSlot.visible) {
             val (oDefX, oDefY) = defaultOffset(22f, -150f)

@@ -1839,7 +1839,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * How far below the slider the Auto GUI search may look. Weak tiers search
-     * the whole way to the 30 % floor (the comfort window on a 720p panel lives
+     * the whole way to the 25 % floor (the comfort window on a 720p panel lives
      * there); strong tiers keep the 15-point quality span.
      */
     private fun interfaceSearchSpan(tier: PerformanceTier?, totalRamMb: Int?): Int =
@@ -2200,6 +2200,92 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     onFailure = { err ->
                         _uiState.update {
                             it.copy(statusBanner = "World export failed: ${err.message ?: "unknown error"}")
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    /** Save the active profile as a user-chosen ZIP, outside app-private storage. */
+    fun saveInstanceDataToTree(destUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val instance = _uiState.value.activeInstance
+                if (instance == null) {
+                    _uiState.update { it.copy(statusBanner = "Pick a profile on the Play screen first.") }
+                    return@withLock
+                }
+                _installProgress.value = InstallProgress("Saving ${instance.name}…", 0, 1)
+                val temp = File(app.cacheDir, "kryon-profile-${System.nanoTime()}.zip")
+                val result = runCatching {
+                    app.instanceBackupManager.exportInstance(instance, temp)
+                    val output = app.contentResolver.openOutputStream(destUri, "w")
+                        ?: error("Could not open the chosen destination")
+                    output.use { stream ->
+                        temp.inputStream().buffered().use { input -> input.copyTo(stream) }
+                    }
+                }
+                runCatching { temp.delete() }
+                _installProgress.value = null
+                result.fold(
+                    onSuccess = {
+                        _uiState.update {
+                            it.copy(
+                                statusBanner = "Saved '${instance.name}' as a ZIP in your chosen location. " +
+                                    "Keep that ZIP somewhere safe; it was not uploaded and no local data was deleted."
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(statusBanner = "Save data failed: ${error.message ?: "unknown error"}")
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    /** Restore a profile ZIP as a new profile; existing profiles are never overwritten. */
+    fun restoreInstanceDataFromTree(sourceUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                _installProgress.value = InstallProgress("Restoring profile…", 0, 1)
+                val temp = File(app.cacheDir, "kryon-restore-${System.nanoTime()}.zip")
+                val result = runCatching {
+                    val input = app.contentResolver.openInputStream(sourceUri)
+                        ?: error("Could not open the chosen backup")
+                    input.use { source ->
+                        temp.outputStream().buffered().use { destination -> source.copyTo(destination) }
+                    }
+                    app.instanceBackupManager.restoreInstance(temp)
+                }
+                runCatching { temp.delete() }
+                _installProgress.value = null
+                result.fold(
+                    onSuccess = { restored ->
+                        val instances = app.instanceManager.listInstances()
+                        _uiState.update {
+                            it.copy(
+                                instances = instances,
+                                selectedInstanceId = restored.id,
+                                instanceMods = app.instanceManager.listResources(restored.id, ResourceKind.MOD),
+                                installedSlugs = app.instanceManager.loadTrackedRecords(restored.id)
+                                    .mapNotNull { record -> record.slug.takeIf { it.isNotBlank() } }
+                                    .toSet(),
+                                modVersionTarget = null,
+                                availableModVersions = emptyList(),
+                                preparedGameFiles = null,
+                                launchPreviewSpec = null,
+                                statusBanner = "Restored '${restored.name}' as a new profile. " +
+                                    "Existing profiles and worlds were not changed."
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(statusBanner = "Restore data failed: ${error.message ?: "unknown error"}")
                         }
                     }
                 )
@@ -3416,7 +3502,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // may lower it (a cheaper surface at the same interface size) or raise it (to
             // host the GUI size the player chose), and the card has to say the same number
             // the launch config will carry.
-            resolutionScalePercent = interfaceSafeScale.coerceIn(30, 100),
+            resolutionScalePercent = interfaceSafeScale.coerceIn(25, 100),
             // Never below 30 and never "capped at 120": the legacy 60/120 instance
             // values are lifted to the 260 engine ceiling (see applyInstanceOptions).
             targetFpsCap = when (settings.targetFpsCap) {

@@ -466,8 +466,8 @@ object LaunchArgsBuilder {
                 // Was hardcoded "50" — above the whole ceiling on a 40% POTATO
                 // profile. The plan's SoC/tier floor wins; legacy rule otherwise.
                 val minScale = plan.drsFloorPercent
-                    ?: minOf(50, (instance.settings.resolutionScalePercent - 10).coerceAtLeast(30))
-                put("KRYON_MIN_SCALE", minScale.coerceIn(30, instance.settings.resolutionScalePercent.coerceAtLeast(30)).toString())
+                    ?: minOf(50, (instance.settings.resolutionScalePercent - 10).coerceAtLeast(25))
+                put("KRYON_MIN_SCALE", minScale.coerceIn(25, instance.settings.resolutionScalePercent.coerceAtLeast(30)).toString())
             }
             // The launch config's DRS gate needs the tier outside this builder
             // (KryonViewModel builds PendingLaunchConfig after the spec exists).

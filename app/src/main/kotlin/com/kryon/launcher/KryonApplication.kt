@@ -12,6 +12,7 @@ import com.kryon.launcher.core.auth.AccountRepository
 import com.kryon.launcher.core.installer.AuthlibInjectorInstaller
 import com.kryon.launcher.core.installer.FabricInstaller
 import com.kryon.launcher.core.installer.MojangInstaller
+import com.kryon.launcher.core.instances.InstanceBackupManager
 import com.kryon.launcher.core.instances.InstanceManager
 import com.kryon.launcher.core.instances.WorldBackupManager
 import com.kryon.launcher.core.instances.StorageCleaner
@@ -40,6 +41,9 @@ class KryonApplication : Application(), ImageLoaderFactory {
     }
     val worldBackupManager: WorldBackupManager by lazy {
         WorldBackupManager(File(filesDir, "instances"))
+    }
+    val instanceBackupManager: InstanceBackupManager by lazy {
+        InstanceBackupManager(File(filesDir, "instances"))
     }
     /** Removes old backups, crash dumps and rotated logs; never touches saves or mods. */
     val storageCleaner: StorageCleaner by lazy {
