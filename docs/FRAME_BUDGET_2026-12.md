@@ -605,3 +605,36 @@ voice chat still optional. Settings also has a manual full-profile ZIP save
 and restore flow: portable worlds/mods/configs/packs use the existing
 `kryon.json` metadata, restore creates a new profile, and existing worlds are
 never overwritten. JREs, renderer packs, logs and cache are excluded.
+
+## 25. Iris shader option-file ownership (2026-12-29)
+
+Source review of Zalith Launcher 2 and Fold Craft Launcher found renderer and
+plugin configuration paths, not a universal shader-speed setting. MobileGlues
+exposes device/renderer-specific JSON and environment options; Fold Craft
+loads renderer plugins and leaves shader-pack enable/disable to Iris or
+OptiFine. Those paths do not justify copying a renderer default into every
+Kryon instance. The relevant upstream references are
+[Zalith MobileGluesRenderer](https://github.com/ZalithLauncher/ZalithLauncher2/blob/main/ZalithLauncher/src/main/java/com/movtery/zalithlauncher/game/renderer/renderers/MobileGluesRenderer.kt),
+[Fold Craft RendererManager](https://github.com/FCL-Team/FoldCraftLauncher/blob/main/FCL/src/main/java/com/mio/manager/RendererManager.kt),
+and the Iris [loader](https://github.com/IrisShaders/Iris/blob/26.3-new/common/src/main/java/net/irisshaders/iris/Iris.java),
+[profile matcher](https://github.com/IrisShaders/Iris/blob/26.3-new/common/src/main/java/net/irisshaders/iris/shaderpack/option/ProfileSet.java),
+and [option values](https://github.com/IrisShaders/Iris/blob/26.3-new/common/src/main/java/net/irisshaders/iris/shaderpack/option/values/MutableOptionValues.java).
+
+The Kryon shader profile writer used to write `option.PROFILE=<index>` and a
+suffix-less second file in addition to the mobile option writer. Iris instead
+reads `shaderpacks/<pack>.txt` as properties, applies the declared option
+values, and matches `profile.*` constraints against those values. Kryon now
+translates the selected profile's declared constraints into that one canonical
+file. It does not write `option.PROFILE`, `profile=LOW`, or a second filename.
+The same writer merges mobile caps and profile constraints, replaces only its
+managed keys, preserves unrelated player lines, writes atomically, and makes
+repeated launch re-assertion idempotent. Crash-safe revert removes only
+Kryon-owned entries and retains player lines. OptiFine profile selection is
+not invented or reasserted by this Iris fix.
+
+This is a configuration-correctness fix, not a new performance lever: the
+existing render-distance, shadow, effect, and renderer values are unchanged.
+No FPS improvement is claimed. Task 0's same-spot on-device baseline and the
+±5% noise protocol are still required, and renderer A/B remains deferred.
+The separate MobileGlues whole-file JSON writer audit is intentionally not
+bundled into this patch; it needs its own merge/idempotence change and tests.

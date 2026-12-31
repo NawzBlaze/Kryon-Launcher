@@ -3666,7 +3666,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     statusBanner = "Safe launch: the last attempt stopped before rendering, so this " +
                         "one runs the pack's own shader settings" +
-                        (if (reverted > 0) " (removed $reverted Kryon-written pack profile file(s))" else "") +
+                        (if (reverted > 0) " (removed Kryon overrides from $reverted pack option file(s))" else "") +
                         " and a 75% render scale at most."
                 )
             }

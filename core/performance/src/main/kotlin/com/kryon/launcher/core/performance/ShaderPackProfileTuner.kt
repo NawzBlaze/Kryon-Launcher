@@ -1,23 +1,19 @@
 package com.kryon.launcher.core.performance
 
+import com.kryon.launcher.core.model.AtomicFileWriter
 import java.io.File
 import java.util.zip.ZipFile
 
 /**
- * Picks the shader pack's OWN lowest profile instead of trying to out-think the
- * pack from the launcher.
+ * Reads a shader pack's own profiles and translates the selected profile into
+ * the option overrides Iris actually consumes.
  *
- * Research (2026-12) says the same thing everywhere: under a shader pack, the
- * pack's quality **profile** is worth more than any single option, and the
- * "Potato"/"Very Low" profiles are 1.5-1.75x faster than High mostly because
- * they drop the shadow pass and volumetrics — the colour grading, water and
- * lighting that make the pack look good stay. Fiddling with Minecraft's video
- * settings cannot buy that.
- *
- * A pack declares its profiles in `shaders/shaders.properties` as
- * `profile.<NAME>=<defines>`. Their order is the index Iris stores in the
- * pack's options file (`shaderpacks/<pack>.txt`, `option.PROFILE=<index>`), so
- * the launcher can select a profile without guessing.
+ * Iris does not persist a profile by writing `option.PROFILE=<index>` beside the
+ * pack. It reads `<pack>.txt` as properties, applies those values to the pack's
+ * declared options, and then matches `profile.*` constraints against the
+ * resulting values. Consequently a profile is applied here by writing its
+ * option constraints (for example `SHADOWS=true` and `LIGHT_SHAFTS=false`), not
+ * by inventing a profile key or an archive-suffix-less duplicate file.
  */
 object ShaderPackProfileTuner {
 
@@ -29,12 +25,14 @@ object ShaderPackProfileTuner {
 
     data class Choice(val key: String, val index: Int)
 
-    /** Profile keys in declaration order — the index Iris writes. */
+    /** Profile keys in declaration order. The index is retained for callers that display it. */
     fun profileKeys(shadersProperties: String): List<String> =
         shadersProperties.lineSequence()
             .map { it.trim() }
-            .filter { it.startsWith("profile.") }
-            .map { line -> line.removePrefix("profile.").substringBefore('=').trim() }
+            .filter { it.startsWith("profile.", ignoreCase = true) && '=' in it }
+            .map { line ->
+                line.substring("profile.".length, line.indexOf('=')).trim()
+            }
             .filter { it.isNotEmpty() }
             .toList()
 
@@ -49,45 +47,85 @@ object ShaderPackProfileTuner {
     }
 
     /**
-     * Reads the active pack (zip or folder) and writes the chosen profile into
-     * its options file. Returns the profile key that was applied, or null when
-     * the pack exposes no profiles (nothing is written in that case).
+     * Apply the selected profile's declared option constraints to the canonical
+     * Iris file `<pack>.txt`. Returns the profile key, or null when no profile
+     * can be represented safely.
      */
-    fun apply(instanceDir: File, packFileName: String, preferred: List<String>): String? {
-        val pack = File(File(instanceDir, "shaderpacks"), packFileName)
+    fun apply(instanceDir: File, packFileName: String, preferred: List<String>): String? =
+        writeMobileOptions(
+            shaderpacksDir = File(instanceDir, "shaderpacks"),
+            packFileName = packFileName,
+            mobileOverrides = emptyMap(),
+            preferred = preferred
+        )
+
+    /**
+     * Merge mobile overrides and, for the active Iris pack, the selected
+     * profile's constraints through the one canonical writer. Mobile caps win
+     * collisions; profile-only constraints remain in place.
+     */
+    internal fun writeMobileOptions(
+        shaderpacksDir: File,
+        packFileName: String,
+        mobileOverrides: Map<String, String>,
+        preferred: List<String>?,
+        capOverrides: Map<String, String> = emptyMap()
+    ): String? {
+        val pack = File(shaderpacksDir, packFileName)
         if (!pack.exists()) return null
-        val properties = runCatching { readShadersProperties(pack) }.getOrNull() ?: return null
-        val choice = choose(properties, preferred) ?: return null
-        val key = profileOptionKey(properties) ?: "PROFILE"
-        // Iris reads <pack>.txt next to the pack; older builds dropped the
-        // archive suffix, so write both and let the loader pick.
-        val names = buildSet {
-            add("$packFileName.txt")
-            add(packFileName.removeSuffix(".zip").removeSuffix(".ZIP") + ".txt")
+        val properties = readShadersProperties(pack)
+        val choice = properties?.let { choose(it, preferred.orEmpty()) }
+        val options = when {
+            pack.isDirectory -> ShaderOptionScanner.scanFolder(pack)
+            pack.isFile && pack.name.endsWith(".zip", ignoreCase = true) -> ShaderOptionScanner.scanZip(pack)
+            else -> emptyMap()
         }
-        names.forEach { name ->
-            val target = File(File(instanceDir, "shaderpacks"), name)
-            runCatching {
-                val kept = if (target.isFile) {
-                    target.readLines().filterNot {
-                        it.trim().startsWith("option.${key}=", ignoreCase = true)
-                    }
-                } else {
-                    emptyList()
-                }
-                target.writeText(
-                    (kept + "option.$key=${choice.index}").joinToString("\n") + "\n"
-                )
+        val profileOverrides = if (properties != null && choice != null) {
+            resolveProfile(properties, choice, options)
+        } else {
+            emptyMap()
+        }
+        // A profile consisting only of !program.* has no option value that can
+        // be persisted and matched by Iris. Do not claim to have selected it,
+        // but still allow independently declared mobile overrides through.
+        if (choice != null && profileOverrides.isEmpty() && mobileOverrides.isEmpty()) return null
+
+        val profileConflict = profileOverrides.keys.any { profileKey ->
+            capOverrides.keys.any { capKey ->
+                optionGroup(profileKey) == optionGroup(capKey) &&
+                    !isAtOrBelow(
+                        profileOverrides.getValue(profileKey),
+                        capOverrides.getValue(capKey)
+                    )
             }
         }
-        return choice.key
+        val appliedProfile = if (profileConflict) emptyMap() else profileOverrides
+        val merged = linkedMapOf<String, String>()
+        merged.putAll(mobileOverrides)
+        appliedProfile.forEach { (key, value) ->
+            // Do not leave two aliases for one option when the profile wins.
+            merged.keys.filter { optionGroup(it) == optionGroup(key) }.forEach { existingKey ->
+                merged.remove(existingKey)
+            }
+            merged[key] = value
+        }
+        if (merged.isEmpty()) return null
+
+        val target = File(shaderpacksDir, "$packFileName.txt")
+        ShaderPackOptionsWriter.write(
+            target = target,
+            overrides = merged,
+            // Remove the old Kryon index key when migrating an existing file;
+            // never write a new option.PROFILE key.
+            removeKeys = if (choice != null) setOf("option.PROFILE") else emptySet(),
+            knownOptionKeys = options.keys
+        )
+        return if (choice != null && appliedProfile.isEmpty()) null else choice?.key
     }
 
     /**
      * Option ids whose cost grows with their number, with the (mid, low) ceiling
-     * the launcher is willing to leave in place. Both are OptiFine/Iris standard
-     * shader options with the same meaning in every pack, so clamping them never
-     * changes what a pack looks like — only how much shadow pass it pays for.
+     * the launcher is willing to leave in place.
      */
     private val COSTLY_OPTION_CEILINGS = mapOf(
         "shadowdistance" to (96 to 64),
@@ -95,53 +133,132 @@ object ShaderPackProfileTuner {
     )
 
     /**
-     * Lowers shadow cost in the pack's already-written options.
-     *
-     * Deliberately one-directional: an option is only rewritten when the pack's
-     * options file already holds a number above the ceiling, so a pack that
-     * defaults to 32-block shadows keeps them — the launcher never raises a
-     * value and never invents an option the pack does not already use.
-     *
-     * @return human-readable "key: old -> new" strings for each clamp applied.
+     * Lower shadow cost in an existing pack options file, one direction only.
+     * Both current bare Iris keys and legacy `option.*` lines are understood;
+     * the line's existing spelling is retained. No new option or duplicate
+     * archive-suffix-less file is created.
      */
     fun capCostlyOptions(instanceDir: File, packFileName: String, lowEnd: Boolean): List<String> {
-        val pack = File(File(instanceDir, "shaderpacks"), packFileName)
-        if (!pack.exists()) return emptyList()
-        val names = buildSet {
-            add("$packFileName.txt")
-            add(packFileName.removeSuffix(".zip").removeSuffix(".ZIP") + ".txt")
-        }
+        val target = File(File(instanceDir, "shaderpacks"), "$packFileName.txt")
+        if (!target.isFile) return emptyList()
         val applied = mutableListOf<String>()
-        names.forEach { name ->
-            val target = File(File(instanceDir, "shaderpacks"), name)
-            if (!target.isFile) return@forEach
-            runCatching {
-                val fileClamps = mutableListOf<String>()
-                val rewritten = target.readLines().map { line ->
-                    val trimmed = line.trim()
-                    if (!trimmed.startsWith("option.", ignoreCase = true)) return@map line
-                    val key = trimmed.removePrefix("option.").substringBefore('=').trim()
-                    val ceiling = COSTLY_OPTION_CEILINGS[normalise(key)] ?: return@map line
-                    val wanted = if (lowEnd) ceiling.second else ceiling.first
-                    val current = trimmed.substringAfter('=').trim().toIntOrNull() ?: return@map line
-                    if (current <= wanted) return@map line
-                    fileClamps += "$key: $current -> $wanted"
-                    "option.$key=$wanted"
+        runCatching {
+            val original = target.readText()
+            val fileClamps = mutableListOf<String>()
+            val rewritten = original.lines().map { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@map line
+                val optionPrefixed = trimmed.startsWith("option.", ignoreCase = true)
+                val rawKey = if (optionPrefixed) {
+                    trimmed.substring("option.".length).substringBefore('=').substringBefore(':').trim()
+                } else {
+                    trimmed.substringBefore('=').substringBefore(':').trim()
                 }
-                if (fileClamps.isNotEmpty()) {
-                    target.writeText(rewritten.joinToString("\n") + "\n")
-                    applied += fileClamps
-                }
+                val ceiling = COSTLY_OPTION_CEILINGS[normalise(rawKey)] ?: return@map line
+                val separator = trimmed.indexOfFirst { it == '=' || it == ':' }
+                if (separator <= 0) return@map line
+                val current = trimmed.substring(separator + 1).trim().toDoubleOrNull() ?: return@map line
+                val wanted = if (lowEnd) ceiling.second else ceiling.first
+                if (current <= wanted) return@map line
+                fileClamps += "$rawKey: $current -> $wanted"
+                if (optionPrefixed) "option.$rawKey=$wanted" else "$rawKey=$wanted"
+            }
+            if (fileClamps.isNotEmpty()) {
+                val content = rewritten.joinToString("\n", postfix = "\n")
+                if (content != original) AtomicFileWriter.writeText(target, content)
+                applied += fileClamps
             }
         }
         return applied.distinct()
     }
 
-    private fun readShadersProperties(pack: File): String? {
+    /** Resolve a profile, including nested profiles, into actual Iris option keys. */
+    private fun resolveProfile(
+        shadersProperties: String,
+        choice: Choice,
+        options: Map<String, ShaderOptionScanner.OptionDef>
+    ): Map<String, String> {
+        val definitions = linkedMapOf<String, List<String>>()
+        shadersProperties.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (!line.startsWith("profile.", ignoreCase = true) || '=' !in line) return@forEach
+            val name = line.substring("profile.".length, line.indexOf('=')).trim()
+            if (name.isNotEmpty()) {
+                definitions[name] = line.substringAfter('=').trim()
+                    .split(Regex("\\s+"))
+                    .filter { it.isNotEmpty() }
+            }
+        }
+        val resolved = linkedMapOf<String, String>()
+        val complete = resolveProfileTokens(
+            choice.key,
+            definitions,
+            options,
+            resolved,
+            visiting = mutableSetOf()
+        )
+        return if (complete) resolved else emptyMap()
+    }
+
+    private fun resolveProfileTokens(
+        name: String,
+        definitions: Map<String, List<String>>,
+        options: Map<String, ShaderOptionScanner.OptionDef>,
+        output: MutableMap<String, String>,
+        visiting: MutableSet<String>
+    ): Boolean {
+        if (!visiting.add(name)) return false
+        val tokens = definitions[name] ?: return false
+        for (rawToken in tokens) {
+            val token = rawToken.trim()
+            when {
+                // Program disables are profile metadata, not option-file keys.
+                // Iris derives them when the option constraints match.
+                token.startsWith("!program.") -> Unit
+                token.startsWith("profile.") -> {
+                    if (!resolveProfileTokens(
+                            token.removePrefix("profile."),
+                            definitions,
+                            options,
+                            output,
+                            visiting
+                        )
+                    ) return false
+                }
+                token.startsWith("!") -> {
+                    val optionName = token.substring(1)
+                    val definition = options[optionName] ?: continue
+                    if (definition.isBoolean) output[optionName] = "false"
+                }
+                '=' in token || ':' in token -> {
+                    val separator = token.indexOfFirst { it == '=' || it == ':' }
+                    val optionName = token.substring(0, separator).trim()
+                    val value = token.substring(separator + 1).trim()
+                    val definition = options[optionName] ?: continue
+                    if (definition.isBoolean) {
+                        if (value == "true" || value == "false") output[optionName] = value
+                    } else if (value.isNotEmpty()) {
+                        // Iris deliberately permits profile values outside the
+                        // GUI's allowed list; the pack itself declares this value.
+                        output[optionName] = value
+                    }
+                }
+                else -> {
+                    val definition = options[token] ?: continue
+                    if (definition.isBoolean) output[token] = "true"
+                }
+            }
+        }
+        visiting.remove(name)
+        return true
+    }
+
+    internal fun readShadersProperties(pack: File): String? {
         if (pack.isDirectory) {
             val inner = File(pack, "shaders/shaders.properties")
             return if (inner.isFile) inner.readText() else null
         }
+        if (!pack.isFile || !pack.name.endsWith(".zip", ignoreCase = true)) return null
         return runCatching {
             ZipFile(pack).use { zip ->
                 val entry = zip.getEntry("shaders/shaders.properties") ?: return null
@@ -150,13 +267,17 @@ object ShaderPackProfileTuner {
         }.getOrNull()
     }
 
-    /** The option id a pack uses for its profile ("PROFILE", "profile", …). */
-    private fun profileOptionKey(shadersProperties: String): String? =
-        shadersProperties.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("screen.PROFILE") || it.startsWith("screen.profile") }
-            ?.let { "PROFILE" }
-            ?: "PROFILE"
+    private fun optionGroup(raw: String): String = when (normalise(raw)) {
+        "shadowmapresolution", "shadowres", "shadowresolution" -> "shadowmapresolution"
+        "shadowdistance", "shadowdist" -> "shadowdistance"
+        else -> normalise(raw)
+    }
+
+    private fun isAtOrBelow(value: String, ceiling: String): Boolean {
+        val numeric = value.toDoubleOrNull() ?: return false
+        val numericCeiling = ceiling.toDoubleOrNull() ?: return false
+        return numeric <= numericCeiling
+    }
 
     private fun normalise(raw: String): String =
         raw.lowercase().filter { it.isLetterOrDigit() }

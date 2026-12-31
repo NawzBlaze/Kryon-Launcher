@@ -17,9 +17,6 @@ import java.io.File
  */
 object ShaderMobileTuner {
 
-    /** Marker written into every pack `.txt` we generate (used to tell ours from user edits). */
-    private const val PROFILE_MARKER = "# Kryon Mobile Extreme-FPS Shader Profile"
-
     /**
      * @param totalRamMb device RAM; ≤2600 enables the ultra-low profile, ≤4200 the
      *   aggressive low-end profile (RD3, 2-chunk shadows, 256px shadow maps, fast
@@ -77,47 +74,30 @@ object ShaderMobileTuner {
         tuneSodium(configDir, cpuCores)
         val shaderpacksDir = File(instanceDir, "shaderpacks")
         val activePack = readActiveShaderPack(configDir)
+        val irisEnabled = irisShadersEnabled(configDir)
         if (!activePack.isNullOrBlank()) {
             // Iris-specific keys only belong in a profile that actually runs Iris.
             // An OptiFine profile reports its pack through optionsshaders.txt, and
             // writing config/iris.properties there would both invent a config for a
             // mod that is not installed and make the next launch believe Iris owns
             // the shader state.
-            if (irisShadersEnabled(configDir)) {
+            if (irisEnabled) {
                 tuneIris(configDir, activePack, lowEnd, ultraLow, midRange)
             }
             tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd, ultraLow)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
-        // also gets smooth mobile FPS automatically.
-        tuneAllShaderPacks(shaderpacksDir, activePack, lowEnd, ultraLow, midRange)
-        if (!activePack.isNullOrBlank()) {
-            // The single biggest lever under a shader pack is the pack's own
-            // quality profile: its "Very Low"/"Potato" presets keep the colour
-            // grading, water and lighting while dropping the volumetric work and
-            // long shadows that cost most of the frame. Runs last so the option
-            // file it edits is the one the cap pass above produced.
-            runCatching {
-                ShaderPackProfileTuner.apply(
-                    instanceDir,
-                    activePack,
-                    if (lowEnd || ultraLow) {
-                        ShaderPackProfileTuner.LOW_END
-                    } else {
-                        ShaderPackProfileTuner.MID_END
-                    }
-                )
-                // Profile picks the preset; this trims the expensive shadow
-                // numbers that preset may still carry (long shadow distance,
-                // 4K shadow maps) down to what the device can actually pay for.
-                // One-directional: a pack already using cheaper values keeps them.
-                ShaderPackProfileTuner.capCostlyOptions(
-                    instanceDir,
-                    activePack,
-                    lowEnd || ultraLow
-                )
-            }
-        }
+        // also gets smooth mobile FPS automatically. The active Iris pack gets its
+        // profile constraints in the same write as the mobile overrides; there is
+        // no second profile/index writer left to fight over the file.
+        tuneAllShaderPacks(
+            shaderpacksDir,
+            activePack,
+            lowEnd,
+            ultraLow,
+            midRange,
+            irisEnabled
+        )
     }
 
     private fun tuneOptionsForActiveShaders(
@@ -216,26 +196,15 @@ object ShaderMobileTuner {
     }
 
     /**
-     * Deletes ONLY the pack option files this launcher wrote (they carry
-     * [PROFILE_MARKER]); a file the player edited or the pack shipped is left
-     * exactly as it is. Used by the crash-safe launch: if a launch died before
-     * the first frame, the retry must not repeat our shader tuning until the
-     * session has proven it can render.
+     * Removes Kryon-owned pack overrides for the crash-safe launch. New files
+     * retain unrelated player lines; legacy marker-only files use the same
+     * one-time migration as the writer. Files without Kryon's marker are left
+     * exactly as they are.
      *
-     * @return how many of our files were removed.
+     * @return how many option files had Kryon overrides removed.
      */
-    fun revertKryonShaderOverrides(instanceDir: File): Int {
-        val dir = File(instanceDir, "shaderpacks")
-        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".txt", ignoreCase = true) }
-            ?: return 0
-        var removed = 0
-        files.forEach { file ->
-            val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
-            if (PROFILE_MARKER !in text) return@forEach
-            if (runCatching { file.delete() }.getOrDefault(false)) removed++
-        }
-        return removed
-    }
+    fun revertKryonShaderOverrides(instanceDir: File): Int =
+        ShaderPackOptionsWriter.revert(File(instanceDir, "shaderpacks"))
 
     fun hasActiveShaderPack(instanceDir: File): Boolean {
         val irisProps = File(instanceDir, "config/iris.properties")
@@ -413,7 +382,8 @@ object ShaderMobileTuner {
         activePack: String?,
         lowEnd: Boolean,
         ultraLow: Boolean,
-        midRange: Boolean
+        midRange: Boolean,
+        irisEnabled: Boolean
     ) {
         shaderpacksDir.mkdirs()
         val packs = buildSet {
@@ -432,7 +402,12 @@ object ShaderMobileTuner {
             if (pack.endsWith(".zip", ignoreCase = true)) {
                 ShaderPackNormalizer.normalizeIfNested(File(shaderpacksDir, pack))
             }
-            tuneShaderPack(shaderpacksDir, pack, lowEnd, ultraLow, midRange)
+            val profilePreferences = if (irisEnabled && pack == activePack) {
+                if (lowEnd || ultraLow) ShaderPackProfileTuner.LOW_END else ShaderPackProfileTuner.MID_END
+            } else {
+                null
+            }
+            tuneShaderPack(shaderpacksDir, pack, lowEnd, ultraLow, midRange, profilePreferences)
         }
     }
 
@@ -441,16 +416,10 @@ object ShaderMobileTuner {
         packName: String,
         lowEnd: Boolean,
         ultraLow: Boolean,
-        midRange: Boolean
+        midRange: Boolean,
+        profilePreferences: List<String>?
     ) {
         shaderpacksDir.mkdirs()
-        val settingsFile = File(shaderpacksDir, "$packName.txt")
-        if (settingsFile.isFile) {
-            val existing = runCatching { settingsFile.readText() }.getOrDefault("")
-            // Keep a user-edited pack config, but always refresh OUR profile so a
-            // stronger low-end profile replaces a previously written default one.
-            if (PROFILE_MARKER !in existing) return
-        }
         val zip = File(shaderpacksDir, packName).takeIf { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
         val folder = File(shaderpacksDir, packName).takeIf { it.isDirectory }
         if (zip == null && folder == null) return
@@ -460,11 +429,6 @@ object ShaderMobileTuner {
             else -> return
         }
         if (options.isEmpty()) return // No discoverable options: leave the pack at its own defaults.
-        val profiles = if (zip != null) {
-            ShaderOptionScanner.profilesInZip(zip)
-        } else {
-            ShaderOptionScanner.profilesInFolder(folder ?: return)
-        }
 
         // Only keys this pack actually defines, matched case-insensitively
         // against the heavy-feature catalogue. A value is written ONLY when it
@@ -477,7 +441,14 @@ object ShaderMobileTuner {
         fun cheapest(vararg names: String): Pair<String, String>? =
             defFor(*names)?.let { def -> ShaderOptionScanner.cheapestValue(def)?.let { def.name to it } }
 
-        val lines = mutableListOf(PROFILE_MARKER)
+        val lines = mutableListOf<String>()
+        val capOverrides = linkedMapOf<String, String>()
+        fun addCap(def: ShaderOptionScanner.OptionDef, cap: Double) {
+            capValue(def, cap)?.let { assignment ->
+                lines += assignment
+                capOverrides[assignment.substringBefore('=')] = assignment.substringAfter('=')
+            }
+        }
         // Shadow-pass geometry is the dominant mobile cost: cap it on
         // low/mid devices, leave the pack default on high-end ones.
         if (lowEnd || midRange) {
@@ -504,9 +475,9 @@ object ShaderMobileTuner {
                 else -> 96.0
             }
             defFor("shadowMapResolution", "SHADOW_RES", "shadowResolution", "shadow_map_resolution")
-                ?.let { capValue(it, resCap) }?.let { lines += "$it" }
+                ?.let { addCap(it, resCap) }
             defFor("shadowDistance", "SHADOW_DIST", "shadow_dist", "SHADOW_DISTANCE")
-                ?.let { capValue(it, distCap) }?.let { lines += "$it" }
+                ?.let { addCap(it, distCap) }
             cheapest("SHADOW_QUALITY")?.let { lines += "${it.first}=${it.second}" }
             cheapest("SHADOW_FILTER")?.let { lines += "${it.first}=${it.second}" }
         }
@@ -534,11 +505,22 @@ object ShaderMobileTuner {
         ).forEach { (_, names) ->
             cheapest(*names)?.let { lines += "${it.first}=${it.second}" }
         }
-        // A LOW profile only when the pack actually declares one — writing
-        // `profile=LOW` for packs without a LOW profile invalidated their .txt.
-        val profileName = listOf("LOW", "Low", "low").firstOrNull { it in profiles }
-        if (profileName != null) lines += "profile=$profileName"
-        runCatching { settingsFile.writeText(lines.joinToString("\n") + "\n") }
+        // Convert the declared assignments to the one canonical writer. The
+        // active Iris profile is resolved and merged there, so no second writer
+        // can add an ignored profile key or a suffix-less duplicate afterwards.
+        val mobileOverrides = lines.mapNotNull { line ->
+            val separator = line.indexOf('=')
+            if (separator <= 0) null else line.substring(0, separator) to line.substring(separator + 1)
+        }.toMap()
+        runCatching {
+            ShaderPackProfileTuner.writeMobileOptions(
+                shaderpacksDir = shaderpacksDir,
+                packFileName = packName,
+                mobileOverrides = mobileOverrides,
+                preferred = profilePreferences,
+                capOverrides = capOverrides
+            )
+        }
     }
 
     /** Largest allowed numeric value at or below [cap]; smallest allowed when all exceed it. */
