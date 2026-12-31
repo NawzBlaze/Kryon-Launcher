@@ -33,8 +33,9 @@ package com.kryon.launcher.core.performance
  *    exactly the phones that got the compact treatment. But lowering the surface
  *    within GUI 1 makes the interface *bigger* on screen (fewer units across the
  *    same panel) *and* cheaper to fill, so for Auto the weak-tier plan searches
- *    **downward only** — never above the profile scale — for the largest surface
- *    still inside the comfort window. Only an explicit GUI choice (2/3/4) may
+ *    **downward only** — never above the profile scale — for the cheapest surface
+ *    still inside the comfort window, so menus stay finger-sized. Only an explicit
+ *    GUI choice (2/3/4) may
  *    raise the surface, because the player asked for that size by name.
  */
 data class GuiPlan(
@@ -82,8 +83,11 @@ object GuiScaleResolver {
     const val MIN_GUI_WIDTH = 320
     const val MIN_GUI_HEIGHT = 240
 
-    /** Lowest and highest render scale the surface helper will produce. */
+    /** Lowest render scale for a profile slider or a strong-tier interface plan. */
     const val MIN_SURFACE_PERCENT = 30
+    /** Weak-tier Auto may use one slightly smaller step to keep menus finger-sized. */
+    const val MIN_WEAK_SURFACE_PERCENT = 25
+    /** Highest render scale the surface helper will produce. */
     const val MAX_SURFACE_PERCENT = 100
 
     /**
@@ -242,11 +246,12 @@ object GuiScaleResolver {
      *   interface size that window allows — the "max FPS, smaller menus" choice.
      * @param neverRaiseForInterface Auto must never render *more* pixels than the
      *   profile asked for just to host a bigger interface (weak tiers, 1.3.18). The
-     *   search then runs downward only and takes the largest surface still inside
-     *   the comfort window — the sharpest picture that keeps the menus finger-sized.
+     *   search then runs downward only and takes the cheapest surface still inside
+     *   the comfort window — the largest menus that keep the picture within the
+     *   weak-tier search range.
      *   An explicit [desired] size is unaffected: naming GUI 2/3/4 still raises.
      * @param interfaceSearchSpan how far below [profilePercent] the Auto search may
-     *   look. Weak tiers pass a span that reaches the 30 % floor: on a 720p panel
+     *   look. Weak tiers pass a span that reaches the 25 % floor: on a 720p panel
      *   the comfort window lives at the floor, and the old 15-point span (which
      *   kept a 45 % Low profile at 45 %) is precisely what made its inventory tiny.
      */
@@ -300,26 +305,23 @@ object GuiScaleResolver {
         // The search range. The floor stops the comfort hunt from silently throwing
         // away a quality-first profile; the cap is the profile itself on the
         // never-raise (weak-tier) path, the full ladder otherwise.
-        val floor = (base - interfaceSearchSpan).coerceAtLeast(MIN_SURFACE_PERCENT)
+        val minimum = if (neverRaiseForInterface) MIN_WEAK_SURFACE_PERCENT else MIN_SURFACE_PERCENT
+        val floor = (base - interfaceSearchSpan).coerceAtLeast(minimum)
         val cap = if (neverRaiseForInterface) base else MAX_SURFACE_PERCENT
         val candidates = (floor..cap).map(::planAt)
         val matching = candidates.filter { it.guiUnits in minUnits..maxUnits }
         if (matching.isNotEmpty()) {
             // Legacy (strong tiers): among the scales that reach the target interface,
             // take the cheapest one that is not a cliff below the profile. Cheapest is
-            // both the fastest surface and the biggest menus, which is why a 40 %
-            // Potato profile comes out at 30 % (480 units) rather than at the 544
-            // units a closest-to-the-slider rule would settle for.
-            // Never-raise (weak tiers): take the *largest* surface still inside the
-            // window — the sharpest picture the comfort size allows at or under the
-            // slider. On a 720p panel that is the 30 % floor for both 40 % and 45 %
-            // profiles: 480 units (a 37 %-wide inventory) instead of the 640–720
-            // units (GUI 1 at the slider surface) that made menus tiny.
-            return if (neverRaiseForInterface) {
-                matching.maxByOrNull { it.surfacePercent }!!
-            } else {
-                matching.minByOrNull { it.surfacePercent }!!
-            }
+            // both the fastest surface and the biggest menus. On panels where the
+            // 30% rung is the cheapest match it gives 480 units rather than the
+            // 544 units a closest-to-the-slider rule would settle for; weak-tier
+            // full search may instead use its 25% floor for a larger interface.
+            // Weak tiers use the cheapest surface inside the comfort window. The
+            // 25% floor gives a slightly larger inventory than the old 30% floor
+            // without raising the user's profile scale; the picture remains cheaper
+            // to fill, but no FPS improvement is claimed without a measurement.
+            return matching.minByOrNull { it.surfacePercent }!!
         }
 
         // No render scale in range lands inside the window on this panel (very short
@@ -347,7 +349,7 @@ object GuiScaleResolver {
         if (panelWidthPx <= 0 || panelHeightPx <= 0) return 1
         val width = maxOf(panelWidthPx, panelHeightPx)
         val height = minOf(panelWidthPx, panelHeightPx)
-        val safePercent = percent.coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
+        val safePercent = percent.coerceIn(MIN_WEAK_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
         return resolveForSurface(
             requested,
             width * safePercent / 100,
@@ -370,10 +372,15 @@ object GuiScaleResolver {
         launchPercent: Int,
         requested: Int = AUTO
     ): Int {
-        val launch = launchPercent.coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
+        val minimum = if (launchPercent < MIN_SURFACE_PERCENT) {
+            MIN_WEAK_SURFACE_PERCENT
+        } else {
+            MIN_SURFACE_PERCENT
+        }
+        val launch = launchPercent.coerceIn(minimum, MAX_SURFACE_PERCENT)
         val target = guiScaleAtPercent(panelWidthPx, panelHeightPx, launch, requested)
         var floor = launch
-        for (percent in launch - 1 downTo MIN_SURFACE_PERCENT) {
+        for (percent in launch - 1 downTo minimum) {
             if (guiScaleAtPercent(panelWidthPx, panelHeightPx, percent, requested) == target) {
                 floor = percent
             } else {

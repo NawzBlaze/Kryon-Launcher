@@ -121,6 +121,8 @@ fun SettingsScreen(
     onImportLwjglZipUri: (Uri) -> Unit,
     onImportWorld: (Uri, String) -> Unit,
     onExportWorld: (Uri, String) -> Unit,
+    onSaveData: (Uri) -> Unit = {},
+    onRestoreData: (Uri) -> Unit = {},
     onBackupWorld: () -> Unit = {},
     onRestoreBackup: (String) -> Unit = {},
     onDeleteBackup: (String) -> Unit = {},
@@ -170,6 +172,12 @@ fun SettingsScreen(
         if (uri != null && targetId != null) onExportWorld(uri, targetId)
         worldExportTargetId = null
     }
+    val dataExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> if (uri != null) onSaveData(uri) }
+    val dataImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onRestoreData(uri) }
     // Profile sizes are walked on IO in the ViewModel; scan when Settings opens (the only
     // screen that shows them) instead of on every resume, which would cost a full walk of
     // every profile's mods folder after each game session.
@@ -586,6 +594,48 @@ fun SettingsScreen(
                         Icons.Default.KeyboardArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            val activeProfile = state.activeInstance
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Save data / Restore data", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Manual full-profile ZIP: worlds, mods, configs, resource/shader packs and profile settings. " +
+                            "Choose a persistent folder such as Documents or Downloads so the backup survives uninstall. " +
+                            "JRE, renderer packs, logs and cache are excluded. Close the game before saving.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = activeProfile != null && !state.isBusyOperation,
+                            onClick = {
+                                val name = activeProfile?.name?.replace('/', '_') ?: "profile"
+                                dataExportLauncher.launch("$name-kryon-backup.zip")
+                            }
+                        ) { Text("Save data") }
+                        OutlinedButton(
+                            enabled = !state.isBusyOperation,
+                            onClick = {
+                                dataImportLauncher.launch(
+                                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                                )
+                            }
+                        ) { Text("Restore data") }
+                    }
+                    Text(
+                        "Restore creates a new profile and never overwrites existing worlds. Nothing is uploaded or deleted automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

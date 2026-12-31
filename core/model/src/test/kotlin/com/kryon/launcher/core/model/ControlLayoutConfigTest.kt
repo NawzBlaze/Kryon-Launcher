@@ -130,6 +130,17 @@ class ControlLayoutConfigTest {
     }
 
     @Test
+    fun `offhand is a direct HUD action while voice remains optional`() {
+        val config = ControlLayoutConfig()
+        assertTrue(config.slotFor("offhand").visible)
+        assertFalse(config.slotFor("voice").visible)
+
+        // An explicit editor choice still wins; this is not forced back on every launch.
+        val hidden = config.copy(buttonSlots = mapOf("offhand" to HudButtonSlot(visible = false)))
+        assertFalse(hidden.slotFor("offhand").visible)
+    }
+
+    @Test
     fun `default config hides the launcher hotbar widget so the game hotbar stays native`() {
         // The launcher-drawn 9-slot widget occludes Minecraft's own rendered hotbar and
         // consumes every touch in that strip. The default is now the widget OFF: the game's

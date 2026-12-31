@@ -32,7 +32,10 @@ class DynamicScaleController(
      * becomes ceiling-10 (never under 30), so DRS keeps a working range while
      * the slider/shader cap stays the hard ceiling.
      */
-    val minPercent: Int = minOf(50, (ceilingPercent - 10).coerceAtLeast(30)),
+    val minPercent: Int = minOf(
+        ceilingPercent,
+        minOf(50, (ceilingPercent - 10).coerceAtLeast(25))
+    ),
     /**
      * Quality guard: the floor a *routine* 5% step may reach. The deep
      * [minPercent] is reserved for proven heavy scenes (double-step) and

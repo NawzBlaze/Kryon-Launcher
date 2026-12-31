@@ -95,7 +95,6 @@ import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.core.runtime.WorldJoinDetector
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
-import com.kryon.launcher.game.BedrockHudMoveBar
 import com.kryon.launcher.game.WorldSettleNotice
 import com.kryon.launcher.game.BedrockQuickMenu
 import com.kryon.launcher.game.BedrockTopBar
@@ -1579,7 +1578,7 @@ class GameActivity : ComponentActivity() {
 
             // Floor 50 → 35: the low-end shader path passes 40%. Manual slider
             // values are still ≥50 by construction.
-            val scalePercent = config.scalePercent.coerceIn(30, 100)
+            val scalePercent = config.scalePercent.coerceIn(25, 100)
             // P1 DRS: the LIVE scale. Starts at the user's pinned value (the
             // hard quality ceiling) and only ever steps down toward the
             // controller's50% floor. Every surface/touch path reads THIS so
@@ -1681,8 +1680,8 @@ class GameActivity : ComponentActivity() {
                         ?: panelHz
                     val drsCeiling = if (gameModeBattery) minOf(activeScalePercent, 50) else activeScalePercent
                     val drsFloor = config.drsFloorPercent
-                        ?.coerceIn(30, drsCeiling)
-                        ?: minOf(50, (drsCeiling - 10).coerceAtLeast(30))
+                        ?.coerceIn(25, drsCeiling)
+                        ?: minOf(50, (drsCeiling - 10).coerceAtLeast(25))
                     val controller = DynamicScaleController(
                         // System Battery Game Mode caps the DRS ceiling at 50%
                         // so heat and battery drain stay in check; the user's
@@ -2305,15 +2304,6 @@ class GameActivity : ComponentActivity() {
                             onUndo = { undoHudEdit() },
                             onRedo = { redoHudEdit() },
                             onResetLayout = { applyHudEdit(layoutConfig.resetAllSlots()) }
-                        )
-                        // Docked to the bottom edge and independent of the floating dock: even
-                        // if a drag misses, the arrow pad moves the selected control 4 dp at a
-                        // time. This is the answer to "edit HUD mein move nahi kar pa raha".
-                        BedrockHudMoveBar(
-                            layoutConfig = layoutConfig,
-                            selectedHudId = selectedHudId,
-                            onUpdateLayout = { applyHudEdit(it) },
-                            onDone = finishHudEdit
                         )
                     }
 

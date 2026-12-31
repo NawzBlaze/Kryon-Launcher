@@ -447,4 +447,39 @@ class ShaderMobileTunerTest {
         assertEquals("without a classification the old RAM-only behaviour stands", "3",
             shadowCap(null, null))
     }
+
+    @Test
+    fun `launch retune is idempotent and revert preserves player options`() {
+        val dir = tempFolder.newFolder("retune-merge")
+        File(File(dir, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        writeFastZip(dir)
+        val packOptions = File(dir, "shaderpacks/fast.zip.txt")
+        packOptions.writeText("CUSTOM_OPTION=keep\nshadowMapResolution=4096\n")
+
+        fun retune() = ShaderMobileTuner.tuneForExtremePerformance(
+            dir,
+            cpuCores = 4,
+            minecraftVersion = "1.21.1",
+            totalRamMb = 3000
+        )
+
+        retune()
+        val first = packOptions.readText()
+        assertTrue(first.contains("CUSTOM_OPTION=keep"))
+        assertTrue(first.contains("shadowMapResolution=1024"))
+        assertFalse(first.contains("shadowMapResolution=4096"))
+        assertFalse(first.contains("option.PROFILE"))
+        assertFalse(File(dir, "shaderpacks/fast.txt").exists())
+
+        retune()
+        assertEquals("a repeated launch must not rewrite or duplicate options", first, packOptions.readText())
+
+        assertEquals(1, ShaderMobileTuner.revertKryonShaderOverrides(dir))
+        val reverted = packOptions.readText()
+        assertTrue(reverted.contains("CUSTOM_OPTION=keep"))
+        assertFalse(reverted.contains("shadowMapResolution="))
+        assertFalse(reverted.contains("Kryon Mobile Extreme-FPS Shader Profile"))
+        assertEquals(0, ShaderMobileTuner.revertKryonShaderOverrides(dir))
+    }
 }
