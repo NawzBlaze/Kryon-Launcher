@@ -20,7 +20,7 @@ package com.kryon.launcher.core.model
  * every release, whatever the name.
  */
 object KryonVersion {
-    const val VERSION_NAME = "1.3.24"
-    const val VERSION_CODE = 155
+    const val VERSION_NAME = "1.3.25"
+    const val VERSION_CODE = 156
     const val USER_AGENT = "KryonLauncher/$VERSION_NAME"
 }

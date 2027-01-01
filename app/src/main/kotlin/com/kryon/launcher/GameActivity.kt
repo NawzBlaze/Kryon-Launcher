@@ -3383,7 +3383,11 @@ class GameActivity : ComponentActivity() {
                 appendLine()
                 appendLine(LaunchArgsBuilder.redactCrashReport(body))
             }
-            outFile.writeText(content)
+            // The report also embeds an hs_err excerpt and a Minecraft crash
+            // report; redact the complete assembled text, not just [body].
+            // Otherwise a session token in the JVM command line can be written
+            // to disk before CrashLogScrubber gets another chance to run.
+            outFile.writeText(LaunchArgsBuilder.redactCrashReport(content))
             // KR-19: Retain only the 15 most recent crash reports to prevent unbounded storage bloat.
             crashDir.listFiles { f -> f.isFile && f.name.startsWith("crash_") && f.name.endsWith(".txt") }
                 ?.sortedByDescending { it.lastModified() }

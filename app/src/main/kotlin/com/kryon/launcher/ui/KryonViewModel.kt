@@ -30,6 +30,7 @@ import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.KryonVersion
 import com.kryon.launcher.core.runtime.CrashCauseClassifier
+import com.kryon.launcher.core.runtime.CrashReportFormatter
 import com.kryon.launcher.core.runtime.AvailableUpdate
 import com.kryon.launcher.core.runtime.LatestReleaseFetcher
 import com.kryon.launcher.core.runtime.UpdatePolicy
@@ -5398,7 +5399,18 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val dest = File(crashDir, "hs_err_${inst.id}_${System.currentTimeMillis()}.log")
                     runCatching {
                         val scrubbed = LaunchArgsBuilder.redactCrashReport(hsErr.readText())
-                        dest.writeText(scrubbed)
+                        // Raw hs_err files do not contain Kryon's identity. Add it
+                        // before saving so copy/share/send never produces an
+                        // anonymous log, and keep the native frames in the excerpt.
+                        val context = listOf(
+                            "Kryon: ${KryonVersion.VERSION_NAME} (${KryonVersion.VERSION_CODE})",
+                            "Instance: ${inst.name} (${inst.id})",
+                            "Minecraft: ${inst.minecraftVersion} | Loader: ${inst.modLoader.name}",
+                            "Device: ${Build.MANUFACTURER} ${Build.MODEL} | " +
+                                "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | " +
+                                "ABI ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}"
+                        )
+                        dest.writeText(CrashReportFormatter.format(scrubbed, context))
                         hsErr.delete()
                     }
                 }
@@ -5494,18 +5506,27 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (latestLog.isFile) latestLog.readLines().takeLast(400).joinToString("\n") else ""
                     }.getOrDefault("")
                     val lastLogLine = logTail.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
+                    val hsErr = crashDir.listFiles()
+                        ?.filter { it.isFile && it.name.startsWith("hs_err_${instanceId}_") }
+                        ?.maxByOrNull { it.lastModified() }
+                    val hsErrText = hsErr?.takeIf { it.isFile }?.let {
+                        runCatching { it.readText() }.getOrDefault("")
+                    }.orEmpty()
                     // A log that simply stops is a different animal from one that
                     // ends in an exception: no Java frame will ever explain it.
+                    // Check the recovered hs_err too; the Minecraft log can stop
+                    // before HotSpot prints SIGSEGV, while the hs_err still has it.
                     val lowerTail = logTail.lowercase()
+                    val lowerHsErr = hsErrText.lowercase()
                     val silentDeath = logTail.isNotBlank() &&
                         "exception" !in lowerTail &&
                         "caused by:" !in lowerTail &&
                         "fatal signal" !in lowerTail &&
                         "sigsegv" !in lowerTail &&
-                        "hs_err_pid" !in lowerTail
-                    val hsErr = crashDir.listFiles()
-                        ?.filter { it.isFile && it.name.startsWith("hs_err_${instanceId}_") }
-                        ?.maxByOrNull { it.lastModified() }
+                        "hs_err_pid" !in lowerTail &&
+                        "fatal signal" !in lowerHsErr &&
+                        "sigsegv" !in lowerHsErr &&
+                        "problematic frame" !in lowerHsErr
                     val recovered = buildString {
                         appendLine("=== Minecraft game process stopped unexpectedly ===")
                         appendLine("The dedicated game process ended before it cleared its launch checkpoint.")
@@ -5527,11 +5548,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (hsErr?.isFile == true) {
                             appendLine()
                             appendLine("=== JVM fatal-error log (excerpt: fault + frames) ===")
-                            appendLine(
-                                CrashCauseClassifier.fatalLogExcerpt(
-                                    runCatching { hsErr.readText() }.getOrDefault("")
-                                )
-                            )
+                            appendLine(CrashCauseClassifier.fatalLogExcerpt(hsErrText))
                         }
                     }
                     // One plain-language line at the top, from the same
@@ -5665,7 +5682,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             if (legacyCrash.isFile && legacyCrash.length() > 0L) {
                 val dest = File(crashDir, "crash_legacy_${System.currentTimeMillis()}.txt")
                 runCatching {
-                    legacyCrash.copyTo(dest, overwrite = true)
+                    dest.writeText(LaunchArgsBuilder.redactCrashReport(legacyCrash.readText()))
                     legacyCrash.delete()
                 }
             }
@@ -6285,11 +6302,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun formatCrashTextPreservingRootCause(raw: String): String {
-        val maxChars = 6000
-        if (raw.length <= maxChars) return raw.trim()
-        val head = raw.take(1800)
-        val tail = raw.takeLast(3800)
-        return "$head\n\n... [middle ${raw.length - 5600} chars omitted] ...\n\n$tail"
+        // CrashReportFormatter has already kept the fault/native-frame window for
+        // hs_err input. Do not cut that window down to the old 6k head+tail: the
+        // native frames are what identify the SDL3 function. The upload remains
+        // bounded by the existing 20k payload limit.
+        val formatted = CrashReportFormatter.format(raw)
+        val maxChars = 12_000
+        if (formatted.length <= maxChars) return formatted
+        val head = formatted.take(2_400)
+        val tail = formatted.takeLast(8_000)
+        val omitted = formatted.length - head.length - tail.length
+        return "$head\n\n... [middle $omitted chars omitted] ...\n\n$tail"
     }
 
     fun dismissCrashReport(deleteLogs: Boolean = true) {

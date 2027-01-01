@@ -190,4 +190,45 @@ class CrashCauseClassifierTest {
             CrashCauseClassifier.causeOf(excerpt)
         )
     }
+
+    @Test
+    fun `a neg hard dependency is a mod conflict not a missing mod`() {
+        // Shape from a real user-submitted Fabric report: Fast Noise and Noisium
+        // break each other. It must not send the player looking for a missing mod.
+        val report = """
+            [main/ERROR]: Immediate reason: [NEG_HARD_DEP zfastnoise 1.0.13+1.20 {breaks noisium @ [*]}, ROOT_FORCELOAD_SINGLE noisium 2.3.0+mc1.20-1.20.1]
+            [main/ERROR]: Incompatible mods found!
+            More details:
+             - Mod 'Fast Noise' (zfastnoise) 1.0.13+1.20 is incompatible with any version of mod 'Noisium' (noisium), yet a conflicting version is present: 2.3.0+mc1.20-1.20.1!
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.MOD_CONFLICT, CrashCauseClassifier.causeOf(report))
+        assertTrue(CrashCauseClassifier.summarise(report).contains("incompatible"))
+    }
+
+    @Test
+    fun `an hs err fault wins over the recovered silent death marker`() {
+        val report = """
+            === Kryon: ${CrashCauseClassifier.NO_JAVA_EXCEPTION_MARKER} ===
+            No Java exception was printed, so the JVM was terminated from outside.
+            # A fatal error has been detected by the Java Runtime Environment:
+            # SIGSEGV (0xb)
+            # Problematic frame:
+            # C [libSDL3.so+0xb699c]
+        """.trimIndent()
+        assertEquals(CrashCauseClassifier.Cause.SDL_NATIVE_CRASH, CrashCauseClassifier.causeOf(report))
+    }
+
+    @Test
+    fun `the frames window starts at the stack even when the fault is at the head`() {
+        val hsErr = "# A fatal error\n# SIGSEGV (0xb)\n# Problematic frame:\n" +
+            "# C [libSDL3.so+0xb699c]\nCommand Line: " + "x".repeat(5_000) +
+            "\nCurrent thread (0x1): JavaThread \"Render thread\"\n" +
+            "Native frames: libSDL3.so+0xb699c\n" + "y".repeat(8_000) +
+            "\nHardware: Qualcomm SM8250\nEND."
+        val excerpt = CrashCauseClassifier.fatalLogExcerpt(hsErr)
+        assertTrue(excerpt.contains("Problematic frame"))
+        assertTrue(excerpt.contains("Current thread"))
+        assertTrue(excerpt.contains("Native frames: libSDL3.so+0xb699c"))
+        assertTrue(excerpt.contains("Hardware: Qualcomm SM8250"))
+    }
 }

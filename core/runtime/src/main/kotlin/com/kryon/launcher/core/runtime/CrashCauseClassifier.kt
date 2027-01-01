@@ -40,12 +40,35 @@ object CrashCauseClassifier {
 
     fun causeOf(crashText: String): Cause {
         val text = crashText.lowercase()
+        val sdlNativeCrash = "libsdl3" in text &&
+            ("sigsegv" in text || "problematic frame" in text)
+        val nativeFault = "sigsegv" in text ||
+            "exception_access_violation" in text ||
+            "fatal signal" in text ||
+            ("native frames:" in text && "problematic frame" in text)
+        val missingModDependency =
+            ("requires version" in text && "which is missing" in text) ||
+                "hard_dep_no_candidate" in text
+        val modConflict =
+            "neg_hard_dep" in text ||
+                "conflicting version" in text ||
+                "is incompatible with any version of mod" in text ||
+                ("breaks" in text && "incompatible mods found" in text)
+
         return when {
+            // A recovered report can contain both the silent-death marker and an
+            // hs_err excerpt. The actual fault is more useful than the generic
+            // marker, and SDL3 must win over the generic native-driver advice.
+            sdlNativeCrash -> Cause.SDL_NATIVE_CRASH
+            nativeFault -> Cause.NATIVE_CRASH
             NO_JAVA_EXCEPTION_MARKER in text -> Cause.SILENT_DEATH
 
-            "hard_dep" in text ||
-                "incompatible mods found" in text ||
-                "requires version" in text && "which is missing" in text -> Cause.MOD_DEPENDENCY
+            // NEG_HARD_DEP describes two mods that break each other; it is not
+            // the same as HARD_DEP_NO_CANDIDATE, where a required mod is absent.
+            // Keep the explicit missing-dependency case first, then conflicts.
+            missingModDependency -> Cause.MOD_DEPENDENCY
+            modConflict -> Cause.MOD_CONFLICT
+            "hard_dep" in text || "incompatible mods found" in text -> Cause.MOD_DEPENDENCY
 
             "mixin apply failed" in text ||
                 "mixin.apply" in text ||
@@ -89,19 +112,7 @@ object CrashCauseClassifier {
                 "nosuchmethoderror" in text ||
                 "no such method" in text -> Cause.MOD_VERSION_MISMATCH
 
-            // Field reports (2026-12-30): two Adreno 61x devices on MC 26.x,
-            // the JVM dies with SIGSEGV inside libSDL3.so at the same offset
-            // on both — SDL3 (26.x's window layer) faults natively before any
-            // Java frame exists. Must precede the generic sigsegv rule: the
-            // generic "try the other renderer" advice is wrong here, SDL3
-            // owns the window on 26.x whatever renderer is picked.
-            "libsdl3" in text &&
-                ("sigsegv" in text || "problematic frame" in text) -> Cause.SDL_NATIVE_CRASH
-
-            "sigsegv" in text ||
-                "exception_access_violation" in text ||
-                "fatal signal" in text ||
-                "native crash" in text -> Cause.NATIVE_CRASH
+            "native crash" in text -> Cause.NATIVE_CRASH
 
             "glfw" in text && ("error" in text || "failed" in text) ||
                 "failed to create window" in text ||
@@ -138,7 +149,8 @@ object CrashCauseClassifier {
                 "install the missing mod, or disable the one that needs it."
 
         Cause.MOD_CONFLICT ->
-            "Two mods are patching the same game code. Disable the newest mod you added and retry."
+            "The installed mods are incompatible with each other or the game. Follow Fabric's " +
+                "suggested replacement, or disable the conflicting mod and retry."
 
         Cause.MOD_VERSION_MISMATCH ->
             "A mod was built for a different Minecraft or Java version. Update it or disable it."
@@ -175,10 +187,10 @@ object CrashCauseClassifier {
         Cause.SDL_NATIVE_CRASH ->
             "Native crash inside libSDL3, the window layer Minecraft 26.x draws through: " +
                 "the SDL3 library faulted (SIGSEGV) before Java could report anything, so " +
-                "this is not your mods or heap. The next Play already tries the other " +
-                "renderer; if it repeats, launch a 1.21.x profile instead (that path uses " +
-                "GLFW, no SDL3), and send the full report — its 'Native frames' section " +
-                "near the top names the exact SDL function."
+                "this is not your mods or heap. Changing the renderer cannot fix the SDL3 " +
+                "library itself; use a 1.21.x profile instead (that path uses GLFW, no SDL3), " +
+                "and send the full report — its 'Native frames' section near the top names " +
+                "the exact SDL function."
 
         Cause.NATIVE_CRASH ->
             "A native crash inside the graphics driver or a mod's native library. Trying the other " +
@@ -208,10 +220,14 @@ object CrashCauseClassifier {
         val headLen = 2400
         val framesLen = 3200
         val tailLen = 1200
-        val framesAnchor = listOf("Current thread", "Native frames", "Problematic frame")
-            .firstNotNullOfOrNull { marker ->
-                text.indexOf(marker).takeIf { it >= 0 }
-            } ?: headLen
+        // Prefer the actual call-stack anchors. "Problematic frame" is near the
+        // head of hs_err; choosing it first can make the frames window start
+        // before Current thread/Native frames and omit the useful stack.
+        val framesAnchor = listOf("Current thread", "Native frames")
+            .mapNotNull { marker -> text.indexOf(marker).takeIf { it >= 0 } }
+            .minOrNull()
+            ?: text.indexOf("Problematic frame").takeIf { it >= 0 }
+            ?: headLen
         val framesStart = maxOf(headLen, framesAnchor - 120)
         val framesEnd = minOf(text.length, framesStart + framesLen)
         return buildString {
