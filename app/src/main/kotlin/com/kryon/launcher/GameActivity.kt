@@ -283,6 +283,9 @@ class GameActivity : ComponentActivity() {
     private var sessionDrsHitFloor = false
     @Volatile
     private var sessionPanelHz = 0
+    /** True while the in-memory samples have not been persisted successfully. */
+    @Volatile
+    private var sessionFlushPending = false
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -538,10 +541,10 @@ class GameActivity : ComponentActivity() {
         drsHitFloor: Boolean,
         instanceDir: File,
         panelHz: Int
-    ) {
-        if (samples.isEmpty()) return
+    ): Boolean {
+        if (samples.isEmpty()) return false
         val sustained = com.kryon.launcher.core.performance.FrameStability.sustainedFps(samples)
-        if (sustained <= 0) return
+        if (sustained <= 0) return false
         val record = com.kryon.launcher.core.performance.FrameStability.formatRecord(
             sustainedFps = sustained,
             drsHitFloor = drsHitFloor,
@@ -552,7 +555,14 @@ class GameActivity : ComponentActivity() {
             sampleCount = samples.size,
             durationSeconds = samples.size
         )
-        runCatching { File(instanceDir, "session_perf.txt").writeText(record) }
+        return runCatching {
+            // The launcher reads this file on resume. Replace it atomically so a
+            // concurrent read can never parse a half-written session record.
+            com.kryon.launcher.core.model.AtomicFileWriter.writeText(
+                File(instanceDir, "session_perf.txt"), record
+            )
+            true
+        }.getOrDefault(false)
     }
 
     /**
@@ -562,15 +572,20 @@ class GameActivity : ComponentActivity() {
      * best-effort and never blocks shutdown on a storage error.
      */
     private fun flushSessionPerformance() {
+        // exitToLauncher normally precedes onPause/onStop/onDestroy. Without this
+        // guard each callback would rewrite the same samples with a newer timestamp,
+        // letting an old session outrank a genuinely newer benchmark.
+        if (!sessionFlushPending) return
         val instanceDir = measurementInstanceDir ?: return
         val samples = sessionSamplesSnapshot
         if (samples.isEmpty()) return
-        writeSessionPerformance(
+        val written = writeSessionPerformance(
             samples = samples,
             drsHitFloor = sessionDrsHitFloor,
             instanceDir = instanceDir,
             panelHz = sessionPanelHz
         )
+        if (written) sessionFlushPending = false
     }
 
     /**
@@ -667,6 +682,7 @@ class GameActivity : ComponentActivity() {
             sessionSamplesSnapshot = emptyList()
             sessionDrsHitFloor = false
             sessionPanelHz = 0
+            sessionFlushPending = false
             KryonTelemetryClient.startPlayingHeartbeat(
                 context = this,
                 minecraftVersion = config.minecraftVersion,
@@ -1737,6 +1753,7 @@ class GameActivity : ComponentActivity() {
                         // a callback on the render thread itself.
                         reportFrameToScheduler(1000.0 / fps)
                         samples += fps
+                        sessionFlushPending = true
                         sessionSamplesSnapshot = samples.toList()
                         sessionDrsHitFloor = !config.dynamicResolution ||
                             activeScalePercent <= (config.drsFloorPercent ?: 50)
@@ -1752,12 +1769,13 @@ class GameActivity : ComponentActivity() {
                             val exhausted = !config.dynamicResolution ||
                                 activeScalePercent <= (config.drsFloorPercent ?: 50)
                             sessionDrsHitFloor = exhausted
-                            writeSessionPerformance(
+                            val written = writeSessionPerformance(
                                 samples = samples,
                                 drsHitFloor = exhausted,
                                 instanceDir = File(config.workingDir),
                                 panelHz = panelHz
                             )
+                            if (written) sessionFlushPending = false
                             while (samples.size > 30) samples.removeAt(0)
                             sessionSamplesSnapshot = samples.toList()
                         }
