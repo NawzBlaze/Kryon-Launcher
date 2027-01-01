@@ -21,6 +21,7 @@ import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.RendererPackManager
 import com.kryon.launcher.core.runtime.RuntimePackManager
 import com.kryon.launcher.core.skins.SkinRepository
+import com.kryon.launcher.core.telemetry.KryonTelemetryClient
 import java.io.File
 
 class KryonApplication : Application(), ImageLoaderFactory {
@@ -75,6 +76,7 @@ class KryonApplication : Application(), ImageLoaderFactory {
         // app silently with no report to debug.
         if (!isGameProcess()) {
             installLauncherCrashHandler()
+            KryonTelemetryClient.sendHeartbeatAsync(this, event = "heartbeat", playing = false)
         }
     }
 

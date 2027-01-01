@@ -95,6 +95,7 @@ import com.kryon.launcher.core.runtime.LaunchPhase
 import com.kryon.launcher.core.runtime.LaunchTimeline
 import com.kryon.launcher.core.runtime.SurfaceScaleHelper
 import com.kryon.launcher.core.runtime.WorldJoinDetector
+import com.kryon.launcher.core.telemetry.KryonTelemetryClient
 import com.kryon.launcher.game.BedrockControlsOverlay
 import com.kryon.launcher.game.BedrockHudEditorPanel
 import com.kryon.launcher.game.WorldSettleNotice
@@ -637,6 +638,13 @@ class GameActivity : ComponentActivity() {
                 finish()
                 return
             }
+        }
+        if (!previewRequested) {
+            KryonTelemetryClient.startPlayingHeartbeat(
+                context = this,
+                minecraftVersion = config.minecraftVersion,
+                renderer = config.rendererId
+            )
         }
         if (config.needsSessionToken) {
             // The launch config file never holds the session token; it is injected in memory only.
@@ -2617,6 +2625,9 @@ class GameActivity : ComponentActivity() {
             runCatching { LoggerBridge.setListener(null) }
         }
         previousUncaughtHandler?.let { Thread.setDefaultUncaughtExceptionHandler(it) }
+        if (!intent.getBooleanExtra(EXTRA_PREVIEW_ONLY, false)) {
+            KryonTelemetryClient.stopPlayingHeartbeat(this, waitBriefly = isExiting && jvmStarted)
+        }
         super.onDestroy()
         if (isExiting && jvmStarted) {
             Process.killProcess(Process.myPid())
