@@ -2091,7 +2091,10 @@ class GameActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .bedrockGameTouchInput(
-                            editMode = editMode,
+                            // While the floating keyboard owns the screen, its drag and
+                            // text-field taps must not also become Minecraft camera/menu
+                            // input underneath the panel.
+                            editMode = editMode || showChatIme,
                             hostBridgeLoaded = hostBridgeLoaded,
                             lookSensitivity = layoutConfig.lookSensitivity,
                             invertY = layoutConfig.invertY,
@@ -2230,9 +2233,11 @@ class GameActivity : ComponentActivity() {
                             isGrabbed = isGrabbed,
                             hostBridgeLoaded = hostBridgeLoaded,
                             onDraftChange = { chatDraft = it },
-                            onDragOffset = { dx, dy ->
-                                keyboardBarOffsetX += dx
-                                keyboardBarOffsetY += dy
+                            onDragOffset = { x, y ->
+                                // GameKeyboardBar owns clamping and emits an absolute
+                                // position; adding deltas here would fight that clamp.
+                                keyboardBarOffsetX = x
+                                keyboardBarOffsetY = y
                             },
                             bounds = hudLayerSize,
                             onResizeKeyboard = { newScale ->

@@ -337,8 +337,8 @@ object GuiScaleResolver {
     /**
      * Plans a weak-tier interface against the Potato preset's GUI size.
      *
-     * Low and Potato have different profile sliders (45% and 40%). Usually the
-     * normal Auto plan already lands on the same rung, but Compact and explicit
+     * Low uses a 45% profile slider while the legacy Potato GUI reference is 40%.
+     * Usually the normal Auto plan already lands on the same rung, but Compact and explicit
      * Small can freeze the higher Low surface and make the interface smaller than
      * Potato. In that case only, choose the highest surface no larger than the
      * current one whose GUI-unit count is no greater than Potato's. Fewer GUI

@@ -20,7 +20,7 @@ enum class GpuVendor(val displayName: String) {
  */
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
-    POTATO("Potato", "Lowest memory and render scale; best for very weak phones"),
+    POTATO("Potato", "Maximum render throughput; lowest scale and shortest playable view"),
     LOW("Low", "Reduced render scale; smooth on budget phones"),
     BALANCED("Balanced", "Standard graphics and memory; recommended for most phones"),
     HIGH("High", "High memory and graphics settings; for flagship phones")

@@ -24,7 +24,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -151,6 +150,7 @@ import com.kryon.launcher.core.runtime.InputMath
 import com.kryon.launcher.core.model.HudButtonSlot
 import com.kryon.launcher.core.model.ToggleMode
 import org.lwjgl.glfw.CallbackBridge
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val GLFW_KEY_ESCAPE = 256
@@ -788,6 +788,9 @@ fun BoxScope.BedrockTopBar(
         modifier = Modifier
             .align(Alignment.TopCenter)
             .offset { IntOffset(topBarSlot.offsetX.roundToInt(), topBarSlot.offsetY.roundToInt()) }
+            // The controls overlay and editor are later siblings in GameActivity. Keep
+            // the top-centre Done button above both instead of relying on draw order.
+            .zIndex(30f)
             .padding(top = 6.dp)
             .alpha(topBarSlot.opacity.coerceIn(0.10f, 1.0f))
             .border(
@@ -839,6 +842,7 @@ fun BoxScope.BedrockTopBar(
                     label = "Done",
                     bgColor = HudPalette.EmeraldCC,
                     textColor = Color.Black,
+                    modifier = Modifier.height(44.dp).widthIn(min = 64.dp),
                     onClick = onDoneEditing
                 )
             } else {
@@ -1919,7 +1923,7 @@ fun BoxScope.BedrockHudEditorPanel(
     // inspector still opens *inboard* of the edge it is nearest.
     var dockOffsetPx by remember { mutableFloatStateOf(-1f) }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().zIndex(20f)) {
         val dockDensity = LocalDensity.current.density
         val railWidthPx = 56.dp.value * dockDensity
         val inspectorWidthPx = if (panelOpen) 268.dp.value * dockDensity else 0f
@@ -1939,24 +1943,10 @@ fun BoxScope.BedrockHudEditorPanel(
         // remembered flag, so a drag to the other edge flips the inspector inboard.
         val dockOnRight = dockOffsetPx > maxOffsetPx / 2f
 
-        // Claim the touches that land on the dock's background. Without this a drag
-        // across the inspector's empty space reached the HUD underneath and moved
-        // whichever control was selected — the panel felt like it was tugging at the
-        // game while you used it.
-        //
-        // It is a sibling *behind* the dock, not a pointerInput on the dock itself: a
-        // parent that consumes the first down also swallows the taps meant for its own
-        // buttons.
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset { IntOffset(dockOffsetPx.roundToInt(), 0) }
-                .fillMaxHeight(0.94f)
-                .width(with(LocalDensity.current) { dockWidthPx.toDp() })
-                .pointerInput("hudEditorDock") {
-                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
-                }
-        )
+        // Do not put a full-dock pointer consumer behind the editor. On a small
+        // landscape screen that invisible rectangle covered roughly half the HUD and
+        // made controls underneath unreliable to select or drag. The visible rail and
+        // inspector own their own taps; empty space remains available to the HUD.
 
         Row(
             modifier = Modifier
@@ -2003,7 +1993,8 @@ fun BoxScope.BedrockHudEditorPanel(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
+                    // Keep the first-run hint below the top-centre Done button.
+                    .padding(top = 64.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(HudPalette.InkPanelAltF2)
                     .border(1.dp, HudPalette.Sky33, RoundedCornerShape(12.dp))
@@ -2687,13 +2678,32 @@ private fun HudSliderRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(34.dp)
+                // One gesture owns the whole track. Having separate tap and horizontal
+                // drag detectors made them compete for the same down event: on some
+                // devices a tap won and the drag disappeared, or vice versa.
                 .pointerInput(range, steps) {
-                    detectTapGestures { offset -> emitFromX(offset.x, size.width.toFloat()) }
-                }
-                .pointerInput(range, steps) {
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        emitFromX(change.position.x, size.width.toFloat())
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        var dragged = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (!dragged) emitFromX(change.position.x, size.width.toFloat())
+                                break
+                            }
+                            val distance = hypot(
+                                change.position.x - down.position.x,
+                                change.position.y - down.position.y
+                            )
+                            if (!dragged && distance > touchSlop) dragged = true
+                            if (dragged) {
+                                change.consume()
+                                emitFromX(change.position.x, size.width.toFloat())
+                            }
+                        }
                     }
                 }
         ) {
@@ -2893,12 +2903,14 @@ internal fun SmallHudPill(
     label: String,
     bgColor: Color = HudPalette.SlateBlue70077,
     textColor: Color = HudPalette.TextPrimary,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         color = bgColor,
-        shape = RoundedCornerShape(10.dp)
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.heightIn(min = 40.dp)
     ) {
         Text(
             text = label,

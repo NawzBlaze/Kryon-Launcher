@@ -130,8 +130,9 @@ class PotatoOptimizerTest {
         assertEquals(512, plan.recommendedMaxMemoryMb)
         assertTrue(plan.jvmArgs.contains("-Xmx512M"))
         assertEquals(RendererBackend.GL4ES, plan.recommendedRenderer)
-        // Potato is the weakest-device preset: 40% (below Low's 45%).
-        assertEquals(40, plan.resolutionScalePercent)
+        // Potato is the throughput preset: the existing 30% max-speed floor,
+        // below Low's 45%, with unlimited rendering rather than a panel cap.
+        assertEquals(30, plan.resolutionScalePercent)
         // Never cap at 60: 260 = engine ceiling, MC renders whatever the GPU can do.
         assertEquals(260, plan.targetFpsCap)
         assertTrue(plan.enableReducedLauncherAnimations)
@@ -407,8 +408,8 @@ class PotatoOptimizerTest {
         // Modern 64-bit non-PowerVR hardware gets MobileGlues even on Potato — GL4ES
         // emulation is what made Potato bench below expectations on mid-range SoCs.
         assertEquals(RendererBackend.MOBILE_GLUES, potatoPlan.recommendedRenderer)
-        // Potato pins 40% — monotonic below Low (45%).
-        assertEquals(40, potatoPlan.resolutionScalePercent)
+        // Potato pins the max-speed 30% floor — monotonic below Low (45%).
+        assertEquals(30, potatoPlan.resolutionScalePercent)
         assertEquals(260, potatoPlan.targetFpsCap)
 
         val highPlan = PotatoOptimizer.buildPlanForTier(midPhone, PerformanceTier.HIGH, ModLoader.FABRIC)

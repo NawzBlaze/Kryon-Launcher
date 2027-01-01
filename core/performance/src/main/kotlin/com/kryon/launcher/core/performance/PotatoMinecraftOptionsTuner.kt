@@ -15,7 +15,7 @@ object PotatoMinecraftOptionsTuner {
     /** Lowest `maxFps` the game accepts without behaving like a stall. */
     private const val MIN_FPS = 30
 
-    /** The engine's own ceiling: `maxFps:260` is effectively "no cap" in Minecraft. */
+    /** Vanilla's unlimited sentinel; it is not a numeric 260 FPS ceiling. */
     private const val MAX_FPS_CEILING = 260
 
     /** "Prioritize Chunk Updates" was added in 1.16.2; older versions must not receive the key. */
@@ -47,13 +47,13 @@ object PotatoMinecraftOptionsTuner {
      * settings, because the launcher rewrites options.txt from those on every launch.
      */
     fun renderDistanceFor(tier: PerformanceTier, deviceTotalRamMb: Int?): Int = when (tier) {
-        // POTATO phones up to 4 GB: RD3 (49 chunks vs 81 at RD4) with sim distance
-        // pinned at 3 by simulationDistanceFor — the difference between a
-        // slideshow and a playable 60 FPS target on a 512 MB heap. Minecraft
-        // accepts 2, but RD3 keeps terrain visible while walking. A >4 GB device
-        // that still plans as Potato (low-RAM certified, 32-bit) keeps RD4.
-        PerformanceTier.POTATO ->
-            if (deviceTotalRamMb != null && deviceTotalRamMb <= 4000) 3 else 4
+        // Potato is the render-throughput tier: RD3 draws 49 chunks instead of
+        // Balanced's 81, while keeping the simulation floor at 3. RD2 would make
+        // simulationDistanceFor return 3 anyway, generating/ticking a ring the
+        // player cannot see; that invisible work works against the FPS goal.
+        // Keep this playable minimum even when a high-RAM device is manually
+        // assigned Potato instead of silently reverting to the heavier RD4.
+        PerformanceTier.POTATO -> 3
         // LOW (1.3.18): RD3, was RD4. Field report (Vivo V2031 class, ~20 FPS on
         // Low): at RD4 the translated renderer builds and draws 81 chunks through
         // a GL wrapper on a 1.6–1.8 GHz entry CPU — chunk meshing, not fill rate,
@@ -100,7 +100,7 @@ object PotatoMinecraftOptionsTuner {
      *
      * [PEAK] (default) restores the 1.0.7/1.0.15 render-ahead behavior: with no numeric
      * override it targets 2× the panel (120 on a 60 Hz phone, 240 on a 120 Hz phone),
-     * capped by the engine's 260 FPS ceiling, and leaves VSync off. A 60 Hz panel still
+     * bounded by vanilla's unlimited sentinel, and leaves VSync off. A 60 Hz panel still
      * presents at most 60 distinct frames; the higher render rate provides headroom.
      *
      * [DISPLAY_SYNC] caps at the panel rate with vsync on: coolest and most
@@ -120,9 +120,31 @@ object PotatoMinecraftOptionsTuner {
     }
 
     /**
+     * Resolve the pacing a launch will actually use.
+     *
+     * Potato is the render-throughput tier: its historical Peak default must not
+     * become a 120 FPS cap on a 60 Hz panel. With no explicit numeric cap, launch
+     * Potato through the unlimited sentinel instead. Match display and an explicit
+     * lower cap remain user choices and are never overwritten.
+     */
+    fun effectiveFramePacing(
+        tier: PerformanceTier?,
+        requested: FramePacing,
+        maxFpsOverride: Int?
+    ): FramePacing =
+        if (tier == PerformanceTier.POTATO &&
+            requested == FramePacing.PEAK &&
+            maxFpsOverride == null
+        ) {
+            FramePacing.UNCAPPED
+        } else {
+            requested
+        }
+
+    /**
      * `maxFps` for this session. PEAK renders ahead of the panel unless the caller
      * supplies an explicit numeric override; DISPLAY_SYNC stays at the panel rate;
-     * UNCAPPED always uses the engine ceiling.
+     * UNCAPPED writes vanilla's unlimited sentinel.
      */
     fun maxFpsFor(pacing: FramePacing, refreshRateHz: Int?, maxFpsOverride: Int?): Int {
         if (pacing == FramePacing.UNCAPPED) return MAX_FPS_CEILING
@@ -201,7 +223,7 @@ object PotatoMinecraftOptionsTuner {
         /**
          * Panel refresh rate (Hz) used by the selected pacing mode. Peak renders
          * ahead of it, Match display caps to it, and Uncapped ignores it in favor
-         * of the 260 engine ceiling. Null means the panel rate is unknown.
+         * of vanilla's unlimited sentinel. Null means the panel rate is unknown.
          */
         refreshRateHz: Int? = null,
         /**
@@ -258,10 +280,12 @@ object PotatoMinecraftOptionsTuner {
         // spare get the vanilla default (4). Small-RAM devices keep the lean
         // value (VRAM headroom matters more there).
         val mipmapLevels = if ((deviceTotalRamMb ?: 0) >= 4000) "4" else "2"
-        // Pace by mode: PEAK renders ahead of the panel, DISPLAY_SYNC caps at
-        // the refresh rate, and UNCAPPED uses the engine ceiling. See [maxFpsFor].
-        val pacedMaxFps = maxFpsFor(framePacing, refreshRateHz, maxFpsOverride)
-        val pacedVsync = if (framePacing == FramePacing.DISPLAY_SYNC) "true" else "false"
+        // Resolve the tier policy before writing either value. In particular, a
+        // Potato profile created with the legacy Peak default must not be capped
+        // to 2x the panel: its purpose is render throughput, not panel pacing.
+        val effectivePacing = effectiveFramePacing(tier, framePacing, maxFpsOverride)
+        val pacedMaxFps = maxFpsFor(effectivePacing, refreshRateHz, maxFpsOverride)
+        val pacedVsync = if (effectivePacing == FramePacing.DISPLAY_SYNC) "true" else "false"
         val renderDistance = renderDistanceFor(tier, deviceTotalRamMb)
 
         val tuned = when (tier) {

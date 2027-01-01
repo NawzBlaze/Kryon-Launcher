@@ -11,7 +11,10 @@ import com.kryon.launcher.core.model.RendererBackend
 
 object PotatoOptimizer {
 
-    /** The render-scale rung used as the GUI-size reference for weak-tier profiles. */
+    /**
+     * The legacy 40% rung used as a GUI-size reference for weak-tier profiles.
+     * This is an interface benchmark, independent of Potato's 30% throughput scale.
+     */
     const val POTATO_REFERENCE_SCALE_PERCENT = 40
 
     /**
@@ -307,7 +310,12 @@ object PotatoOptimizer {
             // borrowed pixels back. 45% starting scale + live DRS (floor 35%)
             // is what actually holds the panel rate; texture readability comes
             // from mipmaps, not from the raw scale.
-            PerformanceTier.POTATO -> POTATO_REFERENCE_SCALE_PERCENT
+            // Potato is the throughput tier, not a slightly cheaper Balanced
+            // preset. Reuse the launcher's existing max-speed floor: 30% keeps
+            // the world recognisable while removing most fill-rate cost. The
+            // GUI planner may choose a lower effective surface for readable menus;
+            // that effective value is reported separately from this profile choice.
+            PerformanceTier.POTATO -> SpeedPreset.maxSpeed(device.totalRamMb).scalePercent
             PerformanceTier.LOW -> 45
             // 60% renders ~648p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.
@@ -315,10 +323,12 @@ object PotatoOptimizer {
             PerformanceTier.HIGH -> 100
         }
 
-        // 260 is the stored no-numeric-cap sentinel (was 60/60/60/120), not a
-        // second pacing policy. Peak resolves it to 2× the panel; Uncapped resolves
-        // it to the engine ceiling. Never go back to a 60 launcher cap — it capped
-        // mid-end phones (e.g. a Vivo V2031 in Potato) well below their real peak.
+        // 260 is vanilla's stored unlimited sentinel (was 60/60/60/120), not a
+        // numeric 260 FPS cap. Non-Potato Peak profiles resolve it to render-ahead;
+        // Potato's default resolves to unlimited through effectiveFramePacing so
+        // a 60 Hz panel does not silently turn this tier into a 120 FPS profile.
+        // Never go back to a 60 launcher cap — it capped mid-end phones well below
+        // their real peak.
         val fpsCap = 260
 
         // Recommended starting version, per tier — filtered by what this device can

@@ -17,7 +17,10 @@ object FrameStability {
     /** Below this a cap is not a game, it is a slideshow. */
     const val MIN_CAP = 30
 
-    /** The engine's own ceiling (`maxFps:260` = effectively uncapped). */
+    /**
+     * Vanilla's unlimited sentinel (`maxFps:260`), retained for saved-profile compatibility.
+     * It is not a numeric 260 FPS ceiling: the game may render above it when uncapped.
+     */
     const val MAX_CAP = 260
 
     /**
@@ -71,9 +74,9 @@ object FrameStability {
      *
      * 60/120 were legacy defaults and 260 was the old no-practical-cap sentinel.
      * None is a deliberate new hard limit: returning null lets Peak use its historical
-     * 2× panel target (or the engine ceiling when the panel is unknown), while an
+     * 2× panel target (or vanilla's unlimited sentinel when the panel is unknown), while an
      * explicit lower value such as 45 remains honored. Uncapped mode ignores this
-     * value and always uses [MAX_CAP].
+     * value and always writes the [MAX_CAP] unlimited sentinel.
      */
     fun storedCapFor(userCap: Int): Int? = when (userCap) {
         60, 120, MAX_CAP -> null
@@ -84,15 +87,15 @@ object FrameStability {
      * The `maxFps` ceiling a launch gets, from the panel and the player's choice.
      *
      * The default is the 1.0.7/1.0.15 **Peak** behavior: 2× the panel when
-     * `userCap` is null (120 on a 60 Hz phone), with the engine ceiling as the
-     * upper bound. A numeric value is an explicit override; an explicit lower
+     * `userCap` is null (120 on a 60 Hz phone), bounded by vanilla's unlimited
+     * sentinel. A numeric value is an explicit override; an explicit lower
      * value such as 45 is still honored. Legacy 60/120 values are normalized to
      * null here as well, so direct callers cannot accidentally restore a hard cap.
      * `pacing = "sync"` selects the panel-capped behavior instead. Use
      * [storedCapFor] for values loaded from existing profiles; it also turns their
      * legacy 260 no-cap sentinel into null.
      *
-     * [uncapped] true, or `pacing = "uncapped"`, always returns the engine ceiling.
+     * [uncapped] true, or `pacing = "uncapped"`, always writes the unlimited sentinel.
      * A higher render rate does not make a 60 Hz panel present more than 60 distinct
      * frames; it gives the game headroom and keeps VSync off.
      *

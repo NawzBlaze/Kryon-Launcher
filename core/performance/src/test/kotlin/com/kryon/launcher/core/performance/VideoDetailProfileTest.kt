@@ -63,6 +63,35 @@ class VideoDetailProfileTest {
     }
 
     @Test
+    fun `tier-aware final pass does not undo the optimizer`() {
+        val high = VideoDetailProfile.keysFor(
+            VideoDetailProfile.Quality.QUALITY,
+            "1.21.1",
+            deviceTotalRamMb = 5000,
+            tier = PerformanceTier.HIGH
+        )
+        assertEquals("3", high["mipmapLevels"])
+
+        val potato = VideoDetailProfile.keysFor(
+            VideoDetailProfile.Quality.PERFORMANCE,
+            "1.21.1",
+            deviceTotalRamMb = 4096,
+            tier = PerformanceTier.POTATO
+        )
+        assertEquals("1", potato["biomeBlendRadius"])
+        assertEquals("0.4", potato["entityDistanceScaling"])
+
+        val low = VideoDetailProfile.keysFor(
+            VideoDetailProfile.Quality.PERFORMANCE,
+            "1.21.1",
+            deviceTotalRamMb = 4096,
+            tier = PerformanceTier.LOW
+        )
+        assertEquals("0", low["biomeBlendRadius"])
+        assertEquals("0.6", low["entityDistanceScaling"])
+    }
+
+    @Test
     fun `quality keeps vanilla detail`() {
         val keys = VideoDetailProfile.keysFor(VideoDetailProfile.Quality.QUALITY, "1.21.1", 8192)
         assertEquals("1", keys["graphicsMode"])

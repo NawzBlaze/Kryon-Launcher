@@ -12,6 +12,42 @@ import java.io.File
 class PotatoOptionsTunerTest {
 
     @Test
+    fun `potato default peak is unlimited but explicit choices win`() {
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.POTATO,
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+                maxFpsOverride = null
+            )
+        )
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.POTATO,
+                PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC,
+                maxFpsOverride = null
+            )
+        )
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.POTATO,
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+                maxFpsOverride = 45
+            )
+        )
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.BALANCED,
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+                maxFpsOverride = null
+            )
+        )
+    }
+
+    @Test
     fun `peak restores the 1_0_7 and 1_0_15 render ahead ceiling`() {
         // No numeric override: 2x the panel, bounded by the 260 engine ceiling.
         assertEquals(120, PotatoMinecraftOptionsTuner.maxFpsFor(
@@ -57,7 +93,9 @@ class PotatoOptionsTunerTest {
             framePacing = PotatoMinecraftOptionsTuner.FramePacing.PEAK
         )
         val peak = File(peakDir, "options.txt").readText()
-        assertTrue(peak.contains("maxFps:120"))
+        // Potato's default Peak is the throughput tier: use vanilla's unlimited
+        // sentinel instead of silently capping a 60 Hz panel to 120 FPS.
+        assertTrue(peak.contains("maxFps:260"))
         assertTrue(peak.contains("enableVsync:false"))
 
         val syncDir = tempFolder.newFolder("video-sync")
@@ -152,8 +190,8 @@ class PotatoOptionsTunerTest {
         assertTrue(File(dir, "options.txt.bak").isFile)
         val content = options.readText()
         assertTrue(content.contains("key_key.jump:key.keyboard.space"))
-        assertTrue(content.contains("renderDistance:4"))
-        assertTrue(content.contains("simulationDistance:4"))
+        assertTrue(content.contains("renderDistance:3"))
+        assertTrue(content.contains("simulationDistance:3"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("maxFps:260"))
@@ -436,8 +474,9 @@ class PotatoOptionsTunerTest {
         val content = File(dir, "options.txt").readText()
         assertTrue("6 GB device keeps full mipmaps",
             content.contains("mipmapLevels:4"))
-        // The FPS levers are untouched by the quality lift.
-        assertTrue(content.contains("renderDistance:4"))
+        // The FPS levers are untouched by the quality lift; Potato keeps its
+        // playable RD3 minimum rather than reverting to RD4 on more RAM.
+        assertTrue(content.contains("renderDistance:3"))
         assertTrue(content.contains("graphicsMode:0"))
 
         val leanDir = tempFolder.newFolder("mipmap-lean")
@@ -468,7 +507,7 @@ class PotatoOptionsTunerTest {
         assertTrue("Potato keeps a hint of biome blend",
             content.contains("biomeBlendRadius:1"))
         // ...while the FPS levers stay aggressive.
-        assertTrue(content.contains("renderDistance:4"))
+        assertTrue(content.contains("renderDistance:3"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("entityShadows:false"))

@@ -1935,8 +1935,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Decides the cadence for one launch.
      *
-     * Peak restores the 1.0.7/1.0.15 render-ahead ceiling; Match display remains pinned
-     * to the panel. A measured session is recorded and displayed but does not lower the
+     * Peak restores the 1.0.7/1.0.15 render-ahead behavior; Potato's default Peak uses
+     * vanilla's unlimited sentinel. Match display remains pinned to the panel. A measured session is recorded and displayed but does not lower the
      * ceiling. The panel rate is the larger of the device probe and session record because
      * the probe can report the current mode while the session requested the fastest one.
      */
@@ -1950,20 +1950,25 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val tier = _uiState.value.optimizationPlan?.tier
         val weakDevice = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
         val requestedPacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(settings.framePacing)
-        val uncapped = requestedPacing == PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
+        val maxFpsOverride = fpsOverrideFor(settings)
+        val effectivePacing = PotatoMinecraftOptionsTuner.effectiveFramePacing(
+            tier,
+            requestedPacing,
+            maxFpsOverride
+        )
+        val uncapped = effectivePacing == PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
         val pacing = if (uncapped) {
             PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
         } else {
             PotatoMinecraftOptionsTuner.FramePacing.fromId(
                 FrameStability.effectivePacing(
-                    requested = settings.framePacing,
+                    requested = effectivePacing.id,
                     panelHz = panelHz,
                     sustainedFps = session?.sustainedFps ?: 0,
                     weakDevice = weakDevice
                 )
             )
         }
-        val maxFpsOverride = fpsOverrideFor(settings)
         val cap = FrameStability.capFor(
             panelHz,
             maxFpsOverride,
@@ -2208,7 +2213,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
         // Frame pacing: Peak renders ahead with vsync off, Match display caps at the
-        // panel with vsync on, and Uncapped uses the engine ceiling. Runs on every
+        // panel with vsync on, and Uncapped writes vanilla's unlimited sentinel. Runs on every
         // launch, and only rewrites maxFps/enableVsync — other options are untouched.
         // Stored legacy/default caps become no numeric override, preserving Peak's
         // historical 2× panel target instead of re-imposing a 60 FPS lock.
@@ -2239,7 +2244,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value.optimizationPlan?.tier
                 ),
                 minecraftVersion = instance.minecraftVersion,
-                deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+                deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
+                tier = _uiState.value.optimizationPlan?.tier
             )
         }
     }
@@ -3855,11 +3861,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Resolve shader capability once, before any renderer-specific paths are
+        // computed. LaunchArgsBuilder applies the same policy to its arguments;
+        // using a different backend here would pair MobileGlues arguments with a
+        // GL4ES library (or try MobileGlues on a GPU that cannot host it).
+        val launchRenderer = LaunchArgsBuilder.resolveShaderRenderer(
+            effectiveRenderer,
+            dir,
+            shaderRendererSupported = gl3Hostable,
+            rendererAvailable = { backend ->
+                app.rendererPackManager.findRendererLib(backend) != null
+            }
+        )
+        val launchInstance = if (launchRenderer != effectiveInstance.settings.renderer) {
+            effectiveInstance.copy(
+                settings = effectiveInstance.settings.copy(renderer = launchRenderer)
+            )
+        } else {
+            effectiveInstance
+        }
+
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         val reqJava = preparedFiles?.requiredJavaMajor ?: parsedMc?.requiredJavaMajor ?: 21
         val lwjglVer = parsedMc?.lwjglComponentVersion ?: "3.3.3"
         val matchingJre = app.runtimePackManager.findBestJre(reqJava)
-        val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
+        val rendererLib = app.rendererPackManager.findRendererLib(launchRenderer)
         val lwjglJars = app.rendererPackManager.findLwjglOverrideJars(lwjglVer, includeLwjglx = false)
         val lwjglNatives = app.rendererPackManager.lwjglNativesDir(lwjglVer).takeIf { it.isDirectory }?.absolutePath
         // Authoritative JNA version comes from the version JSON; fall back
@@ -3870,13 +3896,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val jnaDir = app.rendererPackManager.findJnaNativesDir(effectiveJnaVersion)?.absolutePath
         val processLibraryPath = app.rendererPackManager.buildProcessLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
-            backend = effectiveRenderer,
+            backend = launchRenderer,
             lwjglVersion = lwjglVer,
             jnaVersion = effectiveJnaVersion
         )
         val runtimeLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
-            backend = effectiveRenderer,
+            backend = launchRenderer,
             jreRootDir = matchingJre?.rootDir,
             lwjglVersion = lwjglVer,
             jnaVersion = effectiveJnaVersion
@@ -3915,13 +3941,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         vendor = d.gpuVendor
                     ).gpuClass
                 },
-                packClass = activeShaderPack(instance.id)?.let { ShaderSafety.classifyPack(it) }
+                packClass = activeShaderPack(instance.id)?.let { ShaderSafety.classifyPack(it) },
+                renderDistance = instance.settings.renderDistance
             )
         }
         runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
 
         val baseSpec = LaunchArgsBuilder.build(
-            instance = effectiveInstance,
+            instance = launchInstance,
             instanceDir = dir,
             account = account,
             plan = plan,
@@ -3939,7 +3966,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             jnaBootLibDir = jnaDir,
             resolvConfPath = resolvFile.absolutePath,
             mobileGluesDirPath = mobileGluesDir.absolutePath,
-            is64BitProcess = Process.is64Bit()
+            is64BitProcess = Process.is64Bit(),
+            shaderRendererSupported = gl3Hostable,
+            rendererAvailable = { backend ->
+                app.rendererPackManager.findRendererLib(backend) != null
+            }
         )
         return baseSpec.copy(
             runtimeLibraryPath = runtimeLibraryPath,

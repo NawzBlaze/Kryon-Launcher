@@ -43,15 +43,14 @@ fun AdaptivePerformanceCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KryonStatChip(label = "Render distance", value = profile.renderDistance.toString())
-            // The plan ceiling is 260; the per-profile pacing mode is applied at
-            // launch. Do not replace the restored no-practical-cap default with
-            // a panel-rate label here.
+            // 260 is the stored unlimited sentinel, not a numeric ceiling; the
+            // per-profile pacing mode is applied at launch.
             KryonStatChip(
                 label = "FPS target",
                 value = if (profile.fpsTarget < 260) {
                     "≤${profile.fpsTarget}"
                 } else {
-                    "High FPS"
+                    "Unlimited"
                 }
             )
         }
