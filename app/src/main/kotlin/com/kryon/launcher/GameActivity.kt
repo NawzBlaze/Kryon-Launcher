@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.kryon.launcher.core.model.AtomicFileWriter
 import com.kryon.launcher.core.model.ControlLayoutConfig
 import com.kryon.launcher.core.model.ModKeyCatalog
 import com.kryon.launcher.core.model.syncedModKeys
@@ -74,6 +75,7 @@ import com.kryon.launcher.core.model.RendererBackend
 import com.kryon.launcher.core.model.KryonVersion
 import com.kryon.launcher.core.runtime.CrashCauseClassifier
 import com.kryon.launcher.core.performance.GpuProbe
+import com.kryon.launcher.core.performance.GuiPlan
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.QualityAutoPick
 import com.kryon.launcher.core.performance.RendererAutoPick
@@ -130,6 +132,13 @@ data class PendingLaunchConfig(
     val rendererId: String = "gl4es",
     val rendererLibPath: String = "",
     val scalePercent: Int = 75,
+    /** Original profile inputs for re-planning against the measured game surface.
+     * Negative values keep old pending-launch files compatible. */
+    val profileScalePercent: Int = -1,
+    val guiScaleChoice: Int = -1,
+    val compactInterface: Boolean = false,
+    val neverRaiseForInterface: Boolean = false,
+    val interfaceSearchSpan: Int = -1,
     val workingDir: String = "",
     val jreRoot: String = "",
     val libJliPath: String = "",
@@ -773,7 +782,7 @@ class GameActivity : ComponentActivity() {
         // a later edit always wins, it just no longer delays the frame.
         val layoutNeedsModKeySync = initialLayout != loadedLayout
         val isPreviewOnly = config.libJliPath.isBlank()
-        val configuredGuiScale = rememberConfiguredGuiScale(config.workingDir)
+        var configuredGuiScale = rememberConfiguredGuiScale(config.workingDir)
 
         setContent {
             val uiScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1585,6 +1594,52 @@ class GameActivity : ComponentActivity() {
             // the buffer size, CallbackBridge.windowWidth and the input
             // mapping can never disagree after a step.
             var activeScalePercent by remember { mutableStateOf(scalePercent) }
+            val launchProfileScalePercent = config.profileScalePercent.takeIf { it > 0 }
+                ?: config.scalePercent
+            val launchGuiScaleChoice = config.guiScaleChoice.takeIf {
+                it in 0..GuiScaleResolver.MAX_SCALE
+            } ?: GuiScaleResolver.AUTO
+
+            // Display metrics can still describe the phone's official panel after a
+            // custom/replacement panel is fitted. The SurfaceView dimensions are the
+            // dimensions Minecraft will actually receive, so they are the source of
+            // truth for the initial GUI plan. Internal Render Scale owns its own
+            // framebuffer and the touch-controls preview is not a game launch.
+            fun launchGuiPlanFor(physW: Int, physH: Int): GuiPlan? {
+                if (isPreviewOnly || config.internalScalingActive || physW <= 0 || physH <= 0) {
+                    return null
+                }
+                val profilePercent = launchProfileScalePercent
+                val desired = launchGuiScaleChoice
+                val searchSpan = config.interfaceSearchSpan.takeIf { it >= 0 }
+                    ?: GuiScaleResolver.COMFORT_SEARCH_SPAN
+                return GuiScaleResolver.planWithPotatoReference(
+                    physW,
+                    physH,
+                    profilePercent,
+                    desired,
+                    preferCompact = config.compactInterface,
+                    neverRaiseForInterface = config.neverRaiseForInterface,
+                    interfaceSearchSpan = searchSpan
+                )
+            }
+
+            fun applyLaunchGuiPlan(plan: GuiPlan) {
+                activeScalePercent = plan.surfacePercent
+                // Keep the native launch ceiling and DRS floor consistent with the
+                // surface we are about to hand to Minecraft. The profile value is
+                // retained separately in launchProfileScalePercent for re-planning.
+                val environment = config.environment.toMutableMap()
+                environment["KRYON_RESOLUTION_SCALE"] = plan.surfacePercent.toString()
+                environment["KRYON_MIN_SCALE"]?.toIntOrNull()?.let { minimum ->
+                    environment["KRYON_MIN_SCALE"] = minOf(minimum, plan.surfacePercent).toString()
+                }
+                config = config.copy(scalePercent = plan.surfacePercent, environment = environment)
+                activeLaunchConfig = config
+                // DRS reads this when its effect starts after the first frame. Keep
+                // its band lock on the GUI scale actually written for this surface.
+                configuredGuiScale = plan.guiScale
+            }
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
@@ -1635,7 +1690,7 @@ class GameActivity : ComponentActivity() {
                             val panelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
                                 .getOrNull() ?: 60
                             val exhausted = !config.dynamicResolution ||
-                                config.scalePercent <= (config.drsFloorPercent ?: 50)
+                                activeScalePercent <= (config.drsFloorPercent ?: 50)
                             writeSessionPerformance(
                                 samples = samples,
                                 drsHitFloor = exhausted,
@@ -1884,7 +1939,17 @@ class GameActivity : ComponentActivity() {
                                 val physW = v.width
                                 val physH = v.height
                                 if (physW > 0 && physH > 0) {
-                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, activeScalePercent)
+                                    // Before the JVM starts, measure the actual view and
+                                    // re-plan once from those dimensions. Afterwards this
+                                    // listener must only follow DRS, never reset to launch.
+                                    val initialPlan = if (!jvmStarted && !jvmStartedProcessWide) {
+                                        launchGuiPlanFor(physW, physH)
+                                    } else {
+                                        null
+                                    }
+                                    if (initialPlan != null) applyLaunchGuiPlan(initialPlan)
+                                    val surfacePercent = initialPlan?.surfacePercent ?: activeScalePercent
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, surfacePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -1899,7 +1964,35 @@ class GameActivity : ComponentActivity() {
                                 override fun surfaceCreated(holder: SurfaceHolder) {
                                     val physW = width.coerceAtLeast(1)
                                     val physH = height.coerceAtLeast(1)
-                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, activeScalePercent)
+                                    val initialPlan = if (!jvmStarted && !jvmStartedProcessWide) {
+                                        launchGuiPlanFor(physW, physH)
+                                    } else {
+                                        null
+                                    }
+                                    if (initialPlan != null) applyLaunchGuiPlan(initialPlan)
+                                    val surfacePercent = initialPlan?.surfacePercent ?: activeScalePercent
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, surfacePercent)
+                                    if (initialPlan != null) {
+                                        // SurfaceScaleHelper rounds and preserves aspect,
+                                        // while the resolver's search uses integer rungs.
+                                        // Resolve once more against the exact buffer so a
+                                        // one-pixel threshold cannot write a different GUI.
+                                        val requested = if (launchGuiScaleChoice in 1..GuiScaleResolver.MAX_SCALE) {
+                                            launchGuiScaleChoice
+                                        } else {
+                                            GuiScaleResolver.MAX_SCALE
+                                        }
+                                        val actualGuiScale = GuiScaleResolver.resolveForSurface(
+                                            requested,
+                                            scaled.gameWidth,
+                                            scaled.gameHeight
+                                        )
+                                        configuredGuiScale = actualGuiScale
+                                        // The options writer in ViewModel ran before this
+                                        // view had a measured size. Re-assert just guiScale
+                                        // now, before Minecraft reads options.txt.
+                                        writeLaunchGuiScale(config.workingDir, actualGuiScale)
+                                    }
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -2408,6 +2501,23 @@ class GameActivity : ComponentActivity() {
 
         window.decorView.post {
             runCatching { hideSystemBars() }
+        }
+    }
+
+    /** Re-assert only the launcher-managed GUI key after the real surface is known.
+     * The rest of options.txt belongs to the instance and must survive unchanged. */
+    private fun writeLaunchGuiScale(workingDir: String, guiScale: Int) {
+        if (workingDir.isBlank()) return
+        val file = File(workingDir, "options.txt")
+        if (!file.isFile) return
+        runCatching {
+            val lines = file.readLines().toMutableList()
+            val index = lines.indexOfFirst { it.startsWith("guiScale:") }
+            val line = "guiScale:$guiScale"
+            if (index >= 0) lines[index] = line else lines.add(line)
+            AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
+        }.onFailure { err ->
+            android.util.Log.w("KryonGame", "Could not apply the measured GUI scale", err)
         }
     }
 

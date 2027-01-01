@@ -83,12 +83,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.StatusClassifier
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
+import com.kryon.launcher.core.runtime.UserFeedback
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.core.model.KryonVersion
 import com.kryon.launcher.ui.KryonViewModel
 import com.kryon.launcher.ui.components.KryonStatusHost
 import com.kryon.launcher.ui.components.KryonTopBar
 import com.kryon.launcher.ui.components.PerformanceFeedbackUi
+import com.kryon.launcher.ui.components.UserFeedbackDialog
+import com.kryon.launcher.ui.components.UserFeedbackUi
 import com.kryon.launcher.ui.screens.DiscoverScreen
 import com.kryon.launcher.ui.screens.InstancesScreen
 import com.kryon.launcher.ui.screens.OnboardingScreen
@@ -171,10 +174,12 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val crashSendState by viewModel.crashSendState.collectAsState()
     val feedbackSendState by viewModel.feedbackSendState.collectAsState()
     val feedbackPreview by viewModel.feedbackPreview.collectAsState()
+    val userFeedbackSendState by viewModel.userFeedbackSendState.collectAsState()
     val performanceCheck by viewModel.performanceCheck.collectAsState()
     val maxSpeedUndoAvailable by viewModel.maxSpeedUndoAvailable.collectAsState()
     val modFixUndoAvailable by viewModel.modFixUndoAvailable.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var showUserFeedbackDialog by remember { mutableStateOf(false) }
     // I-2: Settings' half-typed forms live here, one level above the tab that owns them,
     // so a tab switch no longer throws them away.
     val settingsScratch = remember { SettingsScratch() }
@@ -426,6 +431,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             onRefreshPerformanceFeedback = viewModel::refreshPerformanceFeedback,
                             onSendPerformanceFeedback = { note -> viewModel.sendPerformanceFeedback(note) },
                             onSharePerformanceFeedback = viewModel::sharePerformanceFeedback,
+                            onOpenUserFeedback = {
+                                viewModel.resetUserFeedbackSendState()
+                                showUserFeedbackDialog = true
+                            },
                             onApplyMaxSpeedPreset = viewModel::applyMaxSpeedPreset,
                             onApplySharpPreset = viewModel::applySharpPreset,
                             maxSpeedUndoAvailable = maxSpeedUndoAvailable,
@@ -637,6 +646,20 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     TextButton(onClick = { viewModel.dismissCrashReport(deleteLogs = false) }) {
                         Text("Keep & Close")
                     }
+                }
+            )
+        }
+
+        if (showUserFeedbackDialog) {
+            UserFeedbackDialog(
+                ui = UserFeedbackUi(
+                    sending = userFeedbackSendState is KryonViewModel.UserFeedbackSendState.Sending,
+                    sent = userFeedbackSendState is KryonViewModel.UserFeedbackSendState.Sent,
+                    error = (userFeedbackSendState as? KryonViewModel.UserFeedbackSendState.Error)?.message
+                ),
+                onDismiss = { showUserFeedbackDialog = false },
+                onSend = { kind, title, description, contact ->
+                    viewModel.sendUserFeedback(kind, title, description, contact)
                 }
             )
         }

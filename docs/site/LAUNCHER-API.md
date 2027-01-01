@@ -190,6 +190,55 @@ The card lives in `settings` (Compose) and is fed by `KryonViewModel.sendPerform
 the payload is built by `core/performance/PerformanceFeedback.kt`, which is unit-tested
 (JSON escaping, bounds, the "is this a real session" rule).
 
+## 4.2 Player bug reports and suggestions
+
+The launcher exposes **Settings → Help & feedback → Bug report / Suggestion**. The
+player reviews the request and explicitly taps **Submit**; there is no background or
+automatic upload. The request goes to:
+
+```text
+POST https://kryonlauncher.pages.dev/api/feedback
+Content-Type: application/json; charset=utf-8
+X-Report-Token: <report token>
+```
+
+The launcher uses the supplied feedback shape, with `type` set to `bug` or
+`suggestion`:
+
+```json
+{
+  "type": "bug",
+  "title": "Short summary (maximum 200 characters)",
+  "description": "Steps or suggestion (maximum 3000 characters)",
+  "appVersion": "1.3.23",
+  "contact": "optional Discord/email",
+  "device": {
+    "model": "Redmi Note 12",
+    "android": "13",
+    "ramMb": 4096,
+    "abi": "arm64-v8a"
+  },
+  "instance": {
+    "minecraftVersion": "1.21.1",
+    "loader": "FABRIC",
+    "renderer": "mobileglues"
+  }
+}
+```
+
+`contact` is omitted when blank. The app adds only the current app version and the
+available device/active-profile fields above; it does not add an account, world,
+server address, file path or install identifier. `UserFeedback.kt` owns validation
+and JSON escaping, and `UserFeedbackTest.kt` covers the contract and limits.
+
+The static website source in this repository does not contain the Cloudflare
+Pages Functions for `/api/feedback` or the existing reviews/crash APIs. The
+reviews page loads its feed only from `/api/reviews`; it does not read
+`/api/feedback`. Therefore in-app bug reports and suggestions are **not
+automatically displayed** on the website's bug-reports/reviews page. A separate,
+authenticated read/dashboard integration is required if they should appear there;
+the launcher must not expose the shared token to browser JavaScript.
+
 ## 5. Reading the reports
 
 ```powershell

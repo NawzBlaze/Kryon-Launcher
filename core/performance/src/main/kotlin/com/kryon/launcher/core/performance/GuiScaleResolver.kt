@@ -277,9 +277,9 @@ object GuiScaleResolver {
         fun surfaceAt(percent: Int): Pair<Int, Int> =
             (width * percent / 100) to (height * percent / 100)
 
-        fun planAt(percent: Int): GuiPlan {
+        fun planAt(percent: Int, requested: Int = MAX_SCALE): GuiPlan {
             val (w, h) = surfaceAt(percent)
-            val scale = resolveForSurface(MAX_SCALE, w, h)
+            val scale = resolveForSurface(requested, w, h)
             return GuiPlan(percent, scale, base, w / scale.coerceAtLeast(1), nativeUnits, targetUnits)
         }
 
@@ -291,7 +291,7 @@ object GuiScaleResolver {
             val percentH = (100 * desired * MIN_GUI_HEIGHT + height - 1) / height
             val percent = maxOf(base, percentW, percentH)
                 .coerceIn(MIN_SURFACE_PERCENT, MAX_SURFACE_PERCENT)
-            return planAt(percent)
+            return planAt(percent, desired)
         }
 
         // Aim at the panel-aware comfort target ([targetUnitsForLandscapeWidth]),
@@ -332,6 +332,68 @@ object GuiScaleResolver {
         return candidates
             .filter { kotlin.math.abs(it.guiUnits - targetUnits) <= bestDistance + FALLBACK_EPSILON_UNITS }
             .minByOrNull { it.surfacePercent }!!
+    }
+
+    /**
+     * Plans a weak-tier interface against the Potato preset's GUI size.
+     *
+     * Low and Potato have different profile sliders (45% and 40%). Usually the
+     * normal Auto plan already lands on the same rung, but Compact and explicit
+     * Small can freeze the higher Low surface and make the interface smaller than
+     * Potato. In that case only, choose the highest surface no larger than the
+     * current one whose GUI-unit count is no greater than Potato's. Fewer GUI
+     * units means larger elements; an interface that is already at least as large
+     * as Potato is left untouched. Explicit Normal/Large/Huge choices are not
+     * rewritten. This is a visual reference, not a frame-rate promise.
+     */
+    fun planWithPotatoReference(
+        panelWidthPx: Int,
+        panelHeightPx: Int,
+        profilePercent: Int,
+        desired: Int = AUTO,
+        preferCompact: Boolean = false,
+        neverRaiseForInterface: Boolean = false,
+        interfaceSearchSpan: Int = COMFORT_SEARCH_SPAN
+    ): GuiPlan {
+        val current = plan(
+            panelWidthPx,
+            panelHeightPx,
+            profilePercent,
+            desired,
+            preferCompact,
+            neverRaiseForInterface,
+            interfaceSearchSpan
+        )
+        if (!neverRaiseForInterface || desired !in 0..1) return current
+
+        val reference = plan(
+            panelWidthPx,
+            panelHeightPx,
+            PotatoOptimizer.POTATO_REFERENCE_SCALE_PERCENT,
+            desired,
+            preferCompact,
+            neverRaiseForInterface,
+            interfaceSearchSpan
+        )
+        if (current.guiUnits <= reference.guiUnits) return current
+
+        val width = maxOf(panelWidthPx, panelHeightPx)
+        val height = minOf(panelWidthPx, panelHeightPx)
+        val requested = if (desired in 1..MAX_SCALE) desired else MAX_SCALE
+        val candidates = (MIN_WEAK_SURFACE_PERCENT..current.surfacePercent).map { percent ->
+            val surfaceWidth = width * percent / 100
+            val surfaceHeight = height * percent / 100
+            val scale = resolveForSurface(requested, surfaceWidth, surfaceHeight)
+            current.copy(
+                surfacePercent = percent,
+                guiScale = scale,
+                guiUnits = surfaceWidth / scale.coerceAtLeast(1)
+            )
+        }
+        return candidates
+            .filter { it.guiUnits <= reference.guiUnits }
+            .maxByOrNull { it.surfacePercent }
+            ?: current
     }
 
     /**

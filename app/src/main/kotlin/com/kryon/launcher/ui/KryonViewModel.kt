@@ -33,6 +33,7 @@ import com.kryon.launcher.core.runtime.CrashCauseClassifier
 import com.kryon.launcher.core.runtime.AvailableUpdate
 import com.kryon.launcher.core.runtime.LatestReleaseFetcher
 import com.kryon.launcher.core.runtime.UpdatePolicy
+import com.kryon.launcher.core.runtime.UserFeedback
 import com.kryon.launcher.core.model.InstanceSettings
 import com.kryon.launcher.core.model.ProfileNaming
 import com.kryon.launcher.core.model.MinecraftInstance
@@ -279,6 +280,7 @@ private const val LEGACY_RETUNE_V3_DONE = "legacy_profile_retune_v3_done"
 
 /** Where crash reports and the opt-in performance report are posted (docs/site/LAUNCHER-API.md). */
 private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-reports"
+private const val USER_FEEDBACK_ENDPOINT = "https://kryonlauncher.pages.dev/api/feedback"
 private const val REPORT_TOKEN = "kryon-reports-2026"
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
@@ -1238,6 +1240,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // can still raise the slider afterwards; dynamic resolution
                 // borrows it back down under real load.
                 val adaptive = adaptiveProfileFor(device, newPlan)
+                var displayPlan = newPlan
 
                 if (current != null) {
                     // Render distance travels WITH the preset — the options.txt
@@ -1258,6 +1261,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                     app.instanceManager.saveInstance(updated)
+                    // Keep the card/Settings plan on the same interface-adjusted
+                    // rung as the launch config, including a Potato reference
+                    // correction for Compact or explicit Small.
+                    val interfacePlan = planForInstance(device, tier, updated)
+                    displayPlan = newPlan.copy(
+                        resolutionScalePercent = interfacePlan.resolutionScalePercent
+                    )
                     PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                         app.instanceManager.instanceDir(updated.id),
                         tier,
@@ -1270,7 +1280,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { state ->
                     state.copy(
                         instances = app.instanceManager.listInstances(),
-                        optimizationPlan = newPlan,
+                        optimizationPlan = displayPlan,
                         adaptiveProfile = adaptive,
                         performanceTier = tier,
                         statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${adaptive.initialScalePercent}% scale"
@@ -1662,8 +1672,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * "Max FPS" interface: keep the profile's render scale exactly and accept whatever
-     * GUI size Minecraft's own clamp allows in that surface.
+     * "Max FPS" interface preference: normally keep the profile's render scale exactly
+     * and accept whatever GUI size Minecraft's own clamp allows in that surface. The
+     * weak-tier Potato reference can make a corrective adjustment when that would
+     * otherwise produce smaller menus than Potato; the effective plan is shown in Settings.
      *
      * On a 720x1600 phone at 60% that is a 432-unit-wide interface against the panel's
      * 360 — a fifth smaller, which is the reported small inventory — but it is 28% fewer
@@ -1982,7 +1994,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // explicit scale to the window it actually got, so the number only
             // became true again once dynamic resolution grew the surface.
             val metrics = app.resources.displayMetrics
-            val guiPlan = GuiScaleResolver.plan(
+            val guiPlan = GuiScaleResolver.planWithPotatoReference(
                 metrics.widthPixels,
                 metrics.heightPixels,
                 // Internal scaling: the surface is the full panel and the
@@ -3469,7 +3481,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // plan must advertise the same number: the profile card claiming "50%" while the
         // game ran at 60% was the other half of the "why is it warning me" confusion.
         val metrics = app.resources.displayMetrics
-        val interfaceSafeScale = GuiScaleResolver.plan(
+        val interfaceSafeScale = GuiScaleResolver.planWithPotatoReference(
             metrics.widthPixels,
             metrics.heightPixels,
             if (internalScalingActive(instance)) 100 else settings.resolutionScalePercent,
@@ -3975,6 +3987,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val state = _uiState.value
+        // LaunchArgsBuilder records the tier of the plan used to build this spec.
+        // Prefer that over a potentially stale UI plan when applying GUI rules.
+        val launchTier = spec.environment["KRYON_TIER"]?.let { tierName ->
+            runCatching { PerformanceTier.valueOf(tierName) }.getOrNull()
+        } ?: state.optimizationPlan?.tier
         if (libJliPath.isNullOrBlank() || !state.isEngineReady) {
             reportLaunchBlocked()
             return
@@ -4086,7 +4103,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         C2meMobileProfile.apply(spec.workingDir, workerThreads = 2)
                     }
-                    val ecTracingDistance = when (state.optimizationPlan?.tier) {
+                    val ecTracingDistance = when (launchTier) {
                         PerformanceTier.POTATO, PerformanceTier.LOW -> 48
                         PerformanceTier.BALANCED -> 64
                         else -> 0
@@ -4120,21 +4137,35 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     javaMajor = matchedJre.majorVersion,
                     rendererId = spec.activeRenderer.id,
                     rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
-                    scalePercent = if (internalActive) 100 else GuiScaleResolver.plan(
+                    scalePercent = if (internalActive) 100 else GuiScaleResolver.planWithPotatoReference(
                         app.resources.displayMetrics.widthPixels,
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
                         active.settings.guiScale,
                         preferCompact = preferCompactInterface(active.settings),
                         neverRaiseForInterface = interfaceNeverRaise(
-                            state.optimizationPlan?.tier,
+                            launchTier,
                             freshDevice.totalRamMb
                         ),
                         interfaceSearchSpan = interfaceSearchSpan(
-                            state.optimizationPlan?.tier,
+                            launchTier,
                             freshDevice.totalRamMb
                         )
                     ).surfacePercent,
+                    // GameActivity re-plans these inputs against the measured
+                    // SurfaceView. Display metrics can describe the official
+                    // panel rather than a replaced/custom panel.
+                    profileScalePercent = if (internalActive) 100 else effectiveScalePercent,
+                    guiScaleChoice = active.settings.guiScale,
+                    compactInterface = preferCompactInterface(active.settings),
+                    neverRaiseForInterface = interfaceNeverRaise(
+                        launchTier,
+                        freshDevice.totalRamMb
+                    ),
+                    interfaceSearchSpan = interfaceSearchSpan(
+                        launchTier,
+                        freshDevice.totalRamMb
+                    ),
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,
                     libJliPath = libJliPath,
@@ -4156,7 +4187,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // mod's framebuffer must not fight Kryon's surface
                     // resizes (any dynamic scaling there is the mod's own).
                     dynamicResolution = !internalActive && dynamicResolutionEnabled(
-                        state.optimizationPlan?.tier,
+                        launchTier,
                         freshDevice.totalRamMb,
                         active.settings
                     ),
@@ -5716,8 +5747,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      *
      * @return true when the server answered 2xx.
      */
-    private fun postReport(payload: org.json.JSONObject): Boolean {
-        val conn = (java.net.URL(REPORT_ENDPOINT).openConnection() as java.net.HttpURLConnection).apply {
+    private fun postReport(payload: org.json.JSONObject): Boolean =
+        postJson(payload.toString(), REPORT_ENDPOINT)
+
+    /** Shared, explicit HTTP transport for crash, performance and player feedback reports. */
+    private fun postJson(body: String, endpoint: String): Boolean {
+        val conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10_000
             readTimeout = 15_000
@@ -5725,12 +5760,100 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             setRequestProperty("X-Report-Token", REPORT_TOKEN)
             doOutput = true
         }
-        java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-            it.write(payload.toString())
+        return try {
+            java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                it.write(body)
+            }
+            conn.responseCode in 200..299
+        } finally {
+            conn.disconnect()
         }
-        val code = conn.responseCode
-        conn.disconnect()
-        return code in 200..299
+    }
+
+    /** Player-initiated bug report / suggestion state, kept separate from performance data. */
+    sealed interface UserFeedbackSendState {
+        data object Idle : UserFeedbackSendState
+        data object Sending : UserFeedbackSendState
+        data object Sent : UserFeedbackSendState
+        data class Error(val message: String) : UserFeedbackSendState
+    }
+
+    private val _userFeedbackSendState =
+        MutableStateFlow<UserFeedbackSendState>(UserFeedbackSendState.Idle)
+    val userFeedbackSendState: StateFlow<UserFeedbackSendState> =
+        _userFeedbackSendState.asStateFlow()
+
+    /** A new dialog gets a fresh state; an in-flight request is never reset behind its back. */
+    fun resetUserFeedbackSendState() {
+        if (_userFeedbackSendState.value !is UserFeedbackSendState.Sending) {
+            _userFeedbackSendState.value = UserFeedbackSendState.Idle
+        }
+    }
+
+    /**
+     * Send one bug report or suggestion only after the player presses Submit.
+     * The payload is built from the current profile, never from an account or world.
+     */
+    fun sendUserFeedback(
+        kind: UserFeedback.Kind,
+        title: String,
+        description: String,
+        contact: String = ""
+    ) {
+        if (_userFeedbackSendState.value == UserFeedbackSendState.Sending ||
+            _userFeedbackSendState.value == UserFeedbackSendState.Sent
+        ) return
+        val initial = UserFeedback.Submission(
+            kind = kind,
+            title = title,
+            description = description,
+            appVersion = KryonVersion.VERSION_NAME,
+            contact = contact
+        )
+        val validation = UserFeedback.validationError(initial)
+        if (validation != null) {
+            _userFeedbackSendState.value = UserFeedbackSendState.Error(validation)
+            return
+        }
+        _userFeedbackSendState.value = UserFeedbackSendState.Sending
+
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val state = _uiState.value
+            val active = state.activeInstance
+            val device = state.deviceProfile
+            val appVersion = runCatching {
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: KryonVersion.VERSION_NAME
+            val submission = initial.copy(
+                appVersion = appVersion,
+                device = UserFeedback.Device(
+                    model = android.os.Build.MODEL?.takeIf { it.isNotBlank() }
+                        ?: device?.deviceName.orEmpty(),
+                    android = android.os.Build.VERSION.RELEASE.orEmpty(),
+                    ramMb = device?.totalRamMb ?: 0,
+                    abi = device?.primaryAbi?.takeIf { it.isNotBlank() }
+                        ?: android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+                ),
+                instance = UserFeedback.Instance(
+                    minecraftVersion = active?.minecraftVersion.orEmpty(),
+                    loader = active?.modLoader?.name.orEmpty(),
+                    renderer = active?.settings?.renderer?.id.orEmpty()
+                )
+            )
+            val ok = runCatching {
+                postJson(UserFeedback.toJson(submission), USER_FEEDBACK_ENDPOINT)
+            }.getOrDefault(false)
+            if (ok) {
+                _userFeedbackSendState.value = UserFeedbackSendState.Sent
+                _uiState.update {
+                    it.copy(statusBanner = "Bug report / suggestion sent to the Kryon team.")
+                }
+            } else {
+                _userFeedbackSendState.value = UserFeedbackSendState.Error(
+                    "Could not send your report. Check your connection and try again."
+                )
+            }
+        }
     }
 
     /** State of the opt-in performance report, mirrored by the Settings card. */

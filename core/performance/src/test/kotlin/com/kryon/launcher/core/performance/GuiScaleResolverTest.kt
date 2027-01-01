@@ -177,6 +177,81 @@ class GuiScaleSurfaceTest {
     }
 
     @Test
+    fun `measured custom panel replaces stale official display metrics`() {
+        // A V2031 with an official FHD panel but a fitted 720p panel can report
+        // 1080x2400 through display metrics while the game surface is really
+        // 1520x720 landscape. Planning from the stale metrics makes Low and
+        // Potato choose different GUI rungs; the measured surface must win.
+        val staleLow = GuiScaleResolver.plan(
+            1080, 2400, 45, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        val stalePotato = GuiScaleResolver.plan(
+            1080, 2400, 40, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertTrue(staleLow.guiUnits != stalePotato.guiUnits)
+
+        val measuredLow = GuiScaleResolver.plan(
+            720, 1520, 45, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        val measuredPotato = GuiScaleResolver.plan(
+            720, 1520, 40, GuiScaleResolver.AUTO,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(25, measuredLow.surfacePercent)
+        assertEquals(measuredPotato.surfacePercent, measuredLow.surfacePercent)
+        assertEquals(measuredPotato.guiScale, measuredLow.guiScale)
+        assertEquals(measuredPotato.guiUnits, measuredLow.guiUnits)
+    }
+
+    @Test
+    fun `explicit small is not silently upgraded by a larger window`() {
+        val plan = GuiScaleResolver.plan(1080, 2400, 100, 1)
+        assertEquals(100, plan.surfacePercent)
+        assertEquals(1, plan.guiScale)
+    }
+
+    @Test
+    fun `weak compact and small match potato only when they are smaller`() {
+        val compact = GuiScaleResolver.planWithPotatoReference(
+            720, 1520, 45, GuiScaleResolver.AUTO,
+            preferCompact = true,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        val potatoCompact = GuiScaleResolver.planWithPotatoReference(
+            720, 1520, 40, GuiScaleResolver.AUTO,
+            preferCompact = true,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(40, compact.surfacePercent)
+        assertEquals(potatoCompact.guiUnits, compact.guiUnits)
+
+        val small = GuiScaleResolver.planWithPotatoReference(
+            720, 1520, 45, 1,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        val potatoSmall = GuiScaleResolver.planWithPotatoReference(
+            720, 1520, 40, 1,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(40, small.surfacePercent)
+        assertEquals(1, small.guiScale)
+        assertEquals(potatoSmall.guiUnits, small.guiUnits)
+    }
+
+    @Test
+    fun `potato reference does not rewrite explicit normal`() {
+        val plan = GuiScaleResolver.planWithPotatoReference(
+            720, 1520, 100, 2,
+            neverRaiseForInterface = true, interfaceSearchSpan = 1000
+        )
+        assertEquals(100, plan.surfacePercent)
+        assertEquals(2, plan.guiScale)
+    }
+
+    @Test
     fun `never-raise with the quality span keeps the slider sharpness`() {
         // Span 15 at 60% on a 720p panel: no rung in 45..60 reaches the 420-unit
         // window, so the fallback takes the closest density in range (45%, 720

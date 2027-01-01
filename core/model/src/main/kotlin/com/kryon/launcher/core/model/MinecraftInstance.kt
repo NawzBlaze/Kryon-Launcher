@@ -61,8 +61,10 @@ data class InstanceSettings(
      * render scale that keeps the interface at panel size, which on that phone is 50 %
      * (fewer pixels than the profile asked for, so it is not an FPS cost).
      *
-     * true: keep the profile's render scale exactly and accept the smaller interface —
-     * the "max FPS" choice.
+     * true: normally keep the profile's render scale exactly and accept the smaller
+     * interface — the "max FPS" choice. On weak tiers the Potato GUI reference can
+     * make one corrective surface adjustment when Compact would make menus smaller
+     * than Potato; Settings shows that effective launch scale when it happens.
      */
     val compactInterface: Boolean = false,
     /**

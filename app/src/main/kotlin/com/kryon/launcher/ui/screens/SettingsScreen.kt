@@ -82,6 +82,7 @@ import com.kryon.launcher.ui.components.PerformanceCheckCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackUi
 import com.kryon.launcher.ui.components.SectionHeader
+import com.kryon.launcher.ui.components.UserFeedbackCard
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
 
@@ -135,6 +136,7 @@ fun SettingsScreen(
     onRefreshPerformanceFeedback: () -> Unit = {},
     onSendPerformanceFeedback: (String) -> Unit = {},
     onSharePerformanceFeedback: () -> Unit = {},
+    onOpenUserFeedback: () -> Unit = {},
     onApplyMaxSpeedPreset: () -> Unit = {},
     onApplySharpPreset: () -> Unit = {},
     maxSpeedUndoAvailable: Boolean = false,
@@ -1004,8 +1006,9 @@ fun SettingsScreen(
                             "out with visibly smaller menus. Kryon plans one render scale with the GUI " +
                             "scale that fits it, and moves the render scale only as far as your " +
                             "screen's own menu size needs — sometimes down (fewer pixels, same menus), " +
-                            "sometimes up, to host the GUI size you picked. Compact keeps your slider " +
-                            "exactly and accepts the smaller interface for the most frames.",
+                            "sometimes up, to host the GUI size you picked. Compact normally keeps your " +
+                            "slider exactly; on weak tiers a Potato GUI-reference correction can adjust " +
+                            "it when Compact would make the menus smaller than Potato.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1022,11 +1025,21 @@ fun SettingsScreen(
                             text = if (plannedScale < savedScale) {
                                 "This profile launches at $plannedScale% (not $savedScale%): the menus " +
                                     "keep the size they have at full resolution and the surface is " +
-                                    "${100 - pixelShare}% lighter to fill. Compact keeps $savedScale%."
+                                    "${100 - pixelShare}% lighter to fill. Compact normally keeps $savedScale%."
                             } else {
                                 "This profile launches at $plannedScale% so the GUI size you picked " +
                                     "fits the screen: ${pixelShare - 100}% more pixels than $savedScale%."
                             },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (compactInterface && guiChoice == 0 &&
+                        plannedScale != null && savedScale != null && plannedScale != savedScale
+                    ) {
+                        Text(
+                            text = "Potato GUI reference: this weak-tier profile launches at " +
+                                "$plannedScale% instead of $savedScale% so the menus are not smaller than Potato.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1418,6 +1431,10 @@ fun SettingsScreen(
                 onSend = onSendPerformanceFeedback,
                 onShare = onSharePerformanceFeedback
             )
+        }
+
+        item {
+            UserFeedbackCard(onOpen = onOpenUserFeedback)
         }
 
         // Honest Compatibility & Support Matrix Note
