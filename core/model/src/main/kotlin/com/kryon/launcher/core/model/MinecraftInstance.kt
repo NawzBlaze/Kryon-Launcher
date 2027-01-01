@@ -34,6 +34,11 @@ data class InstanceSettings(
     val maxMemoryMb: Int = 1024,
     val renderer: RendererBackend = RendererBackend.AUTO,
     val resolutionScalePercent: Int = 75,
+    /**
+     * Stored frame-rate preference. The historical 60/120/260 values are legacy
+     * no-numeric-cap sentinels; normalize them to a null tuner override at the
+     * launch boundary. Lower explicit values remain honored.
+     */
     val targetFpsCap: Int = 260,
     val renderDistance: Int = 6,
     val customJvmArgs: String = "",
@@ -92,13 +97,12 @@ data class InstanceSettings(
     val useSfpew: Boolean = false,
     /**
      * Frame-rate ceiling and pacing, chosen per profile:
-     *  - `"peak"` (default) caps at the panel rate with vsync off — lowest touch latency;
+     *  - `"peak"` (default) renders ahead of the panel with vsync off;
      *  - `"sync"` caps at the panel rate with vsync on — coolest, tear-free;
-     *  - `"uncapped"` writes the engine ceiling (`maxFps:260`, vsync off) so the game
-     *    renders as fast as the device can and the FPS counter may exceed the panel rate.
+     *  - `"uncapped"` writes the engine ceiling (`maxFps:260`, vsync off).
      *
      * Applied at every launch, so a change takes effect on the next start without touching
-     * the rest of options.txt. Uncapped is opt-in: it costs heat and battery.
+     * the rest of options.txt. Peak restores the 1.0.7/1.0.15 high-FPS behavior.
      */
     val framePacing: String = "peak",
     /**

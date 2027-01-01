@@ -125,9 +125,9 @@ fun PerformanceCheckCard(
                 )
                 Text(
                     text = "${maxSpeedOffer.scalePercent}% render scale and " +
-                        "${maxSpeedOffer.renderDistance} chunks for this profile. Your FPS cap " +
-                        "stays at the screen's rate — this cuts the work, it does not lower a " +
-                        "ceiling. What the phone actually holds is measured after you play.",
+                        "${maxSpeedOffer.renderDistance} chunks for this profile. This cuts work " +
+                        "without changing your selected FPS pacing. What the phone actually holds " +
+                        "is measured after you play.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -159,7 +159,7 @@ fun PerformanceCheckCard(
                         "${sharpOffer.renderDistance} chunks for this profile. On a phone whose " +
                         "CPU is the limit, pixels are cheap and chunks are expensive — so this " +
                         "trades view distance for a sharper image instead of shrinking the " +
-                        "picture for the same frame rate. Your FPS cap stays at the screen's rate.",
+                        "picture for the same frame rate. This preset changes work, not your selected FPS pacing.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

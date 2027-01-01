@@ -756,7 +756,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // is only published further down, so the starter profile was
                     // tuned as if the phone's RAM and panel refresh were unknown.
                     deviceTotalRamMb = device.totalRamMb,
-                    refreshRateHz = device.refreshRateHz
+                    refreshRateHz = device.refreshRateHz,
+                    maxFpsOverride = fpsOverrideFor(starter.settings),
+                    framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        starter.settings.framePacing
+                    )
                 )
                 listOf(starter)
             } else {
@@ -927,7 +931,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // Same trap as the starter profile: the wizard can run before
                     // the device profile is published, so use the local one.
                     deviceTotalRamMb = device.totalRamMb,
-                    refreshRateHz = device.refreshRateHz
+                    refreshRateHz = device.refreshRateHz,
+                    maxFpsOverride = fpsOverrideFor(created.settings),
+                    framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        created.settings.framePacing
+                    )
                 )
 
                 val instances = app.instanceManager.listInstances()
@@ -1284,7 +1292,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     plan?.tier ?: PerformanceTier.POTATO,
                     created.minecraftVersion,
                     deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-                    refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                    refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+                    maxFpsOverride = fpsOverrideFor(created.settings),
+                    framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        created.settings.framePacing
+                    )
                 )
                 val updated = app.instanceManager.listInstances()
                 _uiState.update {
@@ -1399,7 +1411,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         tier,
                         updated.minecraftVersion,
                         deviceTotalRamMb = device.totalRamMb,
-                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+                        maxFpsOverride = fpsOverrideFor(updated.settings),
+                        framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                            updated.settings.framePacing
+                        )
                     )
                 }
 
@@ -1569,7 +1585,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         instances = app.instanceManager.listInstances(),
                         statusBanner = when (pacing) {
                             PotatoMinecraftOptionsTuner.FramePacing.PEAK ->
-                                "Peak FPS on — capped at the screen's refresh rate with vsync off for the lowest touch latency."
+                                "Peak FPS on — render ahead with vsync off, targeting 2× the panel (up to ${FrameStability.MAX_CAP} FPS)."
                             PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC ->
                                 "Display-synced — capped at the screen's refresh rate with vsync on for the coolest, most power-efficient run."
                             PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED ->
@@ -1898,26 +1914,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * The cadence a session gets: pacing mode id, the `maxFps` to write, and the panel
-     * rate the decision was based on.
+     * The cadence a session gets: pacing mode id, the `maxFps` to write, the panel
+     * rate the decision was based on (0 = unknown), and the optional numeric override.
      *
      * The panel rate travels with the result so the options writer receives the same number
      * the decision used — passing the raw probe value there is how a 120 FPS decision once
-     * wrote `maxFps:60` inside [applyInstanceOptions].
+     * wrote `maxFps:60` inside [applyInstanceOptions]. The override is kept separate from
+     * the computed cap so applying the options file cannot clamp Peak a second time.
      */
-    private data class Pacing(val mode: String, val cap: Int, val panelHz: Int)
+    private data class Pacing(
+        val mode: String,
+        val cap: Int,
+        val panelHz: Int,
+        val maxFpsOverride: Int?
+    )
+
+    private fun fpsOverrideFor(settings: InstanceSettings): Int? =
+        FrameStability.storedCapFor(settings.targetFpsCap)
 
     /**
      * Decides the cadence for one launch.
      *
-     * The cap is the panel's own rate, never a fraction of it (see
-     * [FrameStability.recommendCap]); what a session measured is recorded and displayed
-     * but does not rewrite the ceiling.
-     *
-     * The panel rate is the larger of the device probe and the session record, because the
-     * two disagree: the probe often reads 60 (taken before the window asked for a fast mode,
-     * and some OEMs list only the current mode) while a session that requested the fastest
-     * mode and measured wrote its real rate into `session_perf.txt`.
+     * Peak restores the 1.0.7/1.0.15 render-ahead ceiling; Match display remains pinned
+     * to the panel. A measured session is recorded and displayed but does not lower the
+     * ceiling. The panel rate is the larger of the device probe and session record because
+     * the probe can report the current mode while the session requested the fastest one.
      */
     private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pacing {
         val session = FrameStability.parseRecord(
@@ -1925,29 +1946,36 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 .takeIf { it.isFile }
                 ?.let { runCatching { it.readText() }.getOrNull() }
         )
-        val panelHz = FrameStability.panelTarget(panelHzOr(), session?.panelHz ?: 0)
+        val panelHz = FrameStability.panelTarget(reportedPanelHz(), session?.panelHz ?: 0)
         val tier = _uiState.value.optimizationPlan?.tier
         val weakDevice = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
-        // "Uncapped" is the player asking for the engine's ceiling: it is not collapsed to
-        // display-sync on a weak device and its vsync stays off, because the whole point is
-        // to see what the phone can do — heat and battery are their choice to spend.
-        val uncapped = settings.framePacing.equals("uncapped", ignoreCase = true)
+        val requestedPacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(settings.framePacing)
+        val uncapped = requestedPacing == PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
         val pacing = if (uncapped) {
-            "uncapped"
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
         } else {
-            FrameStability.effectivePacing(
-                requested = settings.framePacing,
-                panelHz = panelHz,
-                sustainedFps = session?.sustainedFps ?: 0,
-                weakDevice = weakDevice
+            PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                FrameStability.effectivePacing(
+                    requested = settings.framePacing,
+                    panelHz = panelHz,
+                    sustainedFps = session?.sustainedFps ?: 0,
+                    weakDevice = weakDevice
+                )
             )
         }
-        val cap = FrameStability.capFor(panelHz, settings.targetFpsCap, uncapped)
-        return Pacing(pacing, cap, panelHz)
+        val maxFpsOverride = fpsOverrideFor(settings)
+        val cap = FrameStability.capFor(
+            panelHz,
+            maxFpsOverride,
+            uncapped,
+            pacing.id
+        )
+        return Pacing(pacing.id, cap, panelHz, maxFpsOverride)
     }
 
-    /** Panel refresh rate, or 60 when the probe has not reported one yet. */
-    private fun panelHzOr(): Int = _uiState.value.deviceProfile?.refreshRateHz?.coerceIn(30, 240) ?: 60
+    /** Reported panel refresh rate, or 0 when neither source knows it yet. */
+    private fun reportedPanelHz(): Int =
+        _uiState.value.deviceProfile?.refreshRateHz?.takeIf { it in 30..240 } ?: 0
 
     /**
      * The player's explicit "max FPS, smaller menus" choice: keep the slider
@@ -2162,14 +2190,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     PotatoMinecraftOptionsTuner.simulationDistanceFor(renderDistance).toString()
                 )
             }
-            // The instance's FPS cap must reach options.txt on every launch — without this
-            // the profile's maxFps only applied on the first-ever tune and later preset
-            // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
-            // legacy values: bump them to 260 so old instances stop re-imposing the old
-            // launcher ceiling on every launch (260 = engine ceiling, not a real cap).
-            // Pacing (maxFps + enableVsync) is written right after this block
-            // by [PotatoMinecraftOptionsTuner.applyFramePacing] — one source of
-            // truth for the PEAK/DISPLAY_SYNC maths, shared with the launch path.
+            // Frame pacing is deliberately not written in this block. The following
+            // [PotatoMinecraftOptionsTuner.applyFramePacing] pass owns maxFps and
+            // enableVsync on every launch, so a second hard-coded cap cannot undo the
+            // selected Peak/Match display/Uncapped mode.
             // Auto-jump: launcher-managed like maxFps — the HUD editor toggle is
             // written on every launch so the in-game setting always matches it
             // (ON → true, OFF → remove; MC defaults to off). Key exists 1.11+.
@@ -2183,10 +2207,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
-        // Frame pacing: both modes cap at the panel's own rate (60/90/120 FPS) — PEAK
-        // leaves vsync off for latency, DISPLAY_SYNC turns it on for the coolest run.
-        // Runs on every launch, and only rewrites maxFps/enableVsync — the player's
-        // other options are untouched. 60/120 are pre-uncap legacy caps: 260 = "no cap".
+        // Frame pacing: Peak renders ahead with vsync off, Match display caps at the
+        // panel with vsync on, and Uncapped uses the engine ceiling. Runs on every
+        // launch, and only rewrites maxFps/enableVsync — other options are untouched.
+        // Stored legacy/default caps become no numeric override, preserving Peak's
+        // historical 2× panel target instead of re-imposing a 60 FPS lock.
         runCatching {
             val pacing = pacingFor(instanceDir, settings)
             // The panel rate travels with the decision: passing the *probe's* 60 here
@@ -2195,10 +2220,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             PotatoMinecraftOptionsTuner.applyFramePacing(
                 instanceDir = instanceDir,
                 pacingId = pacing.mode,
-                refreshRateHz = pacing.panelHz,
-                // In uncapped mode `cap` *is* the engine ceiling; passing it as an override
-                // is harmless because maxFpsFor returns the ceiling before looking at it.
-                maxFpsOverride = pacing.cap
+                refreshRateHz = pacing.panelHz.takeIf { it >= FrameStability.MIN_CAP },
+                // Pass the original override, not the computed cap. Otherwise a Peak
+                // target of 120 could be interpreted as a new explicit 120 FPS cap.
+                maxFpsOverride = pacing.maxFpsOverride
             )
         }
         // Visual detail, re-asserted on EVERY launch. It used to be written once, while
@@ -3412,7 +3437,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             plan.tier,
             target.minecraftVersion,
             deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-            refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+            refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+            maxFpsOverride = fpsOverrideFor(boostedInstance.settings),
+            framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                boostedInstance.settings.framePacing
+            )
         )
         // Carried into the post-install banner (launchNotes): the install runs
         // long before the final "Java & engine verified" banner is built, so a
@@ -4318,8 +4347,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         active.settings
                     ),
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
-                    // The cadence options.txt was paced to, so the surface can vote it
-                    // to SurfaceFlinger instead of voting the panel rate it cannot hold.
+                    // The render target options.txt was paced to. GameActivity clamps
+                    // the SurfaceFlinger vote to the physical panel, while an explicit
+                    // lower target remains respected there.
                     targetFpsCap = pacingFor(spec.workingDir, active.settings).cap,
                     internalScalingActive = internalActive,
                     internalScalePercent = if (internalActive) active.settings.internalRenderScalePercent else 0,
@@ -5463,7 +5493,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO,
                         instance.minecraftVersion,
                         deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+                        maxFpsOverride = fpsOverrideFor(updatedInstance.settings),
+                        framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                            updatedInstance.settings.framePacing
+                        )
                     )
 
                     val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)

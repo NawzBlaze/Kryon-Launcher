@@ -21,8 +21,8 @@ package com.kryon.launcher.core.performance
  * This object owns the numbers so the preset in Settings, the diagnosis nudge and the tests
  * all agree — and so they can be changed in one place after a device report.
  *
- * Deliberately *not* here: the FPS cap. The cap stays the panel rate (or the player's own
- * choice); this preset reduces the work, never the ceiling, so it can't hide headroom.
+ * Deliberately *not* here: the FPS cap. This preset reduces work without changing the
+ * profile's selected pacing mode, so it cannot hide render-ahead or uncapped headroom.
  */
 object SpeedPreset {
 

@@ -169,11 +169,11 @@ data class PendingLaunchConfig(
      */
     val drsFloorPercent: Int? = null,
     /**
-     * The cadence `options.txt` was paced to for this session (30..260, 0 when
-     * unknown). Voted to SurfaceFlinger via `Surface.setFrameRate` so the
-     * compositor knows which vsync boundaries to expect; without a vote it
-     * guesses from present timestamps, mis-detects the layer's rate, and buffers
-     * frames ahead of vsync ("buffer stuffing") — visible as judder at any FPS.
+     * The render target `options.txt` was paced to for this session (30..260,
+     * 0 when unknown). GameActivity clamps the SurfaceFlinger vote to the
+     * physical panel rate, while honoring an explicit lower target. This keeps
+     * the compositor's vsync boundaries aligned without locking render-ahead
+     * headroom to the panel.
      */
     val targetFpsCap: Int = 0,
     /**
@@ -374,28 +374,20 @@ class GameActivity : ComponentActivity() {
     private fun reportFrameToScheduler(frameTimeMs: Double) {
         if (Build.VERSION.SDK_INT < 31) return
         runCatching {
-            // The session target is the cadence the game is actually paced to:
-            // the panel rate, lowered by an explicit per-profile cap when the
-            // player picked one. A hard-coded 60 Hz target made the scheduler
-            // treat a healthy 8.3 ms (120 Hz) frame as "half the budget used"
-            // and relax clocks under exactly the load the hint exists for.
-            // The paced cap already is the panel rate for PEAK/DISPLAY_SYNC
-            // (pacingFor resolves it) and the explicit lower value otherwise;
-            // only UNCAPPED/unknown needs the panel itself, probed once here
-            // rather than on every 500 ms sample.
+            // The scheduler needs the physical presentation budget, not a render-ahead
+            // ceiling. Peak may request 120 FPS on a 60 Hz panel; using 120 here would
+            // make the scheduler believe an 8.3 ms frame is healthy and relax clocks.
+            // Explicit lower caps still win, while UNCAPPED/unknown uses the panel.
             val cap = pacedFpsCap
-            val targetHz = if (cap in 30..259) {
-                cap
+            val cachedPanel = perfHintPanelHz
+            val panelHz = if (cachedPanel in 30..240) {
+                cachedPanel
             } else {
-                val cachedPanel = perfHintPanelHz
-                if (cachedPanel in 30..240) {
-                    cachedPanel
-                } else {
-                    val probed = fastestDisplayMode()?.refreshRate?.toInt()?.coerceIn(30, 240) ?: 60
-                    perfHintPanelHz = probed
-                    probed
-                }
+                val probed = fastestDisplayMode()?.refreshRate?.toInt()?.coerceIn(30, 240) ?: 60
+                perfHintPanelHz = probed
+                probed
             }
+            val targetHz = if (cap in 30..259) minOf(cap, panelHz) else panelHz
             val targetNanos = (1_000_000_000.0 / targetHz).toLong()
             val existing = perfHintSession
             val session = if (existing != null) {
@@ -516,8 +508,8 @@ class GameActivity : ComponentActivity() {
     /**
      * Persists what this session actually sustained.
      *
-     * The cap no longer depends on this number (the panel rate is the cap, see
-     * FrameStability.recommendCap), but the measurement is what the launcher shows the
+     * The selected cap no longer depends on this number, but the measurement is what
+     * the launcher shows the
      * player and what the opt-in performance report sends — so it is still written, now
      * with the average, the worst second and the sample count alongside it.
      *
@@ -551,19 +543,16 @@ class GameActivity : ComponentActivity() {
      * The same request on the game's own surface. Android 15 and later can cap apps
      * in the game category at 60 FPS unless their surface states a frame rate.
      *
-     * Tell SurfaceFlinger the cadence this surface will actually produce.
-     *
-     * The panel's fastest rate is only the right answer when the game can hold it.
-     * A surface that is paced to 30 fps but votes 90 Hz is asking the compositor to
-     * expect three frames per present — the layer's rate never resolves, frames get
-     * buffered ahead of vsync, and the result is judder at *any* frame rate. Voting
-     * the paced cap lets the compositor latch whole vsync intervals instead.
+     * Tell SurfaceFlinger the physical presentation cadence. Peak may render above
+     * the panel, but the surface can never present above it; an explicit lower cap
+     * still votes that lower rate. This keeps the compositor's vsync boundaries
+     * aligned without turning render-ahead headroom into a presentation lock.
      */
     private fun voteHighestFrameRate(surface: android.view.Surface, pacedCap: Int) {
         if (Build.VERSION.SDK_INT < 30 || !surface.isValid) return
         val panelRate = fastestDisplayMode()?.refreshRate ?: return
-        // No pace known (an old pending config) → vote the panel rate, which is what
-        // the previous behaviour did and is right whenever the cap is the panel.
+        // No pace known (an old pending config) → vote the panel rate. For Peak or
+        // Uncapped, coerceAtMost keeps the vote at the physical panel rate.
         val rate = if (pacedCap in 24..260) {
             pacedCap.toFloat().coerceAtMost(panelRate)
         } else {
@@ -1668,8 +1657,8 @@ class GameActivity : ComponentActivity() {
                 // loop, but DRS is off by design since 1.0.11 (each resize re-derived
                 // the GUI scale), so that loop never runs and the launcher was pacing
                 // every launch from a guess. What the device actually sustained no longer
-                // rewrites the cap (it is the panel rate), but it is the only honest source
-                // for the FPS history the player sees and for the opt-in performance report.
+                // rewrites the selected cap, but it is the only honest source for the
+                // FPS history the player sees and for the opt-in performance report.
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     val samples = mutableListOf<Int>()
@@ -1726,17 +1715,18 @@ class GameActivity : ComponentActivity() {
                     // unit (black screen, FPS chip still counting). 2.5 s is
                     // still fast enough to react in about a second, slow
                     // enough that a step's own resize hitch never cascades.
-                    // Thresholds track the panel's own frame budget: with
-                    // maxFps paced to the refresh rate, a 60 Hz panel floors
-                    // at 16.7 ms/frame, so fixed 13 ms "fast" thresholds
-                    // never fired and DRS never gave resolution back. A
-                    // 120 Hz panel gets proportionally tighter bands.
+                    // Thresholds track the physical panel's frame budget. A
+                    // 60 Hz panel floors at 16.7 ms/frame even when Peak renders
+                    // ahead, so fixed 13 ms "fast" thresholds never fired and
+                    // DRS never gave resolution back. A 120 Hz panel gets
+                    // proportionally tighter bands.
                     val panelHz = fastestDisplayMode()?.refreshRate
                         ?.coerceIn(30f, 240f)?.toInt() ?: 60
                     // An explicit lower frame cap is the cadence DRS must defend:
                     // a 45 FPS battery profile on a 120 Hz panel would otherwise
                     // chase an unreachable 8.3 ms budget and pin the surface at
-                    // the floor for no reason. Uncapped (260) keeps the panel.
+                    // the floor for no reason. Peak/uncapped ceilings above the
+                    // panel still use the physical panel budget here.
                     val targetHz = config.targetFpsCap
                         .takeIf { it in 30..259 }
                         ?.let { minOf(it, panelHz) }

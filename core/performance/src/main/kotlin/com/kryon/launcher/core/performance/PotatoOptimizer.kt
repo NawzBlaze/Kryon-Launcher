@@ -315,9 +315,9 @@ object PotatoOptimizer {
             PerformanceTier.HIGH -> 100
         }
 
-        // 260 = no practical cap (was 60/60/60/120). MC renders whatever the GPU
-        // can do; the ceiling only guards battery/thermal, and any current SoC hits
-        // its own long before 260. Never go back to a 60 launcher cap — it capped
+        // 260 is the stored no-numeric-cap sentinel (was 60/60/60/120), not a
+        // second pacing policy. Peak resolves it to 2× the panel; Uncapped resolves
+        // it to the engine ceiling. Never go back to a 60 launcher cap — it capped
         // mid-end phones (e.g. a Vivo V2031 in Potato) well below their real peak.
         val fpsCap = 260
 
@@ -429,9 +429,9 @@ object PotatoOptimizer {
      * Launch-time DRS and pacing help such a profile, but its stored ceiling
      * remains the old, heavier one. This maps those stored values down/up to
      * the current tier recommendations — never above them on the weak tiers —
-     * and normalizes the legacy 60/120 FPS-cap values (which every launch
-     * path already reads as "no numeric cap") to the 260 engine ceiling so
-     * the stored profile finally says what the launch actually does.
+     * and normalizes the legacy 60/120 FPS-cap values to the stored 260
+     * no-numeric-cap sentinel. The launch boundary then lets the selected
+     * pacing mode resolve that sentinel instead of re-imposing a hard cap.
      *
      * The caller runs this once (a persisted pref flag), so a player who
      * raises the slider afterwards is never fought by the launcher.

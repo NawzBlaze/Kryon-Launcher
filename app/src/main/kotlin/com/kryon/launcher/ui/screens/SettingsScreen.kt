@@ -75,6 +75,7 @@ import com.kryon.launcher.core.instances.StorageCleaner
 import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
 import com.kryon.launcher.ui.components.MaxSpeedOffer
@@ -251,7 +252,7 @@ fun SettingsScreen(
 
         // Kryon 1.0: adaptive engine summary (GPU class, score, scale, thermal).
         item {
-            AdaptivePerformanceCard(state.adaptiveProfile, refreshRateHz = state.deviceProfile?.refreshRateHz)
+            AdaptivePerformanceCard(state.adaptiveProfile)
         }
 
         // Accounts Section
@@ -939,36 +940,44 @@ fun SettingsScreen(
                     }
                     val panelHz = state.deviceProfile?.refreshRateHz
                     val hasPanel = panelHz != null && panelHz in 30..240
-                    val pacingId = activeInstance?.settings?.framePacing ?: "peak"
-                    val uncapped = pacingId == "uncapped"
+                    val pacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        activeInstance?.settings?.framePacing
+                    )
+                    val pacingId = pacing.id
+                    val uncapped = pacing == PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
+                    val storedFpsCap = activeInstance?.settings?.targetFpsCap
+                        ?: FrameStability.MAX_CAP
+                    val peakCap = FrameStability.capFor(
+                        panelHz ?: 0,
+                        FrameStability.storedCapFor(storedFpsCap),
+                        pacing = "peak"
+                    )
                     // One line that states the ceiling and the mode, in the order a player
                     // asks: "how high can it go" then "what does that mode do".
                     Text(
                         "Frame rate: " + when {
                             uncapped -> "Uncapped, up to ${FrameStability.MAX_CAP} FPS · vsync off"
-                            hasPanel -> "$panelHz FPS, your screen's rate · " +
-                                if (pacingId == "sync") "vsync on" else "vsync off"
-                            else -> "your screen's rate · " +
-                                if (pacingId == "sync") "vsync on" else "vsync off"
+                            pacingId == "peak" -> "Peak render ahead, up to $peakCap FPS · vsync off"
+                            hasPanel -> "$panelHz FPS, your screen's rate · vsync on"
+                            else -> "your screen's rate · vsync on"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "Peak FPS keeps the cap at your display's refresh rate with vsync off for the " +
-                            "snappiest touch response" + (if (hasPanel) " ($panelHz here)" else "") +
-                            ". Match display adds vsync for the coolest, tear-free run. Uncapped removes " +
-                            "the ceiling entirely, so the counter can read above the refresh rate — that is " +
-                            "how you find out how much headroom the phone has, and it costs heat and battery.",
+                        "Peak FPS restores the old high-FPS render-ahead behavior with vsync off. " +
+                            "Match display pins the cap to the refresh rate with vsync on for the coolest " +
+                            "run. Uncapped uses the ${FrameStability.MAX_CAP} FPS engine ceiling and costs " +
+                            "more heat and battery.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "The counter can never pass the screen's own rate: a 60 Hz panel shows 60 " +
-                            "frames a second however fast the phone renders, and " +
-                            "${FrameStability.MAX_CAP} FPS is the engine ceiling, not a promise. When a " +
-                            "measured session falls short, Kryon lowers detail and render distance for the " +
-                            "next launch instead of adding more work.",
+                        "A 60 Hz panel still presents at most 60 distinct frames per second. Peak and " +
+                            "Uncapped can make the counter read higher; Match display keeps it at the " +
+                            "panel rate. ${FrameStability.MAX_CAP} FPS is an engine ceiling, not a promise. " +
+                            "When a measured session falls short, Kryon lowers detail and render distance " +
+                            "for the next launch instead of adding more work.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
