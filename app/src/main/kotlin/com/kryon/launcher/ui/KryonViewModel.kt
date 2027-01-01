@@ -101,8 +101,10 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -110,6 +112,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.BufferedOutputStream
@@ -296,7 +299,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KryonApplication
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
     private val updateFetcher = LatestReleaseFetcher()
+    private val updateJson = Json { ignoreUnknownKeys = true }
     private var updateDownloadJob: Job? = null
+    @Volatile private var updateCheckJob: Job? = null
+    private val updateCheckRequests = Channel<Unit>(Channel.CONFLATED)
+    // Prompting stays disabled until the activity reports ON_RESUME. The
+    // worker can still fetch and cache while the activity is in the background.
+    @Volatile private var updateForeground = false
+    // This session's prompt markers complement the persistent Later/Skip prefs.
+    // Only the main-thread presentation path accesses this set.
+    private val promptedUpdateTags = mutableSetOf<String>()
     private val operationMutex = Mutex()
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
@@ -353,11 +365,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        // Update check on its own track: a slow or failed GitHub call must
-        // never delay bootstrap, and bootstrap failing must not swallow it.
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            runCatching { checkForAppUpdate() }
-        }
+        // Start detection independently of bootstrap. The initial request is
+        // deliberately not a prompt request: ON_RESUME enables presentation.
+        startUpdateCheckLoop()
+        updateCheckRequests.trySend(Unit)
     }
 
     // ---------------------------------------------------------------
@@ -366,35 +377,141 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updatesDir(): File = File(app.cacheDir, "updates")
 
-    /**
-     * Once-a-day check for a newer Kryon release. Runs at startup off the
-     * bootstrap path; every failure is silent (the player keeps the current
-     * version). Only a *successful* fetch stamps the throttle timestamp, so
-     * an offline launch retries next time instead of locking itself out.
-     */
+    /** Start the single cache/preference worker without delaying bootstrap. */
+    @Synchronized
+    private fun startUpdateCheckLoop() {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            while (true) {
+                // Lifecycle requests wake the worker immediately; otherwise it
+                // wakes once a minute. UpdatePolicy bounds actual network calls.
+                withTimeoutOrNull(UpdatePolicy.POLL_INTERVAL_MS) {
+                    updateCheckRequests.receive()
+                }
+                // Do not use the request as a presentation flag: a foreground
+                // poll may discover a fix and present it without another resume.
+                // The flag is checked again after any network work below.
+                runUpdateCheckSafely()
+            }
+        }
+    }
+
+    /** Called by the activity lifecycle so an in-flight poll cannot open a dialog in background. */
+    fun setUpdateForeground(foreground: Boolean) {
+        updateForeground = foreground
+        if (foreground) {
+            startUpdateCheckLoop()
+            updateCheckRequests.trySend(Unit)
+        }
+    }
+
+    /** Re-check on resume/cold start; cached updates can be presented without a network call. */
+    fun requestUpdateCheck() {
+        setUpdateForeground(true)
+    }
+
+    private suspend fun runUpdateCheckSafely() {
+        try {
+            checkForAppUpdate()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A bad network/response must never take down the launcher.
+            android.util.Log.w("KryonLauncher", "Update check failed", e)
+        }
+    }
+
     private suspend fun checkForAppUpdate() {
+        // Only the single update worker calls this method, so checks cannot
+        // overlap. A resume requested during a poll is queued in the channel
+        // and reads the newly cached release on the next iteration.
         val now = System.currentTimeMillis()
         cleanupDownloadedUpdateApks(now)
-        if (!UpdatePolicy.shouldCheck(now, prefs.getLong("update_last_check_ms", 0L))) return
-        val update = updateFetcher.fetchLatest() ?: return
-        prefs.edit().putLong("update_last_check_ms", now).apply()
+
+        val cached = readCachedUpdate()
+        val lastCheck = prefs.getLong("update_last_check_ms", 0L)
+        val lastAttempt = prefs.getLong("update_last_attempt_ms", 0L)
+        val failures = prefs.getInt("update_consecutive_failures", 0)
+        var candidate = cached
+
+        if (UpdatePolicy.shouldCheck(now, lastCheck, lastAttempt, failures)) {
+            prefs.edit().putLong("update_last_attempt_ms", now).apply()
+            val update = updateFetcher.fetchLatest()
+            if (update == null) {
+                prefs.edit()
+                    .putInt("update_consecutive_failures", (failures + 1).coerceAtMost(20))
+                    .apply()
+                // Keep the last known release available for an explicit
+                // resume/cold-start prompt, even while offline or rate-limited.
+            } else {
+                candidate = update
+                cacheUpdate(update)
+                prefs.edit()
+                    .putLong("update_last_check_ms", now)
+                    .putLong("update_last_attempt_ms", now)
+                    .putInt("update_consecutive_failures", 0)
+                    .apply()
+            }
+        }
+
+        // Presentation is serialized on Main with dialog dismissal. Checking
+        // the flag on both sides of the dispatcher closes the background race.
+        if (updateForeground) {
+            withContext(Dispatchers.Main) {
+                if (updateForeground) {
+                    presentUpdateIfEligible(candidate, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    /**
+     * Present at most once for a release tag in this app session. A separate
+     * persistent cooldown limits prompts for different rapidly published tags;
+     * Later and Skip remain the persistent per-tag decisions.
+     */
+    private fun presentUpdateIfEligible(update: AvailableUpdate?, nowMs: Long) {
+        if (!updateForeground || update == null || update.tag in promptedUpdateTags) return
+        val pending = _uiState.value.pendingUpdate
+        if (pending != null) {
+            promptedUpdateTags += pending.tag
+            return
+        }
         val decision = UpdatePolicy.decide(
             currentVersionName = KryonVersion.VERSION_NAME,
             update = update,
             snoozedUntilMs = prefs.getLong("update_snoozed_until_ms", 0L),
             skippedTag = prefs.getString("update_skipped_tag", null),
-            nowMs = now
+            nowMs = nowMs,
+            snoozedTag = prefs.getString("update_snoozed_tag", null),
+            lastPromptAtMs = prefs.getLong("update_last_prompt_at_ms", 0L)
         )
         if (decision == UpdatePolicy.PromptDecision.SHOW) {
+            promptedUpdateTags += update.tag
+            prefs.edit().putLong("update_last_prompt_at_ms", nowMs).apply()
             _uiState.update { it.copy(pendingUpdate = update) }
         }
+    }
+
+    private fun cacheUpdate(update: AvailableUpdate) {
+        runCatching {
+            val cached = update.copy(notes = update.notes.take(12_000))
+            prefs.edit()
+                .putString("update_cached_json", updateJson.encodeToString(cached))
+                .apply()
+        }
+    }
+
+    private fun readCachedUpdate(): AvailableUpdate? {
+        val raw = prefs.getString("update_cached_json", null) ?: return null
+        return runCatching { updateJson.decodeFromString<AvailableUpdate>(raw) }.getOrNull()
     }
 
     /**
      * Removes downloaded update APKs that are no longer needed: the
      * installed build caught up with them, or they sat uninstalled for a
-     * week. Runs before the daily check so cleanup happens even on days
-     * when the network check is throttled away.
+     * week. Runs before each check so cleanup also happens when the network
+     * request is throttled. Partial downloads retain a full day of grace.
      */
     private fun cleanupDownloadedUpdateApks(nowMs: Long) {
         val dir = updatesDir()
@@ -404,7 +521,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val ageMs = nowMs - file.lastModified()
             val version = when {
                 file.name.endsWith(".part") -> {
-                    if (ageMs >= UpdatePolicy.CHECK_INTERVAL_MS) file.delete()
+                    if (ageMs >= UpdatePolicy.PART_DOWNLOAD_MAX_AGE_MS) file.delete()
                     continue
                 }
                 file.name.startsWith("KryonLauncher-v") && file.name.endsWith(".apk") ->
@@ -417,9 +534,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** "Later": quiet for a week. Also the dialog's dismiss / back-press path. */
+    /**
+     * "Later": quiet for this release tag for a week. Also the dialog's
+     * dismiss/back-press path. A different fix tag is not muted by this.
+     */
     fun dismissUpdateLater() {
+        val tag = _uiState.value.pendingUpdate?.tag.orEmpty()
         prefs.edit()
+            .putString("update_snoozed_tag", tag)
             .putLong(
                 "update_snoozed_until_ms",
                 UpdatePolicy.snoozeUntil(System.currentTimeMillis())
@@ -429,11 +551,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pendingUpdate = null, updateDownloadProgress = null) }
     }
 
-    /** "Skip this version": never ask about this exact release again. */
+    /** "Skip this version": never ask about this exact release tag again. */
     fun dismissUpdateSkip() {
         val tag = _uiState.value.pendingUpdate?.tag
         if (!tag.isNullOrBlank()) {
-            prefs.edit().putString("update_skipped_tag", tag).apply()
+            prefs.edit()
+                .putString("update_skipped_tag", tag)
+                .remove("update_snoozed_tag")
+                .apply()
         }
         cancelUpdateDownloadInternal()
         _uiState.update { it.copy(pendingUpdate = null, updateDownloadProgress = null) }

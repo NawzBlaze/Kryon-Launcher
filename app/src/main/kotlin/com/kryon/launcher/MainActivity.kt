@@ -188,11 +188,21 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val lifecycleOwner = findLifecycleOwner(context)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.checkLastGameCrash()
-                // The session that just ended wrote a fresh measurement; show it
-                // without waiting for a manual refresh or an app restart.
-                viewModel.refreshBenchmark()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.checkLastGameCrash()
+                    // Detection is cheap when throttled; the cached-update path can
+                    // present a newly found fix without waiting for the next poll.
+                    viewModel.requestUpdateCheck()
+                    // The session that just ended wrote a fresh measurement; show it
+                    // without waiting for a manual refresh or an app restart.
+                    viewModel.refreshBenchmark()
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    // A poll already in flight must not open a dialog over another app.
+                    viewModel.setUpdateForeground(false)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner?.lifecycle?.addObserver(observer)
@@ -498,9 +508,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
             )
         }
 
-        // Update prompt: at most once per release (UpdatePolicy decides),
-        // never forced. Back/dismiss counts as "Later" (7-day snooze); while
-        // the APK downloads, this same dialog becomes the progress surface.
+        // Update prompt: never forced. Foreground polls and resume/cold start
+        // can present a newer fix tag, with one prompt per tag per session and
+        // a short cooldown between different tags. Back/dismiss snoozes only
+        // this tag for 7 days. While downloading, this dialog shows progress.
         state.pendingUpdate?.let { update ->
             val progress = state.updateDownloadProgress
             AlertDialog(
