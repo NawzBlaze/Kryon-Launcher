@@ -1058,6 +1058,32 @@ class PotatoOptimizerTest {
     }
 
     @Test
+    fun `potato throughput retune only migrates the stock legacy profile`() {
+        val lowRamLegacy = InstanceSettings(
+            resolutionScalePercent = 40,
+            renderDistance = 3,
+            targetFpsCap = 260,
+            framePacing = "peak"
+        )
+        val lowRamRetuned = PotatoOptimizer.retunePotatoThroughputDefaults(lowRamLegacy, 2048)
+        assertEquals(30, lowRamRetuned.resolutionScalePercent)
+        assertEquals(3, lowRamRetuned.renderDistance)
+        assertEquals(lowRamRetuned, PotatoOptimizer.retunePotatoThroughputDefaults(lowRamRetuned, 2048))
+
+        val highRamLegacy = lowRamLegacy.copy(renderDistance = 4)
+        val highRamRetuned = PotatoOptimizer.retunePotatoThroughputDefaults(highRamLegacy, 8192)
+        assertEquals(30, highRamRetuned.resolutionScalePercent)
+        assertEquals(3, highRamRetuned.renderDistance)
+
+        val custom = lowRamLegacy.copy(resolutionScalePercent = 55, renderDistance = 8)
+        assertEquals(custom, PotatoOptimizer.retunePotatoThroughputDefaults(custom, 2048))
+        val synced = lowRamLegacy.copy(framePacing = "sync")
+        assertEquals(synced, PotatoOptimizer.retunePotatoThroughputDefaults(synced, 2048))
+        val numericCap = lowRamLegacy.copy(targetFpsCap = 45)
+        assertEquals(numericCap, PotatoOptimizer.retunePotatoThroughputDefaults(numericCap, 2048))
+    }
+
+    @Test
     fun `dead JVM flags are not shipped`() {
         // UseFastUnorderedAccesses is not a HotSpot flag; IgnoreUnrecognizedVMOptions
         // swallowed it silently, so it was pure decoration in every tier's arg list.

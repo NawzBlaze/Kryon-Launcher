@@ -282,6 +282,9 @@ private const val LEGACY_RETUNE_DONE = "legacy_profile_retune_v2_done"
  */
 private const val LEGACY_RETUNE_V3_DONE = "legacy_profile_retune_v3_done"
 
+/** One-shot migration for the stock Potato 40%/RD default; custom profiles are untouched. */
+private const val LEGACY_RETUNE_V4_DONE = "legacy_profile_retune_v4_done"
+
 /** Where crash reports and the opt-in performance report are posted (docs/site/LAUNCHER-API.md). */
 private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-reports"
 private const val USER_FEEDBACK_ENDPOINT = "https://kryonlauncher.pages.dev/api/feedback"
@@ -3568,8 +3571,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One-time legacy retune (see [LEGACY_RETUNE_V3_DONE]): maps every existing
-     * profile's stored scale/RD/heap onto the current tier plan. Runs during
+     * One-time legacy retune (see [LEGACY_RETUNE_V3_DONE] and [LEGACY_RETUNE_V4_DONE]):
+     * maps existing profiles onto current tier defaults, including the stock Potato
+     * throughput migration. Runs during
      * bootstrap, before the first plan is published, and only ever lowers the
      * weak tiers' ceilings / raises a too-small heap toward the plan — the
      * exact old defaults that kept V2031-class phones at 30-50 FPS.
@@ -3579,7 +3583,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         device: DeviceProfile,
         tier: PerformanceTier
     ): List<MinecraftInstance> {
-        if (prefs.getBoolean(LEGACY_RETUNE_V3_DONE, false)) return instances
+        val needsV3 = !prefs.getBoolean(LEGACY_RETUNE_V3_DONE, false)
+        val needsV4 = !prefs.getBoolean(LEGACY_RETUNE_V4_DONE, false)
+        if (!needsV3 && !needsV4) return instances
         var allSaved = true
         val tuned = instances.map { instance ->
             val plan = PotatoOptimizer.buildPlanForTier(
@@ -3591,16 +3597,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val shadersActive = runCatching {
                 ShaderMobileTuner.hasActiveShaderPack(app.instanceManager.instanceDir(instance.id))
             }.getOrDefault(false)
-            val settings = PotatoOptimizer.retuneLegacySettings(
-                settings = instance.settings,
-                tier = tier,
-                recommendedScalePercent = plan.resolutionScalePercent,
-                recommendedHeapMb = plan.recommendedMaxMemoryMb,
-                recommendedRenderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
-                    tier, device.totalRamMb
-                ),
-                shadersActive = shadersActive
-            )
+            var settings = if (needsV3) {
+                PotatoOptimizer.retuneLegacySettings(
+                    settings = instance.settings,
+                    tier = tier,
+                    recommendedScalePercent = plan.resolutionScalePercent,
+                    recommendedHeapMb = plan.recommendedMaxMemoryMb,
+                    recommendedRenderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                        tier, device.totalRamMb
+                    ),
+                    shadersActive = shadersActive
+                )
+            } else {
+                instance.settings
+            }
+            if (needsV4 && tier == PerformanceTier.POTATO) {
+                settings = PotatoOptimizer.retunePotatoThroughputDefaults(
+                    settings,
+                    device.totalRamMb
+                )
+            }
             if (settings == instance.settings) {
                 instance
             } else {
@@ -3610,12 +3626,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 if (allSaved) updated else instance
             }
         }
-        // Only latch the flag when every retune persisted; a failed save
-        // retries on the next bootstrap (the mapping is idempotent).
+        // Only latch each flag when every retune persisted; a failed save retries on
+        // the next bootstrap. V4 is deliberately separate so an already-retuned
+        // installation still receives the new stock Potato throughput default.
         if (allSaved) {
             prefs.edit()
                 .putBoolean(LEGACY_RETUNE_DONE, true)
                 .putBoolean(LEGACY_RETUNE_V3_DONE, true)
+                .putBoolean(LEGACY_RETUNE_V4_DONE, true)
                 .apply()
         }
         return tuned

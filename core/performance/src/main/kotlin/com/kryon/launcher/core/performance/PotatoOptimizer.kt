@@ -479,6 +479,34 @@ object PotatoOptimizer {
         ).sanitized()
     }
 
+    /**
+     * Migrate only the stock Potato profile created by the pre-throughput-tier build.
+     * The old default was 40% scale and RD3 on ≤4 GB devices (RD4 otherwise). Custom
+     * scale/distance, a numeric FPS cap, and Match display are deliberately left alone.
+     * This lets installations that already completed the older retune receive the new
+     * throughput default without repeatedly fighting a player's slider.
+     */
+    fun retunePotatoThroughputDefaults(
+        settings: InstanceSettings,
+        deviceTotalRamMb: Int?
+    ): InstanceSettings {
+        if (settings.framePacing != PotatoMinecraftOptionsTuner.FramePacing.PEAK.id ||
+            settings.targetFpsCap != 260
+        ) {
+            return settings
+        }
+        val oldDefaultDistance = if (deviceTotalRamMb != null && deviceTotalRamMb <= 4000) 3 else 4
+        if (settings.resolutionScalePercent != POTATO_REFERENCE_SCALE_PERCENT ||
+            settings.renderDistance != oldDefaultDistance
+        ) {
+            return settings
+        }
+        return settings.copy(
+            resolutionScalePercent = SpeedPreset.maxSpeed(deviceTotalRamMb ?: 0).scalePercent,
+            renderDistance = 3
+        ).sanitized()
+    }
+
     fun buildJvmArgs(
         heapMb: Int,
         tier: PerformanceTier,
