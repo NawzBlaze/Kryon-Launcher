@@ -36,3 +36,25 @@ internal fun clampPanelPosition(
     val maximum = (boundsExtent - panelExtent).coerceAtLeast(0f)
     return proposedPosition.coerceIn(0f, maximum)
 }
+
+/** Centre travel for a BottomCenter keyboard panel. */
+internal fun clampBottomPanelX(
+    proposedPosition: Float,
+    panelExtent: Float,
+    boundsExtent: Float
+): Float {
+    if (panelExtent <= 0f || boundsExtent <= 0f) return proposedPosition
+    val slack = ((boundsExtent - panelExtent) / 2f).coerceAtLeast(0f)
+    return proposedPosition.coerceIn(-slack, slack)
+}
+
+/** Upward travel for a BottomCenter keyboard panel; zero is its resting position. */
+internal fun clampBottomPanelY(
+    proposedUpwardTravel: Float,
+    panelExtent: Float,
+    boundsExtent: Float
+): Float {
+    if (panelExtent <= 0f || boundsExtent <= 0f) return proposedUpwardTravel
+    val maximum = (boundsExtent - panelExtent).coerceAtLeast(0f)
+    return proposedUpwardTravel.coerceIn(0f, maximum)
+}

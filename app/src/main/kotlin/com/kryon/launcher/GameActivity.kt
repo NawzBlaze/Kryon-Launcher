@@ -944,6 +944,11 @@ class GameActivity : ComponentActivity() {
             var keyboardBarOffsetY by remember(hudDensity) {
                 mutableStateOf(with(hudDensity) { 56.dp.toPx() })
             }
+            // The menu keyboard has its own bottom-anchored position: X is centre travel
+            // and Y is upward travel from the bottom edge. Keeping it separate prevents
+            // the chat bar's initial 56 dp top offset from moving the keyboard to the top.
+            var builtInKeyboardOffsetX by remember { mutableStateOf(0f) }
+            var builtInKeyboardOffsetY by remember { mutableStateOf(0f) }
             // Size of the HUD layer the draggable panels float in — the chat bar and the
             // built-in keyboard clamp their drags to it (audit I-36).
             var hudLayerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2240,6 +2245,12 @@ class GameActivity : ComponentActivity() {
                                 keyboardBarOffsetY = y
                             },
                             bounds = hudLayerSize,
+                            builtInOffsetX = builtInKeyboardOffsetX,
+                            builtInOffsetY = builtInKeyboardOffsetY,
+                            onBuiltInDragOffset = { x, y ->
+                                builtInKeyboardOffsetX = x
+                                builtInKeyboardOffsetY = y
+                            },
                             onResizeKeyboard = { newScale ->
                                 // Persisted by the debounced effect above, not per step.
                                 layoutConfig = layoutConfig.copy(keyboardScale = newScale)

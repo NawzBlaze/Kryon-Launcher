@@ -155,11 +155,11 @@ private object GlfwKeyboardDispatcher {
 /**
  * Drag a floating keyboard panel without letting a gesture capture a stale offset.
  *
- * Both keyboard modes use the same top-left coordinate system. The gesture remembers
- * its start position and total travel, then writes an absolute, clamped position. This
- * matters because a pointerInput coroutine is not restarted on every recomposition:
- * reading `offsetX`/`offsetY` directly would clamp each event against the origin from
- * the previous composition and can make a small drag jump the panel off screen.
+ * The floating bar uses top-left coordinates; the built-in keyboard can instead use
+ * bottom-anchored, upward-travel coordinates. The gesture remembers its start position
+ * and total travel, then writes an absolute, clamped position. This matters because a
+ * pointerInput coroutine is not restarted on every recomposition: reading the live offset
+ * directly would clamp each event against a stale origin and make the panel jump.
  */
 @Composable
 private fun Modifier.panelDrag(
@@ -167,6 +167,7 @@ private fun Modifier.panelDrag(
     offsetY: Float,
     panelSize: IntSize,
     bounds: IntSize,
+    bottomAnchored: Boolean = false,
     onDragTo: (Float, Float) -> Unit
 ): Modifier {
     val currentOffsetX = rememberUpdatedState(offsetX)
@@ -175,7 +176,7 @@ private fun Modifier.panelDrag(
     val currentBounds = rememberUpdatedState(bounds)
     val currentOnDragTo = rememberUpdatedState(onDragTo)
 
-    return pointerInput(Unit) {
+    return pointerInput(bottomAnchored) {
         var startX = 0f
         var startY = 0f
         var travelledX = 0f
@@ -200,16 +201,33 @@ private fun Modifier.panelDrag(
                     // an unclamped delta: the next measured drag will position it safely.
                     return@detectDragGestures
                 }
-                val nextX = clampPanelPosition(
-                    startX + travelledX,
-                    panel.width.toFloat(),
-                    available.width.toFloat()
-                )
-                val nextY = clampPanelPosition(
-                    startY + travelledY,
-                    panel.height.toFloat(),
-                    available.height.toFloat()
-                )
+                val nextX: Float
+                val nextY: Float
+                if (bottomAnchored) {
+                    // BottomCenter's positive Y offset points down, so store upward
+                    // travel as a non-negative value and negate it at layout time.
+                    nextX = clampBottomPanelX(
+                        startX + travelledX,
+                        panel.width.toFloat(),
+                        available.width.toFloat()
+                    )
+                    nextY = clampBottomPanelY(
+                        startY - travelledY,
+                        panel.height.toFloat(),
+                        available.height.toFloat()
+                    )
+                } else {
+                    nextX = clampPanelPosition(
+                        startX + travelledX,
+                        panel.width.toFloat(),
+                        available.width.toFloat()
+                    )
+                    nextY = clampPanelPosition(
+                        startY + travelledY,
+                        panel.height.toFloat(),
+                        available.height.toFloat()
+                    )
+                }
                 currentOnDragTo.value(nextX, nextY)
             }
         )
@@ -238,7 +256,13 @@ fun BoxScope.GameKeyboardBar(
     onClose: () -> Unit,
     // Size of the HUD layer this bar floats in. Zero means "not measured yet"; dragging
     // waits for the next measured layout rather than moving the panel without bounds.
-    bounds: IntSize = IntSize.Zero
+    bounds: IntSize = IntSize.Zero,
+    // The built-in keyboard keeps a bottom-anchored coordinate system. Its Y value is
+    // upward travel from the bottom edge, so it does not inherit the chat bar's top-left
+    // origin (and cannot jump to the top when the mode changes).
+    builtInOffsetX: Float,
+    builtInOffsetY: Float,
+    onBuiltInDragOffset: (Float, Float) -> Unit
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -292,8 +316,8 @@ fun BoxScope.GameKeyboardBar(
 
     if (!isGrabbed && !useSystemIme) {
         ProBuiltInSoftKeyboard(
-            offsetX = offsetX,
-            offsetY = offsetY,
+            offsetX = builtInOffsetX,
+            offsetY = builtInOffsetY,
             keyboardScale = keyboardScale.coerceIn(0.70f, 1.35f),
             shiftState = shiftState,
             layer = layer,
@@ -334,7 +358,7 @@ fun BoxScope.GameKeyboardBar(
                 )
             },
             onSwitchToSystemIme = { useSystemIme = true },
-            onDragOffset = onDragOffset,
+            onDragOffset = onBuiltInDragOffset,
             onClose = onClose,
             bounds = bounds
         )
@@ -533,8 +557,16 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
         if (bounds.width <= 0 || bounds.height <= 0 ||
             panelSize.width <= 0 || panelSize.height <= 0
         ) return@LaunchedEffect
-        val clampedX = clampPanelPosition(offsetX, panelSize.width.toFloat(), bounds.width.toFloat())
-        val clampedY = clampPanelPosition(offsetY, panelSize.height.toFloat(), bounds.height.toFloat())
+        val clampedX = clampBottomPanelX(
+            offsetX,
+            panelSize.width.toFloat(),
+            bounds.width.toFloat()
+        )
+        val clampedY = clampBottomPanelY(
+            offsetY,
+            panelSize.height.toFloat(),
+            bounds.height.toFloat()
+        )
         if (clampedX != offsetX || clampedY != offsetY) {
             onDragOffset(clampedX, clampedY)
         }
@@ -544,11 +576,10 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
             color = HudPalette.InkEC,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier
-                // Use the same top-left origin as the chat bar. The old bottom anchor
-                // interpreted the shared positive Y offset as downward travel and could
-                // put the panel below the screen before the first drag.
-                .align(Alignment.TopStart)
-                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                // Keep the menu keyboard anchored to the bottom. Its saved Y is upward
+                // travel, not the chat bar's top-left Y coordinate.
+                .align(Alignment.BottomCenter)
+                .offset { IntOffset(offsetX.roundToInt(), -offsetY.roundToInt()) }
                 .zIndex(40f)
                 .onSizeChanged { panelSize = it }
                 .padding(bottom = 8.dp)
@@ -578,6 +609,7 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                                 offsetY = offsetY,
                                 panelSize = panelSize,
                                 bounds = bounds,
+                                bottomAnchored = true,
                                 onDragTo = onDragOffset
                             )
                     ) {
