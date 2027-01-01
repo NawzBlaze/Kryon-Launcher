@@ -12,35 +12,115 @@ import java.io.File
 class PotatoOptionsTunerTest {
 
     @Test
-    fun `maxFps is the panel rate, at every refresh rate`() {
-        // Field report 2026-12: the cap must be what the display can show — 60 Hz → 60,
-        // 90 → 90, 120 → 120 — not 2x the panel (the old PEAK maths rendered 240 on a
-        // 120 Hz phone and the counter reported frames the screen never showed).
-        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
-            PotatoMinecraftOptionsTuner.FramePacing.PEAK, refreshRateHz = 60, maxFpsOverride = null))
-        assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
-            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 90, null))
+    fun `potato default peak is unlimited but explicit choices win`() {
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.POTATO,
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+                maxFpsOverride = null
+            )
+        )
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.POTATO,
+                PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC,
+                maxFpsOverride = null
+            )
+        )
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.POTATO,
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+                maxFpsOverride = 45
+            )
+        )
+        assertEquals(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+            PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                PerformanceTier.BALANCED,
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK,
+                maxFpsOverride = null
+            )
+        )
+    }
+
+    @Test
+    fun `peak restores the 1_0_7 and 1_0_15 render ahead ceiling`() {
+        // No numeric override: 2x the panel, bounded by the 260 engine ceiling.
         assertEquals(120, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, refreshRateHz = 60, maxFpsOverride = null))
+        assertEquals(180, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 90, null))
+        assertEquals(240, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, 120, null))
-        assertEquals(144, PotatoMinecraftOptionsTuner.maxFpsFor(
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, 144, null))
         // Unknown panel keeps the historical engine ceiling (no downgrade).
         assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, null, null))
-        // An explicit player cap can only lower the ceiling — 45 on a 120 Hz screen is
-        // the player's own choice; nothing may raise a session above its panel.
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 0, null))
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, -1, null))
+        // An explicit player cap still wins, including a lower battery-friendly cap.
         assertEquals(45, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, 120, 45))
-        assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
+        assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.PEAK, 60, 90))
+        assertEquals(260, PotatoMinecraftOptionsTuner.maxFpsFor(
+            PotatoMinecraftOptionsTuner.FramePacing.PEAK, 60, 260))
     }
 
     @Test
-    fun `display sync and peak reach the same cap, and differ in vsync`() {
+    fun `display sync stays pinned to the panel rate`() {
         assertEquals(90, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 90, null))
         assertEquals(60, PotatoMinecraftOptionsTuner.maxFpsFor(
             PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC, 60, 260))
+    }
+
+    @Test
+    fun `video tuning writes the selected pacing mode`() {
+        val peakDir = tempFolder.newFolder("video-peak")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            peakDir,
+            PerformanceTier.POTATO,
+            "1.21.1",
+            refreshRateHz = 60,
+            framePacing = PotatoMinecraftOptionsTuner.FramePacing.PEAK
+        )
+        val peak = File(peakDir, "options.txt").readText()
+        // Potato's default Peak is the throughput tier: use vanilla's unlimited
+        // sentinel instead of silently capping a 60 Hz panel to 120 FPS.
+        assertTrue(peak.contains("maxFps:260"))
+        assertTrue(peak.contains("enableVsync:false"))
+
+        val syncDir = tempFolder.newFolder("video-sync")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            syncDir,
+            PerformanceTier.HIGH,
+            "1.21.1",
+            refreshRateHz = 60,
+            framePacing = PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC
+        )
+        val sync = File(syncDir, "options.txt").readText()
+        assertTrue(sync.contains("maxFps:60"))
+        assertTrue(sync.contains("enableVsync:true"))
+
+        val uncappedDir = tempFolder.newFolder("video-uncapped")
+        PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
+            uncappedDir,
+            PerformanceTier.BALANCED,
+            "1.21.1",
+            refreshRateHz = 60,
+            framePacing = PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
+        )
+        val uncapped = File(uncappedDir, "options.txt").readText()
+        assertTrue(uncapped.contains("maxFps:260"))
+        assertTrue(uncapped.contains("enableVsync:false"))
     }
 
     @Test
@@ -64,9 +144,9 @@ class PotatoOptionsTunerTest {
         assertTrue(text.contains("maxFps:260"))
         // Uncapped with vsync on would be clamped to the panel all over again.
         assertTrue(text.contains("enableVsync:false"))
-        // Switching back to the panel rate is a normal rewrite, not a no-op.
+        // Switching back to Peak restores render ahead, not the panel-rate lock.
         assertTrue(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "peak", 90))
-        assertTrue(File(dir, "options.txt").readText().contains("maxFps:90"))
+        assertTrue(File(dir, "options.txt").readText().contains("maxFps:180"))
     }
 
     @Test
@@ -80,7 +160,8 @@ class PotatoOptionsTunerTest {
         )
         assertTrue(changed)
         val text = File(dir, "options.txt").readText()
-        assertTrue(text.contains("maxFps:60"))
+        assertTrue(text.contains("maxFps:120"))
+        assertFalse(text.contains("maxFps:60"))
         assertTrue(text.contains("enableVsync:false"))
         // The player's own settings must survive the patch untouched.
         assertTrue(text.contains("renderDistance:6"))
@@ -88,11 +169,11 @@ class PotatoOptionsTunerTest {
         // Idempotent: a second launch rewrites nothing.
         assertFalse(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "peak", 60))
 
-        // "Match display" is the same cadence with vsync on — the coolest run.
+        // "Match display" switches back to the panel cadence with vsync on.
         assertTrue(PotatoMinecraftOptionsTuner.applyFramePacing(dir, "sync", 60))
         val synced = File(dir, "options.txt").readText()
         assertTrue(synced.contains("enableVsync:true"))
-        assertTrue("the cadence does not change with the mode", synced.contains("maxFps:60"))
+        assertTrue("Match display must cap at the panel", synced.contains("maxFps:60"))
     }
 
     @get:Rule
@@ -109,8 +190,8 @@ class PotatoOptionsTunerTest {
         assertTrue(File(dir, "options.txt.bak").isFile)
         val content = options.readText()
         assertTrue(content.contains("key_key.jump:key.keyboard.space"))
-        assertTrue(content.contains("renderDistance:4"))
-        assertTrue(content.contains("simulationDistance:4"))
+        assertTrue(content.contains("renderDistance:3"))
+        assertTrue(content.contains("simulationDistance:3"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("maxFps:260"))
@@ -393,8 +474,9 @@ class PotatoOptionsTunerTest {
         val content = File(dir, "options.txt").readText()
         assertTrue("6 GB device keeps full mipmaps",
             content.contains("mipmapLevels:4"))
-        // The FPS levers are untouched by the quality lift.
-        assertTrue(content.contains("renderDistance:4"))
+        // The FPS levers are untouched by the quality lift; Potato keeps its
+        // playable RD3 minimum rather than reverting to RD4 on more RAM.
+        assertTrue(content.contains("renderDistance:3"))
         assertTrue(content.contains("graphicsMode:0"))
 
         val leanDir = tempFolder.newFolder("mipmap-lean")
@@ -425,7 +507,7 @@ class PotatoOptionsTunerTest {
         assertTrue("Potato keeps a hint of biome blend",
             content.contains("biomeBlendRadius:1"))
         // ...while the FPS levers stay aggressive.
-        assertTrue(content.contains("renderDistance:4"))
+        assertTrue(content.contains("renderDistance:3"))
         assertTrue(content.contains("graphicsMode:0"))
         assertTrue(content.contains("ao:false"))
         assertTrue(content.contains("entityShadows:false"))

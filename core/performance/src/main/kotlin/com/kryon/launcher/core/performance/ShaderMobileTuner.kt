@@ -54,7 +54,12 @@ object ShaderMobileTuner {
          * lowest profile" in [ShaderSafety.verdict]; this makes that true by putting
          * them on the cheap profile even on a mid-range GPU with plenty of RAM.
          */
-        packClass: ShaderSafety.RuntimeClass? = null
+        packClass: ShaderSafety.RuntimeClass? = null,
+        /**
+         * Launcher-managed view distance. When supplied, the shader pass clamps
+         * it to the shader ceiling instead of replacing it with a RAM-based guess.
+         */
+        renderDistance: Int? = null
     ) {
         // Field report: shaders on 2-4 GB phones sat at 5-7 FPS. Every shader-pass
         // pixel and chunk has to be cut on those devices.
@@ -84,7 +89,7 @@ object ShaderMobileTuner {
             if (irisEnabled) {
                 tuneIris(configDir, activePack, lowEnd, ultraLow, midRange)
             }
-            tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd, ultraLow)
+            tuneOptionsForActiveShaders(instanceDir, minecraftVersion, lowEnd, ultraLow, renderDistance)
         }
         // Tune every installed shaderpack (.zip or folder) so switching packs in-game
         // also gets smooth mobile FPS automatically. The active Iris pack gets its
@@ -104,7 +109,8 @@ object ShaderMobileTuner {
         instanceDir: File,
         minecraftVersion: String?,
         lowEnd: Boolean,
-        ultraLow: Boolean
+        ultraLow: Boolean,
+        renderDistance: Int?
     ) {
         val optionsFile = File(instanceDir, "options.txt")
         if (!optionsFile.isFile) return
@@ -115,11 +121,14 @@ object ShaderMobileTuner {
             // destroys the view. 2-3 chunks looked like a dead world on the
             // field unit, so the distance stays playable and the pack's own
             // lowest profile does the work instead.
-            val viewDistance = when {
+            val fallbackViewDistance = when {
                 ultraLow -> 4
                 lowEnd -> 5
                 else -> 6
             }
+            // The launcher has already resolved the profile/quality-ladder value.
+            // Never overwrite that choice with a second, unrelated 4/5/6 policy.
+            val viewDistance = renderDistance?.coerceIn(2, 6) ?: fallbackViewDistance
             // simulationDistance and entityDistanceScaling both arrived in 1.18;
             // 1.13-1.17 must not receive keys their Options class never had.
             val supportsEntityDistance = minecraftVersion == null ||

@@ -78,6 +78,33 @@ class LaunchArgsBuilderTest {
                 RendererBackend.MOBILE_GLUES, spec.activeRenderer)
             assertEquals("opengles3_mobileglues", spec.environment["POJAV_RENDERER"])
             assertEquals("3", spec.environment["LIBGL_ES"])
+
+            // The same policy must fail closed on a GPU probe that cannot host
+            // MobileGlues; the caller uses this result for native library paths too.
+            assertEquals(
+                RendererBackend.GL4ES,
+                LaunchArgsBuilder.resolveShaderRenderer(
+                    RendererBackend.MOBILE_GLUES,
+                    instanceDir,
+                    shaderRendererSupported = false
+                )
+            )
+            assertEquals(
+                RendererBackend.GL4ES,
+                LaunchArgsBuilder.resolveShaderRenderer(
+                    RendererBackend.GL4ES,
+                    instanceDir,
+                    shaderRendererSupported = false
+                )
+            )
+            assertEquals(
+                RendererBackend.GL4ES,
+                LaunchArgsBuilder.resolveShaderRenderer(
+                    RendererBackend.GL4ES,
+                    instanceDir,
+                    rendererAvailable = { backend -> backend != RendererBackend.MOBILE_GLUES }
+                )
+            )
         } finally {
             instanceDir.deleteRecursively()
         }

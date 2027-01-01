@@ -47,7 +47,8 @@ class PerformanceDiagnosisTest {
         val findings = PerformanceDiagnosis.diagnose(facts(maxFpsWritten = 30))
         assertEquals(PerformanceDiagnosis.Severity.BLOCKER, findings.first().severity)
         assertTrue(findings.first().title.contains("caps the game at 30 FPS"))
-        assertTrue("the player is told exactly what to do", findings.first().action.contains("Frame cap"))
+        assertTrue("the player is told exactly what to do", findings.first().action.contains("Frame rate"))
+        assertTrue("the player is offered the restored Peak mode", findings.first().action.contains("Peak FPS"))
 
         // Uncapped writes 260 — that is not a stale cap and must not be reported as one.
         val uncapped = PerformanceDiagnosis.diagnose(facts(framePacing = "uncapped", maxFpsWritten = 260))

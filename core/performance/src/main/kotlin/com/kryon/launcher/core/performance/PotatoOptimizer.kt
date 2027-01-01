@@ -11,7 +11,10 @@ import com.kryon.launcher.core.model.RendererBackend
 
 object PotatoOptimizer {
 
-    /** The render-scale rung used as the GUI-size reference for weak-tier profiles. */
+    /**
+     * The legacy 40% rung used as a GUI-size reference for weak-tier profiles.
+     * This is an interface benchmark, independent of Potato's 30% throughput scale.
+     */
     const val POTATO_REFERENCE_SCALE_PERCENT = 40
 
     /**
@@ -307,7 +310,12 @@ object PotatoOptimizer {
             // borrowed pixels back. 45% starting scale + live DRS (floor 35%)
             // is what actually holds the panel rate; texture readability comes
             // from mipmaps, not from the raw scale.
-            PerformanceTier.POTATO -> POTATO_REFERENCE_SCALE_PERCENT
+            // Potato is the throughput tier, not a slightly cheaper Balanced
+            // preset. Reuse the launcher's existing max-speed floor: 30% keeps
+            // the world recognisable while removing most fill-rate cost. The
+            // GUI planner may choose a lower effective surface for readable menus;
+            // that effective value is reported separately from this profile choice.
+            PerformanceTier.POTATO -> SpeedPreset.maxSpeed(device.totalRamMb).scalePercent
             PerformanceTier.LOW -> 45
             // 60% renders ~648p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.
@@ -315,10 +323,12 @@ object PotatoOptimizer {
             PerformanceTier.HIGH -> 100
         }
 
-        // 260 = no practical cap (was 60/60/60/120). MC renders whatever the GPU
-        // can do; the ceiling only guards battery/thermal, and any current SoC hits
-        // its own long before 260. Never go back to a 60 launcher cap — it capped
-        // mid-end phones (e.g. a Vivo V2031 in Potato) well below their real peak.
+        // 260 is vanilla's stored unlimited sentinel (was 60/60/60/120), not a
+        // numeric 260 FPS cap. Non-Potato Peak profiles resolve it to render-ahead;
+        // Potato's default resolves to unlimited through effectiveFramePacing so
+        // a 60 Hz panel does not silently turn this tier into a 120 FPS profile.
+        // Never go back to a 60 launcher cap — it capped mid-end phones well below
+        // their real peak.
         val fpsCap = 260
 
         // Recommended starting version, per tier — filtered by what this device can
@@ -429,9 +439,9 @@ object PotatoOptimizer {
      * Launch-time DRS and pacing help such a profile, but its stored ceiling
      * remains the old, heavier one. This maps those stored values down/up to
      * the current tier recommendations — never above them on the weak tiers —
-     * and normalizes the legacy 60/120 FPS-cap values (which every launch
-     * path already reads as "no numeric cap") to the 260 engine ceiling so
-     * the stored profile finally says what the launch actually does.
+     * and normalizes the legacy 60/120 FPS-cap values to the stored 260
+     * no-numeric-cap sentinel. The launch boundary then lets the selected
+     * pacing mode resolve that sentinel instead of re-imposing a hard cap.
      *
      * The caller runs this once (a persisted pref flag), so a player who
      * raises the slider afterwards is never fought by the launcher.
@@ -466,6 +476,34 @@ object PotatoOptimizer {
             ),
             targetFpsCap = normalizedCap,
             renderDistance = renderDistance.coerceIn(2, 32)
+        ).sanitized()
+    }
+
+    /**
+     * Migrate only the stock Potato profile created by the pre-throughput-tier build.
+     * The old default was 40% scale and RD3 on ≤4 GB devices (RD4 otherwise). Custom
+     * scale/distance, a numeric FPS cap, and Match display are deliberately left alone.
+     * This lets installations that already completed the older retune receive the new
+     * throughput default without repeatedly fighting a player's slider.
+     */
+    fun retunePotatoThroughputDefaults(
+        settings: InstanceSettings,
+        deviceTotalRamMb: Int?
+    ): InstanceSettings {
+        if (settings.framePacing != PotatoMinecraftOptionsTuner.FramePacing.PEAK.id ||
+            settings.targetFpsCap != 260
+        ) {
+            return settings
+        }
+        val oldDefaultDistance = if (deviceTotalRamMb != null && deviceTotalRamMb <= 4000) 3 else 4
+        if (settings.resolutionScalePercent != POTATO_REFERENCE_SCALE_PERCENT ||
+            settings.renderDistance != oldDefaultDistance
+        ) {
+            return settings
+        }
+        return settings.copy(
+            resolutionScalePercent = SpeedPreset.maxSpeed(deviceTotalRamMb ?: 0).scalePercent,
+            renderDistance = 3
         ).sanitized()
     }
 

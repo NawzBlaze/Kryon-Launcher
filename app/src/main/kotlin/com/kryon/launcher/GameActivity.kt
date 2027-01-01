@@ -169,11 +169,11 @@ data class PendingLaunchConfig(
      */
     val drsFloorPercent: Int? = null,
     /**
-     * The cadence `options.txt` was paced to for this session (30..260, 0 when
-     * unknown). Voted to SurfaceFlinger via `Surface.setFrameRate` so the
-     * compositor knows which vsync boundaries to expect; without a vote it
-     * guesses from present timestamps, mis-detects the layer's rate, and buffers
-     * frames ahead of vsync ("buffer stuffing") — visible as judder at any FPS.
+     * The render target `options.txt` was paced to for this session (30..260,
+     * 0 when unknown). GameActivity clamps the SurfaceFlinger vote to the
+     * physical panel rate, while honoring an explicit lower target. This keeps
+     * the compositor's vsync boundaries aligned without locking render-ahead
+     * headroom to the panel.
      */
     val targetFpsCap: Int = 0,
     /**
@@ -210,6 +210,11 @@ class GameActivity : ComponentActivity() {
     private var hostBridgeLoaded = false
     /** Native engine directory actually used this session; falls back when the config value is blank. */
     private var resolvedEngineDir: String = ""
+    /** SDL facts are token-free and survive a native process death through the checkpoint. */
+    @Volatile
+    private var sdlLibraryPath: String? = null
+    @Volatile
+    private var sdlMainReadyStatus: String = "not attempted"
     /** Console drawer keeps the newest lines only; see `appendLog`. */
     private val CONSOLE_LOG_MAX_LINES = 200
     /** Quiet period after the last slider step before the layout file is written. */
@@ -374,28 +379,20 @@ class GameActivity : ComponentActivity() {
     private fun reportFrameToScheduler(frameTimeMs: Double) {
         if (Build.VERSION.SDK_INT < 31) return
         runCatching {
-            // The session target is the cadence the game is actually paced to:
-            // the panel rate, lowered by an explicit per-profile cap when the
-            // player picked one. A hard-coded 60 Hz target made the scheduler
-            // treat a healthy 8.3 ms (120 Hz) frame as "half the budget used"
-            // and relax clocks under exactly the load the hint exists for.
-            // The paced cap already is the panel rate for PEAK/DISPLAY_SYNC
-            // (pacingFor resolves it) and the explicit lower value otherwise;
-            // only UNCAPPED/unknown needs the panel itself, probed once here
-            // rather than on every 500 ms sample.
+            // The scheduler needs the physical presentation budget, not a render-ahead
+            // ceiling. Peak may request 120 FPS on a 60 Hz panel; using 120 here would
+            // make the scheduler believe an 8.3 ms frame is healthy and relax clocks.
+            // Explicit lower caps still win, while UNCAPPED/unknown uses the panel.
             val cap = pacedFpsCap
-            val targetHz = if (cap in 30..259) {
-                cap
+            val cachedPanel = perfHintPanelHz
+            val panelHz = if (cachedPanel in 30..240) {
+                cachedPanel
             } else {
-                val cachedPanel = perfHintPanelHz
-                if (cachedPanel in 30..240) {
-                    cachedPanel
-                } else {
-                    val probed = fastestDisplayMode()?.refreshRate?.toInt()?.coerceIn(30, 240) ?: 60
-                    perfHintPanelHz = probed
-                    probed
-                }
+                val probed = fastestDisplayMode()?.refreshRate?.toInt()?.coerceIn(30, 240) ?: 60
+                perfHintPanelHz = probed
+                probed
             }
+            val targetHz = if (cap in 30..259) minOf(cap, panelHz) else panelHz
             val targetNanos = (1_000_000_000.0 / targetHz).toLong()
             val existing = perfHintSession
             val session = if (existing != null) {
@@ -516,8 +513,8 @@ class GameActivity : ComponentActivity() {
     /**
      * Persists what this session actually sustained.
      *
-     * The cap no longer depends on this number (the panel rate is the cap, see
-     * FrameStability.recommendCap), but the measurement is what the launcher shows the
+     * The selected cap no longer depends on this number, but the measurement is what
+     * the launcher shows the
      * player and what the opt-in performance report sends — so it is still written, now
      * with the average, the worst second and the sample count alongside it.
      *
@@ -551,19 +548,16 @@ class GameActivity : ComponentActivity() {
      * The same request on the game's own surface. Android 15 and later can cap apps
      * in the game category at 60 FPS unless their surface states a frame rate.
      *
-     * Tell SurfaceFlinger the cadence this surface will actually produce.
-     *
-     * The panel's fastest rate is only the right answer when the game can hold it.
-     * A surface that is paced to 30 fps but votes 90 Hz is asking the compositor to
-     * expect three frames per present — the layer's rate never resolves, frames get
-     * buffered ahead of vsync, and the result is judder at *any* frame rate. Voting
-     * the paced cap lets the compositor latch whole vsync intervals instead.
+     * Tell SurfaceFlinger the physical presentation cadence. Peak may render above
+     * the panel, but the surface can never present above it; an explicit lower cap
+     * still votes that lower rate. This keeps the compositor's vsync boundaries
+     * aligned without turning render-ahead headroom into a presentation lock.
      */
     private fun voteHighestFrameRate(surface: android.view.Surface, pacedCap: Int) {
         if (Build.VERSION.SDK_INT < 30 || !surface.isValid) return
         val panelRate = fastestDisplayMode()?.refreshRate ?: return
-        // No pace known (an old pending config) → vote the panel rate, which is what
-        // the previous behaviour did and is right whenever the cap is the panel.
+        // No pace known (an old pending config) → vote the panel rate. For Peak or
+        // Uncapped, coerceAtMost keeps the vote at the physical panel rate.
         val rate = if (pacedCap in 24..260) {
             pacedCap.toFloat().coerceAtMost(panelRate)
         } else {
@@ -950,6 +944,11 @@ class GameActivity : ComponentActivity() {
             var keyboardBarOffsetY by remember(hudDensity) {
                 mutableStateOf(with(hudDensity) { 56.dp.toPx() })
             }
+            // The menu keyboard has its own bottom-anchored position: X is centre travel
+            // and Y is upward travel from the bottom edge. Keeping it separate prevents
+            // the chat bar's initial 56 dp top offset from moving the keyboard to the top.
+            var builtInKeyboardOffsetX by remember { mutableStateOf(0f) }
+            var builtInKeyboardOffsetY by remember { mutableStateOf(0f) }
             // Size of the HUD layer the draggable panels float in — the chat bar and the
             // built-in keyboard clamp their drags to it (audit I-36).
             var hudLayerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -1668,8 +1667,8 @@ class GameActivity : ComponentActivity() {
                 // loop, but DRS is off by design since 1.0.11 (each resize re-derived
                 // the GUI scale), so that loop never runs and the launcher was pacing
                 // every launch from a guess. What the device actually sustained no longer
-                // rewrites the cap (it is the panel rate), but it is the only honest source
-                // for the FPS history the player sees and for the opt-in performance report.
+                // rewrites the selected cap, but it is the only honest source for the
+                // FPS history the player sees and for the opt-in performance report.
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     val samples = mutableListOf<Int>()
@@ -1726,17 +1725,18 @@ class GameActivity : ComponentActivity() {
                     // unit (black screen, FPS chip still counting). 2.5 s is
                     // still fast enough to react in about a second, slow
                     // enough that a step's own resize hitch never cascades.
-                    // Thresholds track the panel's own frame budget: with
-                    // maxFps paced to the refresh rate, a 60 Hz panel floors
-                    // at 16.7 ms/frame, so fixed 13 ms "fast" thresholds
-                    // never fired and DRS never gave resolution back. A
-                    // 120 Hz panel gets proportionally tighter bands.
+                    // Thresholds track the physical panel's frame budget. A
+                    // 60 Hz panel floors at 16.7 ms/frame even when Peak renders
+                    // ahead, so fixed 13 ms "fast" thresholds never fired and
+                    // DRS never gave resolution back. A 120 Hz panel gets
+                    // proportionally tighter bands.
                     val panelHz = fastestDisplayMode()?.refreshRate
                         ?.coerceIn(30f, 240f)?.toInt() ?: 60
                     // An explicit lower frame cap is the cadence DRS must defend:
                     // a 45 FPS battery profile on a 120 Hz panel would otherwise
                     // chase an unreachable 8.3 ms budget and pin the surface at
-                    // the floor for no reason. Uncapped (260) keeps the panel.
+                    // the floor for no reason. Peak/uncapped ceilings above the
+                    // panel still use the physical panel budget here.
                     val targetHz = config.targetFpsCap
                         .takeIf { it in 30..259 }
                         ?.let { minOf(it, panelHz) }
@@ -2096,7 +2096,10 @@ class GameActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .bedrockGameTouchInput(
-                            editMode = editMode,
+                            // While the floating keyboard owns the screen, its drag and
+                            // text-field taps must not also become Minecraft camera/menu
+                            // input underneath the panel.
+                            editMode = editMode || showChatIme,
                             hostBridgeLoaded = hostBridgeLoaded,
                             lookSensitivity = layoutConfig.lookSensitivity,
                             invertY = layoutConfig.invertY,
@@ -2235,11 +2238,19 @@ class GameActivity : ComponentActivity() {
                             isGrabbed = isGrabbed,
                             hostBridgeLoaded = hostBridgeLoaded,
                             onDraftChange = { chatDraft = it },
-                            onDragOffset = { dx, dy ->
-                                keyboardBarOffsetX += dx
-                                keyboardBarOffsetY += dy
+                            onDragOffset = { x, y ->
+                                // GameKeyboardBar owns clamping and emits an absolute
+                                // position; adding deltas here would fight that clamp.
+                                keyboardBarOffsetX = x
+                                keyboardBarOffsetY = y
                             },
                             bounds = hudLayerSize,
+                            builtInOffsetX = builtInKeyboardOffsetX,
+                            builtInOffsetY = builtInKeyboardOffsetY,
+                            onBuiltInDragOffset = { x, y ->
+                                builtInKeyboardOffsetX = x
+                                builtInKeyboardOffsetY = y
+                            },
                             onResizeKeyboard = { newScale ->
                                 // Persisted by the debounced effect above, not per step.
                                 layoutConfig = layoutConfig.copy(keyboardScale = newScale)
@@ -2853,6 +2864,8 @@ class GameActivity : ComponentActivity() {
     ) {
         val activeAbi = AbiUtils.activeProcessAbi()
         launchStage = "JVM boot started"
+        sdlLibraryPath = null
+        sdlMainReadyStatus = "not attempted"
         saveLaunchCheckpoint(config, launchStage)
         timelineMark(LaunchPhase.JVM_STARTING)
         bootMark("JVM boot begin: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
@@ -2983,10 +2996,27 @@ class GameActivity : ComponentActivity() {
                 ?.substringAfter('=')
                 ?.takeIf { it.isNotBlank() }
                 ?: config.nativeEngineDir.takeIf { it.isNotBlank() }?.let { "$it/libSDL3.so" }
-            if (sdlLibraryPath != null && NativeBridge.sdlSetMainReady(sdlLibraryPath)) {
+            this.sdlLibraryPath = sdlLibraryPath
+            sdlMainReadyStatus = if (sdlLibraryPath == null) {
+                "not attempted (no SDL3 path)"
+            } else {
+                "in progress"
+            }
+            // Persist the attempt before entering native code: a SIGSEGV can kill
+            // this process before either this call or writeCrashReport returns.
+            saveLaunchCheckpoint(config, launchStage)
+            val sdlReady = sdlLibraryPath != null && NativeBridge.sdlSetMainReady(sdlLibraryPath)
+            sdlMainReadyStatus = when {
+                sdlLibraryPath == null -> "not attempted (no SDL3 path)"
+                sdlReady -> "returned true"
+                else -> "returned false"
+            }
+            // Persist the result before entering the JVM as well.
+            saveLaunchCheckpoint(config, launchStage)
+            if (sdlReady) {
                 log("Phase 5/5: SDL3 marked ready for $sdlLibraryPath")
             } else {
-                log("Phase 5/5: no SDL3 library to mark ready (GLFW path or older version).")
+                log("Phase 5/5: SDL3 hand-off returned false for ${sdlLibraryPath ?: "(no path)"}")
             }
 
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
@@ -3163,6 +3193,9 @@ class GameActivity : ComponentActivity() {
                 appendLine("ABI: ${AbiUtils.activeProcessAbi()}")
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("WorkingDir: ${config.workingDir}")
+                appendLine("NativeEngineDir: ${resolvedEngineDir.ifBlank { config.nativeEngineDir }}")
+                appendLine("SdlLibraryPath: ${sdlLibraryPath.orEmpty()}")
+                appendLine("SdlMainReady: $sdlMainReadyStatus")
                 appendLine("Stage: ${stage.take(240)}")
             })
             if (target.exists()) target.delete()
@@ -3240,6 +3273,16 @@ class GameActivity : ComponentActivity() {
             } else {
                 Build.HARDWARE
             }
+            val hsErrText = runCatching {
+                File(config.workingDir)
+                    .listFiles { f ->
+                        f.isFile && (f.name.startsWith("hs_err_pid") ||
+                            (f.name.startsWith("hs_err") && f.name.endsWith(".log")))
+                    }
+                    ?.maxByOrNull { it.lastModified() }
+                    ?.let { runCatching { it.readText() }.getOrDefault("") }
+                    .orEmpty()
+            }.getOrDefault("")
             val content = buildString {
                 appendLine("=== $header ===")
                 appendLine("TimestampMs: $stamp")
@@ -3257,6 +3300,42 @@ class GameActivity : ComponentActivity() {
                         "SoC: $socModel (${Build.HARDWARE})"
                 )
                 appendLine("Launch stage: $launchStage")
+                val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
+                        config.minecraftVersion,
+                        config.javaMajor,
+                        header + "\n" + body + "\n" + hsErrText
+                    )
+                ) {
+                    com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
+                        libraryPath = sdlLibraryPath,
+                        launchArgs = config.launchArgs,
+                        nativeEngineDir = resolvedEngineDir.ifBlank { config.nativeEngineDir },
+                        rendererId = config.rendererId,
+                        mainReadyStatus = sdlMainReadyStatus,
+                        pageSize = runCatching {
+                            android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                        }.getOrNull()
+                    )
+                } else {
+                    ""
+                }
+                if (sdlReport.isNotBlank()) {
+                    appendLine()
+                    appendLine(sdlReport)
+                } else {
+                    val engineReport = com.kryon.launcher.core.runtime.NativeCrashDiagnostics.nativeEngineLibraryReport(
+                        reportText = header + "\n" + body + "\n" + hsErrText,
+                        nativeEngineDir = resolvedEngineDir.ifBlank { config.nativeEngineDir },
+                        rendererId = config.rendererId,
+                        pageSize = runCatching {
+                            android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                        }.getOrNull()
+                    )
+                    if (engineReport.isNotBlank()) {
+                        appendLine()
+                        appendLine(engineReport)
+                    }
+                }
                 // Heap + live RAM at crash time: "-Xmx too large for this device's free
                 // memory" and OOM-at-boot become visible directly in the report instead of
                 // requiring a logcat session.
@@ -3311,25 +3390,15 @@ class GameActivity : ComponentActivity() {
                         }
                     }
                 }
-                // The JVM writes hs_err_pid*.log into the working dir on fatal errors;
+                // The JVM writes hs_err_pid*.log or hs_err.log into the working dir on fatal errors;
                 // surface its tail (redacted below) so the report is self-contained.
-                runCatching {
-                    val hsErrTail = File(config.workingDir)
-                        .listFiles { f -> f.isFile && f.name.startsWith("hs_err_pid") }
-                        ?.maxByOrNull { it.lastModified() }
-                        ?.let { f ->
-                            // Excerpt, not tail: the diagnostic sections (fault,
-                            // command line, native frames) sit near the HEAD of
-                            // hs_err; the tail is meminfo. See fatalLogExcerpt.
-                            CrashCauseClassifier.fatalLogExcerpt(
-                                runCatching { f.readText() }.getOrDefault("")
-                            )
-                        }
-                    if (!hsErrTail.isNullOrBlank()) {
-                        appendLine()
-                        appendLine("=== JVM fatal-error log (excerpt: fault + frames, newest hs_err_pid*) ===")
-                        appendLine(hsErrTail)
-                    }
+                // Excerpt, not tail: the diagnostic sections (fault, command line,
+                // native frames) sit near the HEAD of hs_err; the tail is meminfo.
+                val hsErrExcerpt = CrashCauseClassifier.fatalLogExcerpt(hsErrText)
+                if (hsErrExcerpt.isNotBlank()) {
+                    appendLine()
+                    appendLine("=== JVM fatal-error log (excerpt: fault + frames, newest hs_err*) ===")
+                    appendLine(hsErrExcerpt)
                 }
                 // Minecraft's own crash report has the exception; the exit dump
                 // above has only the stage. Attach the head of the newest one

@@ -3,12 +3,12 @@ package com.kryon.launcher.core.performance
 /**
  * Frame-rate stability: what the frame ceiling should be, and what a session sustained.
  *
- * The ceiling is **the panel's own rate** ([recommendCap]). It is never lowered from a
- * measurement: a cap below the panel presents fewer frames than the screen can show, and a
- * cap above what the device holds turns every frame into a missed deadline. What a session
- * measured ([sustainedFps], `session_perf.txt`, the opt-in report) describes the device; it
- * does not rewrite the ceiling. A phone that cannot hold its panel rate shows that as frame
- * time, which dynamic resolution and the thermal governor trade pixels to fix.
+ * Match display uses **the panel's own rate** ([recommendCap]). Peak and Uncapped can
+ * render above it for headroom, but never change what the physical panel can present.
+ * A session measurement ([sustainedFps], `session_perf.txt`, the opt-in report) describes
+ * the device; it does not rewrite the ceiling. A phone that cannot hold its panel rate
+ * shows that as frame time, which dynamic resolution and the thermal governor trade pixels
+ * to fix.
  *
  * Pure arithmetic, no Android and no IO; [SessionPerformance] is the record it reads.
  */
@@ -17,12 +17,15 @@ object FrameStability {
     /** Below this a cap is not a game, it is a slideshow. */
     const val MIN_CAP = 30
 
-    /** The engine's own ceiling (`maxFps:260` = effectively uncapped). */
+    /**
+     * Vanilla's unlimited sentinel (`maxFps:260`), retained for saved-profile compatibility.
+     * It is not a numeric 260 FPS ceiling: the game may render above it when uncapped.
+     */
     const val MAX_CAP = 260
 
     /**
      * How close to the panel rate counts as "held it" — used by the performance report's
-     * summary, not by the cap (the cap is the panel rate).
+     * summary, not by the panel-capped Match display target.
      *
      * 85 %: a device averaging 80 on a 90 Hz panel is not a device that failed — one drop in
      * ten is normal play — so the report says "close to the panel" instead of inventing a
@@ -48,7 +51,8 @@ object FrameStability {
     }
 
     /**
-     * The `maxFps` this profile should run at: **the panel's own rate.**
+     * The Match display `maxFps` target: **the panel's own rate.** Peak uses
+     * [capFor] instead, because its render-ahead target can be higher.
      *
      * A cap is a ceiling, not a prediction. Never derive it from a measurement: a cap below
      * the panel presents fewer frames than the screen can show, and a cap above what the
@@ -66,30 +70,62 @@ object FrameStability {
     }
 
     /**
+     * Convert a stored profile value into the tuner's optional numeric override.
+     *
+     * 60/120 were legacy defaults and 260 was the old no-practical-cap sentinel.
+     * None is a deliberate new hard limit: returning null lets Peak use its historical
+     * 2× panel target (or vanilla's unlimited sentinel when the panel is unknown), while an
+     * explicit lower value such as 45 remains honored. Uncapped mode ignores this
+     * value and always writes the [MAX_CAP] unlimited sentinel.
+     */
+    fun storedCapFor(userCap: Int): Int? = when (userCap) {
+        60, 120, MAX_CAP -> null
+        else -> userCap.coerceIn(MIN_CAP, MAX_CAP)
+    }
+
+    /**
      * The `maxFps` ceiling a launch gets, from the panel and the player's choice.
      *
-     * Default ([uncapped] false): the panel rate, or a lower number the player picked
-     * for a specific profile (a 45 FPS battery profile on a 120 Hz screen). A profile
-     * that carries the historical "no cap" values (60/120 were old defaults before
-     * `maxFps:260` meant uncapped) is read as "no numeric cap", not as a 60 FPS wish —
-     * that is why those two are mapped here instead of being taken literally.
+     * The default is the 1.0.7/1.0.15 **Peak** behavior: 2× the panel when
+     * `userCap` is null (120 on a 60 Hz phone), bounded by vanilla's unlimited
+     * sentinel. A numeric value is an explicit override; an explicit lower
+     * value such as 45 is still honored. Legacy 60/120 values are normalized to
+     * null here as well, so direct callers cannot accidentally restore a hard cap.
+     * `pacing = "sync"` selects the panel-capped behavior instead. Use
+     * [storedCapFor] for values loaded from existing profiles; it also turns their
+     * legacy 260 no-cap sentinel into null.
      *
-     * [uncapped] true: the engine ceiling, whatever the panel says. That is the one
-     * mode where the frame counter may exceed the refresh rate, because the player
-     * asked to see how fast the device can actually go — heat and battery are theirs
-     * to spend. It is opt-in per profile, never a default.
+     * [uncapped] true, or `pacing = "uncapped"`, always writes the unlimited sentinel.
+     * A higher render rate does not make a 60 Hz panel present more than 60 distinct
+     * frames; it gives the game headroom and keeps VSync off.
      *
      * @return a value in [MIN_CAP]..[MAX_CAP].
      */
-    fun capFor(panelHz: Int, userCap: Int, uncapped: Boolean = false): Int {
-        if (uncapped) return MAX_CAP
-        val panelCap = recommendCap(panelHz)
-        val requested = when (userCap) {
-            // Pre-uncap legacy values: 60/120 used to mean "leave it alone".
-            60, 120 -> MAX_CAP
-            else -> userCap.coerceIn(MIN_CAP, MAX_CAP)
+    fun capFor(
+        panelHz: Int,
+        userCap: Int?,
+        uncapped: Boolean = false,
+        pacing: String = "peak"
+    ): Int {
+        val mode = when (pacing.trim().lowercase()) {
+            "sync" -> "sync"
+            "uncapped" -> "uncapped"
+            else -> "peak"
         }
-        return if (requested >= MAX_CAP) panelCap else minOf(panelCap, requested)
+        if (uncapped || mode == "uncapped") return MAX_CAP
+        val normalizedOverride = when (userCap) {
+            60, 120 -> null
+            else -> userCap
+        }
+        return PotatoMinecraftOptionsTuner.maxFpsFor(
+            if (mode == "sync") {
+                PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC
+            } else {
+                PotatoMinecraftOptionsTuner.FramePacing.PEAK
+            },
+            panelHz.takeIf { it >= MIN_CAP },
+            normalizedOverride
+        )
     }
 
     /**
@@ -108,18 +144,18 @@ object FrameStability {
     /**
      * Whether the launcher should pace to the panel at all.
      *
-     * "PEAK" (cap at the panel rate, vsync off) is kept on every device —
-     * including ones that cannot hold the panel, where vsync-on quantized
-     * their frames to whole vsync intervals (see the body). The player's
-     * explicit DISPLAY_SYNC choice is returned untouched.
+     * "PEAK" (render ahead, vsync off) is kept on every device — including
+     * ones that cannot hold the panel, where vsync-on quantized their frames
+     * to whole vsync intervals (see the body). The player's explicit
+     * DISPLAY_SYNC choice is returned untouched.
      */
     fun effectivePacing(requested: String, panelHz: Int, sustainedFps: Int, weakDevice: Boolean): String {
-        // PEAK (vsync off, cap = panel rate) is kept even — especially — on
+        // PEAK (render ahead, vsync off) is kept even — especially — on
         // devices that cannot hold the panel. Collapsing them to DISPLAY_SYNC
         // turned enableVsync on, and a swap that misses its vsync waits a
         // whole extra interval: a phone rendering in 20 ms/frame presents at
-        // 30 FPS instead of ~50. Vsync-off + maxFps at the panel rate lets
-        // SurfaceFlinger latch the newest finished frame, which is strictly
+        // 30 FPS instead of ~50. Vsync-off render-ahead lets SurfaceFlinger
+        // latch the newest finished frame, which is strictly
         // more frames and less latency on weak hardware. DISPLAY_SYNC remains
         // available as the player's explicit cool/tear-free choice.
         return requested

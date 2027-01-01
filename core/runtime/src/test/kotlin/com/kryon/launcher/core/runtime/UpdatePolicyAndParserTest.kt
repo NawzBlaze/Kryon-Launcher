@@ -1,5 +1,6 @@
 package com.kryon.launcher.core.runtime
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -44,7 +45,8 @@ class UpdatePolicyAndParserTest {
     // ---- check throttle -----------------------------------------------------
 
     @Test
-    fun `checks are throttled to one a day after a success`() {
+    fun `checks are throttled to fifteen minutes after a success`() {
+        assertEquals(15L * 60L * 1000L, UpdatePolicy.CHECK_INTERVAL_MS)
         val now = 10L * UpdatePolicy.CHECK_INTERVAL_MS
         assertTrue(UpdatePolicy.shouldCheck(now, lastCheckMs = 0L))
         assertFalse(UpdatePolicy.shouldCheck(now, lastCheckMs = now - 1))
@@ -90,14 +92,24 @@ class UpdatePolicyAndParserTest {
         assertEquals(
             UpdatePolicy.PromptDecision.HIDE_SNOOZED,
             UpdatePolicy.decide(
-                "1.3.18", update(), snoozedUntilMs = now + 1, skippedTag = null, now
+                "1.3.18",
+                update(),
+                snoozedUntilMs = now + 1,
+                skippedTag = null,
+                nowMs = now,
+                snoozedTag = "v1.3.19"
             )
         )
         // Snooze expired exactly now: show again.
         assertEquals(
             UpdatePolicy.PromptDecision.SHOW,
             UpdatePolicy.decide(
-                "1.3.18", update(), snoozedUntilMs = now, skippedTag = null, now
+                "1.3.18",
+                update(),
+                snoozedUntilMs = now,
+                skippedTag = null,
+                nowMs = now,
+                snoozedTag = "v1.3.19"
             )
         )
         // Skipping an old version must not silence a newer one.
@@ -114,17 +126,135 @@ class UpdatePolicyAndParserTest {
     }
 
     @Test
-    fun `snooze lasts seven days`() {
+    fun `snooze lasts seven days independently of the fast check interval`() {
         val now = 123_456L
         assertEquals(now + UpdatePolicy.SNOOZE_MS, UpdatePolicy.snoozeUntil(now))
-        assertEquals(7L * UpdatePolicy.CHECK_INTERVAL_MS, UpdatePolicy.SNOOZE_MS)
+        assertEquals(7L * UpdatePolicy.DAY_MS, UpdatePolicy.SNOOZE_MS)
+    }
+
+    @Test
+    fun `a newer fix release is not hidden by an older releases snooze`() {
+        val now = 5_000_000L
+        val oldRelease = update(versionName = "1.3.26")
+        val fixedRelease = update(versionName = "1.3.27")
+        assertEquals(
+            UpdatePolicy.PromptDecision.HIDE_SNOOZED,
+            UpdatePolicy.decide(
+                "1.3.25",
+                oldRelease,
+                snoozedUntilMs = now + 1,
+                skippedTag = null,
+                nowMs = now,
+                snoozedTag = oldRelease.tag
+            )
+        )
+        assertEquals(
+            UpdatePolicy.PromptDecision.SHOW,
+            UpdatePolicy.decide(
+                "1.3.25",
+                fixedRelease,
+                snoozedUntilMs = now + 1,
+                skippedTag = oldRelease.tag,
+                nowMs = now,
+                snoozedTag = oldRelease.tag
+            )
+        )
+        // Installs from the old global-snooze implementation must not mute a
+        // different fix release after upgrading to this policy.
+        assertEquals(
+            UpdatePolicy.PromptDecision.SHOW,
+            UpdatePolicy.decide(
+                "1.3.25",
+                fixedRelease,
+                snoozedUntilMs = now + 1,
+                skippedTag = null,
+                nowMs = now,
+                snoozedTag = null
+            )
+        )
+    }
+
+    @Test
+    fun `a short cooldown limits prompts for rapid hotfix releases`() {
+        val now = 10L * UpdatePolicy.DAY_MS
+        val oldRelease = update(versionName = "1.3.26")
+        val fixedRelease = update(versionName = "1.3.27")
+
+        assertEquals(
+            UpdatePolicy.PromptDecision.HIDE_RECENTLY_SHOWN,
+            UpdatePolicy.decide(
+                "1.3.25",
+                fixedRelease,
+                snoozedUntilMs = 0,
+                skippedTag = null,
+                nowMs = now,
+                lastPromptAtMs = now - 1_000L
+            )
+        )
+        // The old tag's prompt does not permanently mute a different fix.
+        assertEquals(
+            UpdatePolicy.PromptDecision.SHOW,
+            UpdatePolicy.decide(
+                "1.3.25",
+                fixedRelease,
+                snoozedUntilMs = 0,
+                skippedTag = oldRelease.tag,
+                nowMs = now,
+                lastPromptAtMs = now - UpdatePolicy.PROMPT_COOLDOWN_MS
+            )
+        )
+        // A clock adjustment backwards must not mute updates forever.
+        assertEquals(
+            UpdatePolicy.PromptDecision.SHOW,
+            UpdatePolicy.decide(
+                "1.3.25",
+                fixedRelease,
+                snoozedUntilMs = 0,
+                skippedTag = null,
+                nowMs = now,
+                lastPromptAtMs = now + 1_000L
+            )
+        )
+    }
+
+    @Test
+    fun `failed checks back off without becoming permanent`() {
+        val now = 10L * UpdatePolicy.DAY_MS
+        assertFalse(
+            UpdatePolicy.shouldCheck(
+                now,
+                lastCheckMs = 0L,
+                lastAttemptMs = now - 1_000L,
+                consecutiveFailures = 1
+            )
+        )
+        assertTrue(
+            UpdatePolicy.shouldCheck(
+                now,
+                lastCheckMs = 0L,
+                lastAttemptMs = now - UpdatePolicy.FAILURE_RETRY_BASE_MS,
+                consecutiveFailures = 1
+            )
+        )
+        assertFalse(
+            UpdatePolicy.shouldCheck(
+                now,
+                lastCheckMs = 0L,
+                lastAttemptMs = now - UpdatePolicy.FAILURE_RETRY_BASE_MS,
+                consecutiveFailures = 2
+            )
+        )
+        assertEquals(
+            UpdatePolicy.FAILURE_RETRY_MAX_MS,
+            UpdatePolicy.retryDelayMs(consecutiveFailures = 100)
+        )
     }
 
     // ---- downloaded APK cleanup --------------------------------------------
 
     @Test
     fun `downloaded apks are deleted once installed or once a week old`() {
-        val day = UpdatePolicy.CHECK_INTERVAL_MS
+        val day = UpdatePolicy.DAY_MS
         // Already running that version (or newer): the file did its job.
         assertTrue(
             UpdatePolicy.shouldDeleteDownloadedApk("1.3.19", "1.3.19", downloadedAgeMs = 0)
@@ -145,6 +275,13 @@ class UpdatePolicyAndParserTest {
         // Foreign files in our cache: gone after a day.
         assertTrue(UpdatePolicy.shouldDeleteDownloadedApk(null, "1.3.18", downloadedAgeMs = day))
         assertFalse(UpdatePolicy.shouldDeleteDownloadedApk(null, "1.3.18", downloadedAgeMs = 0))
+    }
+
+    @Test
+    fun `the last available update survives the local cache round trip`() {
+        val original = update(versionName = "1.3.27").copy(notes = "crash fix")
+        val encoded = Json.encodeToString(AvailableUpdate.serializer(), original)
+        assertEquals(original, Json.decodeFromString(AvailableUpdate.serializer(), encoded))
     }
 
     // ---- GitHub payload parsing --------------------------------------------

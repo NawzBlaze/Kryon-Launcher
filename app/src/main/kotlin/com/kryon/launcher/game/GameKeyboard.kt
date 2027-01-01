@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.lwjgl.glfw.CallbackBridge
@@ -152,6 +153,88 @@ private object GlfwKeyboardDispatcher {
 }
 
 /**
+ * Drag a floating keyboard panel without letting a gesture capture a stale offset.
+ *
+ * The floating bar uses top-left coordinates; the built-in keyboard can instead use
+ * bottom-anchored, upward-travel coordinates. The gesture remembers its start position
+ * and total travel, then writes an absolute, clamped position. This matters because a
+ * pointerInput coroutine is not restarted on every recomposition: reading the live offset
+ * directly would clamp each event against a stale origin and make the panel jump.
+ */
+@Composable
+private fun Modifier.panelDrag(
+    offsetX: Float,
+    offsetY: Float,
+    panelSize: IntSize,
+    bounds: IntSize,
+    bottomAnchored: Boolean = false,
+    onDragTo: (Float, Float) -> Unit
+): Modifier {
+    val currentOffsetX = rememberUpdatedState(offsetX)
+    val currentOffsetY = rememberUpdatedState(offsetY)
+    val currentPanelSize = rememberUpdatedState(panelSize)
+    val currentBounds = rememberUpdatedState(bounds)
+    val currentOnDragTo = rememberUpdatedState(onDragTo)
+
+    return pointerInput(bottomAnchored) {
+        var startX = 0f
+        var startY = 0f
+        var travelledX = 0f
+        var travelledY = 0f
+        detectDragGestures(
+            onDragStart = {
+                startX = currentOffsetX.value
+                startY = currentOffsetY.value
+                travelledX = 0f
+                travelledY = 0f
+            },
+            onDrag = { change, dragAmount ->
+                change.consume()
+                travelledX += dragAmount.x
+                travelledY += dragAmount.y
+                val panel = currentPanelSize.value
+                val available = currentBounds.value
+                if (panel.width <= 0 || panel.height <= 0 ||
+                    available.width <= 0 || available.height <= 0
+                ) {
+                    // The first layout pass has not measured the panel yet. Do not send
+                    // an unclamped delta: the next measured drag will position it safely.
+                    return@detectDragGestures
+                }
+                val nextX: Float
+                val nextY: Float
+                if (bottomAnchored) {
+                    // BottomCenter's positive Y offset points down, so store upward
+                    // travel as a non-negative value and negate it at layout time.
+                    nextX = clampBottomPanelX(
+                        startX + travelledX,
+                        panel.width.toFloat(),
+                        available.width.toFloat()
+                    )
+                    nextY = clampBottomPanelY(
+                        startY - travelledY,
+                        panel.height.toFloat(),
+                        available.height.toFloat()
+                    )
+                } else {
+                    nextX = clampPanelPosition(
+                        startX + travelledX,
+                        panel.width.toFloat(),
+                        available.width.toFloat()
+                    )
+                    nextY = clampPanelPosition(
+                        startY + travelledY,
+                        panel.height.toFloat(),
+                        available.height.toFloat()
+                    )
+                }
+                currentOnDragTo.value(nextX, nextY)
+            }
+        )
+    }
+}
+
+/**
  * Dual-mode keyboard architecture for Minecraft Java on Android:
  * - In menus (`!isGrabbed && !useSystemIme`): responsive built-in soft keyboard with 3-state Shift,
  *   symbol layer, haptic feedback, and hold-to-repeat Backspace / Arrow keys.
@@ -167,35 +250,44 @@ fun BoxScope.GameKeyboardBar(
     isGrabbed: Boolean,
     hostBridgeLoaded: Boolean,
     onDraftChange: (String) -> Unit,
+    /** Absolute top-left position, clamped to [bounds] by the keyboard panel. */
     onDragOffset: (Float, Float) -> Unit,
     onResizeKeyboard: (Float) -> Unit = {},
     onClose: () -> Unit,
-    // Size of the HUD layer this bar floats in. Zero means "not measured yet", in which
-    // case dragging stays enabled but unclamped for that frame.
-    bounds: IntSize = IntSize.Zero
+    // Size of the HUD layer this bar floats in. Zero means "not measured yet"; dragging
+    // waits for the next measured layout rather than moving the panel without bounds.
+    bounds: IntSize = IntSize.Zero,
+    // The built-in keyboard keeps a bottom-anchored coordinate system. Its Y value is
+    // upward travel from the bottom edge, so it does not inherit the chat bar's top-left
+    // origin (and cannot jump to the top when the mode changes).
+    builtInOffsetX: Float,
+    builtInOffsetY: Float,
+    onBuiltInDragOffset: (Float, Float) -> Unit
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
-    // I-36: remember how big the bar is so a drag can be stopped at the edge.
+    // Remember the measured panel so a drag cannot move it outside the HUD layer.
     var barSize by remember { mutableStateOf(IntSize.Zero) }
-    val clampedDrag: (Float, Float) -> Unit = { dx, dy ->
-        if (bounds == IntSize.Zero || barSize == IntSize.Zero) {
-            onDragOffset(dx, dy)
-        } else {
-            val maxX = (bounds.width - barSize.width).toFloat()
-            val maxY = (bounds.height - barSize.height).toFloat()
-            onDragOffset(
-                clampHudDelta(dx, offsetX, 0f, maxX),
-                clampHudDelta(dy, offsetY, 0f, maxY)
-            )
-        }
-    }
     val keyboardController = LocalSoftwareKeyboardController.current
     var showExtraKeys by remember { mutableStateOf(false) }
     var useSystemIme by remember(isGrabbed) { mutableStateOf(isGrabbed) }
     var shiftState by remember { mutableStateOf(KeyboardShiftState.OFF) }
     var layer by remember { mutableStateOf(KeyboardLayer.ALPHA) }
+
+    // A saved offset can outlive a rotation or a different keyboard mode. Pull the
+    // panel back into the measured HUD layer instead of leaving it off screen.
+    LaunchedEffect(bounds, barSize, offsetX, offsetY) {
+        if (!isGrabbed && !useSystemIme) return@LaunchedEffect
+        if (bounds.width <= 0 || bounds.height <= 0 ||
+            barSize.width <= 0 || barSize.height <= 0
+        ) return@LaunchedEffect
+        val clampedX = clampPanelPosition(offsetX, barSize.width.toFloat(), bounds.width.toFloat())
+        val clampedY = clampPanelPosition(offsetY, barSize.height.toFloat(), bounds.height.toFloat())
+        if (clampedX != offsetX || clampedY != offsetY) {
+            onDragOffset(clampedX, clampedY)
+        }
+    }
 
     LaunchedEffect(useSystemIme) {
         if (useSystemIme) {
@@ -224,8 +316,8 @@ fun BoxScope.GameKeyboardBar(
 
     if (!isGrabbed && !useSystemIme) {
         ProBuiltInSoftKeyboard(
-            offsetX = offsetX,
-            offsetY = offsetY,
+            offsetX = builtInOffsetX,
+            offsetY = builtInOffsetY,
             keyboardScale = keyboardScale.coerceIn(0.70f, 1.35f),
             shiftState = shiftState,
             layer = layer,
@@ -266,7 +358,7 @@ fun BoxScope.GameKeyboardBar(
                 )
             },
             onSwitchToSystemIme = { useSystemIme = true },
-            onDragOffset = onDragOffset,
+            onDragOffset = onBuiltInDragOffset,
             onClose = onClose,
             bounds = bounds
         )
@@ -279,6 +371,7 @@ fun BoxScope.GameKeyboardBar(
         modifier = Modifier
             .align(Alignment.TopStart)
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+            .zIndex(40f)
             .onSizeChanged { barSize = it }
             .padding(top = 8.dp, start = 10.dp)
             .fillMaxWidth(0.54f)
@@ -302,11 +395,13 @@ fun BoxScope.GameKeyboardBar(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .size(48.dp)
-                        .pointerInput(bounds) {
-                            detectDragGestures { _, dragAmount ->
-                                clampedDrag(dragAmount.x, dragAmount.y)
-                            }
-                        }
+                        .panelDrag(
+                            offsetX = offsetX,
+                            offsetY = offsetY,
+                            panelSize = barSize,
+                            bounds = bounds,
+                            onDragTo = onDragOffset
+                        )
                         .wrapContentHeight(Alignment.CenterVertically)
                 )
 
@@ -455,30 +550,37 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
     bounds: IntSize = IntSize.Zero
 ) {
     val upper = shiftState != KeyboardShiftState.OFF
-    // I-36: the panel is anchored to the bottom edge, so it may travel up but never down,
-    // and sideways only as far as it still overlaps the layer.
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
-    val clampedDrag: (Float, Float) -> Unit = { dx, dy ->
-        if (bounds == IntSize.Zero || panelSize == IntSize.Zero) {
-            onDragOffset(dx, dy)
-        } else {
-            val slackX = ((bounds.width - panelSize.width) / 2f).coerceAtLeast(0f)
-            val upLimit = -(bounds.height - panelSize.height).toFloat()
-            onDragOffset(
-                clampHudDelta(dx, offsetX, -slackX, slackX),
-                clampHudDelta(dy, offsetY, upLimit, 0f)
-            )
-        }
-    }
     val widthFraction = (0.76f * keyboardScale).coerceIn(0.56f, 0.96f)
     val keyHeight = (33f * keyboardScale).coerceIn(25f, 44f)
+    LaunchedEffect(bounds, panelSize, offsetX, offsetY) {
+        if (bounds.width <= 0 || bounds.height <= 0 ||
+            panelSize.width <= 0 || panelSize.height <= 0
+        ) return@LaunchedEffect
+        val clampedX = clampBottomPanelX(
+            offsetX,
+            panelSize.width.toFloat(),
+            bounds.width.toFloat()
+        )
+        val clampedY = clampBottomPanelY(
+            offsetY,
+            panelSize.height.toFloat(),
+            bounds.height.toFloat()
+        )
+        if (clampedX != offsetX || clampedY != offsetY) {
+            onDragOffset(clampedX, clampedY)
+        }
+    }
     CompositionLocalProvider(LocalKeyboardKeyHeightDp provides keyHeight) {
         Surface(
             color = HudPalette.InkEC,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier
+                // Keep the menu keyboard anchored to the bottom. Its saved Y is upward
+                // travel, not the chat bar's top-left Y coordinate.
                 .align(Alignment.BottomCenter)
-                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .offset { IntOffset(offsetX.roundToInt(), -offsetY.roundToInt()) }
+                .zIndex(40f)
                 .onSizeChanged { panelSize = it }
                 .padding(bottom = 8.dp)
                 .fillMaxWidth(widthFraction)
@@ -492,22 +594,31 @@ private fun BoxScope.ProBuiltInSoftKeyboard(
                 // Header: drag handle + quick actions. Keyboard size is a
                 // line control on its own row, not +/- pills.
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(bounds) {
-                            detectDragGestures { _, dragAmount ->
-                                clampedDrag(dragAmount.x, dragAmount.y)
-                            }
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "\u283F",
-                        color = HudPalette.Slate400,
-                        fontSize = 16.sp,
-                        modifier = Modifier.padding(horizontal = 2.dp)
-                    )
+                    // Only the grip drags. A detector on the whole header used to compete
+                    // with Clear/Paste/System/Done and could turn a tap into a panel move.
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .panelDrag(
+                                offsetX = offsetX,
+                                offsetY = offsetY,
+                                panelSize = panelSize,
+                                bounds = bounds,
+                                bottomAnchored = true,
+                                onDragTo = onDragOffset
+                            )
+                    ) {
+                        Text(
+                            text = "\u283F",
+                            color = HudPalette.Slate400,
+                            fontSize = 16.sp
+                        )
+                    }
                     Text(
                         text = "Keyboard",
                         color = HudPalette.TextPrimary,

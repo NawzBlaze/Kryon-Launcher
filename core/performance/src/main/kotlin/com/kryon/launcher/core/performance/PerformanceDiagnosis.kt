@@ -71,7 +71,7 @@ object PerformanceDiagnosis {
                 title = "Your options.txt caps the game at ${facts.maxFpsWritten} FPS",
                 detail = "The screen can show $panel, but the profile's maxFps is written lower. " +
                     "Minecraft obeys that number exactly, so this alone explains the ceiling you see.",
-                action = "Open Settings → Frame cap and pick Peak FPS (or Uncapped) once; " +
+                action = "Open Settings → Frame rate and pick Peak FPS (or Uncapped) once; " +
                     "the launcher rewrites maxFps on the next launch."
             )
         }
@@ -221,8 +221,8 @@ object PerformanceDiagnosis {
                 severity = Severity.INFO,
                 title = "This screen shows at most $panel FPS",
                 detail = "The panel's own refresh rate is $panel Hz, so $panel is the most distinct " +
-                    "frames it can present. Rendering above that is measurable (Uncapped) but not " +
-                    "visible: 80–120 FPS needs a 80–120 Hz panel as well as a GPU that can fill it.",
+                    "frames it can present. Rendering above that is measurable (Peak or Uncapped) " +
+                    "but not visible: 80–120 FPS needs a 80–120 Hz panel as well as a GPU that can fill it.",
                 action = ""
             )
         }
@@ -244,8 +244,8 @@ object PerformanceDiagnosis {
             out += Finding(
                 severity = Severity.INFO,
                 title = "Panel rate not probed yet",
-                detail = "The launcher reads the display's fastest mode at launch; until it has, the " +
-                    "cap falls back to 60.",
+                detail = "The launcher reads the display's fastest mode at launch; until it has, " +
+                    "Peak keeps the engine ceiling rather than inventing a panel-rate cap.",
                 action = "Launch any profile once."
             )
         }

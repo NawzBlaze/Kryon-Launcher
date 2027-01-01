@@ -34,6 +34,31 @@ data class LaunchSpec(
 
 object LaunchArgsBuilder {
 
+    /**
+     * Resolve the renderer used for both the launch arguments and native library paths.
+     * Active shaders need a modern GL stack. The caller must pass a proven capability
+     * decision (the production launch path uses the GPU probe); unknown capability must
+     * be passed as false rather than assumed supported.
+     */
+    fun resolveShaderRenderer(
+        requested: RendererBackend,
+        instanceDir: File,
+        shaderRendererSupported: Boolean = true,
+        rendererAvailable: (RendererBackend) -> Boolean = { true }
+    ): RendererBackend {
+        val modern = requested == RendererBackend.MOBILE_GLUES ||
+            requested == RendererBackend.NG_GL4ES ||
+            requested == RendererBackend.ZINK
+        return when {
+            !shaderRendererSupported && modern -> RendererBackend.GL4ES
+            shaderRendererSupported &&
+                (requested == RendererBackend.GL4ES || requested == RendererBackend.NG_GL4ES) &&
+                ShaderMobileTuner.hasActiveShaderPack(instanceDir) &&
+                rendererAvailable(RendererBackend.MOBILE_GLUES) -> RendererBackend.MOBILE_GLUES
+            else -> requested
+        }
+    }
+
     fun build(
         instance: MinecraftInstance,
         instanceDir: File,
@@ -56,23 +81,26 @@ object LaunchArgsBuilder {
         is64BitProcess: Boolean = true,
         surfaceWidth: Int = 1280,
         surfaceHeight: Int = 720,
-        inProcessJli: Boolean = true
+        inProcessJli: Boolean = true,
+        /** False when GPU capability is unknown or cannot host the modern shader renderer. */
+        shaderRendererSupported: Boolean = true,
+        /** Renderer packs installed on this device; used before selecting shader paths. */
+        rendererAvailable: (RendererBackend) -> Boolean = { true }
     ): LaunchSpec {
-        var effectiveRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
+        val requestedRenderer = if (instance.settings.renderer == RendererBackend.AUTO) {
             plan.recommendedRenderer
         } else {
             instance.settings.renderer
         }
-        // Iris needs a modern GL stack — on the potato GL4ES backend shaderpacks
-        // fail outright (Batch8: "non-BSL shaderpacks fail on the potato stack").
-        // With an active pack, upgrade GL4ES/NG-GL4ES → MobileGlues so shaders just
-        // work; NG-GL4ES reports GL 3.1 while Iris needs GL 3.3+, and MobileGlues
-        // is the documented shader-capable renderer.
-        if ((effectiveRenderer == RendererBackend.GL4ES || effectiveRenderer == RendererBackend.NG_GL4ES) &&
-            ShaderMobileTuner.hasActiveShaderPack(instanceDir)
-        ) {
-            effectiveRenderer = RendererBackend.MOBILE_GLUES
-        }
+        // Keep this decision in one pure helper. The caller uses the same resolved
+        // backend to find the renderer library and build LD_LIBRARY_PATH; otherwise
+        // an active pack could select MobileGlues while loading a GL4ES .so.
+        val effectiveRenderer = resolveShaderRenderer(
+            requestedRenderer,
+            instanceDir,
+            shaderRendererSupported,
+            rendererAvailable
+        )
 
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         val requiredJava = preparedGameFiles?.requiredJavaMajor

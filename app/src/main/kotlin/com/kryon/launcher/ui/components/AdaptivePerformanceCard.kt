@@ -22,7 +22,6 @@ import com.kryon.launcher.core.performance.AdaptiveProfile
 @Composable
 fun AdaptivePerformanceCard(
     profile: AdaptiveProfile?,
-    refreshRateHz: Int? = null,
     modifier: Modifier = Modifier
 ) {
     if (profile == null) return
@@ -44,14 +43,14 @@ fun AdaptivePerformanceCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KryonStatChip(label = "Render distance", value = profile.renderDistance.toString())
-            // The plan ceiling is 260, but options.txt paces maxFps to the
-            // panel's refresh rate — report what the game actually runs at.
+            // 260 is the stored unlimited sentinel, not a numeric ceiling; the
+            // per-profile pacing mode is applied at launch.
             KryonStatChip(
                 label = "FPS target",
-                value = when {
-                    profile.fpsTarget < 260 -> "≤${profile.fpsTarget}"
-                    refreshRateHz != null -> "≤$refreshRateHz Hz"
-                    else -> "Uncapped"
+                value = if (profile.fpsTarget < 260) {
+                    "≤${profile.fpsTarget}"
+                } else {
+                    "Unlimited"
                 }
             )
         }

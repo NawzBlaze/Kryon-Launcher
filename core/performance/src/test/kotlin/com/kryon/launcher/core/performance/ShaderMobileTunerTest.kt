@@ -79,6 +79,27 @@ class ShaderMobileTunerTest {
     }
 
     @Test
+    fun `launcher managed render distance is not replaced by the shader RAM preset`() {
+        val dir = tempFolder.newFolder("managed-shader-distance")
+        File(File(dir, "config").apply { mkdirs() }, "iris.properties")
+            .writeText("enableShaders=true\nshaderPack=fast.zip\n")
+        File(dir, "options.txt").writeText("renderDistance:4\nsimulationDistance:8\n")
+
+        ShaderMobileTuner.tuneForExtremePerformance(
+            dir,
+            cpuCores = 4,
+            minecraftVersion = "1.21.1",
+            totalRamMb = 3000,
+            renderDistance = 4
+        )
+
+        val options = File(dir, "options.txt").readText()
+        assertTrue(options.contains("renderDistance:4"))
+        assertTrue(options.contains("simulationDistance:3"))
+        assertFalse(options.contains("renderDistance:5"))
+    }
+
+    @Test
     fun `revert only deletes option files this launcher wrote`() {
         val dir = tempFolder.newFolder("revert-instance")
         val packs = File(dir, "shaderpacks").apply { mkdirs() }

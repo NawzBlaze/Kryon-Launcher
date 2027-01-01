@@ -75,6 +75,7 @@ import com.kryon.launcher.core.instances.StorageCleaner
 import com.kryon.launcher.core.performance.VideoDetailProfile
 import com.kryon.launcher.core.performance.SpeedPreset
 import com.kryon.launcher.core.performance.PotatoOptimizer
+import com.kryon.launcher.core.performance.PotatoMinecraftOptionsTuner
 import com.kryon.launcher.ui.KryonUiState
 import com.kryon.launcher.ui.components.AdaptivePerformanceCard
 import com.kryon.launcher.ui.components.MaxSpeedOffer
@@ -251,7 +252,7 @@ fun SettingsScreen(
 
         // Kryon 1.0: adaptive engine summary (GPU class, score, scale, thermal).
         item {
-            AdaptivePerformanceCard(state.adaptiveProfile, refreshRateHz = state.deviceProfile?.refreshRateHz)
+            AdaptivePerformanceCard(state.adaptiveProfile)
         }
 
         // Accounts Section
@@ -939,36 +940,59 @@ fun SettingsScreen(
                     }
                     val panelHz = state.deviceProfile?.refreshRateHz
                     val hasPanel = panelHz != null && panelHz in 30..240
-                    val pacingId = activeInstance?.settings?.framePacing ?: "peak"
-                    val uncapped = pacingId == "uncapped"
-                    // One line that states the ceiling and the mode, in the order a player
+                    val pacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        activeInstance?.settings?.framePacing
+                    )
+                    val pacingId = pacing.id
+                    val storedFpsCap = activeInstance?.settings?.targetFpsCap
+                        ?: FrameStability.MAX_CAP
+                    val storedOverride = FrameStability.storedCapFor(storedFpsCap)
+                    val effectivePacing = PotatoMinecraftOptionsTuner.effectiveFramePacing(
+                        state.optimizationPlan?.tier,
+                        pacing,
+                        storedOverride
+                    )
+                    val uncapped = effectivePacing == PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
+                    val peakCap = FrameStability.capFor(
+                        panelHz ?: 0,
+                        storedOverride,
+                        uncapped = uncapped,
+                        pacing = effectivePacing.id
+                    )
+                    // One line that states the launch behaviour and the mode, in the order a player
                     // asks: "how high can it go" then "what does that mode do".
                     Text(
                         "Frame rate: " + when {
-                            uncapped -> "Uncapped, up to ${FrameStability.MAX_CAP} FPS · vsync off"
-                            hasPanel -> "$panelHz FPS, your screen's rate · " +
-                                if (pacingId == "sync") "vsync on" else "vsync off"
-                            else -> "your screen's rate · " +
-                                if (pacingId == "sync") "vsync on" else "vsync off"
+                            uncapped -> "Uncapped / unlimited (260 sentinel) · vsync off"
+                            pacingId == "peak" -> "Peak render ahead, up to $peakCap FPS · vsync off"
+                            hasPanel -> "$panelHz FPS, your screen's rate · vsync on"
+                            else -> "your screen's rate · vsync on"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
+                    if (effectivePacing != pacing) {
+                        Text(
+                            "Potato launches its default Peak profile as unlimited so a 60 Hz panel " +
+                                "does not silently become a 120 FPS cap. Choose Match display or a lower " +
+                                "numeric cap to override it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
-                        "Peak FPS keeps the cap at your display's refresh rate with vsync off for the " +
-                            "snappiest touch response" + (if (hasPanel) " ($panelHz here)" else "") +
-                            ". Match display adds vsync for the coolest, tear-free run. Uncapped removes " +
-                            "the ceiling entirely, so the counter can read above the refresh rate — that is " +
-                            "how you find out how much headroom the phone has, and it costs heat and battery.",
+                        "Peak FPS restores render-ahead behavior with vsync off. Match display pins " +
+                            "the cap to the refresh rate with vsync on for the coolest run. Uncapped " +
+                            "writes vanilla's unlimited sentinel and costs more heat and battery.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "The counter can never pass the screen's own rate: a 60 Hz panel shows 60 " +
-                            "frames a second however fast the phone renders, and " +
-                            "${FrameStability.MAX_CAP} FPS is the engine ceiling, not a promise. When a " +
-                            "measured session falls short, Kryon lowers detail and render distance for the " +
-                            "next launch instead of adding more work.",
+                        "A 60 Hz panel still presents at most 60 distinct frames per second. Peak and " +
+                            "Uncapped can make the counter read higher; Match display keeps it at the " +
+                            "panel rate. ${FrameStability.MAX_CAP} is vanilla's unlimited sentinel, not " +
+                            "a numeric cap or a promise. When a measured session falls short, Kryon lowers detail and render distance " +
+                            "for the next launch instead of adding more work.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1023,9 +1047,10 @@ fun SettingsScreen(
                         val pixelShare = if (savedScale > 0) plannedScale * plannedScale * 100 / (savedScale * savedScale) else 100
                         Text(
                             text = if (plannedScale < savedScale) {
-                                "This profile launches at $plannedScale% (not $savedScale%): the menus " +
-                                    "keep the size they have at full resolution and the surface is " +
-                                    "${100 - pixelShare}% lighter to fill. Compact normally keeps $savedScale%."
+                                "Slider choice: $savedScale%. GUI-safe launch surface: $plannedScale% " +
+                                    "(not $savedScale%). The slider is the requested ceiling; the launch " +
+                                    "surface is planned with the GUI size. Render distance is separate. " +
+                                    "The surface is ${100 - pixelShare}% lighter to fill. Compact normally keeps $savedScale%."
                             } else {
                                 "This profile launches at $plannedScale% so the GUI size you picked " +
                                     "fits the screen: ${pixelShare - 100}% more pixels than $savedScale%."

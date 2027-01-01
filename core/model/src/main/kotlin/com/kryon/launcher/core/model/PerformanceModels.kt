@@ -20,7 +20,7 @@ enum class GpuVendor(val displayName: String) {
  */
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
-    POTATO("Potato", "Lowest memory and render scale; best for very weak phones"),
+    POTATO("Potato", "Maximum render throughput; lowest scale and shortest playable view"),
     LOW("Low", "Reduced render scale; smooth on budget phones"),
     BALANCED("Balanced", "Standard graphics and memory; recommended for most phones"),
     HIGH("High", "High memory and graphics settings; for flagship phones")
@@ -84,9 +84,8 @@ data class DeviceProfile(
     val gpuGlEsVersion: Int = 0,
     /**
      * Fastest refresh rate the panel offers at its current resolution
-     * (60/90/120/144 Hz). The video-options tuner paces `maxFps` to this
-     * so the game renders a steady stream of frames instead of
-     * unthrottled bursts that read as drops every second.
+     * (60/90/120/144 Hz). Match display caps `maxFps` to this rate; Peak
+     * uses it as the base for its render-ahead target.
      */
     val refreshRateHz: Int = 60
 )
@@ -98,6 +97,7 @@ data class OptimizationPlan(
     val recommendedMaxMemoryMb: Int,
     val recommendedRenderer: RendererBackend,
     val resolutionScalePercent: Int,
+    /** Stored frame preference; 260 is the legacy no-numeric-cap sentinel. */
     val targetFpsCap: Int,
     val enableReducedLauncherAnimations: Boolean,
     val jvmArgs: List<String>,

@@ -101,8 +101,10 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -110,6 +112,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.BufferedOutputStream
@@ -279,6 +282,9 @@ private const val LEGACY_RETUNE_DONE = "legacy_profile_retune_v2_done"
  */
 private const val LEGACY_RETUNE_V3_DONE = "legacy_profile_retune_v3_done"
 
+/** One-shot migration for the stock Potato 40%/RD default; custom profiles are untouched. */
+private const val LEGACY_RETUNE_V4_DONE = "legacy_profile_retune_v4_done"
+
 /** Where crash reports and the opt-in performance report are posted (docs/site/LAUNCHER-API.md). */
 private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-reports"
 private const val USER_FEEDBACK_ENDPOINT = "https://kryonlauncher.pages.dev/api/feedback"
@@ -296,7 +302,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as KryonApplication
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
     private val updateFetcher = LatestReleaseFetcher()
+    private val updateJson = Json { ignoreUnknownKeys = true }
     private var updateDownloadJob: Job? = null
+    @Volatile private var updateCheckJob: Job? = null
+    private val updateCheckRequests = Channel<Unit>(Channel.CONFLATED)
+    // Prompting stays disabled until the activity reports ON_RESUME. The
+    // worker can still fetch and cache while the activity is in the background.
+    @Volatile private var updateForeground = false
+    // This session's prompt markers complement the persistent Later/Skip prefs.
+    // Only the main-thread presentation path accesses this set.
+    private val promptedUpdateTags = mutableSetOf<String>()
     private val operationMutex = Mutex()
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
@@ -353,11 +368,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        // Update check on its own track: a slow or failed GitHub call must
-        // never delay bootstrap, and bootstrap failing must not swallow it.
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            runCatching { checkForAppUpdate() }
-        }
+        // Start detection independently of bootstrap. The initial request is
+        // deliberately not a prompt request: ON_RESUME enables presentation.
+        startUpdateCheckLoop()
+        updateCheckRequests.trySend(Unit)
     }
 
     // ---------------------------------------------------------------
@@ -366,35 +380,141 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updatesDir(): File = File(app.cacheDir, "updates")
 
-    /**
-     * Once-a-day check for a newer Kryon release. Runs at startup off the
-     * bootstrap path; every failure is silent (the player keeps the current
-     * version). Only a *successful* fetch stamps the throttle timestamp, so
-     * an offline launch retries next time instead of locking itself out.
-     */
+    /** Start the single cache/preference worker without delaying bootstrap. */
+    @Synchronized
+    private fun startUpdateCheckLoop() {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            while (true) {
+                // Lifecycle requests wake the worker immediately; otherwise it
+                // wakes once a minute. UpdatePolicy bounds actual network calls.
+                withTimeoutOrNull(UpdatePolicy.POLL_INTERVAL_MS) {
+                    updateCheckRequests.receive()
+                }
+                // Do not use the request as a presentation flag: a foreground
+                // poll may discover a fix and present it without another resume.
+                // The flag is checked again after any network work below.
+                runUpdateCheckSafely()
+            }
+        }
+    }
+
+    /** Called by the activity lifecycle so an in-flight poll cannot open a dialog in background. */
+    fun setUpdateForeground(foreground: Boolean) {
+        updateForeground = foreground
+        if (foreground) {
+            startUpdateCheckLoop()
+            updateCheckRequests.trySend(Unit)
+        }
+    }
+
+    /** Re-check on resume/cold start; cached updates can be presented without a network call. */
+    fun requestUpdateCheck() {
+        setUpdateForeground(true)
+    }
+
+    private suspend fun runUpdateCheckSafely() {
+        try {
+            checkForAppUpdate()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A bad network/response must never take down the launcher.
+            android.util.Log.w("KryonLauncher", "Update check failed", e)
+        }
+    }
+
     private suspend fun checkForAppUpdate() {
+        // Only the single update worker calls this method, so checks cannot
+        // overlap. A resume requested during a poll is queued in the channel
+        // and reads the newly cached release on the next iteration.
         val now = System.currentTimeMillis()
         cleanupDownloadedUpdateApks(now)
-        if (!UpdatePolicy.shouldCheck(now, prefs.getLong("update_last_check_ms", 0L))) return
-        val update = updateFetcher.fetchLatest() ?: return
-        prefs.edit().putLong("update_last_check_ms", now).apply()
+
+        val cached = readCachedUpdate()
+        val lastCheck = prefs.getLong("update_last_check_ms", 0L)
+        val lastAttempt = prefs.getLong("update_last_attempt_ms", 0L)
+        val failures = prefs.getInt("update_consecutive_failures", 0)
+        var candidate = cached
+
+        if (UpdatePolicy.shouldCheck(now, lastCheck, lastAttempt, failures)) {
+            prefs.edit().putLong("update_last_attempt_ms", now).apply()
+            val update = updateFetcher.fetchLatest()
+            if (update == null) {
+                prefs.edit()
+                    .putInt("update_consecutive_failures", (failures + 1).coerceAtMost(20))
+                    .apply()
+                // Keep the last known release available for an explicit
+                // resume/cold-start prompt, even while offline or rate-limited.
+            } else {
+                candidate = update
+                cacheUpdate(update)
+                prefs.edit()
+                    .putLong("update_last_check_ms", now)
+                    .putLong("update_last_attempt_ms", now)
+                    .putInt("update_consecutive_failures", 0)
+                    .apply()
+            }
+        }
+
+        // Presentation is serialized on Main with dialog dismissal. Checking
+        // the flag on both sides of the dispatcher closes the background race.
+        if (updateForeground) {
+            withContext(Dispatchers.Main) {
+                if (updateForeground) {
+                    presentUpdateIfEligible(candidate, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    /**
+     * Present at most once for a release tag in this app session. A separate
+     * persistent cooldown limits prompts for different rapidly published tags;
+     * Later and Skip remain the persistent per-tag decisions.
+     */
+    private fun presentUpdateIfEligible(update: AvailableUpdate?, nowMs: Long) {
+        if (!updateForeground || update == null || update.tag in promptedUpdateTags) return
+        val pending = _uiState.value.pendingUpdate
+        if (pending != null) {
+            promptedUpdateTags += pending.tag
+            return
+        }
         val decision = UpdatePolicy.decide(
             currentVersionName = KryonVersion.VERSION_NAME,
             update = update,
             snoozedUntilMs = prefs.getLong("update_snoozed_until_ms", 0L),
             skippedTag = prefs.getString("update_skipped_tag", null),
-            nowMs = now
+            nowMs = nowMs,
+            snoozedTag = prefs.getString("update_snoozed_tag", null),
+            lastPromptAtMs = prefs.getLong("update_last_prompt_at_ms", 0L)
         )
         if (decision == UpdatePolicy.PromptDecision.SHOW) {
+            promptedUpdateTags += update.tag
+            prefs.edit().putLong("update_last_prompt_at_ms", nowMs).apply()
             _uiState.update { it.copy(pendingUpdate = update) }
         }
+    }
+
+    private fun cacheUpdate(update: AvailableUpdate) {
+        runCatching {
+            val cached = update.copy(notes = update.notes.take(12_000))
+            prefs.edit()
+                .putString("update_cached_json", updateJson.encodeToString(cached))
+                .apply()
+        }
+    }
+
+    private fun readCachedUpdate(): AvailableUpdate? {
+        val raw = prefs.getString("update_cached_json", null) ?: return null
+        return runCatching { updateJson.decodeFromString<AvailableUpdate>(raw) }.getOrNull()
     }
 
     /**
      * Removes downloaded update APKs that are no longer needed: the
      * installed build caught up with them, or they sat uninstalled for a
-     * week. Runs before the daily check so cleanup happens even on days
-     * when the network check is throttled away.
+     * week. Runs before each check so cleanup also happens when the network
+     * request is throttled. Partial downloads retain a full day of grace.
      */
     private fun cleanupDownloadedUpdateApks(nowMs: Long) {
         val dir = updatesDir()
@@ -404,7 +524,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val ageMs = nowMs - file.lastModified()
             val version = when {
                 file.name.endsWith(".part") -> {
-                    if (ageMs >= UpdatePolicy.CHECK_INTERVAL_MS) file.delete()
+                    if (ageMs >= UpdatePolicy.PART_DOWNLOAD_MAX_AGE_MS) file.delete()
                     continue
                 }
                 file.name.startsWith("KryonLauncher-v") && file.name.endsWith(".apk") ->
@@ -417,9 +537,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** "Later": quiet for a week. Also the dialog's dismiss / back-press path. */
+    /**
+     * "Later": quiet for this release tag for a week. Also the dialog's
+     * dismiss/back-press path. A different fix tag is not muted by this.
+     */
     fun dismissUpdateLater() {
+        val tag = _uiState.value.pendingUpdate?.tag.orEmpty()
         prefs.edit()
+            .putString("update_snoozed_tag", tag)
             .putLong(
                 "update_snoozed_until_ms",
                 UpdatePolicy.snoozeUntil(System.currentTimeMillis())
@@ -429,11 +554,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pendingUpdate = null, updateDownloadProgress = null) }
     }
 
-    /** "Skip this version": never ask about this exact release again. */
+    /** "Skip this version": never ask about this exact release tag again. */
     fun dismissUpdateSkip() {
         val tag = _uiState.value.pendingUpdate?.tag
         if (!tag.isNullOrBlank()) {
-            prefs.edit().putString("update_skipped_tag", tag).apply()
+            prefs.edit()
+                .putString("update_skipped_tag", tag)
+                .remove("update_snoozed_tag")
+                .apply()
         }
         cancelUpdateDownloadInternal()
         _uiState.update { it.copy(pendingUpdate = null, updateDownloadProgress = null) }
@@ -631,7 +759,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // is only published further down, so the starter profile was
                     // tuned as if the phone's RAM and panel refresh were unknown.
                     deviceTotalRamMb = device.totalRamMb,
-                    refreshRateHz = device.refreshRateHz
+                    refreshRateHz = device.refreshRateHz,
+                    maxFpsOverride = fpsOverrideFor(starter.settings),
+                    framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        starter.settings.framePacing
+                    )
                 )
                 listOf(starter)
             } else {
@@ -802,7 +934,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // Same trap as the starter profile: the wizard can run before
                     // the device profile is published, so use the local one.
                     deviceTotalRamMb = device.totalRamMb,
-                    refreshRateHz = device.refreshRateHz
+                    refreshRateHz = device.refreshRateHz,
+                    maxFpsOverride = fpsOverrideFor(created.settings),
+                    framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        created.settings.framePacing
+                    )
                 )
 
                 val instances = app.instanceManager.listInstances()
@@ -1159,7 +1295,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     plan?.tier ?: PerformanceTier.POTATO,
                     created.minecraftVersion,
                     deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-                    refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                    refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+                    maxFpsOverride = fpsOverrideFor(created.settings),
+                    framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                        created.settings.framePacing
+                    )
                 )
                 val updated = app.instanceManager.listInstances()
                 _uiState.update {
@@ -1274,7 +1414,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         tier,
                         updated.minecraftVersion,
                         deviceTotalRamMb = device.totalRamMb,
-                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+                        maxFpsOverride = fpsOverrideFor(updated.settings),
+                        framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                            updated.settings.framePacing
+                        )
                     )
                 }
 
@@ -1444,7 +1588,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         instances = app.instanceManager.listInstances(),
                         statusBanner = when (pacing) {
                             PotatoMinecraftOptionsTuner.FramePacing.PEAK ->
-                                "Peak FPS on — capped at the screen's refresh rate with vsync off for the lowest touch latency."
+                                "Peak FPS on — render ahead with vsync off, targeting 2× the panel (up to ${FrameStability.MAX_CAP} FPS)."
                             PotatoMinecraftOptionsTuner.FramePacing.DISPLAY_SYNC ->
                                 "Display-synced — capped at the screen's refresh rate with vsync on for the coolest, most power-efficient run."
                             PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED ->
@@ -1773,26 +1917,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * The cadence a session gets: pacing mode id, the `maxFps` to write, and the panel
-     * rate the decision was based on.
+     * The cadence a session gets: pacing mode id, the `maxFps` to write, the panel
+     * rate the decision was based on (0 = unknown), and the optional numeric override.
      *
      * The panel rate travels with the result so the options writer receives the same number
      * the decision used — passing the raw probe value there is how a 120 FPS decision once
-     * wrote `maxFps:60` inside [applyInstanceOptions].
+     * wrote `maxFps:60` inside [applyInstanceOptions]. The override is kept separate from
+     * the computed cap so applying the options file cannot clamp Peak a second time.
      */
-    private data class Pacing(val mode: String, val cap: Int, val panelHz: Int)
+    private data class Pacing(
+        val mode: String,
+        val cap: Int,
+        val panelHz: Int,
+        val maxFpsOverride: Int?
+    )
+
+    private fun fpsOverrideFor(settings: InstanceSettings): Int? =
+        FrameStability.storedCapFor(settings.targetFpsCap)
 
     /**
      * Decides the cadence for one launch.
      *
-     * The cap is the panel's own rate, never a fraction of it (see
-     * [FrameStability.recommendCap]); what a session measured is recorded and displayed
-     * but does not rewrite the ceiling.
-     *
-     * The panel rate is the larger of the device probe and the session record, because the
-     * two disagree: the probe often reads 60 (taken before the window asked for a fast mode,
-     * and some OEMs list only the current mode) while a session that requested the fastest
-     * mode and measured wrote its real rate into `session_perf.txt`.
+     * Peak restores the 1.0.7/1.0.15 render-ahead behavior; Potato's default Peak uses
+     * vanilla's unlimited sentinel. Match display remains pinned to the panel. A measured session is recorded and displayed but does not lower the
+     * ceiling. The panel rate is the larger of the device probe and session record because
+     * the probe can report the current mode while the session requested the fastest one.
      */
     private fun pacingFor(instanceDir: File, settings: InstanceSettings): Pacing {
         val session = FrameStability.parseRecord(
@@ -1800,29 +1949,41 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 .takeIf { it.isFile }
                 ?.let { runCatching { it.readText() }.getOrNull() }
         )
-        val panelHz = FrameStability.panelTarget(panelHzOr(), session?.panelHz ?: 0)
+        val panelHz = FrameStability.panelTarget(reportedPanelHz(), session?.panelHz ?: 0)
         val tier = _uiState.value.optimizationPlan?.tier
         val weakDevice = tier == PerformanceTier.POTATO || tier == PerformanceTier.LOW
-        // "Uncapped" is the player asking for the engine's ceiling: it is not collapsed to
-        // display-sync on a weak device and its vsync stays off, because the whole point is
-        // to see what the phone can do — heat and battery are their choice to spend.
-        val uncapped = settings.framePacing.equals("uncapped", ignoreCase = true)
+        val requestedPacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(settings.framePacing)
+        val maxFpsOverride = fpsOverrideFor(settings)
+        val effectivePacing = PotatoMinecraftOptionsTuner.effectiveFramePacing(
+            tier,
+            requestedPacing,
+            maxFpsOverride
+        )
+        val uncapped = effectivePacing == PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
         val pacing = if (uncapped) {
-            "uncapped"
+            PotatoMinecraftOptionsTuner.FramePacing.UNCAPPED
         } else {
-            FrameStability.effectivePacing(
-                requested = settings.framePacing,
-                panelHz = panelHz,
-                sustainedFps = session?.sustainedFps ?: 0,
-                weakDevice = weakDevice
+            PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                FrameStability.effectivePacing(
+                    requested = effectivePacing.id,
+                    panelHz = panelHz,
+                    sustainedFps = session?.sustainedFps ?: 0,
+                    weakDevice = weakDevice
+                )
             )
         }
-        val cap = FrameStability.capFor(panelHz, settings.targetFpsCap, uncapped)
-        return Pacing(pacing, cap, panelHz)
+        val cap = FrameStability.capFor(
+            panelHz,
+            maxFpsOverride,
+            uncapped,
+            pacing.id
+        )
+        return Pacing(pacing.id, cap, panelHz, maxFpsOverride)
     }
 
-    /** Panel refresh rate, or 60 when the probe has not reported one yet. */
-    private fun panelHzOr(): Int = _uiState.value.deviceProfile?.refreshRateHz?.coerceIn(30, 240) ?: 60
+    /** Reported panel refresh rate, or 0 when neither source knows it yet. */
+    private fun reportedPanelHz(): Int =
+        _uiState.value.deviceProfile?.refreshRateHz?.takeIf { it in 30..240 } ?: 0
 
     /**
      * The player's explicit "max FPS, smaller menus" choice: keep the slider
@@ -2037,14 +2198,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     PotatoMinecraftOptionsTuner.simulationDistanceFor(renderDistance).toString()
                 )
             }
-            // The instance's FPS cap must reach options.txt on every launch — without this
-            // the profile's maxFps only applied on the first-ever tune and later preset
-            // changes silently did nothing to the in-game cap. 60/120 are the pre-uncap
-            // legacy values: bump them to 260 so old instances stop re-imposing the old
-            // launcher ceiling on every launch (260 = engine ceiling, not a real cap).
-            // Pacing (maxFps + enableVsync) is written right after this block
-            // by [PotatoMinecraftOptionsTuner.applyFramePacing] — one source of
-            // truth for the PEAK/DISPLAY_SYNC maths, shared with the launch path.
+            // Frame pacing is deliberately not written in this block. The following
+            // [PotatoMinecraftOptionsTuner.applyFramePacing] pass owns maxFps and
+            // enableVsync on every launch, so a second hard-coded cap cannot undo the
+            // selected Peak/Match display/Uncapped mode.
             // Auto-jump: launcher-managed like maxFps — the HUD editor toggle is
             // written on every launch so the in-game setting always matches it
             // (ON → true, OFF → remove; MC defaults to off). Key exists 1.11+.
@@ -2058,10 +2215,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             }
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }
-        // Frame pacing: both modes cap at the panel's own rate (60/90/120 FPS) — PEAK
-        // leaves vsync off for latency, DISPLAY_SYNC turns it on for the coolest run.
-        // Runs on every launch, and only rewrites maxFps/enableVsync — the player's
-        // other options are untouched. 60/120 are pre-uncap legacy caps: 260 = "no cap".
+        // Frame pacing: Peak renders ahead with vsync off, Match display caps at the
+        // panel with vsync on, and Uncapped writes vanilla's unlimited sentinel. Runs on every
+        // launch, and only rewrites maxFps/enableVsync — other options are untouched.
+        // Stored legacy/default caps become no numeric override, preserving Peak's
+        // historical 2× panel target instead of re-imposing a 60 FPS lock.
         runCatching {
             val pacing = pacingFor(instanceDir, settings)
             // The panel rate travels with the decision: passing the *probe's* 60 here
@@ -2070,10 +2228,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             PotatoMinecraftOptionsTuner.applyFramePacing(
                 instanceDir = instanceDir,
                 pacingId = pacing.mode,
-                refreshRateHz = pacing.panelHz,
-                // In uncapped mode `cap` *is* the engine ceiling; passing it as an override
-                // is harmless because maxFpsFor returns the ceiling before looking at it.
-                maxFpsOverride = pacing.cap
+                refreshRateHz = pacing.panelHz.takeIf { it >= FrameStability.MIN_CAP },
+                // Pass the original override, not the computed cap. Otherwise a Peak
+                // target of 120 could be interpreted as a new explicit 120 FPS cap.
+                maxFpsOverride = pacing.maxFpsOverride
             )
         }
         // Visual detail, re-asserted on EVERY launch. It used to be written once, while
@@ -2089,7 +2247,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value.optimizationPlan?.tier
                 ),
                 minecraftVersion = instance.minecraftVersion,
-                deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb
+                deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
+                tier = _uiState.value.optimizationPlan?.tier
             )
         }
     }
@@ -3287,7 +3446,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             plan.tier,
             target.minecraftVersion,
             deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-            refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+            refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+            maxFpsOverride = fpsOverrideFor(boostedInstance.settings),
+            framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                boostedInstance.settings.framePacing
+            )
         )
         // Carried into the post-install banner (launchNotes): the install runs
         // long before the final "Java & engine verified" banner is built, so a
@@ -3408,8 +3571,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One-time legacy retune (see [LEGACY_RETUNE_V3_DONE]): maps every existing
-     * profile's stored scale/RD/heap onto the current tier plan. Runs during
+     * One-time legacy retune (see [LEGACY_RETUNE_V3_DONE] and [LEGACY_RETUNE_V4_DONE]):
+     * maps existing profiles onto current tier defaults, including the stock Potato
+     * throughput migration. Runs during
      * bootstrap, before the first plan is published, and only ever lowers the
      * weak tiers' ceilings / raises a too-small heap toward the plan — the
      * exact old defaults that kept V2031-class phones at 30-50 FPS.
@@ -3419,7 +3583,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         device: DeviceProfile,
         tier: PerformanceTier
     ): List<MinecraftInstance> {
-        if (prefs.getBoolean(LEGACY_RETUNE_V3_DONE, false)) return instances
+        val needsV3 = !prefs.getBoolean(LEGACY_RETUNE_V3_DONE, false)
+        val needsV4 = !prefs.getBoolean(LEGACY_RETUNE_V4_DONE, false)
+        if (!needsV3 && !needsV4) return instances
         var allSaved = true
         val tuned = instances.map { instance ->
             val plan = PotatoOptimizer.buildPlanForTier(
@@ -3431,16 +3597,26 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val shadersActive = runCatching {
                 ShaderMobileTuner.hasActiveShaderPack(app.instanceManager.instanceDir(instance.id))
             }.getOrDefault(false)
-            val settings = PotatoOptimizer.retuneLegacySettings(
-                settings = instance.settings,
-                tier = tier,
-                recommendedScalePercent = plan.resolutionScalePercent,
-                recommendedHeapMb = plan.recommendedMaxMemoryMb,
-                recommendedRenderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
-                    tier, device.totalRamMb
-                ),
-                shadersActive = shadersActive
-            )
+            var settings = if (needsV3) {
+                PotatoOptimizer.retuneLegacySettings(
+                    settings = instance.settings,
+                    tier = tier,
+                    recommendedScalePercent = plan.resolutionScalePercent,
+                    recommendedHeapMb = plan.recommendedMaxMemoryMb,
+                    recommendedRenderDistance = PotatoMinecraftOptionsTuner.renderDistanceFor(
+                        tier, device.totalRamMb
+                    ),
+                    shadersActive = shadersActive
+                )
+            } else {
+                instance.settings
+            }
+            if (needsV4 && tier == PerformanceTier.POTATO) {
+                settings = PotatoOptimizer.retunePotatoThroughputDefaults(
+                    settings,
+                    device.totalRamMb
+                )
+            }
             if (settings == instance.settings) {
                 instance
             } else {
@@ -3450,12 +3626,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 if (allSaved) updated else instance
             }
         }
-        // Only latch the flag when every retune persisted; a failed save
-        // retries on the next bootstrap (the mapping is idempotent).
+        // Only latch each flag when every retune persisted; a failed save retries on
+        // the next bootstrap. V4 is deliberately separate so an already-retuned
+        // installation still receives the new stock Potato throughput default.
         if (allSaved) {
             prefs.edit()
                 .putBoolean(LEGACY_RETUNE_DONE, true)
                 .putBoolean(LEGACY_RETUNE_V3_DONE, true)
+                .putBoolean(LEGACY_RETUNE_V4_DONE, true)
                 .apply()
         }
         return tuned
@@ -3540,25 +3718,29 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 )
         }
         // Sodium/Iris translate desktop GL 3.3+, i.e. they only run on MobileGlues.
-        // Forcing MobileGlues for them is correct — EXCEPT when the GPU probe has
-        // proved this stack is below GLES 3.2, in which case MobileGlues cannot even
-        // create its context: a guaranteed death before the first frame. Worse, the
+        // Forcing MobileGlues for them is correct only when the GPU probe proves
+        // GLES 3.2+. Unknown or lower capability must use GL4ES: MobileGlues cannot
+        // create its context on that stack and can die before the first frame. Worse, the
         // renderer self-heal below is deliberately skipped whenever a GL3 mod is
         // present, so that profile would crash on every single Play with no way out.
         // When the measurement says the stack cannot host it, launch GL4ES and say why.
         val launchProbe = runCatching { GpuProbe.readCache(app) }.getOrNull()
-        val gl3Hostable = launchProbe == null || RendererFallbackPolicy.isSupportedByProbe(
-            RendererBackend.MOBILE_GLUES,
-            launchProbe.esMajor,
-            launchProbe.esMinor
-        )
+        val gl3Hostable = launchProbe?.let {
+            RendererFallbackPolicy.isSupportedByProbe(
+                RendererBackend.MOBILE_GLUES,
+                it.esMajor,
+                it.esMinor
+            )
+        } ?: false
         val forceGl3Renderer = hasGl3Mod && gl3Hostable
         if (hasGl3Mod && !gl3Hostable) {
             _uiState.update {
+                val probeDescription = launchProbe?.let {
+                    "measured OpenGL ES ${it.esMajor}.${it.esMinor}"
+                } ?: "no measured GPU probe result"
                 it.copy(
-                    statusBanner = "Sodium/Iris cannot run on this GPU (measured OpenGL ES " +
-                        "${launchProbe?.esMajor}.${launchProbe?.esMinor}, needs 3.2+). " +
-                        "Launching with GL4ES and without the GL 3.3 mods — disable Sodium or " +
+                    statusBanner = "Sodium/Iris needs OpenGL ES 3.2+ ($probeDescription). " +
+                        "Launching with GL4ES; shaders may be unavailable. Disable Sodium/Iris or " +
                         "use Minecraft 1.16.5 for the best speed on this phone."
                 )
             }
@@ -3701,11 +3883,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Resolve shader capability once, before any renderer-specific paths are
+        // computed. LaunchArgsBuilder applies the same policy to its arguments;
+        // using a different backend here would pair MobileGlues arguments with a
+        // GL4ES library (or try MobileGlues on a GPU that cannot host it).
+        val launchRenderer = LaunchArgsBuilder.resolveShaderRenderer(
+            effectiveRenderer,
+            dir,
+            shaderRendererSupported = gl3Hostable,
+            rendererAvailable = { backend ->
+                app.rendererPackManager.findRendererLib(backend) != null
+            }
+        )
+        val launchInstance = if (launchRenderer != effectiveInstance.settings.renderer) {
+            effectiveInstance.copy(
+                settings = effectiveInstance.settings.copy(renderer = launchRenderer)
+            )
+        } else {
+            effectiveInstance
+        }
+
         val parsedMc = MinecraftVersion.parseOrNull(instance.minecraftVersion)
         val reqJava = preparedFiles?.requiredJavaMajor ?: parsedMc?.requiredJavaMajor ?: 21
         val lwjglVer = parsedMc?.lwjglComponentVersion ?: "3.3.3"
         val matchingJre = app.runtimePackManager.findBestJre(reqJava)
-        val rendererLib = app.rendererPackManager.findRendererLib(effectiveRenderer)
+        val rendererLib = app.rendererPackManager.findRendererLib(launchRenderer)
         val lwjglJars = app.rendererPackManager.findLwjglOverrideJars(lwjglVer, includeLwjglx = false)
         val lwjglNatives = app.rendererPackManager.lwjglNativesDir(lwjglVer).takeIf { it.isDirectory }?.absolutePath
         // Authoritative JNA version comes from the version JSON; fall back
@@ -3716,13 +3918,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         val jnaDir = app.rendererPackManager.findJnaNativesDir(effectiveJnaVersion)?.absolutePath
         val processLibraryPath = app.rendererPackManager.buildProcessLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
-            backend = effectiveRenderer,
+            backend = launchRenderer,
             lwjglVersion = lwjglVer,
             jnaVersion = effectiveJnaVersion
         )
         val runtimeLibraryPath = app.rendererPackManager.buildNativeLibraryPath(
             nativeLibDir = app.applicationInfo.nativeLibraryDir,
-            backend = effectiveRenderer,
+            backend = launchRenderer,
             jreRootDir = matchingJre?.rootDir,
             lwjglVersion = lwjglVer,
             jnaVersion = effectiveJnaVersion
@@ -3761,13 +3963,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         vendor = d.gpuVendor
                     ).gpuClass
                 },
-                packClass = activeShaderPack(instance.id)?.let { ShaderSafety.classifyPack(it) }
+                packClass = activeShaderPack(instance.id)?.let { ShaderSafety.classifyPack(it) },
+                renderDistance = instance.settings.renderDistance
             )
         }
         runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
 
         val baseSpec = LaunchArgsBuilder.build(
-            instance = effectiveInstance,
+            instance = launchInstance,
             instanceDir = dir,
             account = account,
             plan = plan,
@@ -3785,7 +3988,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             jnaBootLibDir = jnaDir,
             resolvConfPath = resolvFile.absolutePath,
             mobileGluesDirPath = mobileGluesDir.absolutePath,
-            is64BitProcess = Process.is64Bit()
+            is64BitProcess = Process.is64Bit(),
+            shaderRendererSupported = gl3Hostable,
+            rendererAvailable = { backend ->
+                app.rendererPackManager.findRendererLib(backend) != null
+            }
         )
         return baseSpec.copy(
             runtimeLibraryPath = runtimeLibraryPath,
@@ -4193,8 +4400,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         active.settings
                     ),
                     drsFloorPercent = state.optimizationPlan?.drsFloorPercent,
-                    // The cadence options.txt was paced to, so the surface can vote it
-                    // to SurfaceFlinger instead of voting the panel rate it cannot hold.
+                    // The render target options.txt was paced to. GameActivity clamps
+                    // the SurfaceFlinger vote to the physical panel, while an explicit
+                    // lower target remains respected there.
                     targetFpsCap = pacingFor(spec.workingDir, active.settings).cap,
                     internalScalingActive = internalActive,
                     internalScalePercent = if (internalActive) active.settings.internalRenderScalePercent else 0,
@@ -5338,7 +5546,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.value.optimizationPlan?.tier ?: PerformanceTier.POTATO,
                         instance.minecraftVersion,
                         deviceTotalRamMb = _uiState.value.deviceProfile?.totalRamMb,
-                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz
+                        refreshRateHz = _uiState.value.deviceProfile?.refreshRateHz,
+                        maxFpsOverride = fpsOverrideFor(updatedInstance.settings),
+                        framePacing = PotatoMinecraftOptionsTuner.FramePacing.fromId(
+                            updatedInstance.settings.framePacing
+                        )
                     )
 
                     val updatedMods = app.instanceManager.listResources(instance.id, ResourceKind.MOD)
@@ -5410,7 +5622,40 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | " +
                                 "ABI ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}"
                         )
-                        dest.writeText(CrashReportFormatter.format(scrubbed, context))
+                        val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
+                                inst.minecraftVersion,
+                                reportText = scrubbed
+                            )
+                        ) {
+                            com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
+                                nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+                                rendererId = inst.settings.renderer.id,
+                                mainReadyStatus = "not recorded"
+                            )
+                        } else {
+                            ""
+                        }
+                        val engineReport = if (sdlReport.isBlank()) {
+                            com.kryon.launcher.core.runtime.NativeCrashDiagnostics.nativeEngineLibraryReport(
+                                reportText = scrubbed,
+                                nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+                                rendererId = inst.settings.renderer.id
+                            )
+                        } else {
+                            ""
+                        }
+                        dest.writeText(
+                            LaunchArgsBuilder.redactCrashReport(
+                                CrashReportFormatter.format(
+                                    scrubbed,
+                                    context,
+                                    listOfNotNull(
+                                        sdlReport.takeIf { it.isNotBlank() },
+                                        engineReport.takeIf { it.isNotBlank() }
+                                    )
+                                )
+                            )
+                        )
                         hsErr.delete()
                     }
                 }
@@ -5509,6 +5754,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val hsErr = crashDir.listFiles()
                         ?.filter { it.isFile && it.name.startsWith("hs_err_${instanceId}_") }
                         ?.maxByOrNull { it.lastModified() }
+                        ?: File(workDir).takeIf { workDir.isNotBlank() }?.listFiles { file ->
+                            file.isFile && file.name.startsWith("hs_err") && file.name.endsWith(".log")
+                        }?.maxByOrNull { it.lastModified() }
                     val hsErrText = hsErr?.takeIf { it.isFile }?.let {
                         runCatching { it.readText() }.getOrDefault("")
                     }.orEmpty()
@@ -5540,15 +5788,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             appendLine("The log stops at: $lastLogLine")
                             appendLine("No Java exception was printed, so the JVM was terminated from outside.")
                         }
-                        if (logTail.isNotBlank()) {
-                            appendLine()
-                            appendLine("=== Latest Minecraft log (last 400 lines) ===")
-                            appendLine(logTail)
-                        }
+                        // Keep the native fault ahead of loader noise: the upload is
+                        // bounded, and a long Fabric tail must not hide Native frames.
                         if (hsErr?.isFile == true) {
                             appendLine()
                             appendLine("=== JVM fatal-error log (excerpt: fault + frames) ===")
                             appendLine(CrashCauseClassifier.fatalLogExcerpt(hsErrText))
+                        }
+                        if (logTail.isNotBlank()) {
+                            appendLine()
+                            appendLine("=== Latest Minecraft log (last 400 lines) ===")
+                            appendLine(logTail)
                         }
                     }
                     // One plain-language line at the top, from the same
@@ -5583,6 +5833,42 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                         _uiState.value.optimizationPlan?.tier?.let { appendLine("Tier: $it") }
+                        val checkpointEngineDir = field("NativeEngineDir")
+                            .ifBlank { app.rendererPackManager.nativeEngineDir.absolutePath }
+                        val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
+                                field("Minecraft"),
+                                reportText = recovered
+                            )
+                        ) {
+                            com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
+                                libraryPath = field("SdlLibraryPath").takeIf { it.isNotBlank() },
+                                nativeEngineDir = checkpointEngineDir,
+                                rendererId = field("Renderer"),
+                                mainReadyStatus = field("SdlMainReady").ifBlank { "not recorded" },
+                                pageSize = runCatching {
+                                    android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                                }.getOrNull()
+                            )
+                        } else {
+                            ""
+                        }
+                        if (sdlReport.isNotBlank()) {
+                            appendLine()
+                            appendLine(sdlReport)
+                        } else {
+                            val engineReport = com.kryon.launcher.core.runtime.NativeCrashDiagnostics.nativeEngineLibraryReport(
+                                reportText = recovered,
+                                nativeEngineDir = checkpointEngineDir,
+                                rendererId = field("Renderer"),
+                                pageSize = runCatching {
+                                    android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                                }.getOrNull()
+                            )
+                            if (engineReport.isNotBlank()) {
+                                appendLine()
+                                appendLine(engineReport)
+                            }
+                        }
                         if (why.isNotBlank()) appendLine("=== Why: $why ===")
                         if (shaderFailure.isShaderFailure) {
                             appendLine("=== Shader check: ${shaderFailure.failure} ===")
@@ -6302,17 +6588,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun formatCrashTextPreservingRootCause(raw: String): String {
-        // CrashReportFormatter has already kept the fault/native-frame window for
-        // hs_err input. Do not cut that window down to the old 6k head+tail: the
-        // native frames are what identify the SDL3 function. The upload remains
-        // bounded by the existing 20k payload limit.
-        val formatted = CrashReportFormatter.format(raw)
-        val maxChars = 12_000
-        if (formatted.length <= maxChars) return formatted
-        val head = formatted.take(2_400)
-        val tail = formatted.takeLast(8_000)
-        val omitted = formatted.length - head.length - tail.length
-        return "$head\n\n... [middle $omitted chars omitted] ...\n\n$tail"
+        // The report is already excerpted when it is ingested. Do not cut its middle
+        // a second time: Native frames and SDL provenance are the diagnostic payload.
+        // The API upload still applies its documented 20,000-character limit after
+        // these sections have been placed near the front of the assembled report.
+        return CrashReportFormatter.format(raw)
     }
 
     fun dismissCrashReport(deleteLogs: Boolean = true) {

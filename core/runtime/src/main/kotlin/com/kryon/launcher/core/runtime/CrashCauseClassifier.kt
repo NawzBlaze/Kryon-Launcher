@@ -43,6 +43,7 @@ object CrashCauseClassifier {
         val sdlNativeCrash = "libsdl3" in text &&
             ("sigsegv" in text || "problematic frame" in text)
         val nativeFault = "sigsegv" in text ||
+            "sigbus" in text ||
             "exception_access_violation" in text ||
             "fatal signal" in text ||
             ("native frames:" in text && "problematic frame" in text)
@@ -216,10 +217,10 @@ object CrashCauseClassifier {
      * tail (host/SoC lines), and marks the omissions honestly.
      */
     fun fatalLogExcerpt(text: String, maxChars: Int = 9000): String {
-        if (text.length <= maxChars) return text
-        val headLen = 2400
+        if (text.length <= maxChars || isAssembledReport(text)) return text
+        val headLen = minOf(2400, maxChars.coerceAtLeast(1))
         val framesLen = 3200
-        val tailLen = 1200
+        val tailLen = minOf(1200, maxChars / 4)
         // Prefer the actual call-stack anchors. "Problematic frame" is near the
         // head of hs_err; choosing it first can make the frames window start
         // before Current thread/Native frames and omit the useful stack.
@@ -230,14 +231,98 @@ object CrashCauseClassifier {
             ?: headLen
         val framesStart = maxOf(headLen, framesAnchor - 120)
         val framesEnd = minOf(text.length, framesStart + framesLen)
+        // Do not replace the complete native stack with a fixed-size window. The
+        // section normally ends at Java frames or the next HotSpot section; if its
+        // boundary is unclear, retain the old bounded fallback instead of guessing.
+        val framesWindow = nativeFramesSection(text)
+            ?: text.substring(framesStart, framesEnd).trim()
         return buildString {
             append(text.take(headLen))
             append("\n[... hs_err excerpt: middle omitted ...]\n")
-            if (framesEnd > framesStart) {
-                append(text.substring(framesStart, framesEnd))
+            if (framesWindow.isNotBlank()) {
+                append(framesWindow)
                 append("\n[... hs_err excerpt: middle omitted ...]\n")
             }
             append(text.takeLast(tailLen))
         }
+    }
+
+    /** True for a launcher-assembled report rather than a standalone HotSpot log. */
+    fun isAssembledReport(text: String): Boolean =
+        "=== Kryon crash context ===" in text ||
+            "=== JVM fatal-error log" in text ||
+            "=== Minecraft game process stopped unexpectedly ===" in text
+
+    /**
+     * Extract the complete `Native frames` section from a HotSpot fatal log.
+     * A fixed character window can cut off the frames that identify the exact SDL
+     * function. C, interpreted Java, stub and VM frames are all retained up to a
+     * known HotSpot section boundary. Unfamiliar formats use the bounded fallback
+     * instead of accidentally absorbing memory statistics as frames.
+     */
+    fun nativeFramesSection(text: String): String? {
+        val lines = text.split('\n')
+        val start = lines.indexOfFirst { it.trim().startsWith("Native frames:") }
+        if (start < 0) return null
+        // A real HotSpot section can contain C, j/J, v and V frames. Do not
+        // stop at the first interpreted Java frame: that would retain only the
+        // native library frame and lose the rest of the stack. A known section
+        // boundary is required, and every non-blank line must look like a frame;
+        // otherwise use the bounded fallback instead of absorbing memory stats.
+        val boundary = (start + 1 until lines.size).firstOrNull { index ->
+            isNativeFramesBoundary(lines[index])
+        } ?: return null
+        val frameLines = lines.subList(start + 1, boundary).filter { it.isNotBlank() }
+        val markerHasFrame = ".so" in lines[start] || "+0x" in lines[start]
+        if (frameLines.isEmpty()) {
+            if (!markerHasFrame) return null
+        } else if (frameLines.any { !isNativeFrameLine(it) }) {
+            return null
+        }
+
+        val section = mutableListOf<String>()
+        if (start > 0 && lines[start - 1].trim().removePrefix("# ").trim().startsWith("Current thread")) {
+            section += lines[start - 1]
+        }
+        section += lines[start]
+        section += frameLines
+        return section.joinToString("\n").trim()
+    }
+
+    private fun isNativeFramesBoundary(line: String): Boolean {
+        val trimmed = line.trim().removePrefix("# ").trim()
+        return trimmed.startsWith("Java frames:") ||
+            trimmed.startsWith("---------------") ||
+            trimmed.startsWith("siginfo:") ||
+            trimmed.startsWith("Registers:") ||
+            trimmed.startsWith("Stack:") ||
+            trimmed.startsWith("Memory:") ||
+            trimmed.startsWith("Hardware:") ||
+            trimmed.startsWith("Dynamic libraries:") ||
+            trimmed.startsWith("VM Arguments:") ||
+            trimmed.startsWith("Command Line:") ||
+            trimmed.startsWith("Threads:") ||
+            trimmed.startsWith("VM info:") ||
+            trimmed.startsWith("vm_info:") ||
+            trimmed.startsWith("elapsed time:") ||
+            trimmed.startsWith("END.")
+    }
+
+    private fun isNativeFrameLine(line: String): Boolean {
+        val trimmed = line.trim().removePrefix("# ").trim()
+        if (trimmed.isEmpty()) return false
+        if (Regex("^(?:0[xX][0-9a-fA-F]+|\\[[^]]+\\])(?:\\s.*)?$").matches(trimmed)) {
+            return true
+        }
+        val parts = trimmed.split(Regex("\\s+"), limit = 2)
+        if (parts.size != 2 || parts[0].length != 1 || !parts[0][0].isLetter()) return false
+        val rest = parts[1]
+        return (rest.contains("[") && rest.contains("]")) ||
+            rest.contains("::") ||
+            (rest.contains("(") && rest.contains(")")) ||
+            rest.contains("+0x") ||
+            rest.contains(".so") ||
+            rest.contains("java.base@") ||
+            rest.startsWith("~")
     }
 }

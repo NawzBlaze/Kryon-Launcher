@@ -82,7 +82,9 @@ object VideoDetailProfile {
     fun keysFor(
         quality: Quality,
         minecraftVersion: String,
-        deviceTotalRamMb: Int? = null
+        deviceTotalRamMb: Int? = null,
+        /** Concrete profile tier, when the caller is applying an automatic tier plan. */
+        tier: PerformanceTier? = null
     ): Map<String, String> {
         val parsed = MinecraftVersion.parseOrNull(minecraftVersion)
         val modern = parsed?.usesModernVideoOptions ?: true
@@ -112,8 +114,11 @@ object VideoDetailProfile {
                     // them after an in-game options rewrite (1.3.18).
                     put("bobView", "false")
                     if (modern) {
-                        put("entityDistanceScaling", "0.4")
-                        put("biomeBlendRadius", "0")
+                        // Keep the tier tuner and this final detail pass consistent.
+                        // LOW uses the slightly farther entity scaling; Potato keeps
+                        // its cheaper near-entity setting and a little biome blending.
+                        put("entityDistanceScaling", if (tier == PerformanceTier.LOW) "0.6" else "0.4")
+                        put("biomeBlendRadius", if (tier == PerformanceTier.POTATO || tier == PerformanceTier.BALANCED) "1" else "0")
                         put("screenEffectScale", "0.0")
                         put("fovEffectScale", "0.0")
                         put("glintStrength", "0.0")
@@ -141,7 +146,10 @@ object VideoDetailProfile {
                     put("renderClouds", "true")
                     put("particles", PARTICLES_ALL)
                     put("entityShadows", "true")
-                    put("mipmapLevels", "4")
+                    // Match PotatoOptimizer's High-tier mid-range guard. Without
+                    // this, the final detail pass silently raised <6 GB phones back
+                    // to 4x mipmaps after the tuner had chosen 3x for frame rate.
+                    put("mipmapLevels", if (deviceTotalRamMb != null && deviceTotalRamMb < 6000) "3" else "4")
                     if (modern) {
                         put("entityDistanceScaling", "1.0")
                         put("biomeBlendRadius", "2")
@@ -185,7 +193,8 @@ object VideoDetailProfile {
         instanceDir: File,
         quality: Quality,
         minecraftVersion: String,
-        deviceTotalRamMb: Int? = null
+        deviceTotalRamMb: Int? = null,
+        tier: PerformanceTier? = null
     ): Boolean {
         val file = File(instanceDir, "options.txt")
         val existingLines = if (file.isFile) {
@@ -193,7 +202,7 @@ object VideoDetailProfile {
         } else {
             emptyList()
         }
-        val wanted = keysFor(quality, minecraftVersion, deviceTotalRamMb)
+        val wanted = keysFor(quality, minecraftVersion, deviceTotalRamMb, tier)
 
         val current = linkedMapOf<String, String>()
         existingLines.forEach { line ->

@@ -545,7 +545,7 @@ fun InstancesScreen(
                                 )
                                 Text(
                                     text = tierChipPlans[tier]?.let { t ->
-                                        if (t.targetFpsCap >= 260) "Uncapped" else "≤${t.targetFpsCap} FPS"
+                                        if (t.targetFpsCap >= 260) "High FPS" else "≤${t.targetFpsCap} FPS"
                                     } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
