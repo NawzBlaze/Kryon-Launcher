@@ -179,6 +179,8 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val maxSpeedUndoAvailable by viewModel.maxSpeedUndoAvailable.collectAsState()
     val modFixUndoAvailable by viewModel.modFixUndoAvailable.collectAsState()
     val showPerformanceConsentPrompt by viewModel.showPerformanceConsentPrompt.collectAsState()
+    val usageTelemetryEnabled by viewModel.usageTelemetryEnabled.collectAsState()
+    val dailyPerfTelemetryEnabled by viewModel.dailyPerfTelemetryEnabled.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var showUserFeedbackDialog by remember { mutableStateOf(false) }
     // I-2: Settings' half-typed forms live here, one level above the tab that owns them,
@@ -451,6 +453,10 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             onApplySharpPreset = viewModel::applySharpPreset,
                             maxSpeedUndoAvailable = maxSpeedUndoAvailable,
                             onUndoMaxSpeedPreset = viewModel::undoMaxSpeedPreset,
+                            usageTelemetryEnabled = usageTelemetryEnabled,
+                            onToggleUsageTelemetry = viewModel::setUsageTelemetryEnabled,
+                            dailyPerfTelemetryEnabled = dailyPerfTelemetryEnabled,
+                            onToggleDailyPerfTelemetry = viewModel::setDailyPerfTelemetryEnabled,
                             scratch = settingsScratch
                         )
                         } // when (tab)

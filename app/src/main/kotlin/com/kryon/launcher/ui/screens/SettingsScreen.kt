@@ -142,6 +142,10 @@ fun SettingsScreen(
     onApplySharpPreset: () -> Unit = {},
     maxSpeedUndoAvailable: Boolean = false,
     onUndoMaxSpeedPreset: () -> Unit = {},
+    usageTelemetryEnabled: Boolean = true,
+    onToggleUsageTelemetry: (Boolean) -> Unit = {},
+    dailyPerfTelemetryEnabled: Boolean = false,
+    onToggleDailyPerfTelemetry: (Boolean) -> Unit = {},
     // I-2: owned by the caller (KryonRootApp) so the half-typed forms survive a tab
     // switch; the password stays here rather than in rememberSaveable, which would put
     // it in the saved-instance Bundle.
@@ -1460,6 +1464,54 @@ fun SettingsScreen(
 
         item {
             UserFeedbackCard(onOpen = onOpenUserFeedback)
+        }
+
+        // Privacy & Telemetry controls
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Privacy & Telemetry", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Kryon uses a random per-install ID only. No accounts, names, IP addresses, or personal data are ever collected.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Anonymous usage & playtime", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Counts active installs and session duration.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = usageTelemetryEnabled, onCheckedChange = onToggleUsageTelemetry)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Daily performance metrics", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Updates your device's FPS & stability snapshot once per day after playing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = dailyPerfTelemetryEnabled, onCheckedChange = onToggleDailyPerfTelemetry)
+                    }
+                }
+            }
         }
 
         // Honest Compatibility & Support Matrix Note
