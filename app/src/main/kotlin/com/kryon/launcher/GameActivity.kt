@@ -124,6 +124,13 @@ import java.nio.file.Files
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
+/** Settings captured for one persisted measurement, kept as one coherent snapshot. */
+private data class SessionMeasurementMetadata(
+    val renderer: String = "",
+    val scalePercent: Int = 0,
+    val minecraftVersion: String = ""
+)
+
 @Serializable
 data class PendingLaunchConfig(
     val instanceId: String = "",
@@ -233,7 +240,7 @@ class GameActivity : ComponentActivity() {
     private var lastPointerButtons = 0
     /** Previous process crash handler, restored in [onDestroy] so recreation cannot stack handlers. */
     private var previousUncaughtHandler: Thread.UncaughtExceptionHandler? = null
-    /** Mirrors the Compose keyboard bar so dispatchKeyEvent can let text fields consume keys. */
+    /** True only while a Compose text field can consume hardware keys, not merely while a keyboard panel is visible. */
     @Volatile
     private var isTextInputOpen = false
     // GLFW key codes currently held (touch, joystick, hardware keyboard) so that pause,
@@ -272,6 +279,22 @@ class GameActivity : ComponentActivity() {
     /** When the player last touched, pressed or moved something (idle detection). */
     @Volatile
     private var lastInputAtMs = android.os.SystemClock.elapsedRealtime()
+
+    /** The profile whose live session is being measured; null for the controls preview. */
+    @Volatile
+    private var measurementInstanceDir: File? = null
+    /** Immutable snapshots let lifecycle callbacks flush a short session after the UI leaves. */
+    @Volatile
+    private var sessionSamplesSnapshot: List<Int> = emptyList()
+    @Volatile
+    private var sessionDrsHitFloor = false
+    @Volatile
+    private var sessionPanelHz = 0
+    /** True while the in-memory samples have not been persisted successfully. */
+    @Volatile
+    private var sessionFlushPending = false
+    @Volatile
+    private var sessionMeasurementMetadata = SessionMeasurementMetadata()
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -526,11 +549,12 @@ class GameActivity : ComponentActivity() {
         samples: List<Int>,
         drsHitFloor: Boolean,
         instanceDir: File,
-        panelHz: Int
-    ) {
-        if (samples.isEmpty()) return
+        panelHz: Int,
+        metadata: SessionMeasurementMetadata
+    ): Boolean {
+        if (samples.isEmpty()) return false
         val sustained = com.kryon.launcher.core.performance.FrameStability.sustainedFps(samples)
-        if (sustained <= 0) return
+        if (sustained <= 0) return false
         val record = com.kryon.launcher.core.performance.FrameStability.formatRecord(
             sustainedFps = sustained,
             drsHitFloor = drsHitFloor,
@@ -539,9 +563,44 @@ class GameActivity : ComponentActivity() {
             averageFps = samples.average().toInt(),
             worstFps = samples.minOrNull() ?: 0,
             sampleCount = samples.size,
-            durationSeconds = samples.size
+            durationSeconds = samples.size,
+            renderer = metadata.renderer,
+            scalePercent = metadata.scalePercent,
+            minecraftVersion = metadata.minecraftVersion
         )
-        runCatching { File(instanceDir, "session_perf.txt").writeText(record) }
+        return runCatching {
+            // The launcher reads this file on resume. Replace it atomically so a
+            // concurrent read can never parse a half-written session record.
+            com.kryon.launcher.core.model.AtomicFileWriter.writeText(
+                File(instanceDir, "session_perf.txt"), record
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Persist the latest live samples when Android backgrounds or destroys the game.
+     * The periodic writer only fires after 60 samples, so a short but valid session used
+     * to leave the homescreen showing an older launch forever. This flush is deliberately
+     * best-effort and never blocks shutdown on a storage error.
+     */
+    private fun flushSessionPerformance() {
+        // exitToLauncher normally precedes onPause/onStop/onDestroy. Without this
+        // guard each callback would rewrite the same samples with a newer timestamp,
+        // letting an old session outrank a genuinely newer benchmark.
+        if (!sessionFlushPending) return
+        val instanceDir = measurementInstanceDir ?: return
+        val samples = sessionSamplesSnapshot
+        if (samples.isEmpty()) return
+        val metadata = sessionMeasurementMetadata
+        val written = writeSessionPerformance(
+            samples = samples,
+            drsHitFloor = sessionDrsHitFloor,
+            instanceDir = instanceDir,
+            panelHz = sessionPanelHz,
+            metadata = metadata
+        )
+        if (written) sessionFlushPending = false
     }
 
     /**
@@ -634,6 +693,16 @@ class GameActivity : ComponentActivity() {
             }
         }
         if (!previewRequested) {
+            measurementInstanceDir = File(config.workingDir)
+            sessionSamplesSnapshot = emptyList()
+            sessionDrsHitFloor = false
+            sessionPanelHz = 0
+            sessionFlushPending = false
+            sessionMeasurementMetadata = SessionMeasurementMetadata(
+                renderer = config.rendererId,
+                scalePercent = config.scalePercent,
+                minecraftVersion = config.minecraftVersion
+            )
             KryonTelemetryClient.startPlayingHeartbeat(
                 context = this,
                 minecraftVersion = config.minecraftVersion,
@@ -933,7 +1002,11 @@ class GameActivity : ComponentActivity() {
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
-            SideEffect { isTextInputOpen = showChatIme }
+            SideEffect {
+                // GameKeyboardBar reports the actual text-field mode below. This only
+                // clears the flag when the whole keyboard panel is dismissed.
+                if (!showChatIme) isTextInputOpen = false
+            }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
             // Floating keyboard bar position (drag handle), remembered while the activity lives.
@@ -1135,6 +1208,22 @@ class GameActivity : ComponentActivity() {
                 }
                 onDispose {
                     CallbackBridge.sGrabStateListener = null
+                }
+            }
+
+            // Some engine ports open/close a native GUI without delivering the grab
+            // listener callback. Poll the bridge as a fallback so the HUD and surface
+            // injector still change mode at the actual boundary instead of waiting for
+            // another touch or lifecycle event.
+            LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
+                if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                while (true) {
+                    val grabbed = runCatching { CallbackBridge.isGrabbing }.getOrNull()
+                    if (grabbed != null && grabbed != isGrabbed) {
+                        isGrabbed = grabbed
+                        if (grabbed) grabEverReported = true
+                    }
+                    delay(250)
                 }
             }
 
@@ -1359,7 +1448,10 @@ class GameActivity : ComponentActivity() {
                         // passes but whose worst seconds collapse still earns
                         // a slow strike (see QualityAutoPick.fold).
                         BenchmarkStats.p1Low(recorder.samples),
-                        holdScaleSteps = config.internalScalingActive
+                        holdScaleSteps = config.internalScalingActive,
+                        // Potato opts into gain-aware quality spending; other tiers
+                        // retain their existing ladder behavior.
+                        leastQualityLoss = config.environment["KRYON_TIER"] == "POTATO"
                     )
                     QualityAutoPick.writeState(ladderDir, result.state)
                     appendLog(
@@ -1648,6 +1740,19 @@ class GameActivity : ComponentActivity() {
                 configuredGuiScale = plan.guiScale
             }
 
+            // A native Minecraft GUI owns the screen as soon as the engine releases the
+            // pointer. Do not wait 300 ms and do not leave a dimmed, tappable Kryon HUD
+            // above inventory/settings sliders. The editor is the explicit exception:
+            // it needs the controls visible so they can be arranged.
+            val controlsInWorld = worldJoined || grabEverReported || editMode ||
+                isPreviewOnly || bridgeSilentFallback
+            val guiOpen = controlsInWorld && grabEverReported && !isGrabbed && !editMode
+            LaunchedEffect(guiOpen, editMode, showHudMenu, showChatIme, hostBridgeLoaded) {
+                // A native GUI, launcher menu, chat field, or editor must not inherit
+                // a key/mouse hold from the world underneath it.
+                if (guiOpen || editMode || showHudMenu || showChatIme) releaseAllKeys()
+            }
+
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 var gameSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
 
@@ -1672,6 +1777,8 @@ class GameActivity : ComponentActivity() {
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     val samples = mutableListOf<Int>()
+                    sessionPanelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
+                        .getOrNull() ?: 0
                     while (true) {
                         delay(1_000)
                         val fps = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)
@@ -1688,6 +1795,13 @@ class GameActivity : ComponentActivity() {
                         // a callback on the render thread itself.
                         reportFrameToScheduler(1000.0 / fps)
                         samples += fps
+                        sessionFlushPending = true
+                        sessionSamplesSnapshot = samples.toList()
+                        sessionMeasurementMetadata = sessionMeasurementMetadata.copy(
+                            scalePercent = activeScalePercent
+                        )
+                        sessionDrsHitFloor = !config.dynamicResolution ||
+                            activeScalePercent <= (config.drsFloorPercent ?: 50)
                         // Refresh the record every 30 s so a session that ends abruptly
                         // (LMK, force stop) still leaves a usable measurement.
                         if (samples.size >= 60) {
@@ -1695,16 +1809,21 @@ class GameActivity : ComponentActivity() {
                             // whether a miss means "buy frames with pixels" or "the
                             // cadence is simply too high for this device".
                             val panelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
-                                .getOrNull() ?: 60
+                                .getOrNull() ?: sessionPanelHz.takeIf { it > 0 } ?: 60
+                            sessionPanelHz = panelHz
                             val exhausted = !config.dynamicResolution ||
                                 activeScalePercent <= (config.drsFloorPercent ?: 50)
-                            writeSessionPerformance(
+                            sessionDrsHitFloor = exhausted
+                            val written = writeSessionPerformance(
                                 samples = samples,
                                 drsHitFloor = exhausted,
                                 instanceDir = File(config.workingDir),
-                                panelHz = panelHz
+                                panelHz = panelHz,
+                                metadata = sessionMeasurementMetadata
                             )
+                            if (written) sessionFlushPending = false
                             while (samples.size > 30) samples.removeAt(0)
+                            sessionSamplesSnapshot = samples.toList()
                         }
                     }
                 }
@@ -2099,7 +2218,13 @@ class GameActivity : ComponentActivity() {
                             // While the floating keyboard owns the screen, its drag and
                             // text-field taps must not also become Minecraft camera/menu
                             // input underneath the panel.
-                            editMode = editMode || showChatIme,
+                            // Launcher menus and the editor own every tap. Keep the
+                            // surface injector active for a native Minecraft GUI: that
+                            // injector is what turns a touch into the native menu's click,
+                            // drag and scroll. Only the launcher HUD is suppressed by
+                            // guiOpen; disabling it here would make native menus unusable.
+                            editMode = editMode || showChatIme || showHudMenu,
+                            nativeMenuOpen = guiOpen,
                             hostBridgeLoaded = hostBridgeLoaded,
                             lookSensitivity = layoutConfig.lookSensitivity,
                             invertY = layoutConfig.invertY,
@@ -2153,7 +2278,10 @@ class GameActivity : ComponentActivity() {
                         .safeDrawingPadding()
                         .onSizeChanged { hudLayerSize = it }
                 ) {
-                    BedrockTopBar(
+                    if (!guiOpen && !showHudMenu && !showChatIme &&
+                        (editMode || layoutConfig.slotFor("topbar").visible)
+                    ) {
+                        BedrockTopBar(
                         layoutConfig = layoutConfig,
                         editMode = editMode,
                         showHudMenu = showHudMenu,
@@ -2178,10 +2306,13 @@ class GameActivity : ComponentActivity() {
                         // Presets from the top bar are layout edits like any other, so
                         // picking the wrong one is one undo away from the old layout.
                         onUpdateLayout = { applyHudEdit(it) }
-                    )
+                        )
+                    }
 
                     // Top-Left Status Chip: only visible while booting (disappears once first frame renders!)
-                    if (!firstFrameRendered || audioIssue != null) {
+                    if ((!firstFrameRendered || audioIssue != null) &&
+                        !guiOpen && !showHudMenu && !showChatIme
+                    ) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -2256,41 +2387,25 @@ class GameActivity : ComponentActivity() {
                                 layoutConfig = layoutConfig.copy(keyboardScale = newScale)
                                 layoutDirty.set(true)
                             },
-                            onClose = { showChatIme = false }
+                            onClose = { showChatIme = false },
+                            onTextInputOpenChanged = { isTextInputOpen = it }
                         )
                     }
 
-                    if (showConsole) {
+                    if (showConsole && !guiOpen && !showHudMenu && !showChatIme) {
                         ConsoleLogsDrawer(
                             consoleLines = consoleLines,
                             onClose = { showConsole = false }
                         )
                     }
 
-                    // Controls exist in a world, not on a title screen, and the HUD is
-                    // always drawn while they are enabled — grab state decides
-                    // interactivity only, so a dropped callback cannot erase the HUD
-                    // mid-session. Inputs: worldJoined (the log said a world is
-                    // playable), grabEverReported (latched, for versions whose log we
-                    // cannot read), and the fallbacks below.
-                    val controlsInWorld = worldJoined || grabEverReported || editMode ||
-                        isPreviewOnly || bridgeSilentFallback
-                    val guiOpenNow = grabEverReported && !isGrabbed && !editMode
-                    var guiOpen by remember { mutableStateOf(false) }
-                    LaunchedEffect(guiOpenNow) {
-                        if (guiOpenNow) {
-                            delay(300)
-                            guiOpen = true
-                            // A GUI taking over must not leave W held down.
-                            releaseAllKeys()
-                        } else {
-                            guiOpen = false
-                        }
-                    }
+                    // Controls exist in a world, not on a title screen. [guiOpen] was
+                    // computed above so the same state can suppress the surface injector,
+                    // top bar and action buttons without a delayed recomposition.
                     // Escape hatch first: it must be reachable even when the touch
                     // HUD is toggled off, or a player who hid the controls has no way
                     // back on a keyboard+mouse setup.
-                    if (hideTouchHud) {
+                    if (hideTouchHud && !guiOpen && !showHudMenu && !showChatIme) {
                         Surface(
                             color = HudPalette.InkA6,
                             shape = RoundedCornerShape(999.dp),
@@ -2335,7 +2450,10 @@ class GameActivity : ComponentActivity() {
                             // Title screen / loading: no joystick, no action cluster.
                             // The top bar (menu, FPS chip, exit) stays — it is the
                             // only way back out, and it does not cover gameplay.
-                        } else {
+                        } else if (!guiOpen && !showHudMenu && !showChatIme) {
+                            // A native or launcher menu removes the controls from the
+                            // composition, not merely their opacity. No launcher button
+                            // can steal a tap from an inventory or settings slider.
                         Box(
                             // `alpha(1f)` still costs a fullscreen offscreen layer
                             // in Compose, every frame, on top of a live GL surface.
@@ -2349,7 +2467,7 @@ class GameActivity : ComponentActivity() {
                         BedrockControlsOverlay(
                             layoutConfig = layoutConfig,
                             editMode = editMode,
-                            inputEnabled = !guiOpen,
+                            inputEnabled = !guiOpen && !showHudMenu && !showChatIme,
                             selectedHudId = selectedHudId,
                             hostBridgeLoaded = hostBridgeLoaded,
                             heldGlfwKeys = heldGlfwKeys,
@@ -2388,7 +2506,7 @@ class GameActivity : ComponentActivity() {
                     }
                     WorldSettleNotice(
                         sinceWorldJoinMs = sinceWorldJoinMs,
-                        suppressed = settleNoticeDismissed || editMode || showHudMenu || guiOpen,
+                        suppressed = settleNoticeDismissed || editMode || showHudMenu || showChatIme || guiOpen,
                         onDismiss = { settleNoticeDismissed = true }
                     )
 
@@ -2570,6 +2688,7 @@ class GameActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        flushSessionPerformance()
         releaseAllInputsAction?.invoke()
         runCatching { flushLayoutAction?.invoke() }
         if (hostBridgeLoaded) {
@@ -2587,6 +2706,7 @@ class GameActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        flushSessionPerformance()
         releaseAllInputsAction?.invoke()
         runCatching { flushLayoutAction?.invoke() }
         setBackgroundAudioMuted(true)
@@ -2620,6 +2740,7 @@ class GameActivity : ComponentActivity() {
 
     override fun onDestroy() {
         android.util.Log.e("KryonGame", "onDestroy: isExiting=$isExiting jvmStarted=$jvmStarted")
+        flushSessionPerformance()
         releaseAllInputsAction?.invoke()
         setBackgroundAudioMuted(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -2650,6 +2771,10 @@ class GameActivity : ComponentActivity() {
         lastInputAtMs = android.os.SystemClock.elapsedRealtime()
         if (!hostBridgeLoaded) return super.dispatchKeyEvent(event)
 
+        // A focused Compose text field owns the complete key event, including gamepad
+        // buttons. Otherwise a gamepad press could move the world underneath chat/IME.
+        if (isTextInputOpen) return super.dispatchKeyEvent(event)
+
         // Handle gamepad buttons
         val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
@@ -2663,10 +2788,8 @@ class GameActivity : ComponentActivity() {
             }
         }
 
-        // While the Compose keyboard bar is open, hardware keys (typing, Backspace, Enter,
-        // arrows) must edit the focused text field instead of being swallowed by the game.
-        if (isTextInputOpen) return super.dispatchKeyEvent(event)
-
+        // The built-in soft key pad has no focused BasicTextField, so its hardware
+        // keys continue through the normal game/native-menu path.
         val glfwCode = GlfwInputMapper.mapAndroidKeyToGlfw(event.keyCode)
         if (glfwCode != null) {
             when (event.action) {
@@ -3470,6 +3593,7 @@ class GameActivity : ComponentActivity() {
         android.util.Log.e("KryonGame", "exitToLauncher: isExiting=$isExiting jvmStarted=$jvmStarted")
         if (isExiting) return
         isExiting = true
+        flushSessionPerformance()
         // Any exit that never produced a frame (watchdog, back button, boot
         // overlay) leaves the durable marker behind: clearing the checkpoint
         // below must not be the only trace of the failed launch.

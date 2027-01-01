@@ -512,9 +512,16 @@ private fun TierStep(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Potato and Low push FPS the hardest; Balanced keeps the game looking good; High unlocks full graphics. You can switch profiles any time from the Performance profile row on the Play screen.",
+            text = "Low and Balanced are the safer quality/FPS choices for most phones. Potato is experimental and can significantly reduce quality; High unlocks full graphics. You can switch profiles any time from the Performance profile row on the Play screen.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Potato* is experimental with significant quality loss. Low or Balanced is recommended according to your device specifications.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
@@ -542,7 +549,7 @@ private fun TierStep(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = tier.displayName,
+                                text = if (tier == PerformanceTier.POTATO) "Potato* (experimental)" else tier.displayName,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface

@@ -117,6 +117,13 @@ object QualityAutoPick {
     /** Stop measuring after this many windows; the ladder has found its level. */
     const val MAX_MEASUREMENTS = 4
 
+    /**
+     * A quality cut must buy at least this many FPS (or 5%, whichever is larger)
+     * before the adaptive Potato policy considers another cut justified.
+     */
+    const val MIN_ADAPTIVE_FPS_GAIN = 2
+    const val ADAPTIVE_FPS_GAIN_RATIO = 0.05
+
     enum class Action { STEP_UP, HOLD, STEP_DOWN }
 
     data class State(
@@ -217,13 +224,19 @@ object QualityAutoPick {
      * its evidence is meaningless in that mode. Scale steps are suppressed
      * (a step-down spends itself on render distance instead, exactly like
      * the CPU-bound spend); render-distance steps still move.
+     *
+     * [leastQualityLoss] enables the adaptive Potato policy. It takes one rung
+     * at a time and, after a cut, requires a meaningful FPS gain before spending
+     * another rung. The default remains the original ladder for other tiers and
+     * for callers that explicitly want the old aggressive behavior.
      */
     fun fold(
         previous: State,
         averageFps: Int,
         panelHz: Int = 0,
         p1LowFps: Int = averageFps,
-        holdScaleSteps: Boolean = false
+        holdScaleSteps: Boolean = false,
+        leastQualityLoss: Boolean = false
     ): Result {
         // Stutter-aware slow check: the average can pass while the worst
         // seconds collapse. A 1% low under half the panel (and below the
@@ -251,15 +264,36 @@ object QualityAutoPick {
                 BottleneckClassifier.Bottleneck.valueOf(previous.bottleneck.uppercase())
             }.getOrDefault(BottleneckClassifier.Bottleneck.UNKNOWN)
         }
+        val headroomFps = stepUpFps(panelHz)
+        val tooSlowFps = stepDownFps(panelHz)
+        val previousMeasurement = previous.lastMeasurement()
+        val gainSinceLastCut = previousMeasurement?.let { averageFps - it.averageFps } ?: 0
+        val requiredGain = previousMeasurement?.let {
+            maxOf(MIN_ADAPTIVE_FPS_GAIN, Math.ceil(it.averageFps * ADAPTIVE_FPS_GAIN_RATIO).toInt())
+        } ?: MIN_ADAPTIVE_FPS_GAIN
+        val currentCutIsCheaper = previousMeasurement?.let {
+            previous.scalePercent < it.scalePercent || previous.renderDistance < it.renderDistance
+        } == true
+        // A previous gain_hold keeps its evidence: the next window measured the
+        // same tuning, so its zero gain must not accidentally re-enable cutting.
+        val cutDidNotPay = leastQualityLoss &&
+            ((previous.lastAction == "down" && currentCutIsCheaper) ||
+                previous.lastAction == "gain_hold") &&
+            gainSinceLastCut < requiredGain
+        // A gain_hold is evidence about one tuning, not a permanent tier-wide ban.
+        // Once that tuning has produced the required gain, clear the hold before
+        // choosing the next action; otherwise a later ordinary hold would inherit
+        // gain_hold and block the next justified cut forever.
+        val gainHoldSatisfied = leastQualityLoss && previous.lastAction == "gain_hold" &&
+            gainSinceLastCut >= requiredGain
         val measured = previous.copy(
             measurements = previous.measurements + 1,
             lastMeasuredFps = averageFps,
             lastMeasuredScale = previous.scalePercent,
             lastMeasuredRd = previous.renderDistance,
-            bottleneck = bottleneck.name.lowercase()
+            bottleneck = bottleneck.name.lowercase(),
+            lastAction = if (gainHoldSatisfied) "hold" else previous.lastAction
         )
-        val headroomFps = stepUpFps(panelHz)
-        val tooSlowFps = stepDownFps(panelHz)
         return when {
             averageFps >= headroomFps && measured.step < measured.maxStep -> {
                 // CPU-bound evidence: pixels are not the limit, so the
@@ -300,6 +334,18 @@ object QualityAutoPick {
                 }
             }
 
+            cutDidNotPay -> {
+                // The last cut did not buy enough frames. Keep the current tuning
+                // and stop spending quality on another rung until a later window
+                // proves headroom or a meaningful gain. This is intentionally a
+                // hold, not a blind restoration that can ping-pong between two settings.
+                Result(
+                    measured.copy(lowStreak = 0, lastAction = "gain_hold"),
+                    Action.HOLD,
+                    bottleneck
+                )
+            }
+
             averageFps < tooSlowFps || stutterSlow -> {
                 val streak = measured.lowStreak + 1
                 // Severe miss (under half the panel): one window is verdict
@@ -310,7 +356,10 @@ object QualityAutoPick {
                     // Severe misses step twice (see the class doc): the tuning that
                     // produced ~20 FPS on a 60 Hz panel is not one notch too heavy,
                     // it is two. Clamps keep the double step inside playable bounds.
-                    val stepsDown = if (severe) 2 else 1
+                    // Adaptive Potato never jumps two quality rungs in one window:
+                    // a severe reading is a reason to measure the next rung, not
+                    // permission to discard two rungs before seeing any FPS answer.
+                    val stepsDown = if (severe && !leastQualityLoss) 2 else 1
                     // Bottleneck-aware spend of the step: when the evidence says
                     // frame time ignored the last scale change, cutting pixels
                     // again only makes the game smaller at the same FPS. Hold
@@ -389,6 +438,11 @@ object QualityAutoPick {
     fun describe(result: Result, averageFps: Int, panelHz: Int = 0): String {
         val s = result.state
         val tooSlowFps = stepDownFps(panelHz)
+        if (s.lastAction == "gain_hold") {
+            return "Measured $averageFps FPS — the last quality cut bought too few FPS, " +
+                "so Kryon is holding ${s.scalePercent}% scale and ${s.renderDistance} chunks " +
+                "instead of taking more quality loss."
+        }
         // At the floor there is nothing left to cut. Saying "holding" would hide the one
         // fact the player needs: this profile, on this phone, does not reach the panel.
         if (result.action == Action.HOLD && averageFps < tooSlowFps && s.step <= MIN_STEP) {

@@ -601,10 +601,11 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                 title = { Text("Share Performance Data?", fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "We need anonymous performance data (FPS, frame stability, and render settings) " +
-                            "from real devices like yours to tune Kryon Launcher.\n\n" +
-                            "If you allow this, your device's latest FPS snapshot will update automatically " +
-                            "once a day after you play — no personal info is collected, and we won't ask again."
+                        "Share device and gameplay performance data (FPS, frame stability, render settings, " +
+                            "device model and a random per-install ID) to help tune Kryon Launcher. " +
+                            "No account, chat, world name, or crash log is included.\n\n" +
+                            "If you allow this, your latest FPS snapshot will update automatically once a day " +
+                            "after you play. We won't ask again."
                     )
                 },
                 confirmButton = {

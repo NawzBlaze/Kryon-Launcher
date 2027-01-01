@@ -52,8 +52,9 @@ data class PerformanceFeedbackUi(
  * The design problem was trust: a "send us your data" button in a launcher is exactly the
  * thing players (rightly) ignore. So the card shows the payload *before* the button — the
  * numbers the phone already measured, in the same words the report uses — and says what is
- * not in it. Nothing is uploaded until the player taps, there is no consent screen at first
- * launch, and "Share instead" works when the server does not.
+ * not in it. A manual report is uploaded only when the player taps; optional daily
+ * snapshots use a separate explicit-consent prompt. "Share instead" works when the
+ * server does not.
  */
 @Composable
 fun PerformanceFeedbackCard(
@@ -96,7 +97,7 @@ fun PerformanceFeedbackCard(
             Text(
                 text = "Your phone already measured how the last session ran. Send those numbers " +
                     "to the Kryon team so the next release is tuned on real devices instead of guesses. " +
-                    "It happens only when you tap — no timer, no account, no first-launch prompt.",
+                    "Manual reports happen only when you tap. Optional daily updates require separate consent.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

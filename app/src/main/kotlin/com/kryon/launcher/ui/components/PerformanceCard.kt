@@ -71,7 +71,11 @@ fun PerformanceCard(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (report == null) "Not measured yet" else verdictLabel(report.verdict),
+                    text = when {
+                        report == null -> "Not measured yet"
+                        report.partialSession -> "Latest session: ${verdictLabel(report.verdict)}"
+                        else -> verdictLabel(report.verdict)
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -132,9 +136,11 @@ fun PerformanceCard(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Metric(label = "Worst sec", value = "${report.p1LowFps}")
-            Metric(label = "95th", value = "${report.p95Fps}")
-            Metric(label = "Stutter", value = "${report.stutterSeconds}s")
+            Metric(label = "Worst sec", value = if (report.p1LowFps > 0) "${report.p1LowFps}" else "—")
+            if (!report.partialSession) {
+                Metric(label = "95th", value = if (report.p95Fps > 0) "${report.p95Fps}" else "—")
+                Metric(label = "Stutter", value = "${report.stutterSeconds}s")
+            }
             if (report.scalePercent > 0) Metric(label = "Scale", value = "${report.scalePercent}%")
         }
 

@@ -136,6 +136,40 @@ class FrameStabilityTest {
     }
 
     @Test
+    fun `latest session never falls back to an older benchmark`() {
+        val oldBenchmark = LatestBenchmarkSnapshot(
+            recordedAtMillis = 1_000,
+            averageFps = 18.0,
+            minimumFps = 4,
+            p1LowFps = 4,
+            p95Fps = 25,
+            stutterSeconds = 10,
+            durationSeconds = 60,
+            samples = listOf(18, 18)
+        )
+        val newSession = SessionPerformance(
+            sustainedFps = 31,
+            drsHitFloor = false,
+            panelHz = 60,
+            measuredAtMs = 2_000,
+            averageFps = 35,
+            worstFps = 19,
+            sampleCount = 2,
+            durationSeconds = 2
+        )
+        val selected = FrameStability.latestSession(newSession, oldBenchmark)
+        assertEquals(LatestSession.Record(newSession), selected)
+        assertEquals(35.0, (selected as LatestSession.Record).averageFps, 0.001)
+
+        val newerBenchmark = oldBenchmark.copy(recordedAtMillis = 3_000, averageFps = 42.0)
+        assertEquals(
+            LatestSession.Benchmark(newerBenchmark),
+            FrameStability.latestSession(newSession, newerBenchmark)
+        )
+        assertEquals(null, FrameStability.latestSession(null, null))
+    }
+
+    @Test
     fun `the session record carries the statistics the report needs`() {
         val text = FrameStability.formatRecord(
             sustainedFps = 96,
@@ -145,13 +179,19 @@ class FrameStabilityTest {
             averageFps = 104,
             worstFps = 41,
             sampleCount = 240,
-            durationSeconds = 240
+            durationSeconds = 240,
+            renderer = "mobileglues",
+            scalePercent = 55,
+            minecraftVersion = "1.21.1"
         )
         val parsed = FrameStability.parseRecord(text)!!
         assertEquals(104, parsed.averageFps)
         assertEquals(41, parsed.worstFps)
         assertEquals(240, parsed.sampleCount)
         assertEquals(240, parsed.durationSeconds)
+        assertEquals("mobileglues", parsed.renderer)
+        assertEquals(55, parsed.scalePercent)
+        assertEquals("1.21.1", parsed.minecraftVersion)
 
         // A record written before these fields existed still parses — the launcher must not
         // forget a session just because it was measured by an older build.
@@ -159,6 +199,12 @@ class FrameStabilityTest {
         assertEquals(43, legacy.sustainedFps)
         assertEquals(0, legacy.sampleCount)
         assertEquals(0, legacy.averageFps)
+        assertEquals("", legacy.renderer)
+        assertEquals(0, legacy.scalePercent)
+        assertEquals("", legacy.minecraftVersion)
+        // The display model can still use the sustained value from this legacy record
+        // instead of turning a valid old session into a misleading zero-FPS report.
+        assertEquals(43.0, LatestSession.Record(legacy).averageFps, 0.001)
 
         // No statistics line when there is nothing to say: a zero sample count must not
         // produce `avg=0;n=0`, which would read as "measured zero FPS".

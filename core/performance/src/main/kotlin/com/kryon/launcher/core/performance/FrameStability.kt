@@ -18,8 +18,10 @@ object FrameStability {
     const val MIN_CAP = 30
 
     /**
-     * Vanilla's unlimited sentinel (`maxFps:260`), retained for saved-profile compatibility.
-     * It is not a numeric 260 FPS ceiling: the game may render above it when uncapped.
+     * Vanilla's stored frame-cap value (`maxFps:260`), retained for saved-profile
+     * compatibility. Its practical meaning is decided together with pacing: UNCAPPED
+     * leaves the engine unthrottled, while PEAK/DISPLAY_SYNC also honour it as the
+     * engine ceiling. It is not a guaranteed 260 FPS frame rate.
      */
     const val MAX_CAP = 260
 
@@ -180,7 +182,10 @@ object FrameStability {
         averageFps: Int = 0,
         worstFps: Int = 0,
         sampleCount: Int = 0,
-        durationSeconds: Int = 0
+        durationSeconds: Int = 0,
+        renderer: String = "",
+        scalePercent: Int = 0,
+        minecraftVersion: String = ""
     ): String = buildString {
         append("sustained=").append(sustainedFps.coerceIn(0, MAX_CAP))
         append(";drsFloor=").append(if (drsHitFloor) 1 else 0)
@@ -191,6 +196,44 @@ object FrameStability {
             append(";worst=").append(worstFps.coerceIn(0, MAX_CAP))
             append(";n=").append(sampleCount)
             append(";secs=").append(durationSeconds.coerceIn(0, 24 * 3600))
+        }
+        // These fields describe the measurement, not the profile's later edits.
+        // Keep them optional so records from older builds remain readable.
+        if (renderer.isNotBlank()) {
+            append(";renderer=").append(renderer.replace(';', '_'))
+        }
+        if (scalePercent > 0) {
+            append(";scale=").append(scalePercent.coerceIn(0, 100))
+        }
+        if (minecraftVersion.isNotBlank()) {
+            append(";mc=").append(minecraftVersion.replace(';', '_'))
+        }
+    }
+
+    /**
+     * Picks the persisted measurement that best describes the latest completed game
+     * session, without mixing fields from two different runs.
+     *
+     * `session_perf.txt` is written continuously during gameplay, but it can contain a
+     * partial measurement when the game is closed or killed. A complete auto-benchmark in
+     * `benchmark/latest.json` is the richer, more reliable record. Prefer it only when it
+     * is actually newer; otherwise use the latest session record. Never fall back to an
+     * older benchmark when a newer partial session exists—that is exactly how the homescreen
+     * became stale.
+     */
+    fun latestSession(
+        session: SessionPerformance?,
+        benchmark: LatestBenchmarkSnapshot?
+    ): LatestSession? {
+        if (session == null && benchmark == null) return null
+        val newestBenchmarkWins = benchmark != null &&
+            (session == null || benchmark.recordedAtMillis > session.measuredAtMs)
+        return if (newestBenchmarkWins) {
+            LatestSession.Benchmark(benchmark!!)
+        } else if (session != null) {
+            LatestSession.Record(session)
+        } else {
+            LatestSession.Benchmark(benchmark!!)
         }
     }
 
@@ -214,8 +257,72 @@ object FrameStability {
             averageFps = (fields["avg"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_CAP),
             worstFps = (fields["worst"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_CAP),
             sampleCount = (fields["n"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
-            durationSeconds = (fields["secs"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 3600)
+            durationSeconds = (fields["secs"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 3600),
+            renderer = fields["renderer"].orEmpty(),
+            scalePercent = (fields["scale"]?.toIntOrNull() ?: 0).coerceIn(0, 100),
+            minecraftVersion = fields["mc"].orEmpty()
         )
+    }
+}
+
+/** The small part of a benchmark report needed to choose which launch measurement is newest. */
+data class LatestBenchmarkSnapshot(
+    val recordedAtMillis: Long,
+    val averageFps: Double,
+    val minimumFps: Int,
+    val p1LowFps: Int,
+    val p95Fps: Int,
+    val stutterSeconds: Int,
+    val durationSeconds: Int,
+    val samples: List<Int>,
+    /** Measurement-time settings; defaults keep older test/fixture construction source-compatible. */
+    val renderer: String = "",
+    val scalePercent: Int = 0,
+    val minecraftVersion: String = ""
+)
+
+/** One coherent measurement from either the live-session record or a completed benchmark. */
+sealed interface LatestSession {
+    val averageFps: Double
+    val minimumFps: Int
+    val p1LowFps: Int
+    val p95Fps: Int
+    val stutterSeconds: Int
+    val durationSeconds: Int
+    val samples: List<Int>
+    val renderer: String
+    val scalePercent: Int
+    val minecraftVersion: String
+
+    data class Record(val session: SessionPerformance) : LatestSession {
+        // Records written by older builds have no avg field; their sustained value is
+        // still a real measurement and is better than displaying a fabricated 0 FPS.
+        override val averageFps: Double get() =
+            if (session.averageFps > 0) session.averageFps.toDouble() else session.sustainedFps.toDouble()
+        override val minimumFps: Int get() = session.worstFps
+        override val p1LowFps: Int get() = session.worstFps
+        override val p95Fps: Int get() = session.sustainedFps
+        override val stutterSeconds: Int get() = 0
+        override val durationSeconds: Int get() = session.durationSeconds
+        // The text record stores aggregate statistics, not the original per-second
+        // samples. Do not invent a flat sparkline from the average.
+        override val samples: List<Int> get() = emptyList()
+        override val renderer: String get() = session.renderer
+        override val scalePercent: Int get() = session.scalePercent
+        override val minecraftVersion: String get() = session.minecraftVersion
+    }
+
+    data class Benchmark(val benchmark: LatestBenchmarkSnapshot) : LatestSession {
+        override val averageFps: Double get() = benchmark.averageFps
+        override val minimumFps: Int get() = benchmark.minimumFps
+        override val p1LowFps: Int get() = benchmark.p1LowFps
+        override val p95Fps: Int get() = benchmark.p95Fps
+        override val stutterSeconds: Int get() = benchmark.stutterSeconds
+        override val durationSeconds: Int get() = benchmark.durationSeconds
+        override val samples: List<Int> get() = benchmark.samples
+        override val renderer: String get() = benchmark.renderer
+        override val scalePercent: Int get() = benchmark.scalePercent
+        override val minecraftVersion: String get() = benchmark.minecraftVersion
     }
 }
 
@@ -231,5 +338,9 @@ data class SessionPerformance(
     val worstFps: Int = 0,
     /** One-second samples behind [sustainedFps]: how much of a session this is. */
     val sampleCount: Int = 0,
-    val durationSeconds: Int = 0
+    val durationSeconds: Int = 0,
+    /** Measurement-time metadata; empty/zero when reading an older record. */
+    val renderer: String = "",
+    val scalePercent: Int = 0,
+    val minecraftVersion: String = ""
 )

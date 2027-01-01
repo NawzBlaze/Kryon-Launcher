@@ -1,6 +1,9 @@
 package com.kryon.launcher.core.runtime
 
+import com.kryon.launcher.core.performance.LatestSession
+import com.kryon.launcher.core.performance.SessionPerformance
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +52,10 @@ class PerformanceReportTest {
         assertEquals(1766000000000L, report.recordedAtMillis)
         assertEquals(listOf(30, 28, 9, 12, 27), report.samples)
         assertTrue(report.hasSparkline)
+        val snapshot = SessionPerformanceReportParser.snapshot(report)
+        assertEquals("mobileglues", snapshot.renderer)
+        assertEquals(55, snapshot.scalePercent)
+        assertEquals("26.3", snapshot.minecraftVersion)
     }
 
     @Test
@@ -58,6 +65,77 @@ class PerformanceReportTest {
         assertNull(SessionPerformanceReportParser.parse("""{"schema":"x"}"""))
         // stats without avgFps is not a measurement we can show.
         assertNull(SessionPerformanceReportParser.parse("""{"stats":{"minFps":3}}"""))
+    }
+
+    @Test
+    fun `a latest gameplay session stays aggregate-only instead of inventing percentiles`() {
+        val session = SessionPerformance(
+            sustainedFps = 40,
+            drsHitFloor = false,
+            panelHz = 60,
+            measuredAtMs = 2_000,
+            averageFps = 42,
+            worstFps = 17,
+            sampleCount = 3,
+            durationSeconds = 3,
+            renderer = "mobileglues",
+            scalePercent = 55,
+            minecraftVersion = "1.21.1"
+        )
+        val report = SessionPerformanceReportParser.fromLatestSession(
+            latest = LatestSession.Record(session)
+        )
+        assertEquals(42.0, report.averageFps, 0.001)
+        assertEquals(17, report.p1LowFps)
+        assertEquals(0, report.p95Fps)
+        assertEquals(0, report.stutterSeconds)
+        assertTrue(report.samples.isEmpty())
+        assertTrue(report.partialSession)
+        assertEquals(2_000L, report.recordedAtMillis)
+        assertEquals("mobileglues", report.renderer)
+        assertEquals(55, report.scalePercent)
+        assertEquals("1.21.1", report.minecraftVersion)
+    }
+
+    @Test
+    fun `benchmark snapshots retain the settings that produced the measurement`() {
+        val original = SessionPerformanceReportParser.parse(sampleJson(24.5))!!
+        val converted = SessionPerformanceReportParser.fromLatestSession(
+            LatestSession.Benchmark(SessionPerformanceReportParser.snapshot(original))
+        )
+        assertEquals(original.averageFps, converted.averageFps, 0.001)
+        assertEquals(original.renderer, converted.renderer)
+        assertEquals(original.scalePercent, converted.scalePercent)
+        assertEquals(original.minecraftVersion, converted.minecraftVersion)
+        assertFalse(converted.partialSession)
+    }
+
+    @Test
+    fun `legacy session records leave measurement settings unknown`() {
+        val session = SessionPerformance(
+            sustainedFps = 43,
+            drsHitFloor = true,
+            panelHz = 90,
+            measuredAtMs = 5
+        )
+        val report = SessionPerformanceReportParser.fromLatestSession(LatestSession.Record(session))
+        assertEquals(43.0, report.averageFps, 0.001)
+        assertEquals("", report.renderer)
+        assertEquals(0, report.scalePercent)
+        assertEquals("", report.minecraftVersion)
+    }
+
+    @Test
+    fun `an old benchmark without settings does not invent measurement metadata`() {
+        val legacy = SessionPerformanceReportParser.parse(
+            """{"stats":{"avgFps":20.0}}"""
+        )!!
+        val converted = SessionPerformanceReportParser.fromLatestSession(
+            LatestSession.Benchmark(SessionPerformanceReportParser.snapshot(legacy))
+        )
+        assertEquals("", converted.renderer)
+        assertEquals(0, converted.scalePercent)
+        assertEquals("", converted.minecraftVersion)
     }
 
     @Test

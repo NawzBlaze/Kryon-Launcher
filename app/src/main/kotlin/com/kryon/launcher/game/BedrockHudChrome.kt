@@ -812,7 +812,7 @@ fun BoxScope.BedrockTopBar(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(36.dp * topBarSlot.scale)
                         .clip(RoundedCornerShape(10.dp))
                         .background(HudPalette.SlateBlue70077)
                         .pointerInput("dragTopbarGrip") {
@@ -835,30 +835,37 @@ fun BoxScope.BedrockTopBar(
                         imageVector = Icons.Default.DragHandle,
                         contentDescription = "Drag top bar",
                         tint = HudPalette.TextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(20.dp * topBarSlot.scale)
                     )
                 }
                 SmallHudPill(
                     label = "Done",
                     bgColor = HudPalette.EmeraldCC,
                     textColor = Color.Black,
-                    modifier = Modifier.height(44.dp).widthIn(min = 64.dp),
+                    modifier = Modifier
+                        .height(44.dp * topBarSlot.scale)
+                        .widthIn(min = 64.dp * topBarSlot.scale),
                     onClick = onDoneEditing
                 )
             } else {
                 // I-39: HUD labels no longer name desktop keys on a touch-only HUD. The
                 // keys still work from a physical keyboard; they are just not the label of
                 // a button you tap with a thumb.
-                TopBarIconBtn(Icons.Default.Pause, "Pause") {
+                TopBarIconBtn(Icons.Default.Pause, "Pause", scale = topBarSlot.scale) {
                     tapKey(GLFW_KEY_ESCAPE)
                 }
-                TopBarIconBtn(Icons.Default.ChatBubbleOutline, "Chat / Keyboard") {
+                TopBarIconBtn(
+                    Icons.Default.ChatBubbleOutline,
+                    "Chat / Keyboard",
+                    scale = topBarSlot.scale
+                ) {
                     if (isGrabbed) tapKey(GLFW_KEY_T)
                     onOpenChat()
                 }
                 TopBarIconBtn(
                     icon = if (showHudMenu) Icons.Default.Close else Icons.Default.MoreHoriz,
                     contentDescription = if (showHudMenu) "Close Menu" else "Game Menu",
+                    scale = topBarSlot.scale,
                     onClick = onToggleMenu
                 )
             }
@@ -2635,22 +2642,12 @@ private fun HudSliderRow(
     steps: Int = 0,
     onValueChange: (Float) -> Unit
 ) {
-    val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
-    val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
-    // The drag lambda outlives recompositions, so it must call the newest
-    // callback or it would keep writing a stale layout snapshot while dragged.
+    // Use Material's slider gesture recognizer rather than a hand-written
+    // awaitEachGesture loop. The custom loop consumed the initial down event;
+    // on several Android touch stacks that cancelled the drag before the first
+    // move, which looked exactly like a settings slider that would not move.
+    // Material also supplies a 48 dp touch target and vertical-scroll handoff.
     val latestOnChange by rememberUpdatedState(onValueChange)
-
-    fun emitFromX(x: Float, width: Float) {
-        if (width <= 0f) return
-        val raw = (x / width).coerceIn(0f, 1f)
-        var snapped = range.start + span * raw
-        if (steps > 0) {
-            val stepSize = span / (steps + 1)
-            snapped = range.start + Math.round((snapped - range.start) / stepSize) * stepSize
-        }
-        latestOnChange(snapped.coerceIn(range.start, range.endInclusive))
-    }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -2672,68 +2669,16 @@ private fun HudSliderRow(
                 fontFamily = FontFamily.Monospace
             )
         }
-        // Drawn by hand so no Material theme colour can leak in: one 34 dp
-        // touch strip, a 10 dp track, a mint fill and a white thumb.
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                // One gesture owns the whole track. Having separate tap and horizontal
-                // drag detectors made them compete for the same down event: on some
-                // devices a tap won and the drag disappeared, or vice versa.
-                .pointerInput(range, steps) {
-                    val touchSlop = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        var dragged = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (!dragged) emitFromX(change.position.x, size.width.toFloat())
-                                break
-                            }
-                            val distance = hypot(
-                                change.position.x - down.position.x,
-                                change.position.y - down.position.y
-                            )
-                            if (!dragged && distance > touchSlop) dragged = true
-                            if (dragged) {
-                                change.consume()
-                                emitFromX(change.position.x, size.width.toFloat())
-                            }
-                        }
-                    }
-                }
-        ) {
-            val trackHeight = 10.dp.toPx()
-            val radius = trackHeight / 2f
-            val centerY = size.height / 2f
-            drawRoundRect(
-                color = Color(0xFF131C29),
-                topLeft = Offset(0f, centerY - radius),
-                size = Size(size.width, trackHeight),
-                cornerRadius = CornerRadius(radius, radius)
-            )
-            drawRoundRect(
-                color = HudPalette.Emerald,
-                topLeft = Offset(0f, centerY - radius),
-                size = Size((size.width * fraction).coerceAtLeast(trackHeight), trackHeight),
-                cornerRadius = CornerRadius(radius, radius)
-            )
-            val thumbX = (size.width * fraction).coerceIn(0f, size.width)
-            drawCircle(
-                color = HudPalette.Mint.copy(alpha = 0.22f),
-                radius = 13.dp.toPx(),
-                center = Offset(thumbX, centerY)
-            )
-            drawCircle(
-                color = Color.White,
-                radius = 8.dp.toPx(),
-                center = Offset(thumbX, centerY)
-            )
-        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            // Material3 owns both gesture recognition and discrete-step quantisation.
+            // Snapping here as well as passing [steps] would quantise twice and could
+            // move a value away from the step the user actually dragged to.
+            onValueChange = latestOnChange,
+            valueRange = range,
+            steps = steps,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -2879,12 +2824,13 @@ fun BoxScope.ConsoleLogsDrawer(
 private fun TopBarIconBtn(
     icon: ImageVector,
     contentDescription: String,
+    scale: Float = 1f,
     onClick: () -> Unit
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(34.dp)
+            .size(34.dp * scale)
             .clip(RoundedCornerShape(10.dp))
             .background(HudPalette.Slate70044)
             .clickable(onClick = onClick)
@@ -2893,7 +2839,7 @@ private fun TopBarIconBtn(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = HudPalette.TextPrimary,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(18.dp * scale)
         )
     }
 }
