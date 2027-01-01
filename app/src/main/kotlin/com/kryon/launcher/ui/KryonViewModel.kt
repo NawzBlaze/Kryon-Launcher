@@ -59,6 +59,7 @@ import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.FrameStability
+import com.kryon.launcher.core.performance.LatestSession
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.ModMemoryBudget
@@ -228,6 +229,8 @@ data class KryonUiState(
     val launchVeto: String? = null,
     /** Latest finished benchmark run for the active profile, read from benchmark/latest.json. */
     val activeBenchmark: SessionPerformanceReport? = null,
+    /** Newest measurement for the homescreen card: either that benchmark or the latest session. */
+    val activeSessionReport: SessionPerformanceReport? = null,
     /** One-line auto-quality ladder status, from quality_ladder.txt (null before any run). */
     val autoQualityLine: String? = null,
     /** One-tap next step derived from [activeBenchmark] (see PerformanceAdvisor). */
@@ -332,6 +335,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var launchDispatchInProgress = false
+
+    /** Prevents an older resume read from overwriting a newer launch's measurement. */
+    private val benchmarkRefreshVersion = java.util.concurrent.atomic.AtomicLong(0L)
 
     private val _crashReportText = MutableStateFlow<String?>(null)
     val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
@@ -1044,14 +1050,39 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * instead of the launcher stuttering on resume. Safe to call as often as you like.
      */
     fun refreshBenchmark() {
+        val refreshVersion = benchmarkRefreshVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             val instance = _uiState.value.activeInstance
             val jars = instance?.let { scanModJars(it.id) }.orEmpty()
-            val report = instance?.let { inst ->
-                val file = File(app.instanceManager.instanceDir(inst.id), BenchmarkRecorder.RESULT_RELATIVE_PATH)
+            val instanceDir = instance?.let { app.instanceManager.instanceDir(it.id) }
+            val benchmarkReport = instanceDir?.let { dir ->
+                val file = File(dir, BenchmarkRecorder.RESULT_RELATIVE_PATH)
                 if (!file.isFile) null
                 else SessionPerformanceReportParser.parse(
                     runCatching { file.readText() }.getOrNull().orEmpty()
+                )
+            }
+            val session = instanceDir?.let { dir ->
+                val file = File(dir, "session_perf.txt")
+                if (!file.isFile) null
+                else FrameStability.parseRecord(runCatching { file.readText() }.getOrNull())
+            }
+            // The game writes session_perf.txt throughout play, while the 60-second
+            // benchmark/latest.json is written only after a complete measurement. Choose
+            // the newer coherent record; never show an older benchmark when this launch
+            // already produced a newer session measurement.
+            val latest = FrameStability.latestSession(
+                session = session,
+                benchmark = benchmarkReport?.let(SessionPerformanceReportParser::snapshot)
+            )
+            val displayReport = when (latest) {
+                null -> null
+                is LatestSession.Benchmark -> benchmarkReport
+                is LatestSession.Record -> SessionPerformanceReportParser.fromLatestSession(
+                    latest = latest,
+                    renderer = instance?.settings?.renderer?.id.orEmpty(),
+                    scalePercent = instance?.settings?.resolutionScalePercent ?: 0,
+                    minecraftVersion = instance?.minecraftVersion.orEmpty()
                 )
             }
             val boostInstalled = jars.any { mod ->
@@ -1059,26 +1090,31 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     !mod.fileName.contains("sodiumextra", ignoreCase = true)
             }
             val advice = PerformanceAdvisor.advise(
-                report = report,
+                report = displayReport,
                 boostInstalled = boostInstalled,
-                rendererId = report?.renderer?.takeIf { it.isNotBlank() }
+                rendererId = displayReport?.renderer?.takeIf { it.isNotBlank() }
                     ?: instance?.settings?.renderer?.id.orEmpty(),
-                scalePercent = report?.scalePercent?.takeIf { it > 0 }
+                scalePercent = displayReport?.scalePercent?.takeIf { it > 0 }
                     ?: instance?.settings?.resolutionScalePercent ?: 0,
                 renderDistance = instance?.settings?.renderDistance ?: 0
             )
-            val ladderLine = instance?.let { inst ->
-                QualityAutoPick.readState(app.instanceManager.instanceDir(inst.id))?.let { ladder ->
+            val ladderLine = instanceDir?.let { dir ->
+                QualityAutoPick.readState(dir)?.let { ladder ->
                     "Auto quality: ${ladder.scalePercent}% scale, ${ladder.renderDistance} chunks " +
                         "(${ladder.measurements} measured session(s), step ${ladder.step})"
                 }
             }
             // One state write for both cards: the health scan reuses the listing above
-            // instead of walking the mods folder a second time.
+            // instead of walking the mods folder a second time. A slower, older read must
+            // not win the race with a newer resume/launch refresh.
+            if (refreshVersion != benchmarkRefreshVersion.get() ||
+                _uiState.value.activeInstance?.id != instance?.id
+            ) return@launch
             val issues = instance?.let { inst -> ModHealthScanner.scan(jars, inst.modLoader) }.orEmpty()
             _uiState.update {
                 it.copy(
-                    activeBenchmark = report,
+                    activeBenchmark = benchmarkReport,
+                    activeSessionReport = displayReport,
                     performanceAdvice = if (instance == null) null else advice,
                     autoQualityLine = ladderLine,
                     modIssues = issues
@@ -1250,6 +1286,12 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         availableModVersions = emptyList(),
                         isLoadingModVersions = false,
                         optimizationPlan = updatedPlan ?: it.optimizationPlan,
+                        // A report belongs to one profile. Do not leave the previous
+                        // profile's FPS/advice visible while this profile's files load.
+                        activeBenchmark = null,
+                        activeSessionReport = null,
+                        performanceAdvice = null,
+                        autoQualityLine = null,
                         preparedGameFiles = null,
                         launchPreviewSpec = null,
                         launchBlockedReason = null

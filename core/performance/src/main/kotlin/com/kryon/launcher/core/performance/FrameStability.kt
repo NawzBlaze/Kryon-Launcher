@@ -18,8 +18,10 @@ object FrameStability {
     const val MIN_CAP = 30
 
     /**
-     * Vanilla's unlimited sentinel (`maxFps:260`), retained for saved-profile compatibility.
-     * It is not a numeric 260 FPS ceiling: the game may render above it when uncapped.
+     * Vanilla's stored frame-cap value (`maxFps:260`), retained for saved-profile
+     * compatibility. Its practical meaning is decided together with pacing: UNCAPPED
+     * leaves the engine unthrottled, while PEAK/DISPLAY_SYNC also honour it as the
+     * engine ceiling. It is not a guaranteed 260 FPS frame rate.
      */
     const val MAX_CAP = 260
 
@@ -194,6 +196,33 @@ object FrameStability {
         }
     }
 
+    /**
+     * Picks the persisted measurement that best describes the latest completed game
+     * session, without mixing fields from two different runs.
+     *
+     * `session_perf.txt` is written continuously during gameplay, but it can contain a
+     * partial measurement when the game is closed or killed. A complete auto-benchmark in
+     * `benchmark/latest.json` is the richer, more reliable record. Prefer it only when it
+     * is actually newer; otherwise use the latest session record. Never fall back to an
+     * older benchmark when a newer partial session exists—that is exactly how the homescreen
+     * became stale.
+     */
+    fun latestSession(
+        session: SessionPerformance?,
+        benchmark: LatestBenchmarkSnapshot?
+    ): LatestSession? {
+        if (session == null && benchmark == null) return null
+        val newestBenchmarkWins = benchmark != null &&
+            (session == null || benchmark.recordedAtMillis > session.measuredAtMs)
+        return if (newestBenchmarkWins) {
+            LatestSession.Benchmark(benchmark!!)
+        } else if (session != null) {
+            LatestSession.Record(session)
+        } else {
+            LatestSession.Benchmark(benchmark!!)
+        }
+    }
+
     /** Parses [formatRecord]; null when the text is missing or malformed. */
     fun parseRecord(text: String?): SessionPerformance? {
         if (text.isNullOrBlank()) return null
@@ -216,6 +245,46 @@ object FrameStability {
             sampleCount = (fields["n"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
             durationSeconds = (fields["secs"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 3600)
         )
+    }
+}
+
+/** The small part of a benchmark report needed to choose which launch measurement is newest. */
+data class LatestBenchmarkSnapshot(
+    val recordedAtMillis: Long,
+    val averageFps: Double,
+    val minimumFps: Int,
+    val p1LowFps: Int,
+    val p95Fps: Int,
+    val stutterSeconds: Int,
+    val durationSeconds: Int,
+    val samples: List<Int>
+)
+
+/** One coherent measurement from either the live-session record or a completed benchmark. */
+sealed interface LatestSession {
+    data class Record(val session: SessionPerformance) : LatestSession {
+        // Records written by older builds have no avg field; their sustained value is
+        // still a real measurement and is better than displaying a fabricated 0 FPS.
+        val averageFps: Double get() =
+            if (session.averageFps > 0) session.averageFps.toDouble() else session.sustainedFps.toDouble()
+        val minimumFps: Int get() = session.worstFps
+        val p1LowFps: Int get() = session.worstFps
+        val p95Fps: Int get() = session.sustainedFps
+        val stutterSeconds: Int get() = 0
+        val durationSeconds: Int get() = session.durationSeconds
+        // The text record stores aggregate statistics, not the original per-second
+        // samples. Do not invent a flat sparkline from the average.
+        val samples: List<Int> get() = emptyList()
+    }
+
+    data class Benchmark(val benchmark: LatestBenchmarkSnapshot) : LatestSession {
+        val averageFps: Double get() = benchmark.averageFps
+        val minimumFps: Int get() = benchmark.minimumFps
+        val p1LowFps: Int get() = benchmark.p1LowFps
+        val p95Fps: Int get() = benchmark.p95Fps
+        val stutterSeconds: Int get() = benchmark.stutterSeconds
+        val durationSeconds: Int get() = benchmark.durationSeconds
+        val samples: List<Int> get() = benchmark.samples
     }
 }
 

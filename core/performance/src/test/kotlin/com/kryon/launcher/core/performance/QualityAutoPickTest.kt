@@ -171,6 +171,75 @@ class QualityAutoPickTest {
     }
 
     @Test
+    fun `adaptive potato takes one rung and stops when a cut buys too little FPS`() {
+        val start = QualityAutoPick.State.of(scalePercent = 45, renderDistance = 4)
+        val first = QualityAutoPick.fold(
+            start, averageFps = 20, panelHz = 60, leastQualityLoss = true
+        )
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, first.action)
+        assertEquals(37, first.state.scalePercent)
+        assertEquals(3, first.state.renderDistance)
+        assertEquals(-1, first.state.step)
+
+        // 20 -> 21 FPS is not enough to justify another quality rung.
+        val held = QualityAutoPick.fold(
+            first.state, averageFps = 21, panelHz = 60, leastQualityLoss = true
+        )
+        assertEquals(QualityAutoPick.Action.HOLD, held.action)
+        assertEquals("gain_hold", held.state.lastAction)
+        assertEquals(37, held.state.scalePercent)
+        assertEquals(3, held.state.renderDistance)
+
+        // The hold remains sticky while the same tuning is measured again.
+        val stillHeld = QualityAutoPick.fold(
+            held.state, averageFps = 21, panelHz = 60, leastQualityLoss = true
+        )
+        assertEquals(QualityAutoPick.Action.HOLD, stillHeld.action)
+        assertEquals(37, stillHeld.state.scalePercent)
+        assertEquals(3, stillHeld.state.renderDistance)
+        assertTrue(
+            QualityAutoPick.describe(stillHeld, 21, 60).contains("too few FPS")
+        )
+    }
+
+    @Test
+    fun `adaptive potato continues only when the previous cut bought a real gain`() {
+        val start = QualityAutoPick.State.of(scalePercent = 45, renderDistance = 4)
+        val first = QualityAutoPick.fold(
+            start, averageFps = 20, panelHz = 60, leastQualityLoss = true
+        )
+        val answered = QualityAutoPick.fold(
+            first.state, averageFps = 23, panelHz = 60, leastQualityLoss = true
+        )
+        assertEquals(QualityAutoPick.Action.STEP_DOWN, answered.action)
+        assertEquals(30, answered.state.scalePercent)
+        assertEquals(2, answered.state.renderDistance)
+    }
+
+    @Test
+    fun `adaptive potato clears a gain hold after the tuning proves it can buy FPS`() {
+        val start = QualityAutoPick.State.of(scalePercent = 45, renderDistance = 4)
+        val cut = QualityAutoPick.fold(
+            start, averageFps = 20, panelHz = 60, leastQualityLoss = true
+        )
+        val held = QualityAutoPick.fold(
+            cut.state, averageFps = 21, panelHz = 60, leastQualityLoss = true
+        )
+        assertEquals("gain_hold", held.state.lastAction)
+
+        // 50 FPS is neither headroom nor a slow window on a 60 Hz panel. It
+        // proves the previous tuning answered, so an ordinary hold must not
+        // inherit the old gain_hold and suppress a future justified cut.
+        val recovered = QualityAutoPick.fold(
+            held.state, averageFps = 50, panelHz = 60, leastQualityLoss = true
+        )
+        assertEquals(QualityAutoPick.Action.HOLD, recovered.action)
+        assertEquals("hold", recovered.state.lastAction)
+        assertEquals(37, recovered.state.scalePercent)
+        assertEquals(3, recovered.state.renderDistance)
+    }
+
+    @Test
     fun `thresholds follow the panel rate`() {
         assertEquals(40, QualityAutoPick.stepUpFps(0))
         assertEquals(25, QualityAutoPick.stepDownFps(0))

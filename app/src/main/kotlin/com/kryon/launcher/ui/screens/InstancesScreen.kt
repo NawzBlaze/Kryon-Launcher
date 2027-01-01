@@ -468,7 +468,7 @@ fun InstancesScreen(
 
         item(key = "perfCard", contentType = "perfCard") {
             PerformanceCard(
-                report = state.activeBenchmark,
+                report = state.activeSessionReport ?: state.activeBenchmark,
                 advice = state.performanceAdvice,
                 onApplyAdvice = onApplyPerformanceAdvice,
                 onRerun = onRerunBenchmark,
@@ -521,7 +521,7 @@ fun InstancesScreen(
                             ) {
                                 Text(
                                     text = when (tier) {
-                                        PerformanceTier.POTATO -> "Potato"
+                                        PerformanceTier.POTATO -> "Potato*"
                                         PerformanceTier.LOW -> "Low"
                                         PerformanceTier.BALANCED -> "Balanced"
                                         PerformanceTier.HIGH -> "High"
@@ -559,6 +559,16 @@ fun InstancesScreen(
                         }
                     }
                 }
+                Text(
+                    text = if (plan?.tier == PerformanceTier.POTATO) {
+                        "Potato* is experimental and can cause significant quality loss. " +
+                            "Low or Balanced is recommended for this device; choose Potato only when maximum FPS matters more than looks."
+                    } else {
+                        "Potato* is experimental with significant quality loss. Low or Balanced is the safer quality/FPS choice for this device."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = KryonStatus.warning
+                )
             }
         }
 

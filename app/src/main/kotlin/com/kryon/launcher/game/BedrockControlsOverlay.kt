@@ -439,29 +439,35 @@ fun BedrockControlsOverlay(
         val gameH = runCatching { CallbackBridge.windowHeight }.getOrDefault(720).coerceAtLeast(240)
         val guiScale = GuiScaleResolver.vanillaScale(gameW, gameH, configuredGuiScale)
         val hotbarFraction = ((182f * guiScale) / gameW.toFloat()).coerceIn(0.22f, 0.72f)
+        val hotbarSlot = layoutConfig.slotFor("hotbar")
         // This overlay sits inside the safe area, which a camera cutout makes narrower
         // than the game surface and off-centre. Minecraft's hotbar follows the surface.
         val layoutDirection = LocalLayoutDirection.current
         val insetLeftPx = WindowInsets.safeDrawing.getLeft(density, layoutDirection)
         val insetRightPx = WindowInsets.safeDrawing.getRight(density, layoutDirection)
         val surfaceWidthDp = overlayWidthDp + with(density) { (insetLeftPx + insetRightPx).toDp() }
-        val hotbarWidthDp = surfaceWidthDp * hotbarFraction
-        val hotbarHeightDp = (overlayHeightDp * ((24f * guiScale) / gameH.toFloat())).coerceIn(36.dp, 60.dp)
+        val hotbarWidthDp = surfaceWidthDp * hotbarFraction * hotbarSlot.scale
+        val hotbarHeightDp = (overlayHeightDp * ((24f * guiScale) / gameH.toFloat()))
+            .coerceIn(36.dp, 60.dp) * hotbarSlot.scale
+        // The inventory button shares the hotbar slot's scale. In particular, its
+        // 48 dp minimum must shrink with the slot too; a fixed floor made Small
+        // Hotbar sizes look correct while the adjacent button stayed full size.
+        val hotbarInventorySizeDp = maxOf(hotbarHeightDp * 1.05f, 48.dp * hotbarSlot.scale)
+        val hotbarSpacingDp = 6.dp * hotbarSlot.scale
         val haptic = LocalHapticFeedback.current
 
-        if (hostBridgeLoaded) {
+        if (hostBridgeLoaded && (editMode || hotbarSlot.visible)) {
             // Hotbar stays visible (and draggable) in edit mode so it can be repositioned
             // like every other HUD element; its slot offsets stack on top of the default
             // dead-center alignment offset.
-            val hotbarSlot = layoutConfig.slotFor("hotbar")
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 2.dp)
-                    // Offset right by half of (button + spacing) so the hotbar strip stays dead-center!
-                    .offset(x = (hotbarHeightDp + 6.dp) / 2f)
+                    horizontalArrangement = Arrangement.spacedBy(hotbarSpacingDp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        // Offset right by half of (button + spacing) so the hotbar strip stays dead-center!
+                        .offset(x = (hotbarInventorySizeDp + hotbarSpacingDp) / 2f)
                     .offset {
                         IntOffset(
                             (insetRightPx - insetLeftPx) / 2 + hotbarSlot.offsetX.roundToInt(),
@@ -543,7 +549,7 @@ fun BedrockControlsOverlay(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(maxOf(hotbarHeightDp * 1.05f, 48.dp))
+                        .size(hotbarInventorySizeDp)
                         .hudGlass(RoundedCornerShape(12.dp))
                         .semantics {
                             contentDescription = "Open Inventory"

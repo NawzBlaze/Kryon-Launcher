@@ -27,8 +27,17 @@ fun Modifier.bedrockGameTouchInput(
     lookSensitivity: Float,
     invertY: Boolean,
     touchToInteract: Boolean = true,
-    onMenuTapCompleted: () -> Unit = {}
-): Modifier = pointerInput(editMode, hostBridgeLoaded, lookSensitivity, invertY, touchToInteract) {
+    onMenuTapCompleted: () -> Unit = {},
+    /** Restart the gesture loop at a native GUI boundary, cancelling stale held input. */
+    nativeMenuOpen: Boolean = false
+): Modifier = pointerInput(
+    editMode,
+    hostBridgeLoaded,
+    lookSensitivity,
+    invertY,
+    touchToInteract,
+    nativeMenuOpen
+) {
     if (editMode || !hostBridgeLoaded) return@pointerInput
     awaitEachGesture {
         // `requireUnconsumed = true`: a finger that pressed a HUD control belongs to that
@@ -40,8 +49,12 @@ fun Modifier.bedrockGameTouchInput(
         val viewH = size.height.toFloat().coerceAtLeast(1f)
         val gameW = CallbackBridge.windowWidth.coerceAtLeast(1)
         val gameH = CallbackBridge.windowHeight.coerceAtLeast(1)
+        // A menu can open while a camera/mine gesture is still held. Finish that
+        // gesture at the grab-state boundary instead of sending more look or click
+        // events underneath the native menu. The next gesture then uses the new mode.
+        val grabbedAtDown = CallbackBridge.isGrabbing
 
-        if (!CallbackBridge.isGrabbing) {
+        if (!grabbedAtDown) {
             val (gx, gy) = SurfaceScaleHelper.viewToGameCoords(
                 down.position.x, down.position.y, viewW, viewH, gameW, gameH
             )
@@ -58,6 +71,7 @@ fun Modifier.bedrockGameTouchInput(
             try {
                 while (true) {
                     val event = awaitPointerEvent()
+                    if (CallbackBridge.isGrabbing != grabbedAtDown) break
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (event.changes.size >= 2) {
                         val avgY = event.changes.map { it.position.y }.average().toFloat()
@@ -139,6 +153,7 @@ fun Modifier.bedrockGameTouchInput(
             try {
                 while (true) {
                     val event = awaitPointerEvent()
+                    if (CallbackBridge.isGrabbing != grabbedAtDown) break
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     val distFromDown = hypot(
                         change.position.x - down.position.x,

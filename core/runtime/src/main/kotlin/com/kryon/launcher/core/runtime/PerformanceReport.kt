@@ -1,5 +1,7 @@
 package com.kryon.launcher.core.runtime
 
+import com.kryon.launcher.core.performance.LatestBenchmarkSnapshot
+import com.kryon.launcher.core.performance.LatestSession
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.doubleOrNull
@@ -29,8 +31,10 @@ data class SessionPerformanceReport(
     val minecraftVersion: String,
     val recordedAtMillis: Long,
     val durationSeconds: Int,
-    /** Per-second FPS samples, used for the sparkline. */
-    val samples: List<Int>
+    /** Per-second FPS samples, used for the sparkline. Empty for aggregate-only session records. */
+    val samples: List<Int>,
+    /** True when this is the live-session text record rather than a complete benchmark. */
+    val partialSession: Boolean = false
 ) {
     val hasSparkline: Boolean get() = samples.size >= 3
 }
@@ -40,10 +44,61 @@ object SessionPerformanceReportParser {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /**
+     * Converts either persisted measurement into the card's display model. A live
+     * session has no percentile samples in its text record, so those fields stay zero
+     * and the card marks them unavailable instead of inventing a graph or a 95th percentile.
+     */
+    fun fromLatestSession(
+        latest: LatestSession,
+        renderer: String,
+        scalePercent: Int,
+        minecraftVersion: String
+    ): SessionPerformanceReport {
+        val average = latest.averageFps
+        val verdict = when {
+            average >= 55.0 -> BenchmarkVerdict.SMOOTH
+            average >= 30.0 -> BenchmarkVerdict.PLAYABLE
+            else -> BenchmarkVerdict.POOR
+        }
+        val partial = latest is LatestSession.Record
+        return SessionPerformanceReport(
+            averageFps = average,
+            minimumFps = latest.minimumFps,
+            p1LowFps = latest.p1LowFps,
+            p95Fps = if (partial) 0 else latest.p95Fps,
+            stutterSeconds = if (partial) 0 else latest.stutterSeconds,
+            verdict = verdict,
+            renderer = renderer,
+            scalePercent = scalePercent,
+            minecraftVersion = minecraftVersion,
+            recordedAtMillis = when (latest) {
+                is LatestSession.Record -> latest.session.measuredAtMs
+                is LatestSession.Benchmark -> latest.benchmark.recordedAtMillis
+            },
+            durationSeconds = latest.durationSeconds,
+            samples = latest.samples,
+            partialSession = partial
+        )
+    }
+
+    /**
      * Parse a `benchmark/latest.json` document. Returns null for anything we
      * cannot read confidently — a corrupt or half-written file must never
      * crash the launcher or show invented numbers.
      */
+    /** The persisted benchmark fields needed by homescreen and feedback views. */
+    fun snapshot(report: SessionPerformanceReport): LatestBenchmarkSnapshot =
+        LatestBenchmarkSnapshot(
+            recordedAtMillis = report.recordedAtMillis,
+            averageFps = report.averageFps,
+            minimumFps = report.minimumFps,
+            p1LowFps = report.p1LowFps,
+            p95Fps = report.p95Fps,
+            stutterSeconds = report.stutterSeconds,
+            durationSeconds = report.durationSeconds,
+            samples = report.samples
+        )
+
     fun parse(text: String): SessionPerformanceReport? {
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
         val stats = root["stats"] as? JsonObject ?: return null

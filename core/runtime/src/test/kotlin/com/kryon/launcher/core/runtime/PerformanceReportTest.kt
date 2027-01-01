@@ -1,5 +1,7 @@
 package com.kryon.launcher.core.runtime
 
+import com.kryon.launcher.core.performance.LatestSession
+import com.kryon.launcher.core.performance.SessionPerformance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -58,6 +60,33 @@ class PerformanceReportTest {
         assertNull(SessionPerformanceReportParser.parse("""{"schema":"x"}"""))
         // stats without avgFps is not a measurement we can show.
         assertNull(SessionPerformanceReportParser.parse("""{"stats":{"minFps":3}}"""))
+    }
+
+    @Test
+    fun `a latest gameplay session stays aggregate-only instead of inventing percentiles`() {
+        val session = SessionPerformance(
+            sustainedFps = 40,
+            drsHitFloor = false,
+            panelHz = 60,
+            measuredAtMs = 2_000,
+            averageFps = 42,
+            worstFps = 17,
+            sampleCount = 3,
+            durationSeconds = 3
+        )
+        val report = SessionPerformanceReportParser.fromLatestSession(
+            latest = LatestSession.Record(session),
+            renderer = "mobileglues",
+            scalePercent = 55,
+            minecraftVersion = "1.21.1"
+        )
+        assertEquals(42.0, report.averageFps, 0.001)
+        assertEquals(17, report.p1LowFps)
+        assertEquals(0, report.p95Fps)
+        assertEquals(0, report.stutterSeconds)
+        assertTrue(report.samples.isEmpty())
+        assertTrue(report.partialSession)
+        assertEquals(2_000L, report.recordedAtMillis)
     }
 
     @Test
