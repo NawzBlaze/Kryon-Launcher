@@ -1664,8 +1664,10 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * "Max FPS" interface: keep the profile's render scale exactly and accept whatever
-     * GUI size Minecraft's own clamp allows in that surface.
+     * "Max FPS" interface preference: normally keep the profile's render scale exactly
+     * and accept whatever GUI size Minecraft's own clamp allows in that surface. The
+     * weak-tier Potato reference can make a corrective adjustment when that would
+     * otherwise produce smaller menus than Potato; the effective plan is shown in Settings.
      *
      * On a 720x1600 phone at 60% that is a 432-unit-wide interface against the panel's
      * 360 — a fifth smaller, which is the reported small inventory — but it is 28% fewer
@@ -1984,7 +1986,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             // explicit scale to the window it actually got, so the number only
             // became true again once dynamic resolution grew the surface.
             val metrics = app.resources.displayMetrics
-            val guiPlan = GuiScaleResolver.plan(
+            val guiPlan = GuiScaleResolver.planWithPotatoReference(
                 metrics.widthPixels,
                 metrics.heightPixels,
                 // Internal scaling: the surface is the full panel and the
@@ -3471,7 +3473,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // plan must advertise the same number: the profile card claiming "50%" while the
         // game ran at 60% was the other half of the "why is it warning me" confusion.
         val metrics = app.resources.displayMetrics
-        val interfaceSafeScale = GuiScaleResolver.plan(
+        val interfaceSafeScale = GuiScaleResolver.planWithPotatoReference(
             metrics.widthPixels,
             metrics.heightPixels,
             if (internalScalingActive(instance)) 100 else settings.resolutionScalePercent,
@@ -4122,7 +4124,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     javaMajor = matchedJre.majorVersion,
                     rendererId = spec.activeRenderer.id,
                     rendererLibPath = spec.environment["KRYON_EGL_LIBRARY"].orEmpty(),
-                    scalePercent = if (internalActive) 100 else GuiScaleResolver.plan(
+                    scalePercent = if (internalActive) 100 else GuiScaleResolver.planWithPotatoReference(
                         app.resources.displayMetrics.widthPixels,
                         app.resources.displayMetrics.heightPixels,
                         effectiveScalePercent,
@@ -4137,6 +4139,20 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             freshDevice.totalRamMb
                         )
                     ).surfacePercent,
+                    // GameActivity re-plans these inputs against the measured
+                    // SurfaceView. Display metrics can describe the official
+                    // panel rather than a replaced/custom panel.
+                    profileScalePercent = if (internalActive) 100 else effectiveScalePercent,
+                    guiScaleChoice = active.settings.guiScale,
+                    compactInterface = preferCompactInterface(active.settings),
+                    neverRaiseForInterface = interfaceNeverRaise(
+                        state.optimizationPlan?.tier,
+                        freshDevice.totalRamMb
+                    ),
+                    interfaceSearchSpan = interfaceSearchSpan(
+                        state.optimizationPlan?.tier,
+                        freshDevice.totalRamMb
+                    ),
                     workingDir = spec.workingDir.absolutePath,
                     jreRoot = matchedJre.rootDir.absolutePath,
                     libJliPath = libJliPath,

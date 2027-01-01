@@ -11,6 +11,9 @@ import com.kryon.launcher.core.model.RendererBackend
 
 object PotatoOptimizer {
 
+    /** The render-scale rung used as the GUI-size reference for weak-tier profiles. */
+    const val POTATO_REFERENCE_SCALE_PERCENT = 40
+
     /**
      * Supported builds to fall back to, newest first, when the tier's preferred
      * version needs more heap than this device can actually be given.
@@ -304,7 +307,7 @@ object PotatoOptimizer {
             // borrowed pixels back. 45% starting scale + live DRS (floor 35%)
             // is what actually holds the panel rate; texture readability comes
             // from mipmaps, not from the raw scale.
-            PerformanceTier.POTATO -> 40
+            PerformanceTier.POTATO -> POTATO_REFERENCE_SCALE_PERCENT
             PerformanceTier.LOW -> 45
             // 60% renders ~648p on 1080p phones, giving mid-end mobile GPUs much higher FPS
             // and thermal stability than 75% while keeping UI & blocks crisp.
