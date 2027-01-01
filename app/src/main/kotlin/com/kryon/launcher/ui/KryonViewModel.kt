@@ -59,6 +59,7 @@ import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.FrameStability
+import com.kryon.launcher.core.performance.LatestSession
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.ModMemoryBudget
@@ -1074,9 +1075,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 session = session,
                 benchmark = benchmarkReport?.let(SessionPerformanceReportParser::snapshot)
             )
-            // Both record types are converted from the same selected snapshot so
-            // their display values and advice cannot come from different runs.
-            val displayReport = latest?.let(SessionPerformanceReportParser::fromLatestSession)
+            val displayReport = when (latest) {
+                null -> null
+                // Keep the benchmark's persisted verdict: it also accounts for
+                // stutter ratio, unlike the aggregate-only session fallback.
+                is LatestSession.Benchmark -> benchmarkReport
+                is LatestSession.Record -> SessionPerformanceReportParser.fromLatestSession(latest)
+            }
             val boostInstalled = jars.any { mod ->
                 mod.enabled && mod.fileName.contains("sodium", ignoreCase = true) &&
                     !mod.fileName.contains("sodiumextra", ignoreCase = true)
