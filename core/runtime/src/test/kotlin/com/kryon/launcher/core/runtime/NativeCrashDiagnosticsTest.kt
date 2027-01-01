@@ -32,7 +32,7 @@ class NativeCrashDiagnosticsTest {
     }
 
     @Test
-    fun `SDL diagnostics are limited to SDL or 26.x reports`() {
+    fun `SDL diagnostics are limited to SDL and version 26 reports`() {
         assertTrue(NativeCrashDiagnostics.shouldIncludeSdl("26.4"))
         assertTrue(NativeCrashDiagnostics.shouldIncludeSdl("1.21.1", reportText = "libSDL3.so"))
         assertTrue(NativeCrashDiagnostics.shouldIncludeSdl("1.21.1", javaMajor = 25))
