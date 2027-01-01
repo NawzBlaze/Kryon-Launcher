@@ -1240,6 +1240,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 // can still raise the slider afterwards; dynamic resolution
                 // borrows it back down under real load.
                 val adaptive = adaptiveProfileFor(device, newPlan)
+                var displayPlan = newPlan
 
                 if (current != null) {
                     // Render distance travels WITH the preset — the options.txt
@@ -1260,6 +1261,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                     app.instanceManager.saveInstance(updated)
+                    // Keep the card/Settings plan on the same interface-adjusted
+                    // rung as the launch config, including a Potato reference
+                    // correction for Compact or explicit Small.
+                    val interfacePlan = planForInstance(device, tier, updated)
+                    displayPlan = newPlan.copy(
+                        resolutionScalePercent = interfacePlan.resolutionScalePercent
+                    )
                     PotatoMinecraftOptionsTuner.applyOptimalVideoOptions(
                         app.instanceManager.instanceDir(updated.id),
                         tier,
@@ -1272,7 +1280,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { state ->
                     state.copy(
                         instances = app.instanceManager.listInstances(),
-                        optimizationPlan = newPlan,
+                        optimizationPlan = displayPlan,
                         adaptiveProfile = adaptive,
                         performanceTier = tier,
                         statusBanner = "${tier.displayName}: ${newPlan.recommendedMaxMemoryMb} MB heap, ${newPlan.recommendedRenderer.displayName}, ${adaptive.initialScalePercent}% scale"
@@ -3979,6 +3987,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val state = _uiState.value
+        // LaunchArgsBuilder records the tier of the plan used to build this spec.
+        // Prefer that over a potentially stale UI plan when applying GUI rules.
+        val launchTier = spec.environment["KRYON_TIER"]?.let { tierName ->
+            runCatching { PerformanceTier.valueOf(tierName) }.getOrNull()
+        } ?: state.optimizationPlan?.tier
         if (libJliPath.isNullOrBlank() || !state.isEngineReady) {
             reportLaunchBlocked()
             return
@@ -4090,7 +4103,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         C2meMobileProfile.apply(spec.workingDir, workerThreads = 2)
                     }
-                    val ecTracingDistance = when (state.optimizationPlan?.tier) {
+                    val ecTracingDistance = when (launchTier) {
                         PerformanceTier.POTATO, PerformanceTier.LOW -> 48
                         PerformanceTier.BALANCED -> 64
                         else -> 0
@@ -4131,11 +4144,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         active.settings.guiScale,
                         preferCompact = preferCompactInterface(active.settings),
                         neverRaiseForInterface = interfaceNeverRaise(
-                            state.optimizationPlan?.tier,
+                            launchTier,
                             freshDevice.totalRamMb
                         ),
                         interfaceSearchSpan = interfaceSearchSpan(
-                            state.optimizationPlan?.tier,
+                            launchTier,
                             freshDevice.totalRamMb
                         )
                     ).surfacePercent,
@@ -4146,11 +4159,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     guiScaleChoice = active.settings.guiScale,
                     compactInterface = preferCompactInterface(active.settings),
                     neverRaiseForInterface = interfaceNeverRaise(
-                        state.optimizationPlan?.tier,
+                        launchTier,
                         freshDevice.totalRamMb
                     ),
                     interfaceSearchSpan = interfaceSearchSpan(
-                        state.optimizationPlan?.tier,
+                        launchTier,
                         freshDevice.totalRamMb
                     ),
                     workingDir = spec.workingDir.absolutePath,
@@ -4174,7 +4187,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     // mod's framebuffer must not fight Kryon's surface
                     // resizes (any dynamic scaling there is the mod's own).
                     dynamicResolution = !internalActive && dynamicResolutionEnabled(
-                        state.optimizationPlan?.tier,
+                        launchTier,
                         freshDevice.totalRamMb,
                         active.settings
                     ),

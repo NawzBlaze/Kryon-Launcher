@@ -232,10 +232,12 @@ server address, file path or install identifier. `UserFeedback.kt` owns validati
 and JSON escaping, and `UserFeedbackTest.kt` covers the contract and limits.
 
 The static website source in this repository does not contain the Cloudflare
-Pages Functions for `/api/feedback` or the existing reviews/crash APIs. If the
-feedback endpoint is not already connected to the developer dashboard, the
-website/backend needs a separate, authenticated read/dashboard integration; the
-launcher must not expose the shared token to browser JavaScript.
+Pages Functions for `/api/feedback` or the existing reviews/crash APIs. The
+reviews page loads its feed only from `/api/reviews`; it does not read
+`/api/feedback`. Therefore in-app bug reports and suggestions are **not
+automatically displayed** on the website's bug-reports/reviews page. A separate,
+authenticated read/dashboard integration is required if they should appear there;
+the launcher must not expose the shared token to browser JavaScript.
 
 ## 5. Reading the reports
 

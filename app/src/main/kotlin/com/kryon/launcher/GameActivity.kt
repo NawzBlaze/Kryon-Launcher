@@ -1596,6 +1596,9 @@ class GameActivity : ComponentActivity() {
             var activeScalePercent by remember { mutableStateOf(scalePercent) }
             val launchProfileScalePercent = config.profileScalePercent.takeIf { it > 0 }
                 ?: config.scalePercent
+            val launchGuiScaleChoice = config.guiScaleChoice.takeIf {
+                it in 0..GuiScaleResolver.MAX_SCALE
+            } ?: GuiScaleResolver.AUTO
 
             // Display metrics can still describe the phone's official panel after a
             // custom/replacement panel is fitted. The SurfaceView dimensions are the
@@ -1607,8 +1610,7 @@ class GameActivity : ComponentActivity() {
                     return null
                 }
                 val profilePercent = launchProfileScalePercent
-                val desired = config.guiScaleChoice.takeIf { it in 0..GuiScaleResolver.MAX_SCALE }
-                    ?: GuiScaleResolver.AUTO
+                val desired = launchGuiScaleChoice
                 val searchSpan = config.interfaceSearchSpan.takeIf { it >= 0 }
                     ?: GuiScaleResolver.COMFORT_SEARCH_SPAN
                 return GuiScaleResolver.planWithPotatoReference(
@@ -1967,15 +1969,30 @@ class GameActivity : ComponentActivity() {
                                     } else {
                                         null
                                     }
+                                    if (initialPlan != null) applyLaunchGuiPlan(initialPlan)
+                                    val surfacePercent = initialPlan?.surfacePercent ?: activeScalePercent
+                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, surfacePercent)
                                     if (initialPlan != null) {
-                                        applyLaunchGuiPlan(initialPlan)
+                                        // SurfaceScaleHelper rounds and preserves aspect,
+                                        // while the resolver's search uses integer rungs.
+                                        // Resolve once more against the exact buffer so a
+                                        // one-pixel threshold cannot write a different GUI.
+                                        val requested = if (launchGuiScaleChoice in 1..GuiScaleResolver.MAX_SCALE) {
+                                            launchGuiScaleChoice
+                                        } else {
+                                            GuiScaleResolver.MAX_SCALE
+                                        }
+                                        val actualGuiScale = GuiScaleResolver.resolveForSurface(
+                                            requested,
+                                            scaled.gameWidth,
+                                            scaled.gameHeight
+                                        )
+                                        configuredGuiScale = actualGuiScale
                                         // The options writer in ViewModel ran before this
                                         // view had a measured size. Re-assert just guiScale
                                         // now, before Minecraft reads options.txt.
-                                        writeLaunchGuiScale(config.workingDir, initialPlan.guiScale)
+                                        writeLaunchGuiScale(config.workingDir, actualGuiScale)
                                     }
-                                    val surfacePercent = initialPlan?.surfacePercent ?: activeScalePercent
-                                    val scaled = SurfaceScaleHelper.computeScaledSizePreserveAspect(physW, physH, surfacePercent)
                                     if (scaled.gameWidth != lastSetGameW || scaled.gameHeight != lastSetGameH) {
                                         lastSetGameW = scaled.gameWidth
                                         lastSetGameH = scaled.gameHeight
@@ -2500,7 +2517,7 @@ class GameActivity : ComponentActivity() {
             if (index >= 0) lines[index] = line else lines.add(line)
             AtomicFileWriter.writeText(file, lines.joinToString("\n") + "\n")
         }.onFailure { err ->
-            appendLog("Could not apply the measured GUI scale: ${err.message}")
+            android.util.Log.w("KryonGame", "Could not apply the measured GUI scale", err)
         }
     }
 
