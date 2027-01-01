@@ -82,6 +82,7 @@ import com.kryon.launcher.ui.components.PerformanceCheckCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackCard
 import com.kryon.launcher.ui.components.PerformanceFeedbackUi
 import com.kryon.launcher.ui.components.SectionHeader
+import com.kryon.launcher.ui.components.UserFeedbackCard
 import com.kryon.launcher.ui.theme.toColorScheme
 import kotlin.math.roundToInt
 
@@ -135,6 +136,7 @@ fun SettingsScreen(
     onRefreshPerformanceFeedback: () -> Unit = {},
     onSendPerformanceFeedback: (String) -> Unit = {},
     onSharePerformanceFeedback: () -> Unit = {},
+    onOpenUserFeedback: () -> Unit = {},
     onApplyMaxSpeedPreset: () -> Unit = {},
     onApplySharpPreset: () -> Unit = {},
     maxSpeedUndoAvailable: Boolean = false,
@@ -1418,6 +1420,10 @@ fun SettingsScreen(
                 onSend = onSendPerformanceFeedback,
                 onShare = onSharePerformanceFeedback
             )
+        }
+
+        item {
+            UserFeedbackCard(onOpen = onOpenUserFeedback)
         }
 
         // Honest Compatibility & Support Matrix Note
