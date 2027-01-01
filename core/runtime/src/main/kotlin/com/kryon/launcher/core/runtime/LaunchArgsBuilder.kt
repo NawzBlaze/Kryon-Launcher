@@ -36,8 +36,9 @@ object LaunchArgsBuilder {
 
     /**
      * Resolve the renderer used for both the launch arguments and native library paths.
-     * Active shaders need a modern GL stack, but an upgrade is only safe when the GPU
-     * probe has established that the stack can host it.
+     * Active shaders need a modern GL stack. The caller must pass a proven capability
+     * decision (the production launch path uses the GPU probe); unknown capability must
+     * be passed as false rather than assumed supported.
      */
     fun resolveShaderRenderer(
         requested: RendererBackend,
@@ -81,7 +82,7 @@ object LaunchArgsBuilder {
         surfaceWidth: Int = 1280,
         surfaceHeight: Int = 720,
         inProcessJli: Boolean = true,
-        /** False when the measured GPU cannot host the modern shader renderer. */
+        /** False when GPU capability is unknown or cannot host the modern shader renderer. */
         shaderRendererSupported: Boolean = true,
         /** Renderer packs installed on this device; used before selecting shader paths. */
         rendererAvailable: (RendererBackend) -> Boolean = { true }

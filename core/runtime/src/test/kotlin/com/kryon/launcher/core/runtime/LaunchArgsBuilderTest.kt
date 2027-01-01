@@ -94,6 +94,14 @@ class LaunchArgsBuilderTest {
                 LaunchArgsBuilder.resolveShaderRenderer(
                     RendererBackend.GL4ES,
                     instanceDir,
+                    shaderRendererSupported = false
+                )
+            )
+            assertEquals(
+                RendererBackend.GL4ES,
+                LaunchArgsBuilder.resolveShaderRenderer(
+                    RendererBackend.GL4ES,
+                    instanceDir,
                     rendererAvailable = { backend -> backend != RendererBackend.MOBILE_GLUES }
                 )
             )

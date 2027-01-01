@@ -3718,25 +3718,29 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 )
         }
         // Sodium/Iris translate desktop GL 3.3+, i.e. they only run on MobileGlues.
-        // Forcing MobileGlues for them is correct — EXCEPT when the GPU probe has
-        // proved this stack is below GLES 3.2, in which case MobileGlues cannot even
-        // create its context: a guaranteed death before the first frame. Worse, the
+        // Forcing MobileGlues for them is correct only when the GPU probe proves
+        // GLES 3.2+. Unknown or lower capability must use GL4ES: MobileGlues cannot
+        // create its context on that stack and can die before the first frame. Worse, the
         // renderer self-heal below is deliberately skipped whenever a GL3 mod is
         // present, so that profile would crash on every single Play with no way out.
         // When the measurement says the stack cannot host it, launch GL4ES and say why.
         val launchProbe = runCatching { GpuProbe.readCache(app) }.getOrNull()
-        val gl3Hostable = launchProbe == null || RendererFallbackPolicy.isSupportedByProbe(
-            RendererBackend.MOBILE_GLUES,
-            launchProbe.esMajor,
-            launchProbe.esMinor
-        )
+        val gl3Hostable = launchProbe?.let {
+            RendererFallbackPolicy.isSupportedByProbe(
+                RendererBackend.MOBILE_GLUES,
+                it.esMajor,
+                it.esMinor
+            )
+        } ?: false
         val forceGl3Renderer = hasGl3Mod && gl3Hostable
         if (hasGl3Mod && !gl3Hostable) {
             _uiState.update {
+                val probeDescription = launchProbe?.let {
+                    "measured OpenGL ES ${it.esMajor}.${it.esMinor}"
+                } ?: "no measured GPU probe result"
                 it.copy(
-                    statusBanner = "Sodium/Iris cannot run on this GPU (measured OpenGL ES " +
-                        "${launchProbe?.esMajor}.${launchProbe?.esMinor}, needs 3.2+). " +
-                        "Launching with GL4ES and without the GL 3.3 mods — disable Sodium or " +
+                    statusBanner = "Sodium/Iris needs OpenGL ES 3.2+ ($probeDescription). " +
+                        "Launching with GL4ES; shaders may be unavailable. Disable Sodium/Iris or " +
                         "use Minecraft 1.16.5 for the best speed on this phone."
                 )
             }
