@@ -6287,7 +6287,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     fun evaluatePerformanceTelemetry() {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             // Keep the report and persisted files tied to the same selected instance.
-            val instanceId = _uiState.value.selectedInstanceId
+            val instanceId = _uiState.value.selectedInstanceId ?: return@launch
             val report = buildPerformanceReport(instanceId = instanceId) ?: return@launch
             if (!PerformanceFeedback.isWorthSending(report)) return@launch
 
@@ -6318,7 +6318,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
         if (!granted) return
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            val instanceId = _uiState.value.selectedInstanceId
+            val instanceId = _uiState.value.selectedInstanceId ?: return@launch
             val report = buildPerformanceReport(instanceId = instanceId) ?: return@launch
             if (!PerformanceFeedback.isWorthSending(report)) return@launch
             if (uploadDevicePerformanceSnapshot(report, instanceId)) {
