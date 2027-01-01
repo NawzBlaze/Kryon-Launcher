@@ -263,7 +263,11 @@ object CrashCauseClassifier {
         val lines = text.split('\n')
         val start = lines.indexOfFirst { it.trim().startsWith("Native frames:") }
         if (start < 0) return null
-        val section = mutableListOf(lines[start])
+        val section = mutableListOf<String>()
+        if (start > 0 && lines[start - 1].trim().removePrefix("# ").trim().startsWith("Current thread")) {
+            section += lines[start - 1]
+        }
+        section += lines[start]
         var foundFrame = false
         for (index in start + 1 until lines.size) {
             val line = lines[index]
