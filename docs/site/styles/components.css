@@ -30,9 +30,33 @@
 .menu-btn { display: none; width: 36px; height: 36px; border: 0; border-radius: 999px; background: none; cursor: pointer; padding: 9px; }
 .menu-btn span { display: block; height: 1.5px; background: var(--ink); margin: 4.5px 0; transition: .2s; }
 
-/* ---------- editorial hero (no screenshot clutter, no card soup) ---------- */
-.hero { padding: 84px 0 64px; }
+/* ---------- editorial hero with subtle studio depth ---------- */
+.hero {
+  position: relative;
+  padding: 76px 0 64px;
+  background: radial-gradient(680px 320px at 50% 0%, rgba(196, 181, 253, .075), transparent 72%);
+}
 .hero-copy { max-width: 720px; }
+.hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  margin-bottom: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .03);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.hero-eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, .18);
+}
 h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
 .hero h1 {
   font-size: clamp(2.4rem, 5.4vw, 4.15rem);
@@ -79,9 +103,12 @@ h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
 
 /* ---------- borderless interactive tier instrument ---------- */
 .instrument {
-  margin-top: 56px;
-  padding-top: 28px;
-  border-top: 1px solid var(--line);
+  margin-top: 48px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--elev-card);
 }
 .instrument-head {
   display: flex;
@@ -100,30 +127,29 @@ h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
 }
 .tier-row {
   display: inline-flex;
-  gap: 20px;
-  border-bottom: 1px solid var(--line);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
 }
 .tier-row button {
   position: relative;
   background: none;
   border: 0;
-  padding: 8px 2px 11px;
-  font-size: 13.5px;
+  border-radius: 7px;
+  padding: 7px 14px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--dim);
   cursor: pointer;
-  transition: color .15s;
+  transition: color .15s, background .15s;
 }
 .tier-row button:hover { color: var(--ink); }
-.tier-row button.is-active { color: var(--ink); }
-.tier-row button.is-active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1.5px;
-  background: var(--ink);
+.tier-row button.is-active {
+  color: var(--ink);
+  background: var(--surface-2);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset;
 }
 .spec-strip {
   display: grid;
@@ -172,151 +198,73 @@ h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
 .index-row-arrow { font-family: var(--mono); font-size: 13px; color: var(--dim); white-space: nowrap; transition: color .15s, transform .2s var(--ease); }
 .index-row:hover .index-row-arrow { color: var(--ink); transform: translateX(4px); }
 
-/* ---------- release ledger -------------------------------------------------
-   One build, one button, one honest number. The old block was a stat grid
-   (total / APK / release count / latest) plus "most downloaded" bars: four
-   numbers of which three measured the project, not the player. What a visitor
-   needs before sideloading is the version, its size, the download and the
-   checksum — so those get the weight, and the APK install count is the only
-   tally on the page. History lives behind a disclosure, with per-version APK
-   counts and no release total anywhere.
-   ------------------------------------------------------------------------- */
-.eyebrow {
-  margin: 0 0 10px;
+/* ---------- downloads ledger (open canvas, zero nested boxes) ---------- */
+.dl-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 24px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+.dl-stats-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.dl-stat span {
+  display: block;
   font-family: var(--mono);
   font-size: 10.5px;
-  letter-spacing: .14em;
+  letter-spacing: .05em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--dim);
 }
-.eyebrow + h2 { margin-top: 0; }
-
-.release {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 1px;
-  background: var(--line);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  overflow: hidden;
+.dl-stat strong {
+  display: block;
+  margin-top: 6px;
+  font-family: var(--display);
+  font-size: clamp(1.6rem, 2.8vw, 2.2rem);
+  font-weight: 500;
+  letter-spacing: -.03em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.release-main {
-  background: linear-gradient(180deg, var(--surface) 0%, var(--bg-2) 100%);
-  padding: 30px 30px 26px;
-}
-.release-top {
+.dl-top-wrap { padding: 24px 0; }
+.dl-top-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 18px;
-}
-.release-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--accent-line);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-bright);
+  margin-bottom: 16px;
   font-size: 11px;
-  letter-spacing: .04em;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--dim);
 }
-.release-pill::before {
-  content: "";
-  width: 5px; height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+.dl-updated { text-transform: none; letter-spacing: .01em; }
+.dl-top-list { display: flex; flex-direction: column; gap: 12px; }
+.dl-bar-row {
+  display: grid;
+  grid-template-columns: 108px 1fr 56px;
+  align-items: center;
+  gap: 14px;
+  padding: 2px 0;
 }
-.release-size { font-size: 11.5px; color: var(--dim); }
-.release-title {
-  margin: 0 0 6px;
-  font-family: var(--display);
-  font-size: clamp(1.5rem, 2.6vw, 2rem);
-  font-weight: 500;
-  letter-spacing: -.03em;
-}
-.release-sub { margin: 0 0 22px; font-size: 13.5px; color: var(--muted); }
-.release-actions {
+.dl-bar-row:hover .dl-bar-tag { color: #fff; }
+.dl-bar-tag { font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.dl-bar-track { display: block; width: 100%; height: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.dl-bar-fill { display: block; height: 100%; background: var(--ink); transition: width .5s var(--ease); }
+.dl-bar-num { text-align: right; font-family: var(--mono); font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dl-empty { margin: 0; font-size: 13.5px; color: var(--dim); }
+
+.dl-toggle-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-}
-.release-alt {
-  font-size: 13px;
-  color: var(--muted);
-  text-decoration: none;
-  border-bottom: 1px solid transparent;
-  transition: color .15s, border-color .15s;
-}
-.release-alt:hover { color: var(--ink); border-bottom-color: var(--line-strong); }
-.release-hint {
-  margin: 18px 0 0;
-  font-size: 12.5px;
-  color: var(--dim);
-  max-width: 46ch;
-}
-.release-figure {
-  background: var(--bg-2);
-  padding: 30px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.release-figure-label {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  color: var(--dim);
-}
-.release-figure-value {
-  display: block;
-  margin: 10px 0 8px;
-  font-family: var(--display);
-  font-size: clamp(2.2rem, 4.4vw, 3.1rem);
-  font-weight: 500;
-  letter-spacing: -.04em;
-  line-height: 1;
-  color: var(--ink);
-}
-.release-figure-note { margin: 0; font-size: 12.5px; color: var(--dim); max-width: 30ch; }
-
-/* version history: a disclosure, not a dashboard */
-.versions {
-  margin-top: 24px;
-  border-top: 1px solid var(--line);
-}
-.versions > summary {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 2px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 13.5px;
-  color: var(--muted);
+  padding-top: 8px;
 }
-.versions > summary::-webkit-details-marker { display: none; }
-.versions > summary:hover { color: var(--ink); }
-.versions-cue {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--dim);
-}
-.versions[open] .versions-cue { color: var(--accent); }
-.versions[open] .versions-cue::after { content: " · close"; }
-.versions-body { padding-bottom: 8px; }
-
 .dl-search {
-  width: 260px;
-  max-width: 100%;
+  width: 240px;
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--line-strong);
@@ -326,11 +274,17 @@ h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
   font-size: 13.5px;
   padding: 8px 2px;
   outline: none;
-  margin-bottom: 6px;
 }
-.dl-search:focus { border-bottom-color: var(--accent); }
+.dl-search[hidden] { display: none; }
+.dl-search:focus { border-bottom-color: var(--ink); }
 
-.dl-all-wrap { max-height: 380px; overflow: auto; }
+.dl-all-wrap {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  max-height: 380px;
+  overflow: auto;
+}
+.dl-all-wrap[hidden] { display: none; }
 .dl-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .dl-table th, .dl-table td { padding: 11px 8px; border-bottom: 1px solid var(--line); text-align: left; }
 .dl-table th {
@@ -341,7 +295,6 @@ h1, h2, h3 { font-family: var(--display); font-weight: 500; margin: 0; }
 .dl-table td.num, .dl-table th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .dl-table td.dl-date { font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
 .dl-table a:hover { text-decoration: underline; }
-.dl-empty { margin: 0; font-size: 13.5px; color: var(--dim); }
 
 /* ---------- sub-pages (features, screenshots) ---------- */
 .bento { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
