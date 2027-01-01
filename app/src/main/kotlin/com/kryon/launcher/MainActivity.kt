@@ -178,6 +178,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
     val performanceCheck by viewModel.performanceCheck.collectAsState()
     val maxSpeedUndoAvailable by viewModel.maxSpeedUndoAvailable.collectAsState()
     val modFixUndoAvailable by viewModel.modFixUndoAvailable.collectAsState()
+    val showPerformanceConsentPrompt by viewModel.showPerformanceConsentPrompt.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var showUserFeedbackDialog by remember { mutableStateOf(false) }
     // I-2: Settings' half-typed forms live here, one level above the tab that owns them,
@@ -197,6 +198,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                     // The session that just ended wrote a fresh measurement; show it
                     // without waiting for a manual refresh or an app restart.
                     viewModel.refreshBenchmark()
+                    viewModel.evaluatePerformanceTelemetry()
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     // A poll already in flight must not open a dialog over another app.
@@ -582,6 +584,32 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 Text("Later")
                             }
                         }
+                    }
+                }
+            )
+        }
+
+        if (showPerformanceConsentPrompt && crashReport == null) {
+            AlertDialog(
+                onDismissRequest = { viewModel.respondToPerformanceConsent(false) },
+                title = { Text("Share Performance Data?", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Share device and gameplay performance data (FPS, frame stability, render settings, " +
+                            "device model and a random per-install ID) to help tune Kryon Launcher. " +
+                            "No account, chat, world name, or crash log is included.\n\n" +
+                            "If you allow this, your latest FPS snapshot will update automatically once a day " +
+                            "after you play. We won't ask again."
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = { viewModel.respondToPerformanceConsent(true) }) {
+                        Text("Allow Daily Updates")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.respondToPerformanceConsent(false) }) {
+                        Text("No Thanks")
                     }
                 }
             )

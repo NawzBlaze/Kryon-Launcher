@@ -240,7 +240,7 @@ class GameActivity : ComponentActivity() {
     private var lastPointerButtons = 0
     /** Previous process crash handler, restored in [onDestroy] so recreation cannot stack handlers. */
     private var previousUncaughtHandler: Thread.UncaughtExceptionHandler? = null
-    /** Mirrors the Compose keyboard bar so dispatchKeyEvent can let text fields consume keys. */
+    /** True only while a Compose text field can consume hardware keys, not merely while a keyboard panel is visible. */
     @Volatile
     private var isTextInputOpen = false
     // GLFW key codes currently held (touch, joystick, hardware keyboard) so that pause,
@@ -1002,7 +1002,11 @@ class GameActivity : ComponentActivity() {
             var showConsole by remember { mutableStateOf(false) }
             var showHudMenu by remember { mutableStateOf(false) }
             var showChatIme by remember { mutableStateOf(false) }
-            SideEffect { isTextInputOpen = showChatIme }
+            SideEffect {
+                // GameKeyboardBar reports the actual text-field mode below. This only
+                // clears the flag when the whole keyboard panel is dismissed.
+                if (!showChatIme) isTextInputOpen = false
+            }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
             // Floating keyboard bar position (drag handle), remembered while the activity lives.
@@ -2383,7 +2387,8 @@ class GameActivity : ComponentActivity() {
                                 layoutConfig = layoutConfig.copy(keyboardScale = newScale)
                                 layoutDirty.set(true)
                             },
-                            onClose = { showChatIme = false }
+                            onClose = { showChatIme = false },
+                            onTextInputOpenChanged = { isTextInputOpen = it }
                         )
                     }
 
@@ -2766,6 +2771,10 @@ class GameActivity : ComponentActivity() {
         lastInputAtMs = android.os.SystemClock.elapsedRealtime()
         if (!hostBridgeLoaded) return super.dispatchKeyEvent(event)
 
+        // A focused Compose text field owns the complete key event, including gamepad
+        // buttons. Otherwise a gamepad press could move the world underneath chat/IME.
+        if (isTextInputOpen) return super.dispatchKeyEvent(event)
+
         // Handle gamepad buttons
         val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
@@ -2779,10 +2788,8 @@ class GameActivity : ComponentActivity() {
             }
         }
 
-        // While the Compose keyboard bar is open, hardware keys (typing, Backspace, Enter,
-        // arrows) must edit the focused text field instead of being swallowed by the game.
-        if (isTextInputOpen) return super.dispatchKeyEvent(event)
-
+        // The built-in soft key pad has no focused BasicTextField, so its hardware
+        // keys continue through the normal game/native-menu path.
         val glfwCode = GlfwInputMapper.mapAndroidKeyToGlfw(event.keyCode)
         if (glfwCode != null) {
             when (event.action) {

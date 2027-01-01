@@ -293,6 +293,11 @@ private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-r
 private const val USER_FEEDBACK_ENDPOINT = "https://kryonlauncher.pages.dev/api/feedback"
 private const val REPORT_TOKEN = "kryon-reports-2026"
 
+private const val PERF_CONSENT_KEY = "perf_telemetry_consent"
+private const val PERF_PROMPTED_KEY = "perf_telemetry_prompted"
+private const val PERF_LAST_AUTO_UPLOAD_MS_KEY = "perf_telemetry_last_auto_upload_ms"
+private const val PERF_DAILY_INTERVAL_MS = 24L * 60L * 60L * 1000L
+
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun socTuningFor(device: DeviceProfile): SocTuning? =
         SocTuningDatabase.lookup(device.gpuRendererName, device.gpuGlRendererName)
@@ -338,11 +343,15 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Prevents an older resume read from overwriting a newer launch's measurement. */
     private val benchmarkRefreshVersion = java.util.concurrent.atomic.AtomicLong(0L)
+    /** Keeps daily upload attempts from overlapping while the network acknowledgement is pending. */
+    private val performanceUploadInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val _crashReportText = MutableStateFlow<String?>(null)
     val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
     private val _crashSendState = MutableStateFlow<CrashSendState>(CrashSendState.Idle)
     val crashSendState: StateFlow<CrashSendState> = _crashSendState.asStateFlow()
+    private val _showPerformanceConsentPrompt = MutableStateFlow(false)
+    val showPerformanceConsentPrompt: StateFlow<Boolean> = _showPerformanceConsentPrompt.asStateFlow()
     private var displayedCrashFiles: List<File> = emptyList()
 
     private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -1042,6 +1051,38 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             .map { ModHealthScanner.ModJar(fileName = it.fileName, enabled = it.enabled) }
     }.getOrDefault(emptyList())
 
+    private data class PersistedPerformanceReports(
+        val benchmark: SessionPerformanceReport?,
+        val latest: LatestSession?,
+        val display: SessionPerformanceReport?
+    )
+
+    /** Read both persisted measurements and select one coherent display snapshot. */
+    private fun readPerformanceReports(instanceDir: File?): PersistedPerformanceReports {
+        if (instanceDir == null) return PersistedPerformanceReports(null, null, null)
+        val benchmarkReport = runCatching {
+            File(instanceDir, BenchmarkRecorder.RESULT_RELATIVE_PATH).takeIf { it.isFile }?.let {
+                SessionPerformanceReportParser.parse(it.readText())
+            }
+        }.getOrNull()
+        val session = runCatching {
+            File(instanceDir, "session_perf.txt").takeIf { it.isFile }?.let {
+                FrameStability.parseRecord(it.readText())
+            }
+        }.getOrNull()
+        val latest = FrameStability.latestSession(
+            session = session,
+            benchmark = benchmarkReport?.let(SessionPerformanceReportParser::snapshot)
+        )
+        val displayReport = when (latest) {
+            null -> null
+            // Keep the benchmark's persisted verdict: it also accounts for stutter ratio.
+            is LatestSession.Benchmark -> benchmarkReport
+            is LatestSession.Record -> SessionPerformanceReportParser.fromLatestSession(latest)
+        }
+        return PersistedPerformanceReports(benchmarkReport, latest, displayReport)
+    }
+
     /**
      * Read the active profile's last benchmark run and derive the next lever.
      *
@@ -1055,33 +1096,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val instance = _uiState.value.activeInstance
             val jars = instance?.let { scanModJars(it.id) }.orEmpty()
             val instanceDir = instance?.let { app.instanceManager.instanceDir(it.id) }
-            val benchmarkReport = instanceDir?.let { dir ->
-                val file = File(dir, BenchmarkRecorder.RESULT_RELATIVE_PATH)
-                if (!file.isFile) null
-                else SessionPerformanceReportParser.parse(
-                    runCatching { file.readText() }.getOrNull().orEmpty()
-                )
-            }
-            val session = instanceDir?.let { dir ->
-                val file = File(dir, "session_perf.txt")
-                if (!file.isFile) null
-                else FrameStability.parseRecord(runCatching { file.readText() }.getOrNull())
-            }
-            // The game writes session_perf.txt throughout play, while the 60-second
-            // benchmark/latest.json is written only after a complete measurement. Choose
-            // the newer coherent record; never show an older benchmark when this launch
-            // already produced a newer session measurement.
-            val latest = FrameStability.latestSession(
-                session = session,
-                benchmark = benchmarkReport?.let(SessionPerformanceReportParser::snapshot)
-            )
-            val displayReport = when (latest) {
-                null -> null
-                // Keep the benchmark's persisted verdict: it also accounts for
-                // stutter ratio, unlike the aggregate-only session fallback.
-                is LatestSession.Benchmark -> benchmarkReport
-                is LatestSession.Record -> SessionPerformanceReportParser.fromLatestSession(latest)
-            }
+            val reports = readPerformanceReports(instanceDir)
+            val benchmarkReport = reports.benchmark
+            val displayReport = reports.display
             val boostInstalled = jars.any { mod ->
                 mod.enabled && mod.fileName.contains("sodium", ignoreCase = true) &&
                     !mod.fileName.contains("sodiumextra", ignoreCase = true)
@@ -6262,6 +6279,113 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Checks after a game session or on launcher start whether we have stabilized
+     * performance metrics. Asks the user once (after 1–2 real sessions); once opted
+     * in, silently replaces the device's performance snapshot on the dashboard at
+     * most once per 24 hours without prompting again. Failed requests are retryable.
+     */
+    fun evaluatePerformanceTelemetry() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            // Keep the report and persisted files tied to the same selected instance.
+            val instanceId = _uiState.value.selectedInstanceId
+            val report = buildPerformanceReport(instanceId = instanceId) ?: return@launch
+            if (!PerformanceFeedback.isWorthSending(report)) return@launch
+
+            val consent = prefs.getString(PERF_CONSENT_KEY, "unset") ?: "unset"
+            if (consent == "granted") {
+                val lastUpload = prefs.getLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, 0L)
+                val now = System.currentTimeMillis()
+                if (now - lastUpload >= PERF_DAILY_INTERVAL_MS &&
+                    uploadDevicePerformanceSnapshot(report, instanceId)
+                ) {
+                    // A scheduled/attempted request is not an upload. Record the day only
+                    // after the telemetry endpoint acknowledges the HTTP response.
+                    prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, System.currentTimeMillis()).apply()
+                }
+            } else if (consent == "unset" && !prefs.getBoolean(PERF_PROMPTED_KEY, false)) {
+                if (_crashReportText.value == null) {
+                    _showPerformanceConsentPrompt.value = true
+                }
+            }
+        }
+    }
+
+    fun respondToPerformanceConsent(granted: Boolean) {
+        _showPerformanceConsentPrompt.value = false
+        prefs.edit()
+            .putBoolean(PERF_PROMPTED_KEY, true)
+            .putString(PERF_CONSENT_KEY, if (granted) "granted" else "denied")
+            .apply()
+        if (!granted) return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val instanceId = _uiState.value.selectedInstanceId
+            val report = buildPerformanceReport(instanceId = instanceId) ?: return@launch
+            if (!PerformanceFeedback.isWorthSending(report)) return@launch
+            if (uploadDevicePerformanceSnapshot(report, instanceId)) {
+                prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, System.currentTimeMillis()).apply()
+            }
+        }
+    }
+
+    private fun uploadDevicePerformanceSnapshot(
+        report: PerformanceFeedback.Report,
+        instanceId: String
+    ): Boolean {
+        if (!performanceUploadInFlight.compareAndSet(false, true)) return false
+        return try {
+            val state = _uiState.value
+            val active = state.instances.firstOrNull { it.id == instanceId }
+            val instanceDir = app.instanceManager.instanceDir(instanceId)
+            // Do not read activeBenchmark here: ON_RESUME may still be refreshing it, and
+            // a newer session must never be combined with an older benchmark's statistics.
+            val reports = readPerformanceReports(instanceDir)
+            val latest = reports.latest ?: return false
+            val measurement = reports.display ?: return false
+            val session = (latest as? LatestSession.Record)?.session
+            val isSession = session != null
+            val perfJson = org.json.JSONObject().apply {
+                // The text record has sustained/panel/DRS values; a benchmark snapshot does
+                // not. Keep those fields unknown instead of borrowing another run's values.
+                put("sustainedFps", session?.sustainedFps ?: 0)
+                put("averageFps", measurement.averageFps)
+                put("worstFps", measurement.minimumFps)
+                put("p1LowFps", if (isSession) 0 else measurement.p1LowFps)
+                put("p95Fps", if (isSession) 0 else measurement.p95Fps)
+                put("stutterSeconds", if (isSession) 0 else measurement.stutterSeconds)
+                put("durationSeconds", measurement.durationSeconds)
+                put("panelHz", session?.panelHz ?: 0)
+                put("scalePercent", measurement.scalePercent)
+                // This is profile context for the same instance, not a measured RD field.
+                put("renderDistance", active?.settings?.renderDistance ?: 0)
+                put("heapMb", report.profile.heapMb)
+                put("modCount", report.profile.modCount)
+                put("sampleCount", session?.sampleCount ?: measurement.samples.size)
+                put("drsHitFloor", session?.drsHitFloor ?: false)
+                put("verdict", measurement.verdict.name)
+                put("tier", report.profile.tier)
+                put("renderer", measurement.renderer)
+                put("minecraftVersion", measurement.minecraftVersion)
+                put("loader", report.profile.loader)
+                put("shaderPack", report.profile.shaderPack)
+                put("gpu", report.device.gpu)
+                put("soc", report.device.soc)
+                if (measurement.samples.isNotEmpty()) {
+                    put("samples", org.json.JSONArray(measurement.samples.takeLast(60)))
+                }
+            }
+            com.kryon.launcher.core.telemetry.KryonTelemetryClient.sendPerformanceSnapshot(
+                context = app,
+                performance = perfJson,
+                minecraftVersion = measurement.minecraftVersion,
+                loader = report.profile.loader,
+                renderer = measurement.renderer
+            )
+        } finally {
+            performanceUploadInFlight.set(false)
+        }
+    }
+
+    /**
      * The "make it move" preset for weak phones: fewer pixels, fewer chunks, same cap.
      *
      * Field ask 2026-12 (Realme C1 class, 2 GB): 60 FPS. The honest lever there is render
@@ -6578,9 +6702,13 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
      * say about frame rate yet, and a report full of zeroes would poison the data set the
      * team is trying to build.
      */
-    private fun buildPerformanceReport(userNote: String = ""): PerformanceFeedback.Report? {
+    private fun buildPerformanceReport(
+        userNote: String = "",
+        instanceId: String? = null
+    ): PerformanceFeedback.Report? {
         val state = _uiState.value
-        val active = state.instances.firstOrNull { it.id == state.selectedInstanceId } ?: return null
+        val selectedInstanceId = instanceId ?: state.selectedInstanceId
+        val active = state.instances.firstOrNull { it.id == selectedInstanceId } ?: return null
         val instanceDir = app.instanceManager.instanceDir(active.id)
         val session = FrameStability.parseRecord(
             File(instanceDir, "session_perf.txt")

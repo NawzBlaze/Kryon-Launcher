@@ -3,6 +3,7 @@ package com.kryon.launcher.core.telemetry
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
 import java.io.OutputStreamWriter
@@ -33,6 +34,9 @@ object KryonTelemetryClient {
 
     @Volatile
     private var playingTicker: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var sessionStartElapsedMs: Long = 0L
 
     fun getOrCreateInstallId(context: Context): String {
         cachedInstallId?.let { return it }
@@ -65,9 +69,50 @@ object KryonTelemetryClient {
         runCatching {
             scheduler.execute {
                 postTelemetry(appContext, event, playing, minecraftVersion, loader, renderer, timeoutMs = 4000)
+                Unit
             }
         }
     }
+
+    fun sendPerformanceSnapshotAsync(
+        context: Context,
+        performance: JSONObject,
+        minecraftVersion: String = "",
+        loader: String = "",
+        renderer: String = ""
+    ) {
+        val appContext = context.applicationContext
+        runCatching {
+            scheduler.execute {
+                sendPerformanceSnapshot(
+                    context = appContext,
+                    performance = performance,
+                    minecraftVersion = minecraftVersion,
+                    loader = loader,
+                    renderer = renderer
+                )
+                Unit
+            }
+        }
+    }
+
+    /** Send on the caller's thread and report whether the server acknowledged the snapshot. */
+    fun sendPerformanceSnapshot(
+        context: Context,
+        performance: JSONObject,
+        minecraftVersion: String = "",
+        loader: String = "",
+        renderer: String = ""
+    ): Boolean = postTelemetry(
+        context = context.applicationContext,
+        event = "performance",
+        playing = false,
+        minecraftVersion = minecraftVersion,
+        loader = loader,
+        renderer = renderer,
+        performance = performance,
+        timeoutMs = 5000
+    )
 
     fun startPlayingHeartbeat(
         context: Context,
@@ -78,9 +123,23 @@ object KryonTelemetryClient {
         val appContext = context.applicationContext
         synchronized(lock) {
             playingTicker?.cancel(false)
+            sessionStartElapsedMs = SystemClock.elapsedRealtime()
             playingTicker = scheduler.scheduleAtFixedRate(
                 {
-                    postTelemetry(appContext, "playing", true, minecraftVersion, loader, renderer, timeoutMs = 4000)
+                    val elapsedSec = ((SystemClock.elapsedRealtime() - sessionStartElapsedMs) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    postTelemetry(
+                        context = appContext,
+                        event = "playing",
+                        playing = true,
+                        minecraftVersion = minecraftVersion,
+                        loader = loader,
+                        renderer = renderer,
+                        sessionSeconds = elapsedSec,
+                        timeoutMs = 4000
+                    )
+                    Unit
                 },
                 0L,
                 60L,
@@ -94,13 +153,30 @@ object KryonTelemetryClient {
         waitBriefly: Boolean = false
     ) {
         val appContext = context.applicationContext
+        val finalElapsedSec: Int
         synchronized(lock) {
             playingTicker?.cancel(false)
             playingTicker = null
+            finalElapsedSec = if (sessionStartElapsedMs > 0L) {
+                ((SystemClock.elapsedRealtime() - sessionStartElapsedMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+            } else 0
+            sessionStartElapsedMs = 0L
         }
         val task = runCatching {
             scheduler.submit {
-                postTelemetry(appContext, "exit", false, "", "", "", timeoutMs = 1200)
+                postTelemetry(
+                    context = appContext,
+                    event = "exit",
+                    playing = false,
+                    minecraftVersion = "",
+                    loader = "",
+                    renderer = "",
+                    sessionSeconds = finalElapsedSec,
+                    timeoutMs = 1200
+                )
+                Unit
             }
         }.getOrNull()
         if (waitBriefly && task != null) {
@@ -115,9 +191,11 @@ object KryonTelemetryClient {
         minecraftVersion: String,
         loader: String,
         renderer: String,
+        performance: JSONObject? = null,
+        sessionSeconds: Int = 0,
         timeoutMs: Int
-    ) {
-        runCatching {
+    ): Boolean {
+        return runCatching {
             val installId = getOrCreateInstallId(context)
             val appVersion = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
@@ -132,7 +210,9 @@ object KryonTelemetryClient {
             val payload = JSONObject().apply {
                 put("installId", installId)
                 put("event", event)
-                put("playing", playing)
+                if (event != "performance") {
+                    put("playing", playing)
+                }
                 put("appVersion", appVersion)
                 put("device", JSONObject().apply {
                     put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
@@ -146,6 +226,12 @@ object KryonTelemetryClient {
                         put("renderer", renderer)
                     })
                 }
+                if (performance != null) {
+                    put("performance", performance)
+                }
+                if (sessionSeconds > 0) {
+                    put("sessionSeconds", sessionSeconds)
+                }
             }
 
             val conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
@@ -156,12 +242,13 @@ object KryonTelemetryClient {
                 setRequestProperty("X-Report-Token", TOKEN)
                 doOutput = true
             }
-            try {
+            val responseCode = try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
                 conn.responseCode
             } finally {
                 conn.disconnect()
             }
-        }
+            responseCode in 200..299
+        }.getOrDefault(false)
     }
 }

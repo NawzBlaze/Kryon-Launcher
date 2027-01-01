@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -262,7 +264,9 @@ fun BoxScope.GameKeyboardBar(
     // origin (and cannot jump to the top when the mode changes).
     builtInOffsetX: Float,
     builtInOffsetY: Float,
-    onBuiltInDragOffset: (Float, Float) -> Unit
+    onBuiltInDragOffset: (Float, Float) -> Unit,
+    /** True only when the Compose BasicTextField, rather than the built-in key pad, owns hardware keys. */
+    onTextInputOpenChanged: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -274,6 +278,18 @@ fun BoxScope.GameKeyboardBar(
     var useSystemIme by remember(isGrabbed) { mutableStateOf(isGrabbed) }
     var shiftState by remember { mutableStateOf(KeyboardShiftState.OFF) }
     var layer by remember { mutableStateOf(KeyboardLayer.ALPHA) }
+    var textFieldFocused by remember { mutableStateOf(false) }
+    val currentOnTextInputOpenChanged by rememberUpdatedState(onTextInputOpenChanged)
+
+    // The built-in menu key pad has no BasicTextField. Only a focused system-IME bar
+    // (or the in-world chat bar) consumes hardware keys; panel visibility alone is not
+    // enough. This also releases hardware keys to the game when Compose focus is lost.
+    DisposableEffect(isGrabbed, useSystemIme, textFieldFocused) {
+        currentOnTextInputOpenChanged(
+            shouldRouteHardwareKeysToCompose(isGrabbed, useSystemIme, textFieldFocused)
+        )
+        onDispose { currentOnTextInputOpenChanged(false) }
+    }
 
     // A saved offset can outlive a rotation or a different keyboard mode. Pull the
     // panel back into the measured HUD layer instead of leaving it off screen.
@@ -289,7 +305,9 @@ fun BoxScope.GameKeyboardBar(
         }
     }
 
-    LaunchedEffect(useSystemIme) {
+    LaunchedEffect(isGrabbed, useSystemIme) {
+        // A mode change must not briefly route keys using the previous field's focus.
+        textFieldFocused = false
         if (useSystemIme) {
             // Immersive fullscreen / some IMEs refuse focus for the text field. If focus
             // fails, fall back to the built-in soft keyboard instead of leaving typing dead.
@@ -461,6 +479,7 @@ fun BoxScope.GameKeyboardBar(
                         keyboardActions = KeyboardActions(onSend = { submitInput() }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { textFieldFocused = it.isFocused }
                             .focusRequester(focusRequester)
                     )
                 }
