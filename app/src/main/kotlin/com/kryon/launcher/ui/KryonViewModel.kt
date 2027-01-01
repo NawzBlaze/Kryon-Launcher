@@ -59,7 +59,6 @@ import com.kryon.launcher.core.performance.AdaptivePerformanceEngine
 import com.kryon.launcher.core.performance.AdaptiveProfile
 import com.kryon.launcher.core.performance.DeviceProfiler
 import com.kryon.launcher.core.performance.FrameStability
-import com.kryon.launcher.core.performance.LatestSession
 import com.kryon.launcher.core.performance.GpuProbe
 import com.kryon.launcher.core.performance.GuiScaleResolver
 import com.kryon.launcher.core.performance.ModMemoryBudget
