@@ -179,13 +179,19 @@ class FrameStabilityTest {
             averageFps = 104,
             worstFps = 41,
             sampleCount = 240,
-            durationSeconds = 240
+            durationSeconds = 240,
+            renderer = "mobileglues",
+            scalePercent = 55,
+            minecraftVersion = "1.21.1"
         )
         val parsed = FrameStability.parseRecord(text)!!
         assertEquals(104, parsed.averageFps)
         assertEquals(41, parsed.worstFps)
         assertEquals(240, parsed.sampleCount)
         assertEquals(240, parsed.durationSeconds)
+        assertEquals("mobileglues", parsed.renderer)
+        assertEquals(55, parsed.scalePercent)
+        assertEquals("1.21.1", parsed.minecraftVersion)
 
         // A record written before these fields existed still parses — the launcher must not
         // forget a session just because it was measured by an older build.
@@ -193,6 +199,9 @@ class FrameStabilityTest {
         assertEquals(43, legacy.sustainedFps)
         assertEquals(0, legacy.sampleCount)
         assertEquals(0, legacy.averageFps)
+        assertEquals("", legacy.renderer)
+        assertEquals(0, legacy.scalePercent)
+        assertEquals("", legacy.minecraftVersion)
         // The display model can still use the sustained value from this legacy record
         // instead of turning a valid old session into a misleading zero-FPS report.
         assertEquals(43.0, LatestSession.Record(legacy).averageFps, 0.001)

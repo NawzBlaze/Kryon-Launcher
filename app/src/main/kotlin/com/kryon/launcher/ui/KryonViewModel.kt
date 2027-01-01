@@ -1075,28 +1075,30 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 session = session,
                 benchmark = benchmarkReport?.let(SessionPerformanceReportParser::snapshot)
             )
-            val displayReport = when (latest) {
-                null -> null
-                is LatestSession.Benchmark -> benchmarkReport
-                is LatestSession.Record -> SessionPerformanceReportParser.fromLatestSession(
-                    latest = latest,
-                    renderer = instance?.settings?.renderer?.id.orEmpty(),
-                    scalePercent = instance?.settings?.resolutionScalePercent ?: 0,
-                    minecraftVersion = instance?.minecraftVersion.orEmpty()
-                )
-            }
+            // Both record types are converted from the same selected snapshot so
+            // their display values and advice cannot come from different runs.
+            val displayReport = latest?.let(SessionPerformanceReportParser::fromLatestSession)
             val boostInstalled = jars.any { mod ->
                 mod.enabled && mod.fileName.contains("sodium", ignoreCase = true) &&
                     !mod.fileName.contains("sodiumextra", ignoreCase = true)
             }
+            val isPartialSession = displayReport?.partialSession == true
+            val hasMeasurementMetadata = displayReport?.let {
+                it.renderer.isNotBlank() && it.scalePercent > 0 && it.minecraftVersion.isNotBlank()
+            } == true
+            val suppressProfileFallback = displayReport != null &&
+                (isPartialSession || !hasMeasurementMetadata)
             val advice = PerformanceAdvisor.advise(
                 report = displayReport,
                 boostInstalled = boostInstalled,
+                // A legacy record has no measurement-time settings. Do not borrow
+                // the profile's current values and turn them into advice about a
+                // different run. New records carry their own metadata.
                 rendererId = displayReport?.renderer?.takeIf { it.isNotBlank() }
-                    ?: instance?.settings?.renderer?.id.orEmpty(),
+                    ?: (if (suppressProfileFallback) "" else instance?.settings?.renderer?.id.orEmpty()),
                 scalePercent = displayReport?.scalePercent?.takeIf { it > 0 }
-                    ?: instance?.settings?.resolutionScalePercent ?: 0,
-                renderDistance = instance?.settings?.renderDistance ?: 0
+                    ?: (if (suppressProfileFallback) 0 else instance?.settings?.resolutionScalePercent ?: 0),
+                renderDistance = (if (suppressProfileFallback) 0 else instance?.settings?.renderDistance ?: 0)
             )
             val ladderLine = instanceDir?.let { dir ->
                 QualityAutoPick.readState(dir)?.let { ladder ->

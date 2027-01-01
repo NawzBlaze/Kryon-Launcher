@@ -50,11 +50,13 @@ fun Modifier.bedrockGameTouchInput(
         val gameW = CallbackBridge.windowWidth.coerceAtLeast(1)
         val gameH = CallbackBridge.windowHeight.coerceAtLeast(1)
         // A menu can open while a camera/mine gesture is still held. Finish that
-        // gesture at the grab-state boundary instead of sending more look or click
-        // events underneath the native menu. The next gesture then uses the new mode.
+        // gesture at either boundary instead of sending more look or click events
+        // underneath the native menu. In particular, do not choose the camera branch
+        // from a stale grab flag when nativeMenuOpen is already true.
         val grabbedAtDown = CallbackBridge.isGrabbing
+        val useGrabbedInput = !nativeMenuOpen && grabbedAtDown
 
-        if (!grabbedAtDown) {
+        if (!useGrabbedInput) {
             val (gx, gy) = SurfaceScaleHelper.viewToGameCoords(
                 down.position.x, down.position.y, viewW, viewH, gameW, gameH
             )

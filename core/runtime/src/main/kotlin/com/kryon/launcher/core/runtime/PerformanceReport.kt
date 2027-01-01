@@ -48,12 +48,7 @@ object SessionPerformanceReportParser {
      * session has no percentile samples in its text record, so those fields stay zero
      * and the card marks them unavailable instead of inventing a graph or a 95th percentile.
      */
-    fun fromLatestSession(
-        latest: LatestSession,
-        renderer: String,
-        scalePercent: Int,
-        minecraftVersion: String
-    ): SessionPerformanceReport {
+    fun fromLatestSession(latest: LatestSession): SessionPerformanceReport {
         val average = latest.averageFps
         val verdict = when {
             average >= 55.0 -> BenchmarkVerdict.SMOOTH
@@ -68,9 +63,9 @@ object SessionPerformanceReportParser {
             p95Fps = if (partial) 0 else latest.p95Fps,
             stutterSeconds = if (partial) 0 else latest.stutterSeconds,
             verdict = verdict,
-            renderer = renderer,
-            scalePercent = scalePercent,
-            minecraftVersion = minecraftVersion,
+            renderer = latest.renderer,
+            scalePercent = latest.scalePercent,
+            minecraftVersion = latest.minecraftVersion,
             recordedAtMillis = when (latest) {
                 is LatestSession.Record -> latest.session.measuredAtMs
                 is LatestSession.Benchmark -> latest.benchmark.recordedAtMillis
@@ -96,7 +91,10 @@ object SessionPerformanceReportParser {
             p95Fps = report.p95Fps,
             stutterSeconds = report.stutterSeconds,
             durationSeconds = report.durationSeconds,
-            samples = report.samples
+            samples = report.samples,
+            renderer = report.renderer,
+            scalePercent = report.scalePercent,
+            minecraftVersion = report.minecraftVersion
         )
 
     fun parse(text: String): SessionPerformanceReport? {

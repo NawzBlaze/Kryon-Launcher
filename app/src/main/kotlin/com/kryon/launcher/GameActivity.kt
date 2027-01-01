@@ -124,6 +124,13 @@ import java.nio.file.Files
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
+/** Settings captured for one persisted measurement, kept as one coherent snapshot. */
+private data class SessionMeasurementMetadata(
+    val renderer: String = "",
+    val scalePercent: Int = 0,
+    val minecraftVersion: String = ""
+)
+
 @Serializable
 data class PendingLaunchConfig(
     val instanceId: String = "",
@@ -286,6 +293,8 @@ class GameActivity : ComponentActivity() {
     /** True while the in-memory samples have not been persisted successfully. */
     @Volatile
     private var sessionFlushPending = false
+    @Volatile
+    private var sessionMeasurementMetadata = SessionMeasurementMetadata()
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -540,7 +549,8 @@ class GameActivity : ComponentActivity() {
         samples: List<Int>,
         drsHitFloor: Boolean,
         instanceDir: File,
-        panelHz: Int
+        panelHz: Int,
+        metadata: SessionMeasurementMetadata
     ): Boolean {
         if (samples.isEmpty()) return false
         val sustained = com.kryon.launcher.core.performance.FrameStability.sustainedFps(samples)
@@ -553,7 +563,10 @@ class GameActivity : ComponentActivity() {
             averageFps = samples.average().toInt(),
             worstFps = samples.minOrNull() ?: 0,
             sampleCount = samples.size,
-            durationSeconds = samples.size
+            durationSeconds = samples.size,
+            renderer = metadata.renderer,
+            scalePercent = metadata.scalePercent,
+            minecraftVersion = metadata.minecraftVersion
         )
         return runCatching {
             // The launcher reads this file on resume. Replace it atomically so a
@@ -579,11 +592,13 @@ class GameActivity : ComponentActivity() {
         val instanceDir = measurementInstanceDir ?: return
         val samples = sessionSamplesSnapshot
         if (samples.isEmpty()) return
+        val metadata = sessionMeasurementMetadata
         val written = writeSessionPerformance(
             samples = samples,
             drsHitFloor = sessionDrsHitFloor,
             instanceDir = instanceDir,
-            panelHz = sessionPanelHz
+            panelHz = sessionPanelHz,
+            metadata = metadata
         )
         if (written) sessionFlushPending = false
     }
@@ -683,6 +698,11 @@ class GameActivity : ComponentActivity() {
             sessionDrsHitFloor = false
             sessionPanelHz = 0
             sessionFlushPending = false
+            sessionMeasurementMetadata = SessionMeasurementMetadata(
+                renderer = config.rendererId,
+                scalePercent = config.scalePercent,
+                minecraftVersion = config.minecraftVersion
+            )
             KryonTelemetryClient.startPlayingHeartbeat(
                 context = this,
                 minecraftVersion = config.minecraftVersion,
@@ -1184,6 +1204,22 @@ class GameActivity : ComponentActivity() {
                 }
                 onDispose {
                     CallbackBridge.sGrabStateListener = null
+                }
+            }
+
+            // Some engine ports open/close a native GUI without delivering the grab
+            // listener callback. Poll the bridge as a fallback so the HUD and surface
+            // injector still change mode at the actual boundary instead of waiting for
+            // another touch or lifecycle event.
+            LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
+                if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
+                while (true) {
+                    val grabbed = runCatching { CallbackBridge.isGrabbing }.getOrNull()
+                    if (grabbed != null && grabbed != isGrabbed) {
+                        isGrabbed = grabbed
+                        if (grabbed) grabEverReported = true
+                    }
+                    delay(250)
                 }
             }
 
@@ -1707,8 +1743,10 @@ class GameActivity : ComponentActivity() {
             val controlsInWorld = worldJoined || grabEverReported || editMode ||
                 isPreviewOnly || bridgeSilentFallback
             val guiOpen = controlsInWorld && grabEverReported && !isGrabbed && !editMode
-            LaunchedEffect(guiOpen) {
-                if (guiOpen) releaseAllKeys()
+            LaunchedEffect(guiOpen, editMode, showHudMenu, showChatIme, hostBridgeLoaded) {
+                // A native GUI, launcher menu, chat field, or editor must not inherit
+                // a key/mouse hold from the world underneath it.
+                if (guiOpen || editMode || showHudMenu || showChatIme) releaseAllKeys()
             }
 
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -1755,6 +1793,9 @@ class GameActivity : ComponentActivity() {
                         samples += fps
                         sessionFlushPending = true
                         sessionSamplesSnapshot = samples.toList()
+                        sessionMeasurementMetadata = sessionMeasurementMetadata.copy(
+                            scalePercent = activeScalePercent
+                        )
                         sessionDrsHitFloor = !config.dynamicResolution ||
                             activeScalePercent <= (config.drsFloorPercent ?: 50)
                         // Refresh the record every 30 s so a session that ends abruptly
@@ -1773,7 +1814,8 @@ class GameActivity : ComponentActivity() {
                                 samples = samples,
                                 drsHitFloor = exhausted,
                                 instanceDir = File(config.workingDir),
-                                panelHz = panelHz
+                                panelHz = panelHz,
+                                metadata = sessionMeasurementMetadata
                             )
                             if (written) sessionFlushPending = false
                             while (samples.size > 30) samples.removeAt(0)

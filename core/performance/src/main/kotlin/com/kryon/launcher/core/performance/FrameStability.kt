@@ -182,7 +182,10 @@ object FrameStability {
         averageFps: Int = 0,
         worstFps: Int = 0,
         sampleCount: Int = 0,
-        durationSeconds: Int = 0
+        durationSeconds: Int = 0,
+        renderer: String = "",
+        scalePercent: Int = 0,
+        minecraftVersion: String = ""
     ): String = buildString {
         append("sustained=").append(sustainedFps.coerceIn(0, MAX_CAP))
         append(";drsFloor=").append(if (drsHitFloor) 1 else 0)
@@ -193,6 +196,17 @@ object FrameStability {
             append(";worst=").append(worstFps.coerceIn(0, MAX_CAP))
             append(";n=").append(sampleCount)
             append(";secs=").append(durationSeconds.coerceIn(0, 24 * 3600))
+        }
+        // These fields describe the measurement, not the profile's later edits.
+        // Keep them optional so records from older builds remain readable.
+        if (renderer.isNotBlank()) {
+            append(";renderer=").append(renderer.replace(';', '_'))
+        }
+        if (scalePercent > 0) {
+            append(";scale=").append(scalePercent.coerceIn(0, 100))
+        }
+        if (minecraftVersion.isNotBlank()) {
+            append(";mc=").append(minecraftVersion.replace(';', '_'))
         }
     }
 
@@ -243,7 +257,10 @@ object FrameStability {
             averageFps = (fields["avg"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_CAP),
             worstFps = (fields["worst"]?.toIntOrNull() ?: 0).coerceIn(0, MAX_CAP),
             sampleCount = (fields["n"]?.toIntOrNull() ?: 0).coerceAtLeast(0),
-            durationSeconds = (fields["secs"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 3600)
+            durationSeconds = (fields["secs"]?.toIntOrNull() ?: 0).coerceIn(0, 24 * 3600),
+            renderer = fields["renderer"].orEmpty(),
+            scalePercent = (fields["scale"]?.toIntOrNull() ?: 0).coerceIn(0, 100),
+            minecraftVersion = fields["mc"].orEmpty()
         )
     }
 }
@@ -257,7 +274,11 @@ data class LatestBenchmarkSnapshot(
     val p95Fps: Int,
     val stutterSeconds: Int,
     val durationSeconds: Int,
-    val samples: List<Int>
+    val samples: List<Int>,
+    /** Measurement-time settings; defaults keep older test/fixture construction source-compatible. */
+    val renderer: String = "",
+    val scalePercent: Int = 0,
+    val minecraftVersion: String = ""
 )
 
 /** One coherent measurement from either the live-session record or a completed benchmark. */
@@ -269,6 +290,9 @@ sealed interface LatestSession {
     val stutterSeconds: Int
     val durationSeconds: Int
     val samples: List<Int>
+    val renderer: String
+    val scalePercent: Int
+    val minecraftVersion: String
 
     data class Record(val session: SessionPerformance) : LatestSession {
         // Records written by older builds have no avg field; their sustained value is
@@ -283,6 +307,9 @@ sealed interface LatestSession {
         // The text record stores aggregate statistics, not the original per-second
         // samples. Do not invent a flat sparkline from the average.
         override val samples: List<Int> get() = emptyList()
+        override val renderer: String get() = session.renderer
+        override val scalePercent: Int get() = session.scalePercent
+        override val minecraftVersion: String get() = session.minecraftVersion
     }
 
     data class Benchmark(val benchmark: LatestBenchmarkSnapshot) : LatestSession {
@@ -293,6 +320,9 @@ sealed interface LatestSession {
         override val stutterSeconds: Int get() = benchmark.stutterSeconds
         override val durationSeconds: Int get() = benchmark.durationSeconds
         override val samples: List<Int> get() = benchmark.samples
+        override val renderer: String get() = benchmark.renderer
+        override val scalePercent: Int get() = benchmark.scalePercent
+        override val minecraftVersion: String get() = benchmark.minecraftVersion
     }
 }
 
@@ -308,5 +338,9 @@ data class SessionPerformance(
     val worstFps: Int = 0,
     /** One-second samples behind [sustainedFps]: how much of a session this is. */
     val sampleCount: Int = 0,
-    val durationSeconds: Int = 0
+    val durationSeconds: Int = 0,
+    /** Measurement-time metadata; empty/zero when reading an older record. */
+    val renderer: String = "",
+    val scalePercent: Int = 0,
+    val minecraftVersion: String = ""
 )
