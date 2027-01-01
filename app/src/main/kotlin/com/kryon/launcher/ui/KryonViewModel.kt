@@ -5794,7 +5794,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val device = state.deviceProfile
             val appVersion = runCatching {
                 app.packageManager.getPackageInfo(app.packageName, 0).versionName
-            }.getOrDefault(KryonVersion.VERSION_NAME)
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: KryonVersion.VERSION_NAME
             val submission = initial.copy(
                 appVersion = appVersion,
                 device = UserFeedback.Device(
