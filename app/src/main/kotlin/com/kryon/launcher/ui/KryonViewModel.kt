@@ -352,6 +352,14 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     val crashSendState: StateFlow<CrashSendState> = _crashSendState.asStateFlow()
     private val _showPerformanceConsentPrompt = MutableStateFlow(false)
     val showPerformanceConsentPrompt: StateFlow<Boolean> = _showPerformanceConsentPrompt.asStateFlow()
+    private val _usageTelemetryEnabled = MutableStateFlow(
+        com.kryon.launcher.core.telemetry.KryonTelemetryClient.isUsageTelemetryEnabled(application)
+    )
+    val usageTelemetryEnabled: StateFlow<Boolean> = _usageTelemetryEnabled.asStateFlow()
+    private val _dailyPerfTelemetryEnabled = MutableStateFlow(
+        prefs.getString(PERF_CONSENT_KEY, "unset") == "granted"
+    )
+    val dailyPerfTelemetryEnabled: StateFlow<Boolean> = _dailyPerfTelemetryEnabled.asStateFlow()
     private var displayedCrashFiles: List<File> = emptyList()
 
     private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -6312,6 +6320,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
 
     fun respondToPerformanceConsent(granted: Boolean) {
         _showPerformanceConsentPrompt.value = false
+        _dailyPerfTelemetryEnabled.value = granted
         prefs.edit()
             .putBoolean(PERF_PROMPTED_KEY, true)
             .putString(PERF_CONSENT_KEY, if (granted) "granted" else "denied")
@@ -6325,6 +6334,22 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, System.currentTimeMillis()).apply()
             }
         }
+    }
+
+    fun setUsageTelemetryEnabled(enabled: Boolean) {
+        _usageTelemetryEnabled.value = enabled
+        com.kryon.launcher.core.telemetry.KryonTelemetryClient.setUsageTelemetryEnabled(app, enabled)
+        if (enabled) {
+            com.kryon.launcher.core.telemetry.KryonTelemetryClient.sendHeartbeatAsync(
+                app,
+                event = "heartbeat",
+                playing = false
+            )
+        }
+    }
+
+    fun setDailyPerfTelemetryEnabled(enabled: Boolean) {
+        respondToPerformanceConsent(enabled)
     }
 
     private fun uploadDevicePerformanceSnapshot(

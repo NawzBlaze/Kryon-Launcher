@@ -23,6 +23,8 @@ object KryonTelemetryClient {
     private const val ENDPOINT = "https://kryonlauncher.pages.dev/api/telemetry"
     private const val TOKEN = "kryon-reports-2026"
     private const val INSTALL_ID_FILE = "kryon_install_id.txt"
+    private const val PREFS_NAME = "kryon_prefs"
+    private const val USAGE_TELEMETRY_KEY = "usage_telemetry_enabled"
 
     private val lock = Any()
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
@@ -37,6 +39,19 @@ object KryonTelemetryClient {
 
     @Volatile
     private var sessionStartElapsedMs: Long = 0L
+
+    fun isUsageTelemetryEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(USAGE_TELEMETRY_KEY, true)
+
+    fun setUsageTelemetryEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(USAGE_TELEMETRY_KEY, enabled)
+            .apply()
+    }
 
     fun getOrCreateInstallId(context: Context): String {
         cachedInstallId?.let { return it }
@@ -195,6 +210,7 @@ object KryonTelemetryClient {
         sessionSeconds: Int = 0,
         timeoutMs: Int
     ): Boolean {
+        if (event != "performance" && !isUsageTelemetryEnabled(context)) return false
         return runCatching {
             val installId = getOrCreateInstallId(context)
             val appVersion = runCatching {

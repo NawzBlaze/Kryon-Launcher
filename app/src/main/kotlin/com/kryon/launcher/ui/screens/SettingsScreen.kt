@@ -142,6 +142,10 @@ fun SettingsScreen(
     onApplySharpPreset: () -> Unit = {},
     maxSpeedUndoAvailable: Boolean = false,
     onUndoMaxSpeedPreset: () -> Unit = {},
+    usageTelemetryEnabled: Boolean = true,
+    onToggleUsageTelemetry: (Boolean) -> Unit = {},
+    dailyPerfTelemetryEnabled: Boolean = false,
+    onToggleDailyPerfTelemetry: (Boolean) -> Unit = {},
     // I-2: owned by the caller (KryonRootApp) so the half-typed forms survive a tab
     // switch; the password stays here rather than in rememberSaveable, which would put
     // it in the saved-instance Bundle.
@@ -1460,6 +1464,55 @@ fun SettingsScreen(
 
         item {
             UserFeedbackCard(onOpen = onOpenUserFeedback)
+        }
+
+        // Privacy & Telemetry controls
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Privacy & Telemetry", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Telemetry uses a random per-install ID and device/performance data. " +
+                            "No account, name, chat, world name, or crash log is included.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Usage & playtime", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Sends install ID, device/app info and session duration. Can be turned off.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = usageTelemetryEnabled, onCheckedChange = onToggleUsageTelemetry)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Daily performance metrics", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Opt in to daily FPS, stability and render-setting snapshots after playing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = dailyPerfTelemetryEnabled, onCheckedChange = onToggleDailyPerfTelemetry)
+                    }
+                }
+            }
         }
 
         // Honest Compatibility & Support Matrix Note
