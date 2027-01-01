@@ -262,29 +262,37 @@ data class LatestBenchmarkSnapshot(
 
 /** One coherent measurement from either the live-session record or a completed benchmark. */
 sealed interface LatestSession {
+    val averageFps: Double
+    val minimumFps: Int
+    val p1LowFps: Int
+    val p95Fps: Int
+    val stutterSeconds: Int
+    val durationSeconds: Int
+    val samples: List<Int>
+
     data class Record(val session: SessionPerformance) : LatestSession {
         // Records written by older builds have no avg field; their sustained value is
         // still a real measurement and is better than displaying a fabricated 0 FPS.
-        val averageFps: Double get() =
+        override val averageFps: Double get() =
             if (session.averageFps > 0) session.averageFps.toDouble() else session.sustainedFps.toDouble()
-        val minimumFps: Int get() = session.worstFps
-        val p1LowFps: Int get() = session.worstFps
-        val p95Fps: Int get() = session.sustainedFps
-        val stutterSeconds: Int get() = 0
-        val durationSeconds: Int get() = session.durationSeconds
+        override val minimumFps: Int get() = session.worstFps
+        override val p1LowFps: Int get() = session.worstFps
+        override val p95Fps: Int get() = session.sustainedFps
+        override val stutterSeconds: Int get() = 0
+        override val durationSeconds: Int get() = session.durationSeconds
         // The text record stores aggregate statistics, not the original per-second
         // samples. Do not invent a flat sparkline from the average.
-        val samples: List<Int> get() = emptyList()
+        override val samples: List<Int> get() = emptyList()
     }
 
     data class Benchmark(val benchmark: LatestBenchmarkSnapshot) : LatestSession {
-        val averageFps: Double get() = benchmark.averageFps
-        val minimumFps: Int get() = benchmark.minimumFps
-        val p1LowFps: Int get() = benchmark.p1LowFps
-        val p95Fps: Int get() = benchmark.p95Fps
-        val stutterSeconds: Int get() = benchmark.stutterSeconds
-        val durationSeconds: Int get() = benchmark.durationSeconds
-        val samples: List<Int> get() = benchmark.samples
+        override val averageFps: Double get() = benchmark.averageFps
+        override val minimumFps: Int get() = benchmark.minimumFps
+        override val p1LowFps: Int get() = benchmark.p1LowFps
+        override val p95Fps: Int get() = benchmark.p95Fps
+        override val stutterSeconds: Int get() = benchmark.stutterSeconds
+        override val durationSeconds: Int get() = benchmark.durationSeconds
+        override val samples: List<Int> get() = benchmark.samples
     }
 }
 
