@@ -231,4 +231,32 @@ class CrashCauseClassifierTest {
         assertTrue(excerpt.contains("Native frames: libSDL3.so+0xb699c"))
         assertTrue(excerpt.contains("Hardware: Qualcomm SM8250"))
     }
+
+    @Test
+    fun `the complete native stack survives a long fatal log`() {
+        val frames = (0 until 90).joinToString("\n") { index ->
+            "  0x0000007a1d03699c [libSDL3.so+0x${index.toString(16)}] frame-$index"
+        }
+        val hsErr = "# A fatal error\n# SIGSEGV (0xb)\n" + "x".repeat(5_000) +
+            "\nCurrent thread (0x1): JavaThread \"Render thread\"\n" +
+            "Native frames:\n$frames\nJava frames:\n" + "y".repeat(5_000) +
+            "\nHardware: Qualcomm SM8250\nEND."
+        val excerpt = CrashCauseClassifier.fatalLogExcerpt(hsErr)
+        assertTrue(excerpt.contains("Native frames:"))
+        assertTrue(excerpt.contains("frame-0"))
+        assertTrue(excerpt.contains("frame-89"))
+        assertTrue(excerpt.contains("Hardware: Qualcomm SM8250"))
+    }
+
+    @Test
+    fun `an assembled report is not excerpted a second time`() {
+        val assembled = "=== Kryon crash context ===\nKryon: 1.3.26 (157)\n" +
+            "=== SDL3 native library ===\nSHA-256: abc123\n" +
+            "=== JVM fatal-error log ===\n# A fatal error\n# SIGSEGV (0xb)\n" +
+            "Native frames:\nlibSDL3.so+0xb699c\n" + "z".repeat(12_000)
+        assertEquals(
+            assembled,
+            CrashCauseClassifier.fatalLogExcerpt(assembled)
+        )
+    }
 }

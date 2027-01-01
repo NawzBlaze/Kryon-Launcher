@@ -216,10 +216,10 @@ object CrashCauseClassifier {
      * tail (host/SoC lines), and marks the omissions honestly.
      */
     fun fatalLogExcerpt(text: String, maxChars: Int = 9000): String {
-        if (text.length <= maxChars) return text
-        val headLen = 2400
+        if (text.length <= maxChars || isAssembledReport(text)) return text
+        val headLen = minOf(2400, maxChars.coerceAtLeast(1))
         val framesLen = 3200
-        val tailLen = 1200
+        val tailLen = minOf(1200, maxChars / 4)
         // Prefer the actual call-stack anchors. "Problematic frame" is near the
         // head of hs_err; choosing it first can make the frames window start
         // before Current thread/Native frames and omit the useful stack.
@@ -230,14 +230,55 @@ object CrashCauseClassifier {
             ?: headLen
         val framesStart = maxOf(headLen, framesAnchor - 120)
         val framesEnd = minOf(text.length, framesStart + framesLen)
+        // Do not replace the complete native stack with a fixed-size window. The
+        // section normally ends at Java frames or the next HotSpot section; if its
+        // boundary is unclear, retain the old bounded fallback instead of guessing.
+        val framesWindow = nativeFramesSection(text)
+            ?: text.substring(framesStart, framesEnd).trim()
         return buildString {
             append(text.take(headLen))
             append("\n[... hs_err excerpt: middle omitted ...]\n")
-            if (framesEnd > framesStart) {
-                append(text.substring(framesStart, framesEnd))
+            if (framesWindow.isNotBlank()) {
+                append(framesWindow)
                 append("\n[... hs_err excerpt: middle omitted ...]\n")
             }
             append(text.takeLast(tailLen))
         }
+    }
+
+    /** True for a launcher-assembled report rather than a standalone HotSpot log. */
+    fun isAssembledReport(text: String): Boolean =
+        "=== Kryon crash context ===" in text ||
+            "=== JVM fatal-error log" in text ||
+            "=== Minecraft game process stopped unexpectedly ===" in text
+
+    /**
+     * Extract the complete `Native frames` section from a HotSpot fatal log.
+     * A fixed character window can cut off the frames that identify the exact SDL
+     * function. Only lines in HotSpot's native-frame shape are included; the first
+     * non-frame line ends the section. Unfamiliar formats use the bounded fallback
+     * instead of accidentally absorbing memory statistics as frames.
+     */
+    fun nativeFramesSection(text: String): String? {
+        val lines = text.split('\n')
+        val start = lines.indexOfFirst { it.trim().startsWith("Native frames:") }
+        if (start < 0) return null
+        val section = mutableListOf(lines[start])
+        var foundFrame = false
+        for (index in start + 1 until lines.size) {
+            val line = lines[index]
+            if (line.isBlank() || !isNativeFrameLine(line)) break
+            section += line
+            foundFrame = true
+        }
+        val markerHasFrame = ".so" in lines[start] || "+0x" in lines[start]
+        if (!foundFrame && !markerHasFrame) return null
+        return section.joinToString("\n").trim()
+    }
+
+    private fun isNativeFrameLine(line: String): Boolean {
+        val trimmed = line.trim()
+        return Regex("^(?:0[xX][0-9a-fA-F]+|[A-Za-z]{1,4}\\s+\\[.*\\])(?:\\s.*)?$")
+            .matches(trimmed)
     }
 }

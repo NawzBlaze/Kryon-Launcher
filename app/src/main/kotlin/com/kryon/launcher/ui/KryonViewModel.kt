@@ -5569,7 +5569,28 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                                 "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) | " +
                                 "ABI ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}"
                         )
-                        dest.writeText(CrashReportFormatter.format(scrubbed, context))
+                        val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
+                                inst.minecraftVersion,
+                                reportText = scrubbed
+                            )
+                        ) {
+                            com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
+                                nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+                                rendererId = inst.settings.renderer.id,
+                                mainReadyStatus = "not recorded"
+                            )
+                        } else {
+                            ""
+                        }
+                        dest.writeText(
+                            LaunchArgsBuilder.redactCrashReport(
+                                CrashReportFormatter.format(
+                                    scrubbed,
+                                    context,
+                                    if (sdlReport.isBlank()) emptyList() else listOf(sdlReport)
+                                )
+                            )
+                        )
                         hsErr.delete()
                     }
                 }
@@ -5668,6 +5689,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val hsErr = crashDir.listFiles()
                         ?.filter { it.isFile && it.name.startsWith("hs_err_${instanceId}_") }
                         ?.maxByOrNull { it.lastModified() }
+                        ?: File(workDir).takeIf { workDir.isNotBlank() }?.listFiles { file ->
+                            file.isFile && file.name.startsWith("hs_err") && file.name.endsWith(".log")
+                        }?.maxByOrNull { it.lastModified() }
                     val hsErrText = hsErr?.takeIf { it.isFile }?.let {
                         runCatching { it.readText() }.getOrDefault("")
                     }.orEmpty()
@@ -5699,15 +5723,17 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             appendLine("The log stops at: $lastLogLine")
                             appendLine("No Java exception was printed, so the JVM was terminated from outside.")
                         }
-                        if (logTail.isNotBlank()) {
-                            appendLine()
-                            appendLine("=== Latest Minecraft log (last 400 lines) ===")
-                            appendLine(logTail)
-                        }
+                        // Keep the native fault ahead of loader noise: the upload is
+                        // bounded, and a long Fabric tail must not hide Native frames.
                         if (hsErr?.isFile == true) {
                             appendLine()
                             appendLine("=== JVM fatal-error log (excerpt: fault + frames) ===")
                             appendLine(CrashCauseClassifier.fatalLogExcerpt(hsErrText))
+                        }
+                        if (logTail.isNotBlank()) {
+                            appendLine()
+                            appendLine("=== Latest Minecraft log (last 400 lines) ===")
+                            appendLine(logTail)
                         }
                     }
                     // One plain-language line at the top, from the same
@@ -5742,6 +5768,29 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                         _uiState.value.optimizationPlan?.tier?.let { appendLine("Tier: $it") }
+                        val checkpointEngineDir = field("NativeEngineDir")
+                            .ifBlank { app.rendererPackManager.nativeEngineDir.absolutePath }
+                        val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
+                                field("Minecraft"),
+                                reportText = recovered
+                            )
+                        ) {
+                            com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
+                                libraryPath = field("SdlLibraryPath").takeIf { it.isNotBlank() },
+                                nativeEngineDir = checkpointEngineDir,
+                                rendererId = field("Renderer"),
+                                mainReadyStatus = field("SdlMainReady").ifBlank { "not recorded" },
+                                pageSize = runCatching {
+                                    android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                                }.getOrNull()
+                            )
+                        } else {
+                            ""
+                        }
+                        if (sdlReport.isNotBlank()) {
+                            appendLine()
+                            appendLine(sdlReport)
+                        }
                         if (why.isNotBlank()) appendLine("=== Why: $why ===")
                         if (shaderFailure.isShaderFailure) {
                             appendLine("=== Shader check: ${shaderFailure.failure} ===")
@@ -6461,17 +6510,11 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun formatCrashTextPreservingRootCause(raw: String): String {
-        // CrashReportFormatter has already kept the fault/native-frame window for
-        // hs_err input. Do not cut that window down to the old 6k head+tail: the
-        // native frames are what identify the SDL3 function. The upload remains
-        // bounded by the existing 20k payload limit.
-        val formatted = CrashReportFormatter.format(raw)
-        val maxChars = 12_000
-        if (formatted.length <= maxChars) return formatted
-        val head = formatted.take(2_400)
-        val tail = formatted.takeLast(8_000)
-        val omitted = formatted.length - head.length - tail.length
-        return "$head\n\n... [middle $omitted chars omitted] ...\n\n$tail"
+        // The report is already excerpted when it is ingested. Do not cut its middle
+        // a second time: Native frames and SDL provenance are the diagnostic payload.
+        // The API upload still applies its documented 20,000-character limit after
+        // these sections have been placed near the front of the assembled report.
+        return CrashReportFormatter.format(raw)
     }
 
     fun dismissCrashReport(deleteLogs: Boolean = true) {

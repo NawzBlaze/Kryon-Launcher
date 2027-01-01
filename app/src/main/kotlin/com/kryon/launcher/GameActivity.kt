@@ -210,6 +210,11 @@ class GameActivity : ComponentActivity() {
     private var hostBridgeLoaded = false
     /** Native engine directory actually used this session; falls back when the config value is blank. */
     private var resolvedEngineDir: String = ""
+    /** SDL facts are token-free and survive a native process death through the checkpoint. */
+    @Volatile
+    private var sdlLibraryPath: String? = null
+    @Volatile
+    private var sdlMainReadyStatus: String = "not attempted"
     /** Console drawer keeps the newest lines only; see `appendLog`. */
     private val CONSOLE_LOG_MAX_LINES = 200
     /** Quiet period after the last slider step before the layout file is written. */
@@ -2843,6 +2848,8 @@ class GameActivity : ComponentActivity() {
     ) {
         val activeAbi = AbiUtils.activeProcessAbi()
         launchStage = "JVM boot started"
+        sdlLibraryPath = null
+        sdlMainReadyStatus = "not attempted"
         saveLaunchCheckpoint(config, launchStage)
         timelineMark(LaunchPhase.JVM_STARTING)
         bootMark("JVM boot begin: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
@@ -2973,10 +2980,27 @@ class GameActivity : ComponentActivity() {
                 ?.substringAfter('=')
                 ?.takeIf { it.isNotBlank() }
                 ?: config.nativeEngineDir.takeIf { it.isNotBlank() }?.let { "$it/libSDL3.so" }
-            if (sdlLibraryPath != null && NativeBridge.sdlSetMainReady(sdlLibraryPath)) {
+            this.sdlLibraryPath = sdlLibraryPath
+            sdlMainReadyStatus = if (sdlLibraryPath == null) {
+                "not attempted (no SDL3 path)"
+            } else {
+                "in progress"
+            }
+            // Persist the attempt before entering native code: a SIGSEGV can kill
+            // this process before either this call or writeCrashReport returns.
+            saveLaunchCheckpoint(config, launchStage)
+            val sdlReady = sdlLibraryPath != null && NativeBridge.sdlSetMainReady(sdlLibraryPath)
+            sdlMainReadyStatus = when {
+                sdlLibraryPath == null -> "not attempted (no SDL3 path)"
+                sdlReady -> "returned true"
+                else -> "returned false"
+            }
+            // Persist the result before entering the JVM as well.
+            saveLaunchCheckpoint(config, launchStage)
+            if (sdlReady) {
                 log("Phase 5/5: SDL3 marked ready for $sdlLibraryPath")
             } else {
-                log("Phase 5/5: no SDL3 library to mark ready (GLFW path or older version).")
+                log("Phase 5/5: SDL3 hand-off returned false for ${sdlLibraryPath ?: "(no path)"}")
             }
 
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
@@ -3153,6 +3177,9 @@ class GameActivity : ComponentActivity() {
                 appendLine("ABI: ${AbiUtils.activeProcessAbi()}")
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("WorkingDir: ${config.workingDir}")
+                appendLine("NativeEngineDir: ${resolvedEngineDir.ifBlank { config.nativeEngineDir }}")
+                appendLine("SdlLibraryPath: ${sdlLibraryPath.orEmpty()}")
+                appendLine("SdlMainReady: $sdlMainReadyStatus")
                 appendLine("Stage: ${stage.take(240)}")
             })
             if (target.exists()) target.delete()
@@ -3247,6 +3274,29 @@ class GameActivity : ComponentActivity() {
                         "SoC: $socModel (${Build.HARDWARE})"
                 )
                 appendLine("Launch stage: $launchStage")
+                val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
+                        config.minecraftVersion,
+                        config.javaMajor,
+                        header + "\n" + body
+                    )
+                ) {
+                    com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
+                        libraryPath = sdlLibraryPath,
+                        launchArgs = config.launchArgs,
+                        nativeEngineDir = resolvedEngineDir.ifBlank { config.nativeEngineDir },
+                        rendererId = config.rendererId,
+                        mainReadyStatus = sdlMainReadyStatus,
+                        pageSize = runCatching {
+                            android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                        }.getOrNull()
+                    )
+                } else {
+                    ""
+                }
+                if (sdlReport.isNotBlank()) {
+                    appendLine()
+                    appendLine(sdlReport)
+                }
                 // Heap + live RAM at crash time: "-Xmx too large for this device's free
                 // memory" and OOM-at-boot become visible directly in the report instead of
                 // requiring a logcat session.

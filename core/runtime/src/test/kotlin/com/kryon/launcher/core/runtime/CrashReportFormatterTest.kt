@@ -40,6 +40,19 @@ class CrashReportFormatterTest {
     }
 
     @Test
+    fun `SDL provenance is kept with the raw fatal report`() {
+        val raw = "# A fatal error\n# SIGSEGV (0xb)\n# Problematic frame:\n# C [libSDL3.so+0xb699c]"
+        val formatted = CrashReportFormatter.format(
+            raw,
+            listOf("Kryon: 1.3.26 (157)"),
+            listOf("=== SDL3 native library ===\nSHA-256: abc123")
+        )
+        assertTrue(formatted.contains("=== SDL3 native library ==="))
+        assertTrue(formatted.indexOf("=== SDL3 native library ===") < formatted.indexOf("# A fatal error"))
+        assertTrue(formatted.contains("libSDL3.so+0xb699c"))
+    }
+
+    @Test
     fun `ordinary crash text is only trimmed`() {
         assertEquals("Description: test", CrashReportFormatter.format("  Description: test  "))
     }
