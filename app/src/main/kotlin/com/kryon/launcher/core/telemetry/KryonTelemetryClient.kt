@@ -3,6 +3,7 @@ package com.kryon.launcher.core.telemetry
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
 import java.io.OutputStreamWriter
@@ -33,6 +34,9 @@ object KryonTelemetryClient {
 
     @Volatile
     private var playingTicker: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var sessionStartElapsedMs: Long = 0L
 
     fun getOrCreateInstallId(context: Context): String {
         cachedInstallId?.let { return it }
@@ -69,6 +73,30 @@ object KryonTelemetryClient {
         }
     }
 
+    fun sendPerformanceSnapshotAsync(
+        context: Context,
+        performance: JSONObject,
+        minecraftVersion: String = "",
+        loader: String = "",
+        renderer: String = ""
+    ) {
+        val appContext = context.applicationContext
+        runCatching {
+            scheduler.execute {
+                postTelemetry(
+                    context = appContext,
+                    event = "performance",
+                    playing = false,
+                    minecraftVersion = minecraftVersion,
+                    loader = loader,
+                    renderer = renderer,
+                    performance = performance,
+                    timeoutMs = 5000
+                )
+            }
+        }
+    }
+
     fun startPlayingHeartbeat(
         context: Context,
         minecraftVersion: String = "",
@@ -78,9 +106,22 @@ object KryonTelemetryClient {
         val appContext = context.applicationContext
         synchronized(lock) {
             playingTicker?.cancel(false)
+            sessionStartElapsedMs = SystemClock.elapsedRealtime()
             playingTicker = scheduler.scheduleAtFixedRate(
                 {
-                    postTelemetry(appContext, "playing", true, minecraftVersion, loader, renderer, timeoutMs = 4000)
+                    val elapsedSec = ((SystemClock.elapsedRealtime() - sessionStartElapsedMs) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(0)
+                    postTelemetry(
+                        context = appContext,
+                        event = "playing",
+                        playing = true,
+                        minecraftVersion = minecraftVersion,
+                        loader = loader,
+                        renderer = renderer,
+                        sessionSeconds = elapsedSec,
+                        timeoutMs = 4000
+                    )
                 },
                 0L,
                 60L,
@@ -94,13 +135,29 @@ object KryonTelemetryClient {
         waitBriefly: Boolean = false
     ) {
         val appContext = context.applicationContext
+        val finalElapsedSec: Int
         synchronized(lock) {
             playingTicker?.cancel(false)
             playingTicker = null
+            finalElapsedSec = if (sessionStartElapsedMs > 0L) {
+                ((SystemClock.elapsedRealtime() - sessionStartElapsedMs) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(0)
+            } else 0
+            sessionStartElapsedMs = 0L
         }
         val task = runCatching {
             scheduler.submit {
-                postTelemetry(appContext, "exit", false, "", "", "", timeoutMs = 1200)
+                postTelemetry(
+                    context = appContext,
+                    event = "exit",
+                    playing = false,
+                    minecraftVersion = "",
+                    loader = "",
+                    renderer = "",
+                    sessionSeconds = finalElapsedSec,
+                    timeoutMs = 1200
+                )
             }
         }.getOrNull()
         if (waitBriefly && task != null) {
@@ -115,6 +172,8 @@ object KryonTelemetryClient {
         minecraftVersion: String,
         loader: String,
         renderer: String,
+        performance: JSONObject? = null,
+        sessionSeconds: Int = 0,
         timeoutMs: Int
     ) {
         runCatching {
@@ -132,7 +191,9 @@ object KryonTelemetryClient {
             val payload = JSONObject().apply {
                 put("installId", installId)
                 put("event", event)
-                put("playing", playing)
+                if (event != "performance") {
+                    put("playing", playing)
+                }
                 put("appVersion", appVersion)
                 put("device", JSONObject().apply {
                     put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
@@ -145,6 +206,12 @@ object KryonTelemetryClient {
                         put("loader", loader)
                         put("renderer", renderer)
                     })
+                }
+                if (performance != null) {
+                    put("performance", performance)
+                }
+                if (sessionSeconds > 0) {
+                    put("sessionSeconds", sessionSeconds)
                 }
             }
 

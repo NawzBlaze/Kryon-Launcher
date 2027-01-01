@@ -290,6 +290,11 @@ private const val REPORT_ENDPOINT = "https://kryonlauncher.pages.dev/api/crash-r
 private const val USER_FEEDBACK_ENDPOINT = "https://kryonlauncher.pages.dev/api/feedback"
 private const val REPORT_TOKEN = "kryon-reports-2026"
 
+private const val PERF_CONSENT_KEY = "perf_telemetry_consent"
+private const val PERF_PROMPTED_KEY = "perf_telemetry_prompted"
+private const val PERF_LAST_AUTO_UPLOAD_MS_KEY = "perf_telemetry_last_auto_upload_ms"
+private const val PERF_DAILY_INTERVAL_MS = 24L * 60L * 60L * 1000L
+
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun socTuningFor(device: DeviceProfile): SocTuning? =
         SocTuningDatabase.lookup(device.gpuRendererName, device.gpuGlRendererName)
@@ -337,6 +342,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     val crashReportText: StateFlow<String?> = _crashReportText.asStateFlow()
     private val _crashSendState = MutableStateFlow<CrashSendState>(CrashSendState.Idle)
     val crashSendState: StateFlow<CrashSendState> = _crashSendState.asStateFlow()
+    private val _showPerformanceConsentPrompt = MutableStateFlow(false)
+    val showPerformanceConsentPrompt: StateFlow<Boolean> = _showPerformanceConsentPrompt.asStateFlow()
     private var displayedCrashFiles: List<File> = emptyList()
 
     private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -6211,6 +6218,87 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackSendState.value = FeedbackSendState.NothingMeasured
             }
         }
+    }
+
+    /**
+     * Checks after a game session or on launcher start whether we have stabilized
+     * performance metrics. Asks the user once (after 1–2 real sessions); once opted
+     * in, silently replaces the device's performance snapshot on the dashboard at
+     * most once per 24 hours without prompting again.
+     */
+    fun evaluatePerformanceTelemetry() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val report = buildPerformanceReport() ?: return@launch
+            if (!PerformanceFeedback.isWorthSending(report)) return@launch
+
+            val consent = prefs.getString(PERF_CONSENT_KEY, "unset") ?: "unset"
+            if (consent == "granted") {
+                val lastUpload = prefs.getLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, 0L)
+                val now = System.currentTimeMillis()
+                if (now - lastUpload >= PERF_DAILY_INTERVAL_MS) {
+                    uploadDevicePerformanceSnapshot(report)
+                    prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, now).apply()
+                }
+            } else if (consent == "unset" && !prefs.getBoolean(PERF_PROMPTED_KEY, false)) {
+                if (_crashReportText.value == null) {
+                    _showPerformanceConsentPrompt.value = true
+                }
+            }
+        }
+    }
+
+    fun respondToPerformanceConsent(granted: Boolean) {
+        _showPerformanceConsentPrompt.value = false
+        prefs.edit()
+            .putBoolean(PERF_PROMPTED_KEY, true)
+            .putString(PERF_CONSENT_KEY, if (granted) "granted" else "denied")
+            .apply()
+        if (!granted) return
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            val report = buildPerformanceReport() ?: return@launch
+            if (!PerformanceFeedback.isWorthSending(report)) return@launch
+            uploadDevicePerformanceSnapshot(report)
+            prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, System.currentTimeMillis()).apply()
+        }
+    }
+
+    private fun uploadDevicePerformanceSnapshot(report: PerformanceFeedback.Report) {
+        val benchmark = _uiState.value.activeBenchmark
+        val active = _uiState.value.instances.firstOrNull { it.id == _uiState.value.selectedInstanceId }
+        val perfJson = org.json.JSONObject().apply {
+            put("sustainedFps", report.session.sustainedFps)
+            put("averageFps", benchmark?.averageFps ?: report.session.averageFps)
+            put("worstFps", report.session.worstFps)
+            put("p1LowFps", benchmark?.p1LowFps ?: 0.0)
+            put("p95Fps", benchmark?.p95Fps ?: 0.0)
+            put("stutterSeconds", benchmark?.stutterSeconds ?: 0.0)
+            put("durationSeconds", benchmark?.durationSeconds ?: report.session.durationSeconds)
+            put("panelHz", report.session.panelHz)
+            put("scalePercent", benchmark?.scalePercent ?: report.profile.renderScalePercent)
+            put("renderDistance", active?.settings?.renderDistance ?: 0)
+            put("heapMb", report.profile.heapMb)
+            put("modCount", report.profile.modCount)
+            put("sampleCount", report.session.samples)
+            put("drsHitFloor", report.session.drsHitFloor)
+            put("verdict", benchmark?.verdict?.name ?: "")
+            put("tier", report.profile.tier)
+            put("renderer", benchmark?.renderer ?: report.profile.renderer)
+            put("minecraftVersion", report.profile.minecraftVersion)
+            put("loader", report.profile.loader)
+            put("shaderPack", report.profile.shaderPack)
+            put("gpu", report.device.gpu)
+            put("soc", report.device.soc)
+            if (benchmark != null && benchmark.samples.isNotEmpty()) {
+                put("samples", org.json.JSONArray(benchmark.samples.takeLast(60)))
+            }
+        }
+        com.kryon.launcher.core.telemetry.KryonTelemetryClient.sendPerformanceSnapshotAsync(
+            context = app,
+            performance = perfJson,
+            minecraftVersion = report.profile.minecraftVersion,
+            loader = report.profile.loader,
+            renderer = report.profile.renderer
+        )
     }
 
     /**
