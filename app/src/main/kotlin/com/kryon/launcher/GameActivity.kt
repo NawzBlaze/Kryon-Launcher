@@ -3257,6 +3257,16 @@ class GameActivity : ComponentActivity() {
             } else {
                 Build.HARDWARE
             }
+            val hsErrText = runCatching {
+                File(config.workingDir)
+                    .listFiles { f ->
+                        f.isFile && (f.name.startsWith("hs_err_pid") ||
+                            (f.name.startsWith("hs_err") && f.name.endsWith(".log")))
+                    }
+                    ?.maxByOrNull { it.lastModified() }
+                    ?.let { runCatching { it.readText() }.getOrDefault("") }
+                    .orEmpty()
+            }.getOrDefault("")
             val content = buildString {
                 appendLine("=== $header ===")
                 appendLine("TimestampMs: $stamp")
@@ -3277,7 +3287,7 @@ class GameActivity : ComponentActivity() {
                 val sdlReport = if (com.kryon.launcher.core.runtime.NativeCrashDiagnostics.shouldIncludeSdl(
                         config.minecraftVersion,
                         config.javaMajor,
-                        header + "\n" + body
+                        header + "\n" + body + "\n" + hsErrText
                     )
                 ) {
                     com.kryon.launcher.core.runtime.NativeCrashDiagnostics.sdlLibraryReport(
@@ -3296,6 +3306,19 @@ class GameActivity : ComponentActivity() {
                 if (sdlReport.isNotBlank()) {
                     appendLine()
                     appendLine(sdlReport)
+                } else {
+                    val engineReport = com.kryon.launcher.core.runtime.NativeCrashDiagnostics.nativeEngineLibraryReport(
+                        reportText = header + "\n" + body + "\n" + hsErrText,
+                        nativeEngineDir = resolvedEngineDir.ifBlank { config.nativeEngineDir },
+                        rendererId = config.rendererId,
+                        pageSize = runCatching {
+                            android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                        }.getOrNull()
+                    )
+                    if (engineReport.isNotBlank()) {
+                        appendLine()
+                        appendLine(engineReport)
+                    }
                 }
                 // Heap + live RAM at crash time: "-Xmx too large for this device's free
                 // memory" and OOM-at-boot become visible directly in the report instead of
@@ -3351,25 +3374,15 @@ class GameActivity : ComponentActivity() {
                         }
                     }
                 }
-                // The JVM writes hs_err_pid*.log into the working dir on fatal errors;
+                // The JVM writes hs_err_pid*.log or hs_err.log into the working dir on fatal errors;
                 // surface its tail (redacted below) so the report is self-contained.
-                runCatching {
-                    val hsErrTail = File(config.workingDir)
-                        .listFiles { f -> f.isFile && f.name.startsWith("hs_err_pid") }
-                        ?.maxByOrNull { it.lastModified() }
-                        ?.let { f ->
-                            // Excerpt, not tail: the diagnostic sections (fault,
-                            // command line, native frames) sit near the HEAD of
-                            // hs_err; the tail is meminfo. See fatalLogExcerpt.
-                            CrashCauseClassifier.fatalLogExcerpt(
-                                runCatching { f.readText() }.getOrDefault("")
-                            )
-                        }
-                    if (!hsErrTail.isNullOrBlank()) {
-                        appendLine()
-                        appendLine("=== JVM fatal-error log (excerpt: fault + frames, newest hs_err_pid*) ===")
-                        appendLine(hsErrTail)
-                    }
+                // Excerpt, not tail: the diagnostic sections (fault, command line,
+                // native frames) sit near the HEAD of hs_err; the tail is meminfo.
+                val hsErrExcerpt = CrashCauseClassifier.fatalLogExcerpt(hsErrText)
+                if (hsErrExcerpt.isNotBlank()) {
+                    appendLine()
+                    appendLine("=== JVM fatal-error log (excerpt: fault + frames, newest hs_err*) ===")
+                    appendLine(hsErrExcerpt)
                 }
                 // Minecraft's own crash report has the exception; the exit dump
                 // above has only the stage. Attach the head of the newest one

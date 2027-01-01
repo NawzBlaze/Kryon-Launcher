@@ -57,6 +57,30 @@ class NativeCrashDiagnosticsTest {
     }
 
     @Test
+    fun `engine library provenance uses the configured engine directory`() {
+        val lib = tmp.newFile("libpojavexec.so").apply { writeBytes(elf64()) }
+        val report = NativeCrashDiagnostics.nativeEngineLibraryReport(
+            reportText = "# Problematic frame:\n# C [libpojavexec.so+0xa470] pojavInit+0x100",
+            nativeEngineDir = tmp.root.absolutePath,
+            rendererId = "mobile_glues",
+            pageSize = PAGE_16K
+        )
+        assertTrue(report.contains("=== Native engine library ==="))
+        assertTrue(report.contains("Library: libpojavexec.so"))
+        assertTrue(report.contains("Resolved library: ${lib.absolutePath}"))
+        assertTrue(report.contains("SHA-256: ${ArchiveSecurity.sha256Hex(lib)}"))
+        assertTrue(report.contains("ELF: class=64, ABI=arm64-v8a"))
+        assertTrue(report.contains("ok on 16384B pages"))
+        assertEquals(
+            "",
+            NativeCrashDiagnostics.nativeEngineLibraryReport(
+                reportText = "C [libc.so+0xba810]",
+                nativeEngineDir = tmp.root.absolutePath
+            )
+        )
+    }
+
+    @Test
     fun `a missing library is reported without throwing`() {
         val report = NativeCrashDiagnostics.sdlLibraryReport(
             libraryPath = File(tmp.root, "missing.so").absolutePath,

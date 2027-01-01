@@ -1,6 +1,7 @@
 package com.kryon.launcher.core.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -246,6 +247,40 @@ class CrashCauseClassifierTest {
         assertTrue(excerpt.contains("frame-0"))
         assertTrue(excerpt.contains("frame-89"))
         assertTrue(excerpt.contains("Hardware: Qualcomm SM8250"))
+    }
+
+    @Test
+    fun `native frames keep interpreted and VM frames from a GLFW crash`() {
+        val hsErr = """
+            # A fatal error has been detected by the Java Runtime Environment:
+            #  SIGBUS (0x7) at pc=0x00632f7466617263, pid=11441, tid=11506
+            # Problematic frame:
+            # C  [libpojavexec.so+0xa470]  pojavInit+0x100
+            Current thread (0x0000007a6c01caa0):  JavaThread "Render thread" [_thread_in_native]
+            Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+            C  [libpojavexec.so+0xa470]  pojavInit+0x100
+            j  org.lwjgl.system.JNI.invokeI(J)I+0
+            j  org.lwjgl.glfw.GLFW.glfwInit()Z+18
+            j  com.mojang.blaze3d.platform.GLX._initGlfw()Ljava/util/function/LongSupplier;+22
+            v  ~StubRoutines::call_stub 0x000000789adf6154
+            V  [libjvm.so+0x79c5b4]
+            C  [libjli.so+0x5e68]
+            C  [libc.so+0xba810]  __pthread_start(void*)+0xe8
+            C  [libc.so+0x54124]  __start_thread+0x48
+            Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)
+            j  org.lwjgl.glfw.GLFW.glfwInit()Z+18
+        """.trimIndent() + "\n" + "x".repeat(10_000)
+
+        assertEquals(CrashCauseClassifier.Cause.NATIVE_CRASH, CrashCauseClassifier.causeOf(hsErr))
+        val excerpt = CrashCauseClassifier.fatalLogExcerpt(hsErr)
+        assertTrue(excerpt.contains("pojavInit+0x100"))
+        assertTrue(excerpt.contains("glfwInit()Z+18"))
+        assertTrue(excerpt.contains("_initGlfw()"))
+        assertTrue(excerpt.contains("~StubRoutines::call_stub"))
+        assertTrue(excerpt.contains("__start_thread+0x48"))
+        val section = CrashCauseClassifier.nativeFramesSection(hsErr).orEmpty()
+        assertTrue(section.contains("Current thread"))
+        assertFalse(section.contains("Java frames:"))
     }
 
     @Test

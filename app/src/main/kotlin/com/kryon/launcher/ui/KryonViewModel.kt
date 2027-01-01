@@ -5582,12 +5582,24 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             ""
                         }
+                        val engineReport = if (sdlReport.isBlank()) {
+                            com.kryon.launcher.core.runtime.NativeCrashDiagnostics.nativeEngineLibraryReport(
+                                reportText = scrubbed,
+                                nativeEngineDir = app.rendererPackManager.nativeEngineDir.absolutePath,
+                                rendererId = inst.settings.renderer.id
+                            )
+                        } else {
+                            ""
+                        }
                         dest.writeText(
                             LaunchArgsBuilder.redactCrashReport(
                                 CrashReportFormatter.format(
                                     scrubbed,
                                     context,
-                                    if (sdlReport.isBlank()) emptyList() else listOf(sdlReport)
+                                    listOfNotNull(
+                                        sdlReport.takeIf { it.isNotBlank() },
+                                        engineReport.takeIf { it.isNotBlank() }
+                                    )
                                 )
                             )
                         )
@@ -5790,6 +5802,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         if (sdlReport.isNotBlank()) {
                             appendLine()
                             appendLine(sdlReport)
+                        } else {
+                            val engineReport = com.kryon.launcher.core.runtime.NativeCrashDiagnostics.nativeEngineLibraryReport(
+                                reportText = recovered,
+                                nativeEngineDir = checkpointEngineDir,
+                                rendererId = field("Renderer"),
+                                pageSize = runCatching {
+                                    android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toInt()
+                                }.getOrNull()
+                            )
+                            if (engineReport.isNotBlank()) {
+                                appendLine()
+                                appendLine(engineReport)
+                            }
                         }
                         if (why.isNotBlank()) appendLine("=== Why: $why ===")
                         if (shaderFailure.isShaderFailure) {

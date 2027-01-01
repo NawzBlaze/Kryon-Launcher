@@ -43,6 +43,7 @@ object CrashCauseClassifier {
         val sdlNativeCrash = "libsdl3" in text &&
             ("sigsegv" in text || "problematic frame" in text)
         val nativeFault = "sigsegv" in text ||
+            "sigbus" in text ||
             "exception_access_violation" in text ||
             "fatal signal" in text ||
             ("native frames:" in text && "problematic frame" in text)
@@ -255,34 +256,73 @@ object CrashCauseClassifier {
     /**
      * Extract the complete `Native frames` section from a HotSpot fatal log.
      * A fixed character window can cut off the frames that identify the exact SDL
-     * function. Only lines in HotSpot's native-frame shape are included; the first
-     * non-frame line ends the section. Unfamiliar formats use the bounded fallback
+     * function. C, interpreted Java, stub and VM frames are all retained up to a
+     * known HotSpot section boundary. Unfamiliar formats use the bounded fallback
      * instead of accidentally absorbing memory statistics as frames.
      */
     fun nativeFramesSection(text: String): String? {
         val lines = text.split('\n')
         val start = lines.indexOfFirst { it.trim().startsWith("Native frames:") }
         if (start < 0) return null
+        // A real HotSpot section can contain C, j/J, v and V frames. Do not
+        // stop at the first interpreted Java frame: that would retain only the
+        // native library frame and lose the rest of the stack. A known section
+        // boundary is required, and every non-blank line must look like a frame;
+        // otherwise use the bounded fallback instead of absorbing memory stats.
+        val boundary = (start + 1 until lines.size).firstOrNull { index ->
+            isNativeFramesBoundary(lines[index])
+        } ?: return null
+        val frameLines = lines.subList(start + 1, boundary).filter { it.isNotBlank() }
+        val markerHasFrame = ".so" in lines[start] || "+0x" in lines[start]
+        if (frameLines.isEmpty()) {
+            if (!markerHasFrame) return null
+        } else if (frameLines.any { !isNativeFrameLine(it) }) {
+            return null
+        }
+
         val section = mutableListOf<String>()
         if (start > 0 && lines[start - 1].trim().removePrefix("# ").trim().startsWith("Current thread")) {
             section += lines[start - 1]
         }
         section += lines[start]
-        var foundFrame = false
-        for (index in start + 1 until lines.size) {
-            val line = lines[index]
-            if (line.isBlank() || !isNativeFrameLine(line)) break
-            section += line
-            foundFrame = true
-        }
-        val markerHasFrame = ".so" in lines[start] || "+0x" in lines[start]
-        if (!foundFrame && !markerHasFrame) return null
+        section += frameLines
         return section.joinToString("\n").trim()
     }
 
+    private fun isNativeFramesBoundary(line: String): Boolean {
+        val trimmed = line.trim().removePrefix("# ").trim()
+        return trimmed.startsWith("Java frames:") ||
+            trimmed.startsWith("---------------") ||
+            trimmed.startsWith("siginfo:") ||
+            trimmed.startsWith("Registers:") ||
+            trimmed.startsWith("Stack:") ||
+            trimmed.startsWith("Memory:") ||
+            trimmed.startsWith("Hardware:") ||
+            trimmed.startsWith("Dynamic libraries:") ||
+            trimmed.startsWith("VM Arguments:") ||
+            trimmed.startsWith("Command Line:") ||
+            trimmed.startsWith("Threads:") ||
+            trimmed.startsWith("VM info:") ||
+            trimmed.startsWith("vm_info:") ||
+            trimmed.startsWith("elapsed time:") ||
+            trimmed.startsWith("END.")
+    }
+
     private fun isNativeFrameLine(line: String): Boolean {
-        val trimmed = line.trim()
-        return Regex("^(?:0[xX][0-9a-fA-F]+|[A-Za-z]{1,4}\\s+\\[.*\\])(?:\\s.*)?$")
-            .matches(trimmed)
+        val trimmed = line.trim().removePrefix("# ").trim()
+        if (trimmed.isEmpty()) return false
+        if (Regex("^(?:0[xX][0-9a-fA-F]+|\\[[^]]+\\])(?:\\s.*)?$").matches(trimmed)) {
+            return true
+        }
+        val parts = trimmed.split(Regex("\\s+"), limit = 2)
+        if (parts.size != 2 || parts[0].length != 1 || !parts[0][0].isLetter()) return false
+        val rest = parts[1]
+        return (rest.contains("[") && rest.contains("]")) ||
+            rest.contains("::") ||
+            (rest.contains("(") && rest.contains(")")) ||
+            rest.contains("+0x") ||
+            rest.contains(".so") ||
+            rest.contains("java.base@") ||
+            rest.startsWith("~")
     }
 }
