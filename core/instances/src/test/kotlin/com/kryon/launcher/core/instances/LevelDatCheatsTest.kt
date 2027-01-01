@@ -169,4 +169,25 @@ class LevelDatCheatsTest {
         val instanceDir = tempFolder.newFolder("empty-instance")
         assertEquals(0, LevelDatCheats.enableCheatsForWorlds(instanceDir))
     }
+
+    @Test
+    fun `restore puts the original level dat back and lists only Kryon-changed worlds`() {
+        val instanceDir = tempFolder.newFolder("instance")
+        val changed = File(instanceDir, "saves/Changed/level.dat")
+        val untouched = File(instanceDir, "saves/Untouched/level.dat")
+        writeLevelDat(changed, allowCommands = 0, levelName = "Changed")
+        writeLevelDat(untouched, allowCommands = 0, levelName = "Untouched")
+        assertTrue(LevelDatCheats.enableCheats(changed))
+
+        assertEquals(listOf("Changed"), LevelDatCheats.worldsKryonChanged(instanceDir).map { it.name })
+
+        assertEquals(1, LevelDatCheats.restoreWorlds(instanceDir))
+
+        val restored = readRoot(changed)["Data"] as NbtTag.NbtCompound
+        assertEquals(0.toByte(), (restored["allowCommands"] as NbtTag.NbtByte).value)
+        assertEquals("Changed", (restored["LevelName"] as NbtTag.NbtString).value)
+        assertFalse(File(changed.parentFile, "level.dat.bak").exists())
+        assertTrue(LevelDatCheats.worldsKryonChanged(instanceDir).isEmpty())
+        assertEquals(0, LevelDatCheats.restoreWorlds(instanceDir))
+    }
 }

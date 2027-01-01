@@ -4,6 +4,7 @@ import com.kryon.launcher.core.model.KryonVersion
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -40,6 +41,14 @@ class RuntimePackManager(
     private val httpClient: OkHttpClient = defaultClient(),
     private val activeAbiProvider: () -> String = { AbiUtils.activeProcessAbi() }
 ) {
+
+    @Volatile
+    private var activeCall: Call? = null
+
+    /** Aborts the in-flight HTTP request so Cancel takes effect without waiting for a read timeout. */
+    fun cancelActiveDownload() {
+        activeCall?.cancel()
+    }
 
     fun listInstalledJres(): List<InstalledJre> {
         if (!runtimesRootDir.exists()) return emptyList()
@@ -93,9 +102,11 @@ class RuntimePackManager(
     suspend fun downloadAndInstallJre(
         preset: RuntimePackPreset,
         engineDir: File? = null,
-        onStatus: (String) -> Unit = {}
+        onStatus: (String) -> Unit = {},
+        isCancelled: () -> Boolean = { false }
     ): Result<InstalledJre> = withContext(Dispatchers.IO) {
         runCatching {
+            DownloadCancellation.check(isCancelled)
             runtimesRootDir.mkdirs()
             ArchiveSecurity.ensureFreeSpace(runtimesRootDir, 180L * 1024L * 1024L)
 
@@ -106,6 +117,7 @@ class RuntimePackManager(
             val downloadedParts = mutableListOf<File>()
             try {
                 preset.archiveUrls.forEachIndexed { index, url ->
+                    DownloadCancellation.check(isCancelled)
                     val archiveFile = File(runtimesRootDir, "jre-${preset.majorVersion}-part$index.tar.xz.tmp")
                     downloadedParts.add(archiveFile)
                     onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
@@ -115,47 +127,56 @@ class RuntimePackManager(
                     // The pinned SHA-256 below is re-checked on every attempt, so a
                     // truncated retry can never be extracted.
                     com.kryon.launcher.core.model.NetworkRetry.retrying { attempt ->
-                    val request = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", USER_AGENT)
-                        .build()
+                        DownloadCancellation.check(isCancelled)
+                        val request = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", USER_AGENT)
+                            .build()
 
-                    httpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            // 429/5xx are transient and retried; 404 fails fast.
-                            throw if (response.code == 429 || response.code in 500..599) {
-                                java.io.IOException(
-                                    "Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')} (attempt $attempt)"
-                                )
-                            } else {
-                                IllegalStateException(
-                                    "Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}"
-                                )
-                            }
-                        }
-                        val body = response.body ?: throw java.io.IOException("Empty JRE stream")
-                        val totalBytes = body.contentLength()
-                        val buf = ByteArray(65536)
-                        var downloaded = 0L
-                        var lastReportMs = 0L
-                        body.byteStream().use { input ->
-                            archiveFile.outputStream().buffered(65536).use { out ->
-                                while (true) {
-                                    val read = input.read(buf)
-                                    if (read < 0) break
-                                    out.write(buf, 0, read)
-                                    downloaded += read
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastReportMs >= 400L) {
-                                        lastReportMs = now
-                                        val mb = "%.1f".format(downloaded / (1024.0 * 1024.0))
-                                        val pct = if (totalBytes > 0L) " (${((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)}%)" else ""
-                                        onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size}): $mb MB$pct")
+                        val call = httpClient.newCall(request)
+                        activeCall = call
+                        try {
+                            DownloadCancellation.check(isCancelled)
+                            call.execute().use { response ->
+                                if (!response.isSuccessful) {
+                                    // 429/5xx are transient and retried; 404 fails fast.
+                                    throw if (response.code == 429 || response.code in 500..599) {
+                                        java.io.IOException(
+                                            "Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')} (attempt $attempt)"
+                                        )
+                                    } else {
+                                        IllegalStateException(
+                                            "Runtime download failed (HTTP ${response.code}) for ${url.substringAfterLast('/')}"
+                                        )
+                                    }
+                                }
+                                val body = response.body ?: throw java.io.IOException("Empty JRE stream")
+                                val totalBytes = body.contentLength()
+                                val buf = ByteArray(65536)
+                                var downloaded = 0L
+                                var lastReportMs = 0L
+                                body.byteStream().use { input ->
+                                    archiveFile.outputStream().buffered(65536).use { out ->
+                                        while (true) {
+                                            DownloadCancellation.check(isCancelled)
+                                            val read = input.read(buf)
+                                            if (read < 0) break
+                                            out.write(buf, 0, read)
+                                            downloaded += read
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastReportMs >= 400L) {
+                                                lastReportMs = now
+                                                val mb = "%.1f".format(downloaded / (1024.0 * 1024.0))
+                                                val pct = if (totalBytes > 0L) " (${((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)}%)" else ""
+                                                onStatus("Downloading ${preset.label} (${index + 1}/${preset.archiveUrls.size}): $mb MB$pct")
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        } finally {
+                            activeCall = null
                         }
-                    }
 
                     // KRY-S2: the JRE is extracted and executed in-process, so every archive
                     // must match its pinned SHA-256 before extraction. The pin set covers all
@@ -178,6 +199,7 @@ class RuntimePackManager(
                     }
                     } // NetworkRetry.retrying (per-part download + SHA-256 gate)
 
+                    DownloadCancellation.check(isCancelled)
                     onStatus("Extracting ${preset.label} (${index + 1}/${preset.archiveUrls.size})...")
                     archiveFile.inputStream().buffered(65536).use { fis ->
                         ArchiveSecurity.extractTarXzSafe(fis, stagingDir)
@@ -185,7 +207,9 @@ class RuntimePackManager(
                     archiveFile.delete()
                 }
 
+                DownloadCancellation.check(isCancelled)
                 postPrepareJre(stagingDir, engineDir, preset.abi)
+                DownloadCancellation.check(isCancelled)
                 val verified = inspectJreDirectory(stagingDir, preset.abi).getOrThrow()
                 val finalDir = File(runtimesRootDir, "jre-${verified.majorVersion}")
                 ArchiveSecurity.swapDirectoryAtomically(stagingDir, finalDir)

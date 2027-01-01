@@ -112,6 +112,7 @@ fun SettingsScreen(
     onApplyShaderFpsPreset: () -> Unit,
     onTogglePotatoBoostAuto: (Boolean) -> Unit,
     onToggleCheatsOnLaunch: (Boolean) -> Unit,
+    onRestoreWorldCheats: () -> Unit,
     onSetFramePacing: (String) -> Unit,
     onSelectGraphicsQuality: (String) -> Unit = {},
     onOpenControlsEditor: () -> Unit,
@@ -309,9 +310,15 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Add Player Account", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
-                    // Microsoft sign-in is intentionally absent for now (removed in 0.7.7):
-                    // Ely.by + Offline accounts are the supported paths until the MS flow
-                    // is reworked. Do not reintroduce the device-code card without a fix.
+                    // Microsoft sign-in is intentionally absent (removed in 0.7.7):
+                    // Offline + Ely.by / custom Authlib are the supported paths. Say so
+                    // here instead of letting a player discover it when a server kicks them.
+                    Text(
+                        text = "Offline accounts cannot join online servers or Realms. " +
+                            "Ely.by works on servers that accept it. Microsoft sign-in is not supported yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     Spacer(Modifier.height(4.dp))
                     OutlinedTextField(
@@ -1115,7 +1122,23 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Game Mode Switcher", fontWeight = FontWeight.Bold)
                             Text(
-                                "Turn on cheats in this profile's worlds before launch so the in-game Game mode button works.",
+                                "Turn on cheats in this profile's worlds before launch so the in-game Game mode button works. " +
+                                "Kryon edits each world's level.dat (the only change it makes there) and keeps the original as level.dat.bak.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = onRestoreWorldCheats,
+                                enabled = activeInstance != null,
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Text("Restore original world cheats", style = MaterialTheme.typography.labelMedium)
+                            }
+                            Text(
+                                "What Kryon writes on every launch: options.txt keys guiScale, renderDistance, " +
+                                "simulationDistance, maxFps, enableVsync and autoJump (plus the renderer backend). " +
+                                "Change those in this profile's Kryon settings — Minecraft's own Video Settings " +
+                                "values for them are overwritten at the next launch.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

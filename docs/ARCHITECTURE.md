@@ -41,7 +41,7 @@ Pure Kotlin domain models and version comparator (`kotlinx.serialization`):
 - **`PotatoBoostCatalog`**: Version- and loader-filtered Modrinth optimization mod catalog.
 
 ### `:core:auth` & `:core:skins`
-- **`AccountRepository`**: Manages Offline, Microsoft (OAuth device-code flow in `MicrosoftAuthClient`), Ely.by and custom authlib Yggdrasil accounts with `TokenProtector` encryption (`AndroidKeystoreTokenProtector` AES-256-GCM on Android) and transparent legacy plaintext migration.
+- **`AccountRepository`**: Manages Offline, Ely.by and custom authlib Yggdrasil accounts with `TokenProtector` encryption (`AndroidKeystoreTokenProtector` AES-256-GCM on Android) and transparent legacy plaintext migration. `MicrosoftAuthClient` holds an OAuth device-code implementation, but it is **not wired into the UI** — Microsoft sign-in is not a supported feature (see `README.md`), so official servers and Realms are unavailable.
 - **`SkinRepository` & `SkinValidator`**: Validates `64x64` / `64x32` PNGs and fetches skins from web/Ely.by.
 
 ### `:core:modplatform` & `:core:instances`

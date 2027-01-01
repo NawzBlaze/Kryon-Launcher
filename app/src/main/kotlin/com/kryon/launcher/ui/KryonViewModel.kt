@@ -14,8 +14,10 @@ import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.kryon.launcher.DownloadForegroundService
 import com.kryon.launcher.GameActivity
 import com.kryon.launcher.KryonApplication
+import com.kryon.launcher.NetworkAvailability
 import com.kryon.launcher.PendingLaunchConfig
 import com.kryon.launcher.core.installer.InstallProgress
 import com.kryon.launcher.core.installer.PreparedGameFiles
@@ -30,6 +32,7 @@ import com.kryon.launcher.core.model.InstalledResource
 import com.kryon.launcher.core.model.JnaVersionPins
 import com.kryon.launcher.core.model.KryonVersion
 import com.kryon.launcher.core.runtime.CrashCauseClassifier
+import com.kryon.launcher.core.runtime.DownloadCancelledException
 import com.kryon.launcher.core.runtime.AvailableUpdate
 import com.kryon.launcher.core.runtime.LatestReleaseFetcher
 import com.kryon.launcher.core.runtime.UpdatePolicy
@@ -202,9 +205,6 @@ data class KryonUiState(
     val isSearchingMods: Boolean = false,
     val isInstallingItem: Boolean = false,
     val isBusyAuthOrSkin: Boolean = false,
-    val microsoftDeviceCode: String? = null,
-    val microsoftVerificationUrl: String? = null,
-    val isWaitingForMicrosoftLogin: Boolean = false,
     val statusBanner: String? = null,
     /** Newer Kryon release awaiting the player's Update/Later/Skip choice (null = no prompt). */
     val pendingUpdate: AvailableUpdate? = null,
@@ -294,6 +294,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("kryon_prefs", Context.MODE_PRIVATE)
     private val updateFetcher = LatestReleaseFetcher()
     private var updateDownloadJob: Job? = null
+    private var runtimeDownloadJob: Job? = null
+    private val runtimeSetupCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val operationMutex = Mutex()
     private val modCoordinator = ModInstallCoordinator(app.modrinthClient)
 
@@ -331,7 +333,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 isInstallingItem = false,
                 isBusyAuthOrSkin = false,
                 isSearchingMods = false,
-                isWaitingForMicrosoftLogin = false,
                 statusBanner = "Unexpected error: ${throwable.message ?: throwable.javaClass.simpleName}"
             )
         }
@@ -1393,6 +1394,27 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                             "FPS boost mods will auto-install on the next first launch."
                         } else {
                             "Auto FPS boost mods turned off for ${current.name}."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /** Undo Kryon's level.dat cheat patch for the active profile's worlds. */
+    fun restoreWorldCheatsFromBackup() {
+        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+            operationMutex.withLock {
+                val active = _uiState.value.activeInstance ?: return@withLock
+                val dir = app.instanceManager.instanceDir(active.id)
+                val restored = runCatching { LevelDatCheats.restoreWorlds(dir) }.getOrDefault(0)
+                _uiState.update {
+                    it.copy(
+                        statusBanner = if (restored > 0) {
+                            "Restored the original level.dat in $restored world(s). " +
+                                "Cheats are back to how they were before Kryon changed them."
+                        } else {
+                            "Nothing to restore — Kryon hasn't changed any world's cheats in this profile."
                         }
                     )
                 }
@@ -3858,14 +3880,78 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         return file
     }
 
+    /** Cancel the in-flight Java/engine setup without touching already-installed files. */
+    fun cancelRuntimeSetup() {
+        if (!_uiState.value.isDownloadingRuntime && runtimeDownloadJob?.isActive != true) return
+        runtimeSetupCancelled.set(true)
+        app.rendererPackManager.cancelActiveDownload()
+        app.runtimePackManager.cancelActiveDownload()
+        runtimeDownloadJob?.cancel()
+        runtimeDownloadJob = null
+        DownloadForegroundService.setCancelHandler(null)
+        runCatching { DownloadForegroundService.stop(app) }
+        _installProgress.value = null
+        _uiState.update {
+            it.copy(
+                isDownloadingRuntime = false,
+                isBusyOperation = false,
+                statusBanner = "Setup cancelled — nothing was changed. Finished files are kept; tap to resume."
+            )
+        }
+    }
+
+    private var lastSetupNotificationMs = 0L
+
+    /** Mirrors the managers' "(NN%)" status text into the foreground-service notification. */
+    private fun mirrorSetupToNotification(status: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastSetupNotificationMs < 1000L) return
+        lastSetupNotificationMs = now
+        runCatching {
+            DownloadForegroundService.update(
+                app,
+                status,
+                DownloadForegroundService.progressFromStatus(status)
+            )
+        }
+    }
+
     fun installCompleteRuntime(requiredMajor: Int) {
-        viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
+        // Pre-flight before a ~250 MB download so being offline produces honest,
+        // actionable copy instead of a raw UnknownHostException in a toast.
+        if (!NetworkAvailability.hasInternet(app)) {
+            _uiState.update {
+                it.copy(
+                    statusBanner = "You're offline. Setting up Java and the engine needs internet; " +
+                        "a profile that's already downloaded plays offline."
+                )
+            }
+            return
+        }
+        val meteredNote = if (NetworkAvailability.isMetered(app)) {
+            "You're on metered data — setup downloads up to ~250 MB. "
+        } else ""
+        runtimeDownloadJob?.cancel()
+        runtimeSetupCancelled.set(false)
+        runtimeDownloadJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
             if (operationMutex.isLocked) {
                 notifyBusy()
                 return@launch
             }
             operationMutex.withLock {
-                _uiState.update { it.copy(isDownloadingRuntime = true, isBusyOperation = true, statusBanner = "Setting up Java & Graphics Engine...") }
+                val isCancelled: () -> Boolean = { runtimeSetupCancelled.get() }
+                if (isCancelled()) return@withLock
+                _uiState.update {
+                    it.copy(
+                        isDownloadingRuntime = true,
+                        isBusyOperation = true,
+                        statusBanner = meteredNote + "Setting up Java & Graphics Engine..."
+                    )
+                }
+                // Keep the setup alive with the screen locked, and give the notification's
+                // Cancel action the same path as the in-app button.
+                DownloadForegroundService.setCancelHandler { cancelRuntimeSetup() }
+                runCatching { DownloadForegroundService.start(app, "Setting up Java & graphics engine...") }
                 try {
                     val engineDiagBefore = app.rendererPackManager.diagnoseEngine()
                     // Java 8 versions also need the cacio8 AWT bridge, which ships inside
@@ -3874,9 +3960,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     val cacio8Missing = requiredMajor <= 8 && !app.rendererPackManager.hasCacio8Bridge()
                     if (!engineDiagBefore.isReady || cacio8Missing) {
                         _installProgress.value = InstallProgress("Setting up graphics engine...", 0, 2)
-                        val engineRes = app.rendererPackManager.downloadCompleteEnginePack { status ->
+                        val engineRes = app.rendererPackManager.downloadCompleteEnginePack(
+                            isCancelled = isCancelled
+                        ) { status ->
+                            if (isCancelled()) return@downloadCompleteEnginePack
                             _installProgress.value = InstallProgress(status, 0, 2)
                             _uiState.update { it.copy(statusBanner = status) }
+                            mirrorSetupToNotification(status)
+                        }
+                        if (isCancelled() || engineRes.exceptionOrNull() is DownloadCancelledException) {
+                            return@withLock
                         }
                         if (engineRes.isFailure) {
                             _uiState.update {
@@ -3905,10 +3998,16 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         _installProgress.value = InstallProgress("Setting up Java $requiredMajor...", 1, 2)
                         val jreRes = app.runtimePackManager.downloadAndInstallJre(
                             preset = preset,
-                            engineDir = app.rendererPackManager.nativeEngineDir
+                            engineDir = app.rendererPackManager.nativeEngineDir,
+                            isCancelled = isCancelled
                         ) { status ->
+                            if (isCancelled()) return@downloadAndInstallJre
                             _installProgress.value = InstallProgress(status, 1, 2)
                             _uiState.update { it.copy(statusBanner = status) }
+                            mirrorSetupToNotification(status)
+                        }
+                        if (isCancelled() || jreRes.exceptionOrNull() is DownloadCancelledException) {
+                            return@withLock
                         }
                         if (jreRes.isFailure) {
                             _uiState.update {
@@ -3921,6 +4020,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         jrePath = jreRes.getOrThrow().libJliPath
                     }
+                    if (isCancelled()) return@withLock
 
                     val engineDiagAfter = app.rendererPackManager.diagnoseEngine()
                     _uiState.update { state ->
@@ -3960,6 +4060,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } finally {
+                    DownloadForegroundService.setCancelHandler(null)
+                    runCatching { DownloadForegroundService.stop(app) }
                     _installProgress.value = null
                     _uiState.update { it.copy(isDownloadingRuntime = false, isBusyOperation = false) }
                 }
@@ -4414,82 +4516,6 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                     statusBanner = "Offline profile '${account.username}' ready."
                 )
             }
-        }
-    }
-
-    private var microsoftLoginJob: Job? = null
-
-    fun startMicrosoftSignIn() {
-        microsoftLoginJob?.cancel()
-        microsoftLoginJob = viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            _uiState.update {
-                it.copy(
-                    isBusyAuthOrSkin = true,
-                    isWaitingForMicrosoftLogin = true,
-                    microsoftDeviceCode = null,
-                    microsoftVerificationUrl = null,
-                    statusBanner = "Requesting Microsoft sign-in code..."
-                )
-            }
-            val codeResult = app.accountRepository.requestMicrosoftDeviceCode()
-            val deviceCode = codeResult.getOrElse { err ->
-                _uiState.update {
-                    it.copy(
-                        isBusyAuthOrSkin = false,
-                        isWaitingForMicrosoftLogin = false,
-                        statusBanner = "Microsoft sign-in failed: ${err.message}"
-                    )
-                }
-                return@launch
-            }
-            _uiState.update {
-                it.copy(
-                    microsoftDeviceCode = deviceCode.userCode,
-                    microsoftVerificationUrl = deviceCode.verificationUri,
-                    statusBanner = "Enter code ${deviceCode.userCode} at ${deviceCode.verificationUri}"
-                )
-            }
-            val authResult = app.accountRepository.completeMicrosoftDeviceCode(deviceCode) {
-                microsoftLoginJob?.isActive != true
-            }
-            val refreshedAccounts = if (authResult.isSuccess) app.accountRepository.loadAccounts() else null
-            _uiState.update { state ->
-                authResult.fold(
-                    onSuccess = { acc ->
-                        state.copy(
-                            isBusyAuthOrSkin = false,
-                            isWaitingForMicrosoftLogin = false,
-                            microsoftDeviceCode = null,
-                            microsoftVerificationUrl = null,
-                            accounts = refreshedAccounts ?: state.accounts,
-                            statusBanner = "Signed into Microsoft as ${acc.username}!"
-                        )
-                    },
-                    onFailure = { err ->
-                        state.copy(
-                            isBusyAuthOrSkin = false,
-                            isWaitingForMicrosoftLogin = false,
-                            microsoftDeviceCode = null,
-                            microsoftVerificationUrl = null,
-                            statusBanner = "Microsoft sign-in failed: ${err.message}"
-                        )
-                    }
-                )
-            }
-        }
-    }
-
-    fun cancelMicrosoftSignIn() {
-        microsoftLoginJob?.cancel()
-        microsoftLoginJob = null
-        _uiState.update {
-            it.copy(
-                isBusyAuthOrSkin = false,
-                isWaitingForMicrosoftLogin = false,
-                microsoftDeviceCode = null,
-                microsoftVerificationUrl = null,
-                statusBanner = "Microsoft sign-in cancelled."
-            )
         }
     }
 

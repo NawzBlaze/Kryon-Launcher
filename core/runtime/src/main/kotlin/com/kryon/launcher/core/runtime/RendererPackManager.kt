@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -43,6 +44,14 @@ class RendererPackManager(
     private val activeAbiProvider: () -> String = { AbiUtils.activeProcessAbi() }
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var activeCall: Call? = null
+
+    /** Aborts the in-flight HTTP request so Cancel takes effect without waiting for a read timeout. */
+    fun cancelActiveDownload() {
+        activeCall?.cancel()
+    }
 
     private val renderersDir: File get() = File(runtimesRootDir, "renderers")
     val lwjglRootDir: File get() = File(runtimesRootDir, "lwjgl")
@@ -295,9 +304,11 @@ class RendererPackManager(
      * verifying manifests, SHA-1 hashes, and ELF ABI compatibility.
      */
     suspend fun downloadCompleteEnginePack(
-        onStatus: (String) -> Unit = {}
+        onStatus: (String) -> Unit = {},
+        isCancelled: () -> Boolean = { false }
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            DownloadCancellation.check(isCancelled)
             val abi = activeAbiProvider()
             runtimesRootDir.mkdirs()
             ArchiveSecurity.ensureFreeSpace(runtimesRootDir, 380L * 1024L * 1024L)
@@ -317,7 +328,7 @@ class RendererPackManager(
 
             try {
                 onStatus("Downloading engine ($abi)...")
-                downloadFile(apkUrl, tempApk) { downloaded, total ->
+                downloadFile(apkUrl, tempApk, isCancelled = isCancelled) { downloaded, total ->
                     val mbDone = "%.1f".format(downloaded / (1024.0 * 1024.0))
                     if (total > 0L) {
                         val mbTotal = "%.1f".format(total / (1024.0 * 1024.0))
@@ -339,6 +350,7 @@ class RendererPackManager(
                     )
                 }
 
+                DownloadCancellation.check(isCancelled)
                 onStatus("Extracting & verifying native libraries, LWJGL & bridges...")
                 val libPrefix = "lib/$abi/"
                 val lwjgl333Prefix = "assets/app_runtime/lwjgl/3.3.3/"
@@ -357,6 +369,7 @@ class RendererPackManager(
                     ZipInputStream(fis).use { zipIn ->
                         var entry = zipIn.nextEntry
                         while (entry != null) {
+                            DownloadCancellation.check(isCancelled)
                             val name = entry.name
                             if (!entry.isDirectory) {
                                 val target: File? = when {
@@ -436,6 +449,7 @@ class RendererPackManager(
                 }
 
                 // Verify extracted files against manifest.json SHA-1 & size
+                DownloadCancellation.check(isCancelled)
                 onStatus("Verifying extracted component checksums...")
                 verifyExtractedManifests(manifests, abi)
 
@@ -555,6 +569,7 @@ class RendererPackManager(
     private fun downloadFile(
         url: String,
         target: File,
+        isCancelled: () -> Boolean = { false },
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ) {
         target.parentFile?.mkdirs()
@@ -562,40 +577,50 @@ class RendererPackManager(
         // the whole engine install ("failed to connect ... after 15000ms"). Retry the
         // whole fetch with backoff; progress restarts from zero on each attempt.
         com.kryon.launcher.core.model.NetworkRetry.retrying { attempt ->
+            DownloadCancellation.check(isCancelled)
             val temp = File(target.parentFile, "${target.name}.dl")
             try {
                 val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        // 429/5xx are transient and retried; 404 fails fast.
-                        throw if (response.code == 429 || response.code in 500..599) {
-                            java.io.IOException("HTTP ${response.code} downloading ${target.name} (attempt $attempt)")
-                        } else {
-                            IllegalStateException("HTTP ${response.code} downloading ${target.name}")
-                        }
-                    }
-                    val body = response.body ?: throw java.io.IOException("Empty response for ${target.name}")
-                val totalBytes = body.contentLength()
-                val buf = ByteArray(65536)
-                var downloaded = 0L
-                var lastReportMs = 0L
-                body.byteStream().use { input ->
-                    temp.outputStream().buffered(65536).use { out ->
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read < 0) break
-                            out.write(buf, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 400L) {
-                                lastReportMs = now
-                                onProgress(downloaded, totalBytes)
+                val call = httpClient.newCall(request)
+                activeCall = call
+                try {
+                    DownloadCancellation.check(isCancelled)
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            // 429/5xx are transient and retried; 404 fails fast.
+                            throw if (response.code == 429 || response.code in 500..599) {
+                                java.io.IOException("HTTP ${response.code} downloading ${target.name} (attempt $attempt)")
+                            } else {
+                                IllegalStateException("HTTP ${response.code} downloading ${target.name}")
                             }
                         }
+                        val body = response.body ?: throw java.io.IOException("Empty response for ${target.name}")
+                        val totalBytes = body.contentLength()
+                        val buf = ByteArray(65536)
+                        var downloaded = 0L
+                        var lastReportMs = 0L
+                        body.byteStream().use { input ->
+                            temp.outputStream().buffered(65536).use { out ->
+                                while (true) {
+                                    DownloadCancellation.check(isCancelled)
+                                    val read = input.read(buf)
+                                    if (read < 0) break
+                                    out.write(buf, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportMs >= 400L) {
+                                        lastReportMs = now
+                                        onProgress(downloaded, totalBytes)
+                                    }
+                                }
+                            }
+                        }
+                        onProgress(downloaded, totalBytes)
                     }
+                } finally {
+                    activeCall = null
                 }
-                    onProgress(downloaded, totalBytes)
-                }
+                DownloadCancellation.check(isCancelled)
                 if (target.exists()) target.delete()
                 if (!temp.renameTo(target)) {
                     temp.copyTo(target, overwrite = true)

@@ -40,7 +40,7 @@
 | **Java Runtimes** | **OpenJDK 8, 17, 21, 25** (Zalith 2.9.2 runtime packs + validated local `.tar.xz`/`.zip` import) | Exact version/ABI match enforced (`release` + ELF header check); never falls back to older incompatible Java. |
 | **Android & ABIs** | **Android 8.0+ (API 26–35+)** on **`arm64-v8a`**, **`armeabi-v7a`**, **`x86_64`** | 32-bit `x86` is not built. 32-bit ARM devices are heap-clamped to `<= 700 MB` (`-Xmx`). |
 | **Renderers** | **Auto (smart detect)**, **GL4ES** (`opengles2`), **NG-GL4ES** (Mali-friendly, GL 3.1), **MobileGlues** (`opengles3_mobileglues` — Sodium/Iris), **Kopper Zink** (desktop GL over Vulkan, experimental) | GPU driver bugs vary across Adreno, Mali, PowerVR, and emulators; test on target hardware. Shader packs force a shader-capable renderer (MobileGlues), because Iris needs GL 3.3+. |
-| **Accounts** | **Offline**, **Microsoft** (OAuth device-code sign-in, tokens encrypted at rest with the Android Keystore), **Ely.by** and **Custom Authlib** (`authlib-injector 1.2.8` SHA-256 verified) | Microsoft sign-in needs a browser/phone to enter the code Microsoft shows; the launcher never asks for a password. |
+| **Accounts** | **Offline**, **Ely.by** and **Custom Authlib** (`authlib-injector 1.2.8` SHA-256 verified); access tokens encrypted at rest with the Android Keystore | **Microsoft sign-in is not implemented** — official servers, Realms and Microsoft skins are unavailable. Offline names cannot join online servers; Ely.by works on servers that accept it. |
 
 ---
 

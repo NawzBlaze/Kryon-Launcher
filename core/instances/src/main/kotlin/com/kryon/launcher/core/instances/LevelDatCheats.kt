@@ -39,6 +39,51 @@ object LevelDatCheats {
         return changed
     }
 
+    /**
+     * Worlds Kryon has changed: the ones that still hold the `level.dat.bak` copy
+     * made before its first patch. Used for the Settings disclosure and restore.
+     */
+    fun worldsKryonChanged(instanceDir: File): List<File> {
+        val saves = File(instanceDir, "saves")
+        return saves.listFiles()
+            ?.filter { it.isDirectory && File(it, "level.dat.bak").isFile }
+            ?.sortedBy { it.name }
+            ?: emptyList()
+    }
+
+    /**
+     * Puts each changed world's original `level.dat` back and removes the backup.
+     * The restore is a verified atomic replace, the same as the patch. Returns how many
+     * worlds were restored. A world whose backup cannot be read is left untouched.
+     */
+    fun restoreWorlds(instanceDir: File): Int {
+        var restored = 0
+        for (world in worldsKryonChanged(instanceDir)) {
+            val backup = File(world, "level.dat.bak")
+            val levelDat = File(world, "level.dat")
+            val tmp = File(world, "level.dat.kryonrestore")
+            try {
+                // Only restore a backup that is a readable level.dat, never a truncated copy.
+                backup.copyTo(tmp, overwrite = true)
+                val readable = try {
+                    tmp.inputStream().use { raw -> GZIPInputStream(raw).use { Nbt.readCompound(DataInputStream(it)) } }
+                    true
+                } catch (t: Throwable) {
+                    false
+                }
+                if (!readable) continue
+                AtomicFileWriter.moveReplacing(tmp, levelDat)
+                backup.delete()
+                restored++
+            } catch (t: Throwable) {
+                // Leave the world as it is; the backup stays for a later retry.
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
+        }
+        return restored
+    }
+
     /** Returns true only when the file was actually rewritten. */
     fun enableCheats(levelDat: File): Boolean {
         if (!levelDat.isFile) return false

@@ -349,6 +349,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                                 viewModel.launchGameSurface(context, spec, jliPath)
                             },
                             onInstallJre = viewModel::installCompleteRuntime,
+                            onCancelRuntimeSetup = viewModel::cancelRuntimeSetup,
                             onDismissLaunchPreview = viewModel::dismissLaunchPreview,
                             onStartAnyway = viewModel::startLaunchAnyway,
                             onDismissLaunchVeto = viewModel::dismissLaunchVeto,
@@ -397,6 +398,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                             onApplyShaderFpsPreset = viewModel::applyShaderFpsPreset,
                             onTogglePotatoBoostAuto = viewModel::updateInstancePotatoBoostAuto,
                             onToggleCheatsOnLaunch = viewModel::updateInstanceCheatsOnLaunch,
+                            onRestoreWorldCheats = viewModel::restoreWorldCheatsFromBackup,
                             onSetFramePacing = viewModel::updateInstanceFramePacing,
                             onSelectGraphicsQuality = viewModel::updateInstanceGraphicsQuality,
                             onOpenControlsEditor = { viewModel.openTouchControlsEditor(context) },

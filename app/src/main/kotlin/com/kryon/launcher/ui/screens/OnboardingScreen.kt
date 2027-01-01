@@ -408,7 +408,13 @@ private fun NameStep(
             label = { Text("Player Name") },
             placeholder = { Text("Player") },
             singleLine = true,
-            supportingText = { Text("${playerName.length}/$PLAYER_NAME_MAX — Minecraft names are 16 characters at most") },
+            supportingText = {
+                Text(
+                    text = "${playerName.length}/$PLAYER_NAME_MAX — offline name. " +
+                        "Online servers need an Ely.by account (Settings → Accounts); " +
+                        "Microsoft sign-in is not supported yet."
+                )
+            },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Ascii,
                 autoCorrect = false,

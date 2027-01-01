@@ -108,6 +108,7 @@ fun InstancesScreen(
     onPlayInstance: () -> Unit,
     onLaunchGameSurface: (LaunchSpec, String?) -> Unit,
     onInstallJre: (Int) -> Unit,
+    onCancelRuntimeSetup: () -> Unit,
     onDismissLaunchPreview: () -> Unit,
     onStartAnyway: () -> Unit,
     onDismissLaunchVeto: () -> Unit,
@@ -359,8 +360,12 @@ fun InstancesScreen(
 
                     if (installProgress != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // The runtime managers report MB and % in the status text; show it
+                            // rather than a bare "completed/total" file counter that said nothing
+                            // about how much of a ~250 MB download was left.
                             Text(
-                                text = "${installProgress.stage}  ·  ${installProgress.completed}/${installProgress.total}",
+                                text = state.statusBanner?.takeIf { it.isNotBlank() }
+                                    ?: "${installProgress.stage}  ·  ${installProgress.completed}/${installProgress.total}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold
@@ -377,6 +382,18 @@ fun InstancesScreen(
                                 color = MaterialTheme.colorScheme.secondary,
                                 trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
                             )
+                            if (state.isDownloadingRuntime) {
+                                TextButton(
+                                    onClick = onCancelRuntimeSetup,
+                                    modifier = Modifier.heightIn(min = 40.dp)
+                                ) {
+                                    Text(
+                                        "Cancel setup",
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -908,12 +925,13 @@ fun InstancesScreen(
         val engineReady = state.isEngineReady
         val allReady = jliPath != null && engineReady
         AlertDialog(
-            onDismissRequest = {
-                if (!state.isDownloadingRuntime) onDismissLaunchPreview()
-            },
+            // Downloads are cancellable now, so the dialog never needs to trap Back
+            // or outside taps: dismissing only closes the checklist, and the hero card
+            // keeps showing progress with its own Cancel setup button.
+            onDismissRequest = onDismissLaunchPreview,
             properties = DialogProperties(
-                dismissOnClickOutside = !state.isDownloadingRuntime,
-                dismissOnBackPress = !state.isDownloadingRuntime
+                dismissOnClickOutside = true,
+                dismissOnBackPress = true
             ),
             title = { Text(if (allReady) "Ready to Play!" else "Runtime Setup Required", fontWeight = FontWeight.Bold) },
             text = {
@@ -956,7 +974,8 @@ fun InstancesScreen(
                         }
                         Text(
                             text = "Download & Verify installs the Java ${spec.requiredJavaMajor} runtime and the native graphics engine, then re-checks them. " +
-                                "It needs an internet connection and roughly 250 MB of free storage.",
+                                "It needs an internet connection and about 250 MB for Java and the engine, " +
+                                "plus roughly 650 MB for the base game on your first Play (about 900 MB total).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -985,22 +1004,22 @@ fun InstancesScreen(
                 }
             },
             confirmButton = {
-                if (!state.isDownloadingRuntime) {
-                    if (allReady) {
-                        Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
-                            Text("Start Game")
-                        }
-                    } else {
-                        // No dead "disabled" primary button that looks broken: explain instead.
-                        TextButton(onClick = { onBlockedPlay() }) {
-                            Text("Why can't I play yet?")
-                        }
+                if (state.isDownloadingRuntime) {
+                    TextButton(onClick = onCancelRuntimeSetup) { Text("Cancel setup") }
+                } else if (allReady) {
+                    Button(onClick = { onLaunchGameSurface(spec, jliPath) }) {
+                        Text("Start Game")
+                    }
+                } else {
+                    // No dead "disabled" primary button that looks broken: explain instead.
+                    TextButton(onClick = { onBlockedPlay() }) {
+                        Text("Why can't I play yet?")
                     }
                 }
             },
             dismissButton = {
-                if (!state.isDownloadingRuntime) {
-                    TextButton(onClick = onDismissLaunchPreview) { Text("Cancel") }
+                TextButton(onClick = onDismissLaunchPreview) {
+                    Text(if (state.isDownloadingRuntime) "Close" else "Cancel")
                 }
             }
         )

@@ -55,6 +55,17 @@
             android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustNothing"
             android:theme="@style/Theme.KryonLauncher" />
+        <!-- Keeps the Java/engine first-run download alive with the screen locked.
+             specialUse type is declared in the manifest, so no extra runtime permission
+             is needed beyond FOREGROUND_SERVICE_SPECIAL_USE above. -->
+        <service
+            android:name=".DownloadForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Downloads Java runtime and graphics engine during first-run setup" />
+        </service>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
