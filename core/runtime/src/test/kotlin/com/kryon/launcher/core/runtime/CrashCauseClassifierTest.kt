@@ -32,9 +32,92 @@ class CrashCauseClassifierTest {
     }
 
     @Test
+    fun `core GUI invalid version is a shader compatibility failure not OOM`() {
+        val report = """
+            [Render thread/ERROR]: Couldn't compile vertex shader for pipeline (minecraft:core/gui): ERROR: Invalid #version
+            java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
+                at com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline(RenderSystem.java:1)
+                at net.minecraft.client.renderer.GameRenderer.loadCriticalShaders(GameRenderer.java:1)
+        """.trimIndent()
+
+        assertTrue(CrashCauseClassifier.isShaderVersionFailure(report))
+        assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
+        val why = CrashCauseClassifier.summarise(report)
+        assertTrue(why.contains("not a heap error"))
+        assertTrue(why.contains("shader/program compatibility"))
+    }
+
+    @Test
+    fun `core GUI pipeline failure does not require the optional shader compiler line`() {
+        val report = """
+            java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
+                at com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline(RenderSystem.java:139)
+                at net.minecraft.client.renderer.GameRenderer.loadCriticalShaders(GameRenderer.java:1)
+                at net.minecraft.client.Minecraft.loadCriticalShaders(Minecraft.java:905)
+        """.trimIndent()
+
+        assertTrue(CrashCauseClassifier.isShaderVersionFailure(report))
+        assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
+        assertTrue(CrashCauseClassifier.summarise(report).contains("not a heap error"))
+        assertTrue(CrashCauseClassifier.summarise(report).contains("does not establish the underlying native cause"))
+    }
+
+    @Test
+    fun `JVM ExitOnOutOfMemoryError flag does not turn a pipeline failure into OOM`() {
+        val report = """
+            === Minecraft JVM Exit (-1) ===
+            Minecraft: 26.4.1 | Java 25
+            JVM memory arg: -Xmx1387M
+            JVM Flags: 34 total; -Xmx1387M -XX:+ExitOnOutOfMemoryError
+            java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
+                at com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline(RenderSystem.java:139)
+        """.trimIndent()
+
+        assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
+        assertFalse(CrashCauseClassifier.summarise(report).contains("ran out of memory"))
+    }
+
+    @Test
+    fun `JVM ExitOnOutOfMemoryError flag alone is not an OOM exception`() {
+        val report = """
+            === Minecraft JVM Exit (-1) ===
+            Minecraft: 26.4.1 | Java 25
+            JVM memory arg: -Xmx1387M
+            JVM Flags: 34 total; -Xmx1387M -XX:+ExitOnOutOfMemoryError
+        """.trimIndent()
+
+        assertEquals(CrashCauseClassifier.Cause.UNKNOWN, CrashCauseClassifier.causeOf(report))
+        assertFalse(CrashCauseClassifier.summarise(report).contains("ran out of memory"))
+    }
+
+    @Test
+    fun `invalid version alone is not enough to invent the core GUI diagnosis`() {
+        val unrelated = "[Render thread/ERROR]: ERROR: Invalid #version in a shader pack"
+        assertFalse(CrashCauseClassifier.isShaderVersionFailure(unrelated))
+        assertEquals(CrashCauseClassifier.Cause.UNKNOWN, CrashCauseClassifier.causeOf(unrelated))
+    }
+
+    @Test
+    fun `core GUI shader signature wins over generic SDL and silent death markers`() {
+        val report = """
+            === Kryon: ${CrashCauseClassifier.NO_JAVA_EXCEPTION_MARKER} ===
+            Unable to initialize SDL: Application didn't initialize properly; see SDL_main.h
+            [Render thread/ERROR]: Couldn't compile vertex shader for pipeline (minecraft:core/gui): ERROR: Invalid #version
+            java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
+        """.trimIndent()
+
+        assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
+    }
+
+    @Test
     fun `out of memory is not mistaken for a mod problem`() {
-        val oom = "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.client.main.Main"
+        val oom = "JVM Flags: -XX:+ExitOnOutOfMemoryError\n" +
+            "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.client.main.Main"
         assertEquals(CrashCauseClassifier.Cause.OUT_OF_MEMORY, CrashCauseClassifier.causeOf(oom))
+        assertEquals(
+            CrashCauseClassifier.Cause.OUT_OF_MEMORY,
+            CrashCauseClassifier.causeOf("java.lang.OutOfMemoryError\n\tat example.Game.run(Game.java:1)")
+        )
     }
 
     @Test

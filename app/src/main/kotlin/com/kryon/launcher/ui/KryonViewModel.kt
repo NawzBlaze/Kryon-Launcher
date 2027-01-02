@@ -123,13 +123,23 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-// Offline/curated fallback picker list. Kept current with Mojang's release
-// line (latest release 26.4.1, Deep Freeze, Dec 2026; 26.x needs Java 25).
-// The live manifest fetch supersedes this when online.
+// Offline fallback picker list. Kept current with Mojang's release line
+// (latest release 26.4.1, Deep Freeze, Dec 2026; 26.x needs Java 25).
+// Keep every supported release here, including 1.20.x/1.21.x: those families
+// remain application-supported even though they are excluded from the release
+// validation matrix. The live manifest fetch supersedes this when online.
 private val DEFAULT_MC_VERSIONS = listOf(
-    "26.4.1", "26.4", "26.3", "26.2", "26.1",
-    "1.21.11", "1.21.4", "1.21.1", "1.20.4", "1.20.1",
-    "1.19.4", "1.18.2", "1.16.5"
+    "26.4.1", "26.4", "26.3", "26.2", "26.1.2", "26.1.1", "26.1",
+    "1.21.11", "1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6",
+    "1.21.5", "1.21.4", "1.21.3", "1.21.2", "1.21.1", "1.21",
+    "1.20.6", "1.20.5", "1.20.4", "1.20.3", "1.20.2", "1.20.1", "1.20",
+    "1.19.4", "1.19.3", "1.19.2", "1.19.1", "1.19",
+    "1.18.2", "1.18.1", "1.18",
+    "1.17.1", "1.17",
+    "1.16.5", "1.16.4", "1.16.3", "1.16.2", "1.16.1", "1.16",
+    "1.15.2", "1.15.1", "1.15",
+    "1.14.4", "1.14.3", "1.14.2", "1.14.1", "1.14",
+    "1.13.2", "1.13.1", "1.13"
 )
 
 /**
@@ -845,10 +855,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val allReleases = manifest.versions
                     .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
                     .map { it.id }
-                // The manifest is newest-first, so a bare take(30) silently dropped every
-                // older version (1.16.5 … 1.19.x) from the pickers the moment it loaded.
-                // Keep the curated compatibility set alongside the newest releases.
-                val releases = (allReleases.take(30) + DEFAULT_MC_VERSIONS.filter { it in allReleases }).distinct()
+                // The picker promises every supported release (1.13+). A newest-first
+                // cap would hide older versions even though the installer can run them.
+                val releases = allReleases.distinct()
                 if (releases.isNotEmpty()) {
                     _uiState.update { it.copy(availableMcVersions = releases) }
                 }
@@ -882,13 +891,9 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 val allReleases: List<String> = manifest.versions
                     .filter { it.type == "release" && MinecraftVersion.parseOrNull(it.id)?.isSupported == true }
                     .map { it.id }
-                // The manifest is newest-first, so a bare take(30) silently dropped every
-                // older version (1.16.5 … 1.19.x) from the pickers the moment it loaded.
-                // Keep the curated compatibility set alongside the newest releases.
-                val curatedReleases: List<String> =
-                    DEFAULT_MC_VERSIONS.filter { it in allReleases }
-                val releases: List<String> =
-                    (allReleases.take(30) + curatedReleases).distinct()
+                // Keep the complete supported release set, not just the newest 30
+                // entries plus a small offline compatibility subset.
+                val releases: List<String> = allReleases.distinct()
                 if (releases.isNotEmpty()) {
                     _uiState.update { it.copy(availableMcVersions = releases) }
                 }
@@ -4064,7 +4069,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 renderDistance = instance.settings.renderDistance
             )
         }
-        runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
+        runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName, instance.minecraftVersion) }
 
         val baseSpec = LaunchArgsBuilder.build(
             instance = launchInstance,

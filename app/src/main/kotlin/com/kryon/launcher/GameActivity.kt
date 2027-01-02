@@ -795,7 +795,11 @@ class GameActivity : ComponentActivity() {
         // MobileGlues reads config.json while its library loads, so write it first.
         config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
             runCatching {
-                MobileGluesConfig.write(File(mgPath), config.environment["KRYON_GPU_VENDOR"].orEmpty())
+                MobileGluesConfig.write(
+                    File(mgPath),
+                    config.environment["KRYON_GPU_VENDOR"].orEmpty(),
+                    config.minecraftVersion
+                )
             }
         }
 
@@ -3214,7 +3218,11 @@ class GameActivity : ComponentActivity() {
             }
 
             config.environment["MG_DIR_PATH"]?.takeIf { it.isNotBlank() }?.let { mgPath ->
-                MobileGluesConfig.write(File(mgPath), config.environment["KRYON_GPU_VENDOR"].orEmpty())
+                MobileGluesConfig.write(
+                    File(mgPath),
+                    config.environment["KRYON_GPU_VENDOR"].orEmpty(),
+                    config.minecraftVersion
+                )
             }
 
             launchStage = "Applying process environment"

@@ -19,6 +19,7 @@ object CrashCauseClassifier {
         MOD_CONFLICT,
         MOD_VERSION_MISMATCH,
         RENDERER,
+        SHADER_COMPATIBILITY,
         WINDOW_BACKEND,
         SDL_NATIVE_CRASH,
         OUT_OF_MEMORY,
@@ -38,8 +39,44 @@ object CrashCauseClassifier {
      */
     const val NO_JAVA_EXCEPTION_MARKER = "kryon:no-java-exception"
 
+    /**
+     * Recognise the exact core-GUI shader/pipeline failure without claiming to
+     * know the native conversion failure. The invalid directive and Minecraft's
+     * core GUI pipeline must occur together for a compiler diagnostic. Some
+     * MobileGlues builds omit that diagnostic, but still print the exact
+     * `gui_default` pipeline failure; that signature is sufficient on its own.
+     */
+    fun isShaderVersionFailure(crashText: String): Boolean {
+        val text = crashText.lowercase()
+        val invalidVersion = "invalid #version" in text
+        val coreGui = "minecraft:core/gui" in text || "minecraft:pipeline/gui_default" in text
+        val shaderFailure = "failed to find or load pipeline" in text ||
+            "couldn't compile vertex shader" in text ||
+            "could not compile vertex shader" in text
+        val compilerDiagnostic = invalidVersion && coreGui && shaderFailure
+        val exactPipelineFailure = crashText.lineSequence().any { line ->
+            val lowerLine = line.lowercase()
+            "failed to find or load pipeline" in lowerLine &&
+                "minecraft:pipeline/gui_default" in lowerLine
+        }
+        return compilerDiagnostic || exactPipelineFailure
+    }
+
+    // Match an actual exception class, not the JVM flag
+    // `-XX:+ExitOnOutOfMemoryError` that appears in ordinary crash reports.
+    private val OUT_OF_MEMORY_EXCEPTION =
+        Regex("(^|[^a-z0-9_])outofmemoryerror([^a-z0-9_]|$)")
+
+    private fun hasOutOfMemorySignature(crashText: String): Boolean {
+        val text = crashText.lowercase()
+        return OUT_OF_MEMORY_EXCEPTION.containsMatchIn(text) ||
+            "java heap space" in text ||
+            "gc overhead limit" in text
+    }
+
     fun causeOf(crashText: String): Cause {
         val text = crashText.lowercase()
+        val shaderVersionFailure = isShaderVersionFailure(crashText)
         val sdlNativeCrash = "libsdl3" in text &&
             ("sigsegv" in text || "problematic frame" in text)
         val nativeFault = "sigsegv" in text ||
@@ -62,6 +99,13 @@ object CrashCauseClassifier {
             // marker, and SDL3 must win over the generic native-driver advice.
             sdlNativeCrash -> Cause.SDL_NATIVE_CRASH
             nativeFault -> Cause.NATIVE_CRASH
+
+            // Prefer the exact Java shader signature over generic recovery
+            // markers. A recovered report can also contain an old SDL_main.h
+            // diagnostic or a silent-death marker; neither negates the core GUI
+            // failure that is actually present in this launch's log.
+            shaderVersionFailure -> Cause.SHADER_COMPATIBILITY
+
             NO_JAVA_EXCEPTION_MARKER in text -> Cause.SILENT_DEATH
 
             // NEG_HARD_DEP describes two mods that break each other; it is not
@@ -87,9 +131,7 @@ object CrashCauseClassifier {
                 "didn't initialize properly" in text ||
                 "sdl_main.h" in text -> Cause.WINDOW_BACKEND
 
-            "outofmemoryerror" in text ||
-                "java heap space" in text ||
-                "gc overhead limit" in text -> Cause.OUT_OF_MEMORY
+            hasOutOfMemorySignature(text) -> Cause.OUT_OF_MEMORY
 
             // Field report (v1.0.18): 26.4.1 on a 32-bit 2.8 GB phone, launched with
             // -Xmx495M, exited with code 1 right after JLI_Launch and never printed a
@@ -135,7 +177,7 @@ object CrashCauseClassifier {
         if (!text.contains("jvm exit (")) return false
         val heap = Regex("-xmx(\\d+)m").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: return false
-        if (text.contains("outofmemoryerror") || text.contains("java heap space")) return false
+        if (hasOutOfMemorySignature(text)) return false
         val version = Regex("minecraft:\\s*([0-9][0-9a-z._-]*)").find(text)
             ?.groupValues?.getOrNull(1) ?: return false
         val required = com.kryon.launcher.core.model.MinecraftVersion
@@ -179,6 +221,12 @@ object CrashCauseClassifier {
         Cause.RENDERER ->
             "The graphics layer could not initialise on this device. Switch the renderer in " +
                 "Settings → Advanced (MobileGlues ↔ NG-GL4ES) and retry."
+
+        Cause.SHADER_COMPATIBILITY ->
+            "Minecraft could not load its core GUI shader/pipeline before the first frame — a " +
+                "renderer/shader initialization failure, not a heap error or SDL initialization error. " +
+                "The report does not establish the underlying native cause. For MobileGlues on MC 26.3+, " +
+                "Kryon writes the shader/program compatibility setting; send the full log if this persists."
 
         Cause.WINDOW_BACKEND ->
             "The game's window backend (SDL3) refused to start, so Minecraft stopped before " +
