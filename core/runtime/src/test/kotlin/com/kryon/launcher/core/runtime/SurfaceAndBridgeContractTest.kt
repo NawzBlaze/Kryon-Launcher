@@ -3,6 +3,7 @@ package com.kryon.launcher.core.runtime
 import android.app.Activity
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,12 +65,14 @@ class SurfaceAndBridgeContractTest {
         assertNotNull(cbCls.getDeclaredMethod("onDirectInputEnable"))
         assertNotNull(cbCls.getDeclaredMethod("nativeSendCursorPos", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType))
         assertNotNull(cbCls.getDeclaredMethod("nativeSendScreenSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
-        assertEquals(
-            java.lang.Boolean.TYPE,
-            cbCls.getDeclaredMethod(
-                "nativeNotifyLauncher", Int::class.javaPrimitiveType, IntArray::class.java
-            ).returnType
+        // This is the ART class. LWJGL's separate game-VM class in the pinned
+        // merged-modules jar declares native boolean (I[I)Z; do not merge the
+        // two class-loader contracts into one Android method signature.
+        val artForwarder = cbCls.getDeclaredMethod(
+            "nativeNotifyLauncher", Int::class.javaPrimitiveType, IntArray::class.java
         )
+        assertEquals(java.lang.Void.TYPE, artForwarder.returnType)
+        assertFalse(Modifier.isNative(artForwarder.modifiers))
         assertEquals(
             java.lang.Boolean.TYPE,
             cbCls.getDeclaredMethod(
