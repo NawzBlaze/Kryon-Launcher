@@ -48,6 +48,46 @@ class CrashCauseClassifierTest {
     }
 
     @Test
+    fun `core GUI pipeline failure does not require the optional shader compiler line`() {
+        val report = """
+            java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
+                at com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline(RenderSystem.java:139)
+                at net.minecraft.client.Minecraft.loadCriticalShaders(Minecraft.java:905)
+        """.trimIndent()
+
+        assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
+        assertTrue(CrashCauseClassifier.summarise(report).contains("not a heap error"))
+    }
+
+    @Test
+    fun `JVM ExitOnOutOfMemoryError flag does not turn a pipeline failure into OOM`() {
+        val report = """
+            === Minecraft JVM Exit (-1) ===
+            Minecraft: 26.4.1 | Java 25
+            JVM memory arg: -Xmx1387M
+            JVM Flags: 34 total; -Xmx1387M -XX:+ExitOnOutOfMemoryError
+            java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
+                at com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline(RenderSystem.java:139)
+        """.trimIndent()
+
+        assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
+        assertFalse(CrashCauseClassifier.summarise(report).contains("ran out of memory"))
+    }
+
+    @Test
+    fun `JVM ExitOnOutOfMemoryError flag alone is not an OOM exception`() {
+        val report = """
+            === Minecraft JVM Exit (-1) ===
+            Minecraft: 26.4.1 | Java 25
+            JVM memory arg: -Xmx1387M
+            JVM Flags: 34 total; -Xmx1387M -XX:+ExitOnOutOfMemoryError
+        """.trimIndent()
+
+        assertEquals(CrashCauseClassifier.Cause.UNKNOWN, CrashCauseClassifier.causeOf(report))
+        assertFalse(CrashCauseClassifier.summarise(report).contains("ran out of memory"))
+    }
+
+    @Test
     fun `invalid version alone is not enough to invent the core GUI diagnosis`() {
         val unrelated = "[Render thread/ERROR]: ERROR: Invalid #version in a shader pack"
         assertFalse(CrashCauseClassifier.isShaderVersionFailure(unrelated))
@@ -68,7 +108,8 @@ class CrashCauseClassifierTest {
 
     @Test
     fun `out of memory is not mistaken for a mod problem`() {
-        val oom = "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.client.main.Main"
+        val oom = "JVM Flags: -XX:+ExitOnOutOfMemoryError\n" +
+            "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.client.main.Main"
         assertEquals(CrashCauseClassifier.Cause.OUT_OF_MEMORY, CrashCauseClassifier.causeOf(oom))
     }
 

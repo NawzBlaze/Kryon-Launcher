@@ -56,9 +56,34 @@ object CrashCauseClassifier {
         return invalidVersion && coreGui && shaderFailure
     }
 
+    /**
+     * Minecraft can fail to load its core GUI pipeline without printing the
+     * underlying shader compiler line. The exact pipeline ID is still strong
+     * evidence of a core rendering failure; do not require the optional
+     * `Invalid #version` detail that some MobileGlues builds omit.
+     */
+    private fun isCoreGuiPipelineFailure(crashText: String): Boolean {
+        val text = crashText.lowercase()
+        return "failed to find or load pipeline" in text &&
+            "minecraft:pipeline/gui_default" in text
+    }
+
+    // Match an actual exception class, not the JVM flag
+    // `-XX:+ExitOnOutOfMemoryError` that appears in ordinary crash reports.
+    private val OUT_OF_MEMORY_EXCEPTION =
+        Regex("(^|[^a-z0-9_])outofmemoryerror([^a-z0-9_]|$)")
+
+    private fun hasOutOfMemorySignature(crashText: String): Boolean {
+        val text = crashText.lowercase()
+        return OUT_OF_MEMORY_EXCEPTION.containsMatchIn(text) ||
+            "java heap space" in text ||
+            "gc overhead limit" in text
+    }
+
     fun causeOf(crashText: String): Cause {
         val text = crashText.lowercase()
         val shaderVersionFailure = isShaderVersionFailure(crashText)
+        val coreGuiPipelineFailure = isCoreGuiPipelineFailure(crashText)
         val sdlNativeCrash = "libsdl3" in text &&
             ("sigsegv" in text || "problematic frame" in text)
         val nativeFault = "sigsegv" in text ||
@@ -86,7 +111,7 @@ object CrashCauseClassifier {
             // markers. A recovered report can also contain an old SDL_main.h
             // diagnostic or a silent-death marker; neither negates the core GUI
             // failure that is actually present in this launch's log.
-            shaderVersionFailure -> Cause.SHADER_COMPATIBILITY
+            shaderVersionFailure || coreGuiPipelineFailure -> Cause.SHADER_COMPATIBILITY
 
             NO_JAVA_EXCEPTION_MARKER in text -> Cause.SILENT_DEATH
 
@@ -113,9 +138,7 @@ object CrashCauseClassifier {
                 "didn't initialize properly" in text ||
                 "sdl_main.h" in text -> Cause.WINDOW_BACKEND
 
-            "outofmemoryerror" in text ||
-                "java heap space" in text ||
-                "gc overhead limit" in text -> Cause.OUT_OF_MEMORY
+            hasOutOfMemorySignature(text) -> Cause.OUT_OF_MEMORY
 
             // Field report (v1.0.18): 26.4.1 on a 32-bit 2.8 GB phone, launched with
             // -Xmx495M, exited with code 1 right after JLI_Launch and never printed a
@@ -161,7 +184,7 @@ object CrashCauseClassifier {
         if (!text.contains("jvm exit (")) return false
         val heap = Regex("-xmx(\\d+)m").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: return false
-        if (text.contains("outofmemoryerror") || text.contains("java heap space")) return false
+        if (hasOutOfMemorySignature(text)) return false
         val version = Regex("minecraft:\\s*([0-9][0-9a-z._-]*)").find(text)
             ?.groupValues?.getOrNull(1) ?: return false
         val required = com.kryon.launcher.core.model.MinecraftVersion
@@ -207,8 +230,8 @@ object CrashCauseClassifier {
                 "Settings → Advanced (MobileGlues ↔ NG-GL4ES) and retry."
 
         Cause.SHADER_COMPATIBILITY ->
-            "Minecraft's core GUI shader was rejected before the first frame — a graphics/shader " +
-                "compatibility failure, not a heap error or SDL initialization error. " +
+            "Minecraft could not load its core GUI shader/pipeline before the first frame — a " +
+                "graphics/renderer compatibility failure, not a heap error or SDL initialization error. " +
                 "For MobileGlues on MC 26.3+, Kryon writes the required shader/program compatibility " +
                 "setting; if the failure persists, send the full log for the native conversion details."
 
