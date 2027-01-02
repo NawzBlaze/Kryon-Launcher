@@ -1,9 +1,11 @@
 package org.libsdl.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -17,15 +19,21 @@ import android.os.ParcelFileDescriptor;
 import android.view.InputDevice;
 import android.view.Surface;
 import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Keep;
 
 import com.kryon.launcher.core.runtime.sdl.SdlHostBridge;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * The small, host-owned part of SDL's Android JNI contract.
@@ -282,6 +290,102 @@ public final class SDLActivity {
         // File dialogs are intentionally left to the launcher UI. Returning false tells SDL
         // that this optional feature is unavailable instead of creating an unowned Activity.
         return false;
+    }
+
+    /**
+     * Host-activity counterpart of SDL's message-box callback. SDL looks this method up on
+     * the runtime class returned by {@link #getContext()}, which is GameActivity in Kryon.
+     * GameActivity forwards its seven-argument instance method here.
+     */
+    public static int messageboxShowMessageBox(
+            final Activity host,
+            final int flags,
+            final String title,
+            final String message,
+            final int[] buttonFlags,
+            final int[] buttonIds,
+            final String[] buttonTexts,
+            final int[] colors
+    ) {
+        if (host == null || host.isFinishing() || host.isDestroyed()) return -1;
+        if (buttonFlags == null || buttonIds == null || buttonTexts == null
+                || buttonFlags.length != buttonIds.length
+                || buttonIds.length != buttonTexts.length
+                || buttonIds.length == 0) {
+            return -1;
+        }
+
+        final int[] selection = {-1};
+        final CountDownLatch latch = new CountDownLatch(1);
+        try {
+            host.runOnUiThread(() -> {
+                try {
+                    AlertDialog.Builder builder = new AlertDialog.Builder(host).setCancelable(false);
+                    if (title != null) builder.setTitle(title);
+
+                    final ArrayList<Button> extraButtons = new ArrayList<>();
+                    if (buttonIds.length > 3) {
+                        LinearLayout customView = new LinearLayout(host);
+                        customView.setOrientation(LinearLayout.VERTICAL);
+                        if (message != null) {
+                            ScrollView messageScroll = new ScrollView(host);
+                            TextView messageView = new TextView(host);
+                            messageView.setText(message);
+                            messageScroll.addView(messageView);
+                            customView.addView(messageScroll);
+                        }
+                        for (int i = 3; i < buttonIds.length; ++i) {
+                            Button button = new Button(host);
+                            button.setText(buttonTexts[i]);
+                            customView.addView(button);
+                            extraButtons.add(button);
+                        }
+                        builder.setView(customView);
+                    } else if (message != null) {
+                        builder.setMessage(message);
+                    }
+
+                    final int slotCount = Math.min(buttonIds.length, 3);
+                    for (int i = 0; i < slotCount; ++i) {
+                        final int id = buttonIds[i];
+                        DialogInterface.OnClickListener listener = (dialog, which) -> {
+                            selection[0] = id;
+                            dialog.dismiss();
+                        };
+                        if (i == slotCount - 1) {
+                            builder.setPositiveButton(buttonTexts[i], listener);
+                        } else if (i == 0 && slotCount == 3) {
+                            builder.setNeutralButton(buttonTexts[i], listener);
+                        } else {
+                            builder.setNegativeButton(buttonTexts[i], listener);
+                        }
+                    }
+
+                    final AlertDialog dialog = builder.create();
+                    dialog.setOnDismissListener(unused -> latch.countDown());
+                    for (int i = 3; i < buttonIds.length; ++i) {
+                        final int id = buttonIds[i];
+                        extraButtons.get(i - 3).setOnClickListener(view -> {
+                            selection[0] = id;
+                            dialog.dismiss();
+                        });
+                    }
+                    dialog.show();
+                } catch (Throwable error) {
+                    android.util.Log.w("SDLActivity", "Failed to show SDL message box", error);
+                    latch.countDown();
+                }
+            });
+        } catch (Throwable error) {
+            latch.countDown();
+        }
+
+        try {
+            latch.await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return selection[0];
     }
 
     public static String getPreferredLocales() {

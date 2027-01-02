@@ -1,9 +1,12 @@
 package com.kryon.launcher.core.runtime
 
+import android.app.Activity
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Modifier
 
 class SurfaceAndBridgeContractTest {
 
@@ -62,7 +65,7 @@ class SurfaceAndBridgeContractTest {
         assertNotNull(cbCls.getDeclaredMethod("nativeSendCursorPos", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType))
         assertNotNull(cbCls.getDeclaredMethod("nativeSendScreenSize", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
         assertEquals(
-            Void.TYPE,
+            java.lang.Boolean.TYPE,
             cbCls.getDeclaredMethod(
                 "nativeNotifyLauncher", Int::class.javaPrimitiveType, IntArray::class.java
             ).returnType
@@ -78,6 +81,24 @@ class SurfaceAndBridgeContractTest {
         assertNotNull(zlCls.getMethod("initializeGameExitHook"))
         assertNotNull(zlCls.getMethod("setupBridgeWindow", Any::class.java))
         assertNotNull(zlCls.getMethod("setLdLibraryPath", String::class.java))
+    }
+
+    @Test
+    fun `SDL message box helper keeps the host-aware JNI signature`() {
+        val sdlCls = Class.forName("org.libsdl.app.SDLActivity", false, this::class.java.classLoader)
+        val method = sdlCls.getDeclaredMethod(
+            "messageboxShowMessageBox",
+            Activity::class.java,
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            String::class.java,
+            IntArray::class.java,
+            IntArray::class.java,
+            Array<String>::class.java,
+            IntArray::class.java
+        )
+        assertEquals(Int::class.javaPrimitiveType, method.returnType)
+        assertTrue(Modifier.isStatic(method.modifiers))
     }
 
     @Test

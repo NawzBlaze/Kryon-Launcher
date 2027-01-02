@@ -16,6 +16,12 @@
 -keep class org.lwjgl.glfw.CallbackBridge { *; }
 -keepclassmembers class org.lwjgl.glfw.CallbackBridge { *; }
 
+# SDL looks up this instance method on the runtime class returned by SDL.getContext().
+# Keep the descriptor explicit as well as the @Keep annotation for release/R8 builds.
+-keepclassmembers class com.kryon.launcher.GameActivity {
+    public int messageboxShowMessageBox(int, java.lang.String, java.lang.String, int[], int[], java.lang.String[], int[]);
+}
+
 # SDL resolves these classes and their native method tables by name in JNI_OnLoad.
 -keep class org.libsdl.app.** { *; }
 -keepclassmembers class org.libsdl.app.** { *; }

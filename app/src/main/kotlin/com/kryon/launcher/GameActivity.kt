@@ -26,6 +26,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.annotation.Keep
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.drag
@@ -120,6 +121,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.lwjgl.glfw.CallbackBridge
+import org.libsdl.app.SDLActivity
 import java.io.File
 import java.nio.file.Files
 import kotlin.concurrent.thread
@@ -200,6 +202,24 @@ data class PendingLaunchConfig(
 )
 
 class GameActivity : ComponentActivity() {
+
+    /**
+     * SDL resolves this instance method on the runtime class returned by
+     * [SDLActivity.getContext]. Keep the exact seven-argument JNI signature: the native
+     * library does not use SDLActivity's static host-aware helper directly.
+     */
+    @Keep
+    fun messageboxShowMessageBox(
+        flags: Int,
+        title: String?,
+        message: String?,
+        buttonFlags: IntArray,
+        buttonIds: IntArray,
+        buttonTexts: Array<String?>,
+        colors: IntArray?
+    ): Int = SDLActivity.messageboxShowMessageBox(
+        this, flags, title, message, buttonFlags, buttonIds, buttonTexts, colors
+    )
 
     @Volatile
     private var jvmStarted = false

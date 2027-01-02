@@ -203,13 +203,15 @@ public final class CallbackBridge {
         }
     }
 
+    /**
+     * LWJGL 3.4.1 declares this method as native boolean (I[I)Z. The pinned
+     * libpojavexec.so exports the matching JNI symbol and forwards to the Android
+     * host's {@link #notifyLauncher(int, int...)} method. Keep this declaration
+     * native: a void Java forwarder has the wrong descriptor when the game VM
+     * resolves the same class/name, while the 3.3.3 GLFW binding never calls it.
+     */
     @Keep
-    public static void nativeNotifyLauncher(int type, int... action) {
-        // This is the ART-side forwarder used by the reference launcher. The
-        // embedded game VM declares its own native (I[I)Z method with the same
-        // class/name; those two class loaders must not be given one signature.
-        notifyLauncher(type, action);
-    }
+    public static native boolean nativeNotifyLauncher(int type, int... action);
 
     @Keep
     private static String accessAndroidClipboard(int type, String copy) {
