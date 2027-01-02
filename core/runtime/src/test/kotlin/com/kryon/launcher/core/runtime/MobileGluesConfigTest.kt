@@ -41,7 +41,10 @@ class MobileGluesConfigTest {
 
     @Test
     fun `modern MobileGlues uses shader program compatibility only`() {
-        for (version in listOf("26.3", "26.3-snapshot-3", "26.3-snapshot-10", "26.4.1")) {
+        for (version in listOf(
+            "26.3", "26.3-snapshot-3", "26.3-snapshot-10",
+            "26.3-pre-1", "26.3-rc-1", "26.3-rc-3", "26.4.1"
+        )) {
             assertEquals(
                 "26.3+ must use Level1 shader/program compatibility: $version",
                 MobileGluesConfig.SHADER_PROGRAM_COMPATIBILITY,

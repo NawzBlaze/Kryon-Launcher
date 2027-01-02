@@ -31,6 +31,7 @@ object MobileGluesConfig {
     const val SHADER_PROGRAM_COMPATIBILITY = 2
 
     private val YEAR_BASED_SNAPSHOT = Regex("snapshot-(\\d+)")
+    private val YEAR_BASED_PRE_RELEASE = Regex("(?:pre|rc)-?(\\d+)")
 
     fun requiresShaderProgramCompatibility(minecraftVersion: String?): Boolean {
         val parsed = MinecraftVersion.parseOrNull(minecraftVersion?.trim().orEmpty()) ?: return false
@@ -42,10 +43,15 @@ object MobileGluesConfig {
         }
         // The upstream requirement starts at 26.3-snapshot-3. Keep earlier
         // snapshots strict, and parse the number rather than comparing strings
-        // (snapshot-10 must sort after snapshot-3).
-        val snapshot = YEAR_BASED_SNAPSHOT.matchEntire(parsed.preRelease.orEmpty())
+        // (snapshot-10 must sort after snapshot-3). Pre-releases and release
+        // candidates come after that snapshot series and need the same mode;
+        // the final 26.3 release needs it as well.
+        val preRelease = parsed.preRelease.orEmpty()
+        if (preRelease.isEmpty()) return true
+        val snapshot = YEAR_BASED_SNAPSHOT.matchEntire(preRelease)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
-        return snapshot == null || snapshot >= 3
+        if (snapshot != null) return snapshot >= 3
+        return YEAR_BASED_PRE_RELEASE.matchEntire(preRelease) != null
     }
 
     fun json(gpuVendor: String, minecraftVersion: String? = null): String {
