@@ -15,16 +15,23 @@ enum class GpuVendor(val displayName: String) {
  * Performance tier selected for the device.
  *
  * [displayName] appears in instance cards, the tier picker and the top-bar subtitle;
- * [summary] is the helper text under it. Both are user-facing English, not identifiers, and
- * the display name matches the enum name so the label and the code agree.
+ * [summary] is the helper text under it. Both are user-facing English, while the enum name
+ * remains the stable persistence identifier.
  */
 @Serializable
 enum class PerformanceTier(val displayName: String, val summary: String) {
     POTATO("Potato", "Experimental maximum-throughput mode with significant quality loss; Low or Balanced is safer for most phones"),
     LOW("Low", "Reduced render scale; smooth on budget phones"),
     BALANCED("Balanced", "Standard graphics and memory; recommended for most phones"),
-    HIGH("High", "High memory and graphics settings; for flagship phones")
+    HIGH("High graphics", "High graphics and memory; best on flagship phones, not an FPS guarantee")
 }
+
+/**
+ * User-facing label for a profile's frame-rate cap. The legacy uncapped sentinel is 260;
+ * it must not be presented as a promise of high FPS, especially on budget phones.
+ */
+fun performanceFpsCapLabel(targetFpsCap: Int): String =
+    if (targetFpsCap >= 260) "No FPS cap" else "≤$targetFpsCap FPS"
 
 @Serializable
 enum class RendererBackend(val id: String, val displayName: String, val description: String) {
