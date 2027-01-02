@@ -57,9 +57,11 @@ whether the game reaches its first frame/world without a crash.
 
 ## Gates
 
-- [ ] Full Android CI unit tests pass.
-- [ ] Debug APK build passes.
-- [ ] Release APK build passes.
+- [x] Full Android CI unit tests pass (PR #176 Android CI, successful run
+  `53306591736`).
+- [x] Debug APK build passes (same CI run).
+- [x] Release APK build passes as an unsigned CI check (same CI run; this is not a
+  published or signed release artifact).
 - [ ] All 34 device rows above pass on the release candidate.
 - [ ] Any failure is fixed and the affected rows are rerun.
 - [ ] GitHub Release is created only after all preceding gates are clear.
@@ -69,7 +71,8 @@ whether the game reaches its first frame/world without a crash.
 - Focused actual-source harness: 33/33 tests passed for the configuration,
   classifier, version, and atomic-file sources.
 - Fallback picker contains 53 unique official release IDs; the filtered matrix above
-  contains 34. The 1.20.x/1.21.x entries remain in application support.
+  contains 34. The actual `MinecraftVersion` parser accepted all 53 entries. The
+  1.20.x/1.21.x entries remain in application support.
 - `git diff --check` passed.
 
 These host-side checks are not Android builds or device launch validation.
