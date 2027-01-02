@@ -544,7 +544,7 @@ fun InstancesScreen(
                                         performanceFpsCapLabel(t.targetFpsCap)
                                     } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
                                     } else {
