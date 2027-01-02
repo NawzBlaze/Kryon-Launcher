@@ -52,11 +52,14 @@ class CrashCauseClassifierTest {
         val report = """
             java.lang.IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default
                 at com.mojang.blaze3d.systems.RenderSystem.getCompiledPipeline(RenderSystem.java:139)
+                at net.minecraft.client.renderer.GameRenderer.loadCriticalShaders(GameRenderer.java:1)
                 at net.minecraft.client.Minecraft.loadCriticalShaders(Minecraft.java:905)
         """.trimIndent()
 
+        assertTrue(CrashCauseClassifier.isShaderVersionFailure(report))
         assertEquals(CrashCauseClassifier.Cause.SHADER_COMPATIBILITY, CrashCauseClassifier.causeOf(report))
         assertTrue(CrashCauseClassifier.summarise(report).contains("not a heap error"))
+        assertTrue(CrashCauseClassifier.summarise(report).contains("does not establish the underlying native cause"))
     }
 
     @Test
@@ -111,6 +114,10 @@ class CrashCauseClassifierTest {
         val oom = "JVM Flags: -XX:+ExitOnOutOfMemoryError\n" +
             "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.client.main.Main"
         assertEquals(CrashCauseClassifier.Cause.OUT_OF_MEMORY, CrashCauseClassifier.causeOf(oom))
+        assertEquals(
+            CrashCauseClassifier.Cause.OUT_OF_MEMORY,
+            CrashCauseClassifier.causeOf("java.lang.OutOfMemoryError\n\tat example.Game.run(Game.java:1)")
+        )
     }
 
     @Test

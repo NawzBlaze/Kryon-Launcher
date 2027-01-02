@@ -40,11 +40,11 @@ object CrashCauseClassifier {
     const val NO_JAVA_EXCEPTION_MARKER = "kryon:no-java-exception"
 
     /**
-     * Recognise the exact core-GUI shader failure without claiming to know the
-     * native conversion failure. The invalid directive and Minecraft's core GUI
-     * pipeline must occur together so an unrelated mod/shader message is not
-     * given this diagnosis; the MobileGlues log is still needed for the native
-     * root cause.
+     * Recognise the exact core-GUI shader/pipeline failure without claiming to
+     * know the native conversion failure. The invalid directive and Minecraft's
+     * core GUI pipeline must occur together for a compiler diagnostic. Some
+     * MobileGlues builds omit that diagnostic, but still print the exact
+     * `gui_default` pipeline failure; that signature is sufficient on its own.
      */
     fun isShaderVersionFailure(crashText: String): Boolean {
         val text = crashText.lowercase()
@@ -53,19 +53,13 @@ object CrashCauseClassifier {
         val shaderFailure = "failed to find or load pipeline" in text ||
             "couldn't compile vertex shader" in text ||
             "could not compile vertex shader" in text
-        return invalidVersion && coreGui && shaderFailure
-    }
-
-    /**
-     * Minecraft can fail to load its core GUI pipeline without printing the
-     * underlying shader compiler line. The exact pipeline ID is still strong
-     * evidence of a core rendering failure; do not require the optional
-     * `Invalid #version` detail that some MobileGlues builds omit.
-     */
-    private fun isCoreGuiPipelineFailure(crashText: String): Boolean {
-        val text = crashText.lowercase()
-        return "failed to find or load pipeline" in text &&
-            "minecraft:pipeline/gui_default" in text
+        val compilerDiagnostic = invalidVersion && coreGui && shaderFailure
+        val exactPipelineFailure = crashText.lineSequence().any { line ->
+            val lowerLine = line.lowercase()
+            "failed to find or load pipeline" in lowerLine &&
+                "minecraft:pipeline/gui_default" in lowerLine
+        }
+        return compilerDiagnostic || exactPipelineFailure
     }
 
     // Match an actual exception class, not the JVM flag
@@ -83,7 +77,6 @@ object CrashCauseClassifier {
     fun causeOf(crashText: String): Cause {
         val text = crashText.lowercase()
         val shaderVersionFailure = isShaderVersionFailure(crashText)
-        val coreGuiPipelineFailure = isCoreGuiPipelineFailure(crashText)
         val sdlNativeCrash = "libsdl3" in text &&
             ("sigsegv" in text || "problematic frame" in text)
         val nativeFault = "sigsegv" in text ||
@@ -111,7 +104,7 @@ object CrashCauseClassifier {
             // markers. A recovered report can also contain an old SDL_main.h
             // diagnostic or a silent-death marker; neither negates the core GUI
             // failure that is actually present in this launch's log.
-            shaderVersionFailure || coreGuiPipelineFailure -> Cause.SHADER_COMPATIBILITY
+            shaderVersionFailure -> Cause.SHADER_COMPATIBILITY
 
             NO_JAVA_EXCEPTION_MARKER in text -> Cause.SILENT_DEATH
 
@@ -231,9 +224,9 @@ object CrashCauseClassifier {
 
         Cause.SHADER_COMPATIBILITY ->
             "Minecraft could not load its core GUI shader/pipeline before the first frame — a " +
-                "graphics/renderer compatibility failure, not a heap error or SDL initialization error. " +
-                "For MobileGlues on MC 26.3+, Kryon writes the required shader/program compatibility " +
-                "setting; if the failure persists, send the full log for the native conversion details."
+                "renderer/shader initialization failure, not a heap error or SDL initialization error. " +
+                "The report does not establish the underlying native cause. For MobileGlues on MC 26.3+, " +
+                "Kryon writes the shader/program compatibility setting; send the full log if this persists."
 
         Cause.WINDOW_BACKEND ->
             "The game's window backend (SDL3) refused to start, so Minecraft stopped before " +
