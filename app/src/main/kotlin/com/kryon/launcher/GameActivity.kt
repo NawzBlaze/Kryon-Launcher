@@ -1777,6 +1777,13 @@ class GameActivity : ComponentActivity() {
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     val samples = mutableListOf<Int>()
+                    val postWarmupSamples = mutableListOf<Int>()
+                    var validSeconds = 0
+                    val activeTier = config.environment["KRYON_TIER"]
+                        ?.trim()
+                        ?.uppercase()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: "DEFAULT"
                     sessionPanelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
                         .getOrNull() ?: 0
                     while (true) {
@@ -1794,7 +1801,48 @@ class GameActivity : ComponentActivity() {
                         // coarse, but honest; per-frame reporting would need
                         // a callback on the render thread itself.
                         reportFrameToScheduler(1000.0 / fps)
+                        validSeconds += 1
                         samples += fps
+                        // Wait 2 minutes (120s) for chunk loading & shader compilation
+                        // to settle before recording stabilized Peak/Avg FPS per tier.
+                        if (validSeconds >= 120) {
+                            postWarmupSamples += fps
+                            if (postWarmupSamples.size > 180) {
+                                postWarmupSamples.removeAt(0)
+                            }
+                            if (postWarmupSamples.size >= 30 && postWarmupSamples.size % 30 == 0) {
+                                val panelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
+                                    .getOrNull() ?: sessionPanelHz.takeIf { it > 0 } ?: 60
+                                val sorted = postWarmupSamples.sorted()
+                                val peakFps = sorted.last()
+                                val avgFps = postWarmupSamples.average()
+                                val sustained = com.kryon.launcher.core.performance.FrameStability.sustainedFps(postWarmupSamples)
+                                val worst = sorted.first()
+                                val p1Low = com.kryon.launcher.core.runtime.BenchmarkStats.p1Low(postWarmupSamples)
+                                val p95Idx = kotlin.math.ceil(0.95 * sorted.size).toInt().coerceIn(1, sorted.size) - 1
+                                val p95Fps = sorted[p95Idx]
+                                val perfObj = org.json.JSONObject().apply {
+                                    put("tier", activeTier)
+                                    put("peakFps", peakFps)
+                                    put("averageFps", Math.round(avgFps * 10.0) / 10.0)
+                                    put("sustainedFps", sustained)
+                                    put("worstFps", worst)
+                                    put("p1LowFps", p1Low)
+                                    put("p95Fps", p95Fps)
+                                    put("durationSeconds", validSeconds)
+                                    put("panelHz", panelHz)
+                                    put("scalePercent", activeScalePercent)
+                                    put("renderer", config.rendererId)
+                                    put("minecraftVersion", config.minecraftVersion)
+                                    put("sampleCount", postWarmupSamples.size)
+                                    put("samples", org.json.JSONArray(postWarmupSamples.takeLast(60)))
+                                }
+                                runCatching {
+                                    File(config.workingDir, "telemetry_perf_${activeTier}.json")
+                                        .writeText(perfObj.toString())
+                                }
+                            }
+                        }
                         sessionFlushPending = true
                         sessionSamplesSnapshot = samples.toList()
                         sessionMeasurementMetadata = sessionMeasurementMetadata.copy(
