@@ -75,12 +75,13 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.ProfileNaming
-import com.kryon.launcher.core.model.performanceFpsCapLabel
 import com.kryon.launcher.core.model.SkinModel
+import com.kryon.launcher.core.performance.HighPerformancePolicy
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
 import com.kryon.launcher.core.runtime.LaunchSpec
 import com.kryon.launcher.ui.KryonUiState
+import com.kryon.launcher.ui.components.HighPerformanceWarningDialog
 import com.kryon.launcher.ui.components.KryonPrimaryButton
 import com.kryon.launcher.core.modplatform.ModHealthScanner
 import com.kryon.launcher.ui.components.ModHealthCard
@@ -122,6 +123,7 @@ fun InstancesScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MinecraftInstance?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+    var showHighPerformanceWarning by remember { mutableStateOf(false) }
     val active = state.activeInstance
 
     val mrpackPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -514,7 +516,15 @@ fun InstancesScreen(
                                     role = Role.RadioButton
                                     contentDescription = "${tier.displayName} profile; FPS depends on your device"
                                 }
-                                .clickable(enabled = !actionsLocked) { onApplyPreset(tier) }
+                                .clickable(enabled = !actionsLocked) {
+                                    if (tier == PerformanceTier.HIGH &&
+                                        HighPerformancePolicy.shouldShowHighWarning(state.deviceProfile)
+                                    ) {
+                                        showHighPerformanceWarning = true
+                                    } else {
+                                        onApplyPreset(tier)
+                                    }
+                                }
                         ) {
                             Column(
                                 modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
@@ -535,18 +545,6 @@ fun InstancesScreen(
                                     maxLines = 1,
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                Text(
-                                    text = tierChipPlans[tier]?.let { t ->
-                                        performanceFpsCapLabel(t.targetFpsCap)
-                                    } ?: "—",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 2,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
@@ -1013,6 +1011,21 @@ fun InstancesScreen(
                     TextButton(onClick = onDismissLaunchPreview) { Text("Cancel") }
                 }
             }
+        )
+    }
+
+    if (showHighPerformanceWarning) {
+        HighPerformanceWarningDialog(
+            device = state.deviceProfile,
+            onSwitchToBalanced = {
+                showHighPerformanceWarning = false
+                onApplyPreset(PerformanceTier.BALANCED)
+            },
+            onContinueWithHigh = {
+                showHighPerformanceWarning = false
+                onApplyPreset(PerformanceTier.HIGH)
+            },
+            onDismiss = { showHighPerformanceWarning = false }
         )
     }
 }

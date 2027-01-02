@@ -48,17 +48,13 @@ object PotatoOptimizer {
         preferShaders: Boolean = false,
         instanceVersion: String? = null
     ): OptimizationPlan {
+        val baseTier = baseTierFor(device)
         val tier = when {
-            // Android (Go edition) certification outranks the RAM number: Go hardware is
-            // potato-grade even when it reports 2-3 GB total.
-            device.isLowRamDevice || !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
-            // Entry-level silicon with plenty of RAM is still CPU/GPU-bound: field reports
-            // show6 GB Adreno610-class phones (Vivo V2031 etc.) stranded on Balanced at
-            // ~26 FPS while the same devices hit 60+ on lighter presets. RAM alone cannot
-            // see the GPU — the curated SoC token list can.
-            isEntryLevelSoc(device.gpuRendererName) -> PerformanceTier.LOW
-            device.totalRamMb <= 3600 || device.cpuCores <= 4 || (device.totalRamMb <= 4200 && device.availableRamMb <= 1100) -> PerformanceTier.LOW
-            device.totalRamMb >= 7500 && preferShaders -> PerformanceTier.HIGH
+            baseTier != PerformanceTier.BALANCED -> baseTier
+            // High is a hardware workload, not a RAM-only reward. Reuse the same
+            // base-tier and GPU/GLES policy as the Play-screen confirmation so
+            // automatic shader setup and a manual High selection agree.
+            preferShaders && HighPerformancePolicy.isHighEndCapable(device) -> PerformanceTier.HIGH
             else -> PerformanceTier.BALANCED
         }
         return buildPlanForTier(
@@ -67,6 +63,25 @@ object PotatoOptimizer {
             modLoader = modLoader,
             instanceVersion = instanceVersion
         )
+    }
+
+    /**
+     * The existing RAM/core/SoC verdict before an optional High/shader upgrade.
+     * Keeping this separate lets the Play-screen High warning use exactly the same
+     * base-device decision as automatic profile setup.
+     */
+    internal fun baseTierFor(device: DeviceProfile): PerformanceTier = when {
+        // Android (Go edition) certification outranks the RAM number: Go hardware is
+        // potato-grade even when it reports 2-3 GB total.
+        device.isLowRamDevice || !device.is64Bit || device.totalRamMb <= 2400 -> PerformanceTier.POTATO
+        // Entry-level silicon with plenty of RAM is still CPU/GPU-bound: field reports
+        // show 6 GB Adreno610-class phones (Vivo V2031 etc.) stranded on Balanced at
+        // ~26 FPS while the same devices hit 60+ on lighter presets. RAM alone cannot
+        // see the GPU — the curated SoC token list can.
+        isEntryLevelSoc(device.gpuRendererName) -> PerformanceTier.LOW
+        device.totalRamMb <= 3600 || device.cpuCores <= 4 ||
+            (device.totalRamMb <= 4200 && device.availableRamMb <= 1100) -> PerformanceTier.LOW
+        else -> PerformanceTier.BALANCED
     }
 
     /**
