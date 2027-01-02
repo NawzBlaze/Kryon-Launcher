@@ -19,6 +19,7 @@ object CrashCauseClassifier {
         MOD_CONFLICT,
         MOD_VERSION_MISMATCH,
         RENDERER,
+        SHADER_COMPATIBILITY,
         WINDOW_BACKEND,
         SDL_NATIVE_CRASH,
         OUT_OF_MEMORY,
@@ -38,8 +39,26 @@ object CrashCauseClassifier {
      */
     const val NO_JAVA_EXCEPTION_MARKER = "kryon:no-java-exception"
 
+    /**
+     * Recognise the exact core-GUI shader failure without claiming to know the
+     * native conversion failure. The invalid directive and Minecraft's core GUI
+     * pipeline must occur together so an unrelated mod/shader message is not
+     * given this diagnosis; the MobileGlues log is still needed for the native
+     * root cause.
+     */
+    fun isShaderVersionFailure(crashText: String): Boolean {
+        val text = crashText.lowercase()
+        val invalidVersion = "invalid #version" in text
+        val coreGui = "minecraft:core/gui" in text || "minecraft:pipeline/gui_default" in text
+        val shaderFailure = "failed to find or load pipeline" in text ||
+            "couldn't compile vertex shader" in text ||
+            "could not compile vertex shader" in text
+        return invalidVersion && coreGui && shaderFailure
+    }
+
     fun causeOf(crashText: String): Cause {
         val text = crashText.lowercase()
+        val shaderVersionFailure = isShaderVersionFailure(crashText)
         val sdlNativeCrash = "libsdl3" in text &&
             ("sigsegv" in text || "problematic frame" in text)
         val nativeFault = "sigsegv" in text ||
@@ -62,6 +81,13 @@ object CrashCauseClassifier {
             // marker, and SDL3 must win over the generic native-driver advice.
             sdlNativeCrash -> Cause.SDL_NATIVE_CRASH
             nativeFault -> Cause.NATIVE_CRASH
+
+            // Prefer the exact Java shader signature over generic recovery
+            // markers. A recovered report can also contain an old SDL_main.h
+            // diagnostic or a silent-death marker; neither negates the core GUI
+            // failure that is actually present in this launch's log.
+            shaderVersionFailure -> Cause.SHADER_COMPATIBILITY
+
             NO_JAVA_EXCEPTION_MARKER in text -> Cause.SILENT_DEATH
 
             // NEG_HARD_DEP describes two mods that break each other; it is not
@@ -179,6 +205,12 @@ object CrashCauseClassifier {
         Cause.RENDERER ->
             "The graphics layer could not initialise on this device. Switch the renderer in " +
                 "Settings → Advanced (MobileGlues ↔ NG-GL4ES) and retry."
+
+        Cause.SHADER_COMPATIBILITY ->
+            "Minecraft's core GUI shader was rejected before the first frame — a graphics/shader " +
+                "compatibility failure, not a heap error or SDL initialization error. " +
+                "For MobileGlues on MC 26.3+, Kryon writes the required shader/program compatibility " +
+                "setting; if the failure persists, send the full log for the native conversion details."
 
         Cause.WINDOW_BACKEND ->
             "The game's window backend (SDL3) refused to start, so Minecraft stopped before " +

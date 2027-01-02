@@ -19,8 +19,8 @@ class MobileGluesConfigTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private fun values(vendor: String) =
-        Json.parseToJsonElement(MobileGluesConfig.json(vendor)).jsonObject
+    private fun values(vendor: String, minecraftVersion: String? = null) =
+        Json.parseToJsonElement(MobileGluesConfig.json(vendor, minecraftVersion)).jsonObject
             .mapValues { it.value.jsonPrimitive }
 
     @Test
@@ -37,6 +37,49 @@ class MobileGluesConfigTest {
         assertEquals(0, config.getValue("fsr1Setting").int)
         assertEquals(0, config.getValue("enableANGLE").int)
         assertEquals(0, config.getValue("enableNoError").int)
+    }
+
+    @Test
+    fun `modern MobileGlues uses shader program compatibility only`() {
+        for (version in listOf("26.3", "26.3-snapshot-3", "26.3-snapshot-10", "26.4.1")) {
+            assertEquals(
+                "26.3+ must use Level1 shader/program compatibility: $version",
+                MobileGluesConfig.SHADER_PROGRAM_COMPATIBILITY,
+                values("ADRENO", version).getValue("enableNoError").int
+            )
+        }
+        // Level1 is deliberately not Level2: framebuffer errors stay visible.
+        assertEquals(2, values("ADRENO", "26.4.1").getValue("enableNoError").int)
+    }
+
+    @Test
+    fun `older unknown malformed and pre-compatibility versions keep strict error handling`() {
+        for (version in listOf(null, "", "not-a-version", "1.21.11", "26.2", "26.3-snapshot-2")) {
+            assertEquals(
+                "strict error handling for $version",
+                0,
+                values("ADRENO", version).getValue("enableNoError").int
+            )
+        }
+    }
+
+    @Test
+    fun `weekly snapshot ids are not mistaken for year based releases`() {
+        assertEquals(0, values("ADRENO", "26w04a").getValue("enableNoError").int)
+        assertEquals(0, values("ADRENO", "26w13a").getValue("enableNoError").int)
+    }
+
+    @Test
+    fun `write upgrades an existing modern config without dropping player settings`() {
+        val dir = tempFolder.newFolder()
+        val target = File(dir, MobileGluesConfig.FILE_NAME)
+        target.writeText("""{"playerSetting":42,"enableNoError":0}""")
+
+        MobileGluesConfig.write(dir, "ADRENO", "26.4.1")
+
+        val written = Json.parseToJsonElement(target.readText()).jsonObject
+        assertEquals(42, written.getValue("playerSetting").jsonPrimitive.int)
+        assertEquals(2, written.getValue("enableNoError").jsonPrimitive.int)
     }
 
     @Test

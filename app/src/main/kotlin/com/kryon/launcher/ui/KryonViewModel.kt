@@ -4064,7 +4064,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 renderDistance = instance.settings.renderDistance
             )
         }
-        runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName) }
+        runCatching { MobileGluesConfig.write(mobileGluesDir, gpuVendorName, instance.minecraftVersion) }
 
         val baseSpec = LaunchArgsBuilder.build(
             instance = launchInstance,
