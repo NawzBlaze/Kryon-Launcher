@@ -3135,10 +3135,12 @@ class GameActivity : ComponentActivity() {
     }
 
     private fun installSdlMainReadyCallback(config: PendingLaunchConfig) {
-        val callback: SdlHostBridge.MainReadyCallback = { library, status ->
-            sdlLibraryPath = library
-            sdlMainReadyStatus = status
-            saveLaunchCheckpoint(config, "SDL3 main-ready: $status")
+        val callback = object : SdlHostBridge.MainReadyCallback {
+            override fun onReady(libraryPath: String, status: String) {
+                sdlLibraryPath = libraryPath
+                sdlMainReadyStatus = status
+                saveLaunchCheckpoint(config, "SDL3 main-ready: $status")
+            }
         }
         synchronized(sdlHandshakeLock) {
             sdlMainReadyCallback = callback
