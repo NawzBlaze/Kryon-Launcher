@@ -16,6 +16,10 @@
 -keep class org.lwjgl.glfw.CallbackBridge { *; }
 -keepclassmembers class org.lwjgl.glfw.CallbackBridge { *; }
 
+# SDL resolves these classes and their native method tables by name in JNI_OnLoad.
+-keep class org.libsdl.app.** { *; }
+-keepclassmembers class org.libsdl.app.** { *; }
+
 -keep class com.movtery.zalithlauncher.bridge.** { *; }
 -keepclassmembers class com.movtery.zalithlauncher.bridge.** { *; }
 

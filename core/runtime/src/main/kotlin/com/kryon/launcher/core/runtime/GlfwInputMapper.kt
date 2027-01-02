@@ -41,7 +41,9 @@ object GlfwInputMapper {
         KeyEvent.KEYCODE_0 -> 48
         KeyEvent.KEYCODE_1 -> 49
         KeyEvent.KEYCODE_2 -> 50
+        KeyEvent.KEYCODE_AT -> 50
         KeyEvent.KEYCODE_3 -> 51
+        KeyEvent.KEYCODE_POUND -> 51
         KeyEvent.KEYCODE_4 -> 52
         KeyEvent.KEYCODE_5 -> 53
         KeyEvent.KEYCODE_6 -> 54
@@ -81,6 +83,7 @@ object GlfwInputMapper {
         KeyEvent.KEYCODE_RIGHT_BRACKET -> 93
         KeyEvent.KEYCODE_GRAVE -> 96
         KeyEvent.KEYCODE_ESCAPE -> 256
+        KeyEvent.KEYCODE_BACK -> 256
         KeyEvent.KEYCODE_ENTER -> 257
         KeyEvent.KEYCODE_TAB -> 258
         KeyEvent.KEYCODE_DEL -> 259          // Backspace
@@ -93,6 +96,7 @@ object GlfwInputMapper {
         KeyEvent.KEYCODE_PAGE_UP -> 266
         KeyEvent.KEYCODE_PAGE_DOWN -> 267
         KeyEvent.KEYCODE_MOVE_HOME -> 268
+        KeyEvent.KEYCODE_HOME -> 268
         KeyEvent.KEYCODE_MOVE_END -> 269
         KeyEvent.KEYCODE_CAPS_LOCK -> 280
         KeyEvent.KEYCODE_SCROLL_LOCK -> 281
@@ -125,7 +129,9 @@ object GlfwInputMapper {
         KeyEvent.KEYCODE_NUMPAD_DIVIDE -> 331
         KeyEvent.KEYCODE_NUMPAD_MULTIPLY -> 332
         KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> 333
+        KeyEvent.KEYCODE_PLUS -> 334
         KeyEvent.KEYCODE_NUMPAD_ADD -> 334
+        KeyEvent.KEYCODE_NUMPAD_COMMA -> 44
         KeyEvent.KEYCODE_NUMPAD_ENTER -> 335
         KeyEvent.KEYCODE_NUMPAD_EQUALS -> 336
         KeyEvent.KEYCODE_SHIFT_LEFT -> 340
@@ -136,7 +142,148 @@ object GlfwInputMapper {
         KeyEvent.KEYCODE_CTRL_RIGHT -> 345
         KeyEvent.KEYCODE_ALT_RIGHT -> 346
         KeyEvent.KEYCODE_META_RIGHT -> 347
+        KeyEvent.KEYCODE_MENU -> 348
         else -> null
+    }
+
+    private val ANDROID_KEY_CODES = listOf(
+        KeyEvent.KEYCODE_SPACE,
+        KeyEvent.KEYCODE_APOSTROPHE,
+        KeyEvent.KEYCODE_COMMA,
+        KeyEvent.KEYCODE_MINUS,
+        KeyEvent.KEYCODE_PERIOD,
+        KeyEvent.KEYCODE_SLASH,
+        KeyEvent.KEYCODE_0,
+        KeyEvent.KEYCODE_1,
+        KeyEvent.KEYCODE_2,
+        KeyEvent.KEYCODE_AT,
+        KeyEvent.KEYCODE_3,
+        KeyEvent.KEYCODE_POUND,
+        KeyEvent.KEYCODE_4,
+        KeyEvent.KEYCODE_5,
+        KeyEvent.KEYCODE_6,
+        KeyEvent.KEYCODE_7,
+        KeyEvent.KEYCODE_8,
+        KeyEvent.KEYCODE_9,
+        KeyEvent.KEYCODE_SEMICOLON,
+        KeyEvent.KEYCODE_EQUALS,
+        KeyEvent.KEYCODE_A,
+        KeyEvent.KEYCODE_B,
+        KeyEvent.KEYCODE_C,
+        KeyEvent.KEYCODE_D,
+        KeyEvent.KEYCODE_E,
+        KeyEvent.KEYCODE_F,
+        KeyEvent.KEYCODE_G,
+        KeyEvent.KEYCODE_H,
+        KeyEvent.KEYCODE_I,
+        KeyEvent.KEYCODE_J,
+        KeyEvent.KEYCODE_K,
+        KeyEvent.KEYCODE_L,
+        KeyEvent.KEYCODE_M,
+        KeyEvent.KEYCODE_N,
+        KeyEvent.KEYCODE_O,
+        KeyEvent.KEYCODE_P,
+        KeyEvent.KEYCODE_Q,
+        KeyEvent.KEYCODE_R,
+        KeyEvent.KEYCODE_S,
+        KeyEvent.KEYCODE_T,
+        KeyEvent.KEYCODE_U,
+        KeyEvent.KEYCODE_V,
+        KeyEvent.KEYCODE_W,
+        KeyEvent.KEYCODE_X,
+        KeyEvent.KEYCODE_Y,
+        KeyEvent.KEYCODE_Z,
+        KeyEvent.KEYCODE_LEFT_BRACKET,
+        KeyEvent.KEYCODE_BACKSLASH,
+        KeyEvent.KEYCODE_RIGHT_BRACKET,
+        KeyEvent.KEYCODE_GRAVE,
+        KeyEvent.KEYCODE_ESCAPE,
+        KeyEvent.KEYCODE_BACK,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_TAB,
+        KeyEvent.KEYCODE_DEL,
+        KeyEvent.KEYCODE_INSERT,
+        KeyEvent.KEYCODE_FORWARD_DEL,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_PAGE_UP,
+        KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_MOVE_HOME,
+        KeyEvent.KEYCODE_HOME,
+        KeyEvent.KEYCODE_MOVE_END,
+        KeyEvent.KEYCODE_CAPS_LOCK,
+        KeyEvent.KEYCODE_SCROLL_LOCK,
+        KeyEvent.KEYCODE_NUM_LOCK,
+        KeyEvent.KEYCODE_SYSRQ,
+        KeyEvent.KEYCODE_BREAK,
+        KeyEvent.KEYCODE_F1,
+        KeyEvent.KEYCODE_F2,
+        KeyEvent.KEYCODE_F3,
+        KeyEvent.KEYCODE_F4,
+        KeyEvent.KEYCODE_F5,
+        KeyEvent.KEYCODE_F6,
+        KeyEvent.KEYCODE_F7,
+        KeyEvent.KEYCODE_F8,
+        KeyEvent.KEYCODE_F9,
+        KeyEvent.KEYCODE_F10,
+        KeyEvent.KEYCODE_F11,
+        KeyEvent.KEYCODE_F12,
+        KeyEvent.KEYCODE_NUMPAD_0,
+        KeyEvent.KEYCODE_NUMPAD_1,
+        KeyEvent.KEYCODE_NUMPAD_2,
+        KeyEvent.KEYCODE_NUMPAD_3,
+        KeyEvent.KEYCODE_NUMPAD_4,
+        KeyEvent.KEYCODE_NUMPAD_5,
+        KeyEvent.KEYCODE_NUMPAD_6,
+        KeyEvent.KEYCODE_NUMPAD_7,
+        KeyEvent.KEYCODE_NUMPAD_8,
+        KeyEvent.KEYCODE_NUMPAD_9,
+        KeyEvent.KEYCODE_NUMPAD_DOT,
+        KeyEvent.KEYCODE_NUMPAD_DIVIDE,
+        KeyEvent.KEYCODE_NUMPAD_MULTIPLY,
+        KeyEvent.KEYCODE_NUMPAD_SUBTRACT,
+        KeyEvent.KEYCODE_PLUS,
+        KeyEvent.KEYCODE_NUMPAD_ADD,
+        KeyEvent.KEYCODE_NUMPAD_COMMA,
+        KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_EQUALS,
+        KeyEvent.KEYCODE_SHIFT_LEFT,
+        KeyEvent.KEYCODE_CTRL_LEFT,
+        KeyEvent.KEYCODE_ALT_LEFT,
+        KeyEvent.KEYCODE_META_LEFT,
+        KeyEvent.KEYCODE_SHIFT_RIGHT,
+        KeyEvent.KEYCODE_CTRL_RIGHT,
+        KeyEvent.KEYCODE_ALT_RIGHT,
+        KeyEvent.KEYCODE_META_RIGHT,
+        KeyEvent.KEYCODE_MENU,
+    )
+
+    /**
+     * Convert a GLFW keycode to the Android keycode expected by SDL's Android backend.
+     * Preferred aliases match the reference SDL input bridge; all other keys reuse the
+     * forward mapping above instead of maintaining a second numeric table.
+     */
+    @JvmStatic
+    fun mapGlfwKeyToAndroid(glfwKeyCode: Int): Int {
+        val preferred = when (glfwKeyCode) {
+            256 -> KeyEvent.KEYCODE_ESCAPE
+            268 -> KeyEvent.KEYCODE_MOVE_HOME
+            269 -> KeyEvent.KEYCODE_MOVE_END
+            261 -> KeyEvent.KEYCODE_FORWARD_DEL
+            330 -> KeyEvent.KEYCODE_NUMPAD_DOT
+            334 -> KeyEvent.KEYCODE_NUMPAD_ADD
+            335 -> KeyEvent.KEYCODE_NUMPAD_ENTER
+            336 -> KeyEvent.KEYCODE_NUMPAD_EQUALS
+            343 -> KeyEvent.KEYCODE_META_LEFT
+            347 -> KeyEvent.KEYCODE_META_RIGHT
+            348 -> KeyEvent.KEYCODE_MENU
+            else -> null
+        }
+        if (preferred != null) return preferred
+        return ANDROID_KEY_CODES.firstOrNull { mapAndroidKeyToGlfw(it) == glfwKeyCode }
+            ?: KeyEvent.KEYCODE_UNKNOWN
     }
 
     fun mapGamepadButtonIndex(keyCode: Int): Int? = when (keyCode) {

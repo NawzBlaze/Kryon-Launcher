@@ -2,10 +2,12 @@ package org.lwjgl.glfw;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.view.MotionEvent;
 import androidx.annotation.Keep;
 import com.movtery.zalithlauncher.bridge.LoggerBridge;
 import com.movtery.zalithlauncher.bridge.NativeLibraryLoader;
 import com.movtery.zalithlauncher.bridge.ZLNativeInvoker;
+import com.kryon.launcher.core.runtime.sdl.SdlHostBridge;
 import dalvik.annotation.optimization.CriticalNative;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -27,8 +29,8 @@ public final class CallbackBridge {
     public static final int CLIPBOARD_OPEN = 2002;
 
     // ABI-compatible names used by LWJGL 3.4.1's SDLInit binding. Kryon
-    // preloads SDL3/SDL2 but deliberately leaves Android surface ownership
-    // with the existing Pojav/Zalith GLFW bridge.
+    // coordinates ART-side SDL setup through SdlHostBridge; Android surface
+    // ownership stays with GameActivity and the existing engine window bridge.
     public static final int NOTIF_TYPE_SDL = 0;
     public static final int ACTION_INIT_LAUNCHER_INTEGRATION = 0;
     public static final int SDL = NOTIF_TYPE_SDL;
@@ -47,6 +49,7 @@ public final class CallbackBridge {
     public static final ByteBuffer sGamepadButtonBuffer;
     public static final FloatBuffer sGamepadAxisBuffer;
     public static volatile boolean sGamepadDirectInput = false;
+    private static int sMouseButtonState;
 
     public interface GrabStateListener {
         void onGrabChanged(boolean grabbing);
@@ -82,6 +85,7 @@ public final class CallbackBridge {
             nativeSendCursorPos(mouseX, mouseY);
         } catch (UnsatisfiedLinkError ignored) {
         }
+        SdlHostBridge.sendCursorPos(mouseX, mouseY, false);
     }
 
     public static void sendCursorDelta(float dx, float dy) {
@@ -93,6 +97,7 @@ public final class CallbackBridge {
             nativeSendCursorPos(mouseX, mouseY);
         } catch (UnsatisfiedLinkError ignored) {
         }
+        SdlHostBridge.sendCursorPos(dx, dy, true);
     }
 
     public static void sendKeyPress(int keyCode, boolean isDown) {
@@ -117,16 +122,20 @@ public final class CallbackBridge {
             }
         } catch (UnsatisfiedLinkError ignored) {
         }
+        // Keep the existing GLFW path and mirror the key/text events into SDL only
+        // when the ART-side SDL hand-off is ready.
+        SdlHostBridge.sendKeyInput(keyCode, keyChar, scancode, mods, isDown);
     }
 
     public static void sendChar(char ch) {
         if (ch == '\u0000' || Character.isISOControl(ch)) return;
+        int mods = getCurrentMods();
         try {
-            int mods = getCurrentMods();
             nativeSendCharMods(ch, mods);
             nativeSendChar(ch);
         } catch (UnsatisfiedLinkError ignored) {
         }
+        SdlHostBridge.sendTextInput(ch, mods);
     }
 
     public static void sendMouseButton(int button, boolean isDown) {
@@ -134,6 +143,25 @@ public final class CallbackBridge {
             nativeSendMouseButton(button, isDown ? 1 : 0, getCurrentMods());
         } catch (UnsatisfiedLinkError ignored) {
         }
+
+        int androidButton;
+        switch (button) {
+            case 0: androidButton = MotionEvent.BUTTON_PRIMARY; break;
+            case 1: androidButton = MotionEvent.BUTTON_SECONDARY; break;
+            case 2: androidButton = MotionEvent.BUTTON_TERTIARY; break;
+            case 3: androidButton = MotionEvent.BUTTON_FORWARD; break;
+            case 4: androidButton = MotionEvent.BUTTON_BACK; break;
+            default: androidButton = 0; break;
+        }
+        if (androidButton == 0) return;
+        if (isDown) sMouseButtonState |= androidButton;
+        else sMouseButtonState &= ~androidButton;
+        SdlHostBridge.sendMouseButton(
+                sMouseButtonState,
+                isDown ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP,
+                mouseX,
+                mouseY
+        );
     }
 
     public static void sendScroll(double xOffset, double yOffset) {
@@ -141,6 +169,7 @@ public final class CallbackBridge {
             nativeSendScroll(xOffset, yOffset);
         } catch (UnsatisfiedLinkError ignored) {
         }
+        SdlHostBridge.sendScroll((float) xOffset, (float) yOffset);
     }
 
     public static void resetInputState() {
@@ -155,15 +184,30 @@ public final class CallbackBridge {
             nativeResetInputState();
         } catch (UnsatisfiedLinkError ignored) {
         }
+        if (sMouseButtonState != 0) {
+            SdlHostBridge.sendMouseButton(0, MotionEvent.ACTION_UP, mouseX, mouseY);
+            sMouseButtonState = 0;
+        }
     }
 
     @Keep
     public static boolean notifyLauncher(int type, int... action) {
-        return false;
+        // LWJGL's native NotifyLauncher callback expects a boolean success result.
+        // GameActivity arms SdlHostBridge only for an explicit SDL3 launch; other
+        // versions and unrelated notifications retain the previous false result.
+        try {
+            return SdlHostBridge.notifyLauncher(type, action);
+        } catch (Throwable error) {
+            android.util.Log.w("CallbackBridge", "SDL launcher notification failed", error);
+            return false;
+        }
     }
 
     @Keep
     public static void nativeNotifyLauncher(int type, int... action) {
+        // This is the ART-side forwarder used by the reference launcher. The
+        // embedded game VM declares its own native (I[I)Z method with the same
+        // class/name; those two class loaders must not be given one signature.
         notifyLauncher(type, action);
     }
 

@@ -601,16 +601,16 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                 title = { Text("Share Performance Data?", fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "Share device and gameplay performance data (FPS, frame stability, render settings, " +
+                        "Share anonymous performance data (2-minute stabilized Peak FPS, render settings, " +
                             "device model and a random per-install ID) to help tune Kryon Launcher. " +
                             "No account, chat, world name, or crash log is included.\n\n" +
-                            "If you allow this, your latest FPS snapshot will update automatically once a day " +
-                            "after you play. We won't ask again."
+                            "If you allow this, your device shares one snapshot per instance and performance profile (Low, Balanced, High) " +
+                            "and only re-updates when you update Kryon — no daily spam, and we won't ask again."
                     )
                 },
                 confirmButton = {
                     Button(onClick = { viewModel.respondToPerformanceConsent(true) }) {
-                        Text("Allow Daily Updates")
+                        Text("Share Performance Data")
                     }
                 },
                 dismissButton = {

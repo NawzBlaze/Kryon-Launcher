@@ -1,10 +1,10 @@
 /*
  * libkryon_bridge — the only native code Kryon itself ships.
  *
- * WHAT THIS FILE IS: two functions, both called once from `GameActivity` right before the
- * JVM launch. `pinCurrentThreadToBigCluster` sets the CPU affinity of the thread that is
- * about to become Minecraft's main render/tick thread, and `sdlSetMainReady` calls
- * `SDL_SetMainReady` in the SDL3 library the game will later load.
+ * WHAT THIS FILE IS: `pinCurrentThreadToBigCluster` sets the CPU affinity of the thread that
+ * is about to become Minecraft's main render/tick thread. `nativeSdlSetMainReady` is called
+ * only by the ART SDL hand-off after SDL has been loaded there; it does not preload SDL during
+ * the ordinary JVM launch. SDL's Java/native setup remains owned by that ART callback.
  *
  * WHY `SDL_SetMainReady` IS HERE (field, 2026-12-29): Minecraft 26.x draws through LWJGL
  * 3.4.1's SDL3 binding. SDL refuses to initialise from a program that did not enter through

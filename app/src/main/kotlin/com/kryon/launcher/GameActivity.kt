@@ -89,6 +89,7 @@ import com.kryon.launcher.core.runtime.JavaLaunchDiagnostics
 import com.kryon.launcher.core.runtime.LaunchArgsBuilder
 import com.kryon.launcher.core.runtime.MobileGluesConfig
 import com.kryon.launcher.core.runtime.NativeBridge
+import com.kryon.launcher.core.runtime.sdl.SdlHostBridge
 import com.kryon.launcher.core.runtime.UiLogCoalescer
 import com.kryon.launcher.core.runtime.DynamicScaleController
 import com.kryon.launcher.core.runtime.LaunchPhase
@@ -215,6 +216,8 @@ class GameActivity : ComponentActivity() {
     private val processJliBlockers = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var relaunchOnExit = false
     private var hostBridgeLoaded = false
+    /** True only for an explicit LWJGL SDL launch; GLFW launches never enter the SDL shim. */
+    private var sdlHostConfigured = false
     /** Native engine directory actually used this session; falls back when the config value is blank. */
     private var resolvedEngineDir: String = ""
     /** SDL facts are token-free and survive a native process death through the checkpoint. */
@@ -222,6 +225,9 @@ class GameActivity : ComponentActivity() {
     private var sdlLibraryPath: String? = null
     @Volatile
     private var sdlMainReadyStatus: String = "not attempted"
+    @Volatile
+    private var sdlMainReadyCallback: SdlHostBridge.MainReadyCallback? = null
+    private val sdlHandshakeLock = Any()
     /** Console drawer keeps the newest lines only; see `appendLog`. */
     private val CONSOLE_LOG_MAX_LINES = 200
     /** Quiet period after the last slider step before the layout file is written. */
@@ -1005,7 +1011,10 @@ class GameActivity : ComponentActivity() {
             SideEffect {
                 // GameKeyboardBar reports the actual text-field mode below. This only
                 // clears the flag when the whole keyboard panel is dismissed.
-                if (!showChatIme) isTextInputOpen = false
+                if (!showChatIme) {
+                    isTextInputOpen = false
+                    SdlHostBridge.setTextInputActive(false)
+                }
             }
             var showExitConfirm by remember { mutableStateOf(false) }
             var chatDraft by remember { mutableStateOf("") }
@@ -1777,6 +1786,14 @@ class GameActivity : ComponentActivity() {
                 LaunchedEffect(firstFrameRendered, hostBridgeLoaded) {
                     if (!firstFrameRendered || !hostBridgeLoaded) return@LaunchedEffect
                     val samples = mutableListOf<Int>()
+                    val postWarmupSamples = mutableListOf<Int>()
+                    var postWarmupSampleCount = 0
+                    val measurementStartedAt = android.os.SystemClock.elapsedRealtime()
+                    val activeTier = config.environment["KRYON_TIER"]
+                        ?.trim()
+                        ?.uppercase()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: "DEFAULT"
                     sessionPanelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
                         .getOrNull() ?: 0
                     while (true) {
@@ -1794,7 +1811,52 @@ class GameActivity : ComponentActivity() {
                         // coarse, but honest; per-frame reporting would need
                         // a callback on the render thread itself.
                         reportFrameToScheduler(1000.0 / fps)
+                        val elapsedSeconds = ((android.os.SystemClock.elapsedRealtime() - measurementStartedAt) / 1000L)
+                            .toInt()
+                            .coerceAtLeast(0)
                         samples += fps
+                        // Wait two elapsed minutes for chunk loading & shader compilation
+                        // to settle, then record one snapshot per 30 valid samples. The
+                        // rolling buffer is capped independently of this snapshot cadence.
+                        if (elapsedSeconds >= 120) {
+                            postWarmupSampleCount += 1
+                            postWarmupSamples += fps
+                            if (postWarmupSamples.size > 180) {
+                                postWarmupSamples.removeAt(0)
+                            }
+                            if (postWarmupSampleCount >= 30 && postWarmupSampleCount % 30 == 0) {
+                                val panelHz = runCatching { fastestDisplayMode()?.refreshRate?.toInt() }
+                                    .getOrNull() ?: sessionPanelHz.takeIf { it > 0 } ?: 60
+                                val sorted = postWarmupSamples.sorted()
+                                val peakFps = sorted.last()
+                                val avgFps = postWarmupSamples.average()
+                                val sustained = com.kryon.launcher.core.performance.FrameStability.sustainedFps(postWarmupSamples)
+                                val worst = sorted.first()
+                                val p1Low = com.kryon.launcher.core.runtime.BenchmarkStats.p1Low(postWarmupSamples)
+                                val p95Idx = kotlin.math.ceil(0.95 * sorted.size).toInt().coerceIn(1, sorted.size) - 1
+                                val p95Fps = sorted[p95Idx]
+                                val perfObj = org.json.JSONObject().apply {
+                                    put("tier", activeTier)
+                                    put("peakFps", peakFps)
+                                    put("averageFps", Math.round(avgFps * 10.0) / 10.0)
+                                    put("sustainedFps", sustained)
+                                    put("worstFps", worst)
+                                    put("p1LowFps", p1Low)
+                                    put("p95Fps", p95Fps)
+                                    put("durationSeconds", elapsedSeconds)
+                                    put("panelHz", panelHz)
+                                    put("scalePercent", activeScalePercent)
+                                    put("renderer", config.rendererId)
+                                    put("minecraftVersion", config.minecraftVersion)
+                                    put("sampleCount", postWarmupSamples.size)
+                                    put("samples", org.json.JSONArray(postWarmupSamples.takeLast(60)))
+                                }
+                                runCatching {
+                                    File(config.workingDir, "telemetry_perf_${activeTier}.json")
+                                        .writeText(perfObj.toString())
+                                }
+                            }
+                        }
                         sessionFlushPending = true
                         sessionSamplesSnapshot = samples.toList()
                         sessionMeasurementMetadata = sessionMeasurementMetadata.copy(
@@ -2127,6 +2189,25 @@ class GameActivity : ComponentActivity() {
                                     }
                                     voteHighestFrameRate(holder.surface, config.targetFpsCap)
 
+                                    // Match the reference launch order: register SDL's
+                                    // Activity/Surface before the engine bridge window is
+                                    // attached. GLFW launches configure the bridge as disabled
+                                    // and never load SDL.
+                                    if (hostBridgeLoaded) {
+                                        runCatching {
+                                            configureSdlHost(
+                                                config = config,
+                                                surface = holder.surface,
+                                                surfaceWidth = scaled.gameWidth,
+                                                surfaceHeight = scaled.gameHeight,
+                                                physicalWidth = physW,
+                                                physicalHeight = physH
+                                            )
+                                        }.onFailure { err ->
+                                            android.util.Log.w("KryonGame", "SDL host setup failed", err)
+                                        }
+                                    }
+
                                     var surfaceAttached = false
                                     if (hostBridgeLoaded) {
                                         runCatching {
@@ -2145,6 +2226,7 @@ class GameActivity : ComponentActivity() {
                                                     "This is a launcher surface-setup error, not a renderer or GPU error."
                                             )
                                             android.util.Log.e("KryonGame", "setupBridgeWindow failed", err)
+                                            if (sdlHostConfigured) clearSdlHost()
                                         }
                                         bootMark("game surface ${if (surfaceAttached) "attached" else "attach FAILED"} ${scaled.gameWidth}x${scaled.gameHeight}")
                                     }
@@ -2193,12 +2275,26 @@ class GameActivity : ComponentActivity() {
                                         runCatching {
                                             CallbackBridge.nativeSendScreenSize(surfaceWidth, surfaceHeight)
                                         }
+                                        if (sdlHostConfigured) {
+                                            runCatching {
+                                                SdlHostBridge.updateSurfaceSize(
+                                                    holder.surface,
+                                                    surfaceWidth,
+                                                    surfaceHeight,
+                                                    width.coerceAtLeast(surfaceWidth),
+                                                    height.coerceAtLeast(surfaceHeight)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
                                 override fun surfaceDestroyed(holder: SurfaceHolder) {
                                     surfaceAlive = false
                                     releaseAllKeys()
+                                    if (sdlHostConfigured) {
+                                        runCatching { SdlHostBridge.detachSurface() }
+                                    }
                                     if (hostBridgeLoaded) {
                                         runCatching { ZLBridge.releaseBridgeWindow() }
                                             .onFailure { err ->
@@ -2388,7 +2484,10 @@ class GameActivity : ComponentActivity() {
                                 layoutDirty.set(true)
                             },
                             onClose = { showChatIme = false },
-                            onTextInputOpenChanged = { isTextInputOpen = it }
+                            onTextInputOpenChanged = {
+                                isTextInputOpen = it
+                                SdlHostBridge.setTextInputActive(it)
+                            }
                         )
                     }
 
@@ -2750,6 +2849,7 @@ class GameActivity : ComponentActivity() {
         ZLNativeInvoker.sExitListener = null
         ZLNativeInvoker.sClipboardHandler = null
         ZLNativeInvoker.sLinkHandler = null
+        clearSdlHost()
         if (hostBridgeLoaded) {
             CallbackBridge.setGraphicOutputListener(null)
             // Drop the static log listener: it captures the composition, so leaving it
@@ -2775,17 +2875,19 @@ class GameActivity : ComponentActivity() {
         // buttons. Otherwise a gamepad press could move the world underneath chat/IME.
         if (isTextInputOpen) return super.dispatchKeyEvent(event)
 
-        // Handle gamepad buttons
-        val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
-            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        // Handle gamepad buttons. Some controllers also report SOURCE_KEYBOARD, so
+        // include the device sources just as SDL's Android backend does.
+        val isGamepad = isGamepadEvent(event)
         if (isGamepad) {
             val btnIdx = GlfwInputMapper.mapGamepadButtonIndex(event.keyCode)
             if (btnIdx != null) {
                 ensureGamepadDirectInputEnabled()
                 val pressed: Byte = if (event.action == KeyEvent.ACTION_DOWN) 1 else 0
                 CallbackBridge.sGamepadButtonBuffer.put(btnIdx, pressed)
-                return true
             }
+            val sdlHandled = sdlHostConfigured && SdlHostBridge.isEnabled() &&
+                SdlHostBridge.sendGamepadKey(event)
+            if (sdlHandled || btnIdx != null) return true
         }
 
         // The built-in soft key pad has no focused BasicTextField, so its hardware
@@ -2852,10 +2954,11 @@ class GameActivity : ComponentActivity() {
             }
         }
 
-        if ((event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
-            event.actionMasked == MotionEvent.ACTION_MOVE
-        ) {
+        if (isGamepadEvent(event) && event.actionMasked == MotionEvent.ACTION_MOVE) {
             ensureGamepadDirectInputEnabled()
+            if (sdlHostConfigured && SdlHostBridge.isEnabled()) {
+                SdlHostBridge.sendGamepadMotion(event)
+            }
             CallbackBridge.sGamepadAxisBuffer.put(
                 GlfwInputMapper.GLFW_GAMEPAD_AXIS_LEFT_X,
                 GlfwInputMapper.applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X))
@@ -2897,6 +3000,19 @@ class GameActivity : ComponentActivity() {
         }
 
         return super.onGenericMotionEvent(event)
+    }
+
+    private fun isGamepadEvent(event: android.view.InputEvent): Boolean {
+        val eventSources = event.source
+        if ((eventSources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (eventSources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        ) return true
+        val device = InputDevice.getDevice(event.deviceId) ?: return false
+        if (device.isVirtual) return false
+        val sources = device.sources
+        return (sources and InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
+            (sources and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD ||
+            (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
     }
 
     private fun ensureGamepadDirectInputEnabled() {
@@ -2978,6 +3094,69 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Arm the ART-side SDL contract only for an explicit LWJGL SDL library argument.
+     * LaunchArgsBuilder emits that argument for LWJGL 3.4.1; older GLFW versions therefore
+     * keep their existing launch and rendering path unchanged.
+     */
+    private fun configureSdlHost(
+        config: PendingLaunchConfig,
+        surface: android.view.Surface,
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+        physicalWidth: Int,
+        physicalHeight: Int
+    ) {
+        val explicitSdlPath = config.launchArgs
+            .firstOrNull { it.startsWith("-Dorg.lwjgl.sdl.libname=") }
+            ?.substringAfter("-Dorg.lwjgl.sdl.libname=")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val engineDir = resolvedEngineDir.ifBlank { config.nativeEngineDir }
+        val sdl2Path = explicitSdlPath
+            ?.let { File(it).parentFile?.let { parent -> File(parent, "libSDL2.so").absolutePath } }
+            ?: if (engineDir.isNotBlank()) File(engineDir, "libSDL2.so").absolutePath else ""
+        val enabled = explicitSdlPath != null
+
+        if (!enabled && sdlHostConfigured) clearSdlHost()
+        sdlHostConfigured = enabled
+        SdlHostBridge.configure(
+            enabled,
+            engineDir,
+            explicitSdlPath.orEmpty(),
+            sdl2Path
+        )
+        installSdlMainReadyCallback(config)
+        if (enabled) {
+            SdlHostBridge.attachSurface(
+                this, surface, surfaceWidth, surfaceHeight, physicalWidth, physicalHeight
+            )
+        }
+    }
+
+    private fun installSdlMainReadyCallback(config: PendingLaunchConfig) {
+        val callback: SdlHostBridge.MainReadyCallback = { library, status ->
+            sdlLibraryPath = library
+            sdlMainReadyStatus = status
+            saveLaunchCheckpoint(config, "SDL3 main-ready: $status")
+        }
+        synchronized(sdlHandshakeLock) {
+            sdlMainReadyCallback = callback
+            SdlHostBridge.setMainReadyCallback(callback)
+        }
+    }
+
+    private fun clearSdlHost() {
+        val shouldClear = synchronized(sdlHandshakeLock) {
+            val wasNeeded = sdlHostConfigured || sdlMainReadyCallback != null
+            sdlHostConfigured = false
+            sdlMainReadyCallback = null
+            SdlHostBridge.setMainReadyCallback(null)
+            wasNeeded
+        }
+        if (shouldClear) runCatching { SdlHostBridge.clearHost() }
+    }
+
     private fun bootJvmThroughZalithBridge(
         config: PendingLaunchConfig,
         width: Int,
@@ -2990,6 +3169,7 @@ class GameActivity : ComponentActivity() {
         sdlLibraryPath = null
         sdlMainReadyStatus = "not attempted"
         saveLaunchCheckpoint(config, launchStage)
+        installSdlMainReadyCallback(config)
         timelineMark(LaunchPhase.JVM_STARTING)
         bootMark("JVM boot begin: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
         android.util.Log.e("KryonGame", "bootJvm start: abi=$activeAbi java=${config.javaMajor} renderer=${config.rendererId}")
@@ -3109,37 +3289,37 @@ class GameActivity : ComponentActivity() {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             }
 
-            // Minecraft 26.x draws through LWJGL 3.4.1's SDL3 binding, and SDL refuses to
-            // initialise from a launcher-hosted JVM until the host declares itself ready:
-            // without this the game dies in RenderSystem.initBackendSystem with "Unable to
-            // initialize SDL: Application didn't initialize properly, did you include
-            // SDL_main.h…" — before its first frame, on every device, at any heap size.
+            // LWJGL 3.4.1 reaches the launcher through the ART notifyLauncher callback
+            // during SDL initialization. The game VM's boolean nativeNotifyLauncher is a
+            // separate classloader/JNI contract; do not conflate it with this ART forwarder.
+            // The ART callback owns SDL3/SDL2 loading and SDL.setupJNI ordering; do not
+            // dlopen SDL here and set SDL_SetMainReady before that callback runs.
+            // Only an explicit SDL argument selects this path: GLFW versions must not pay
+            // for or depend on an SDL library at all.
             val sdlLibraryPath = scaledLaunchArgs
                 .firstOrNull { it.startsWith("-Dorg.lwjgl.sdl.libname=") }
                 ?.substringAfter('=')
-                ?.takeIf { it.isNotBlank() }
-                ?: config.nativeEngineDir.takeIf { it.isNotBlank() }?.let { "$it/libSDL3.so" }
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
             this.sdlLibraryPath = sdlLibraryPath
-            sdlMainReadyStatus = if (sdlLibraryPath == null) {
-                "not attempted (no SDL3 path)"
-            } else {
-                "in progress"
+            sdlMainReadyStatus = when {
+                sdlLibraryPath == null -> "not attempted (no explicit SDL3 path)"
+                sdlHostConfigured -> "deferred to ART notification"
+                else -> "ART hand-off not armed"
             }
-            // Persist the attempt before entering native code: a SIGSEGV can kill
+            // Persist the hand-off state before entering native code: a SIGSEGV can kill
             // this process before either this call or writeCrashReport returns.
             saveLaunchCheckpoint(config, launchStage)
-            val sdlReady = sdlLibraryPath != null && NativeBridge.sdlSetMainReady(sdlLibraryPath)
-            sdlMainReadyStatus = when {
-                sdlLibraryPath == null -> "not attempted (no SDL3 path)"
-                sdlReady -> "returned true"
-                else -> "returned false"
-            }
-            // Persist the result before entering the JVM as well.
-            saveLaunchCheckpoint(config, launchStage)
-            if (sdlReady) {
-                log("Phase 5/5: SDL3 marked ready for $sdlLibraryPath")
-            } else {
-                log("Phase 5/5: SDL3 hand-off returned false for ${sdlLibraryPath ?: "(no path)"}")
+            when {
+                sdlLibraryPath == null ->
+                    log("Phase 5/5: no explicit SDL3 path; retaining the GLFW launch path")
+                sdlHostConfigured ->
+                    log("Phase 5/5: SDL3 ART hand-off armed for $sdlLibraryPath")
+                else -> {
+                    val message = "SDL3 ART hand-off was not armed for $sdlLibraryPath"
+                    android.util.Log.w("KryonGame", message)
+                    log("Phase 5/5: $message; no prelaunch SDL load attempted")
+                }
             }
 
             val code = VMLauncher.launchJVM(scaledLaunchArgs.toTypedArray())
@@ -3605,6 +3785,7 @@ class GameActivity : ComponentActivity() {
         ZLNativeInvoker.sExitListener = null
         ZLNativeInvoker.sClipboardHandler = null
         ZLNativeInvoker.sLinkHandler = null
+        clearSdlHost()
         if (hostBridgeLoaded) {
             CallbackBridge.setGraphicOutputListener(null)
         }

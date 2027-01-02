@@ -295,8 +295,7 @@ private const val REPORT_TOKEN = "kryon-reports-2026"
 
 private const val PERF_CONSENT_KEY = "perf_telemetry_consent"
 private const val PERF_PROMPTED_KEY = "perf_telemetry_prompted"
-private const val PERF_LAST_AUTO_UPLOAD_MS_KEY = "perf_telemetry_last_auto_upload_ms"
-private const val PERF_DAILY_INTERVAL_MS = 24L * 60L * 60L * 1000L
+private const val PERF_SENT_PREFIX = "perf_sent_"
 
 class KryonViewModel(application: Application) : AndroidViewModel(application) {
     private fun socTuningFor(device: DeviceProfile): SocTuning? =
@@ -6287,29 +6286,19 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Checks after a game session or on launcher start whether we have stabilized
-     * performance metrics. Asks the user once (after 1–2 real sessions); once opted
-     * in, silently replaces the device's performance snapshot on the dashboard at
-     * most once per 24 hours without prompting again. Failed requests are retryable.
+     * Checks after a game session or on launcher start whether we have 2-minute
+     * stabilized performance metrics per profile. Asks the user once; once opted
+     * in, uploads each (instance, appVersion, tier) once — never daily spam, only when
+     * switching performance profiles or updating Kryon Launcher.
      */
     fun evaluatePerformanceTelemetry() {
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            // Keep the report and persisted files tied to the same selected instance.
-            val instanceId = _uiState.value.selectedInstanceId ?: return@launch
-            val report = buildPerformanceReport(instanceId = instanceId) ?: return@launch
-            if (!PerformanceFeedback.isWorthSending(report)) return@launch
+            val snapshots = collectTierPerformanceFiles()
+            if (snapshots.isEmpty()) return@launch
 
             val consent = prefs.getString(PERF_CONSENT_KEY, "unset") ?: "unset"
             if (consent == "granted") {
-                val lastUpload = prefs.getLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, 0L)
-                val now = System.currentTimeMillis()
-                if (now - lastUpload >= PERF_DAILY_INTERVAL_MS &&
-                    uploadDevicePerformanceSnapshot(report, instanceId)
-                ) {
-                    // A scheduled/attempted request is not an upload. Record the day only
-                    // after the telemetry endpoint acknowledges the HTTP response.
-                    prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, System.currentTimeMillis()).apply()
-                }
+                uploadPendingTierSnapshots(snapshots)
             } else if (consent == "unset" && !prefs.getBoolean(PERF_PROMPTED_KEY, false)) {
                 if (_crashReportText.value == null) {
                     _showPerformanceConsentPrompt.value = true
@@ -6327,12 +6316,88 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
         if (!granted) return
         viewModelScope.launch(Dispatchers.IO + ioExceptionHandler) {
-            val instanceId = _uiState.value.selectedInstanceId ?: return@launch
-            val report = buildPerformanceReport(instanceId = instanceId) ?: return@launch
-            if (!PerformanceFeedback.isWorthSending(report)) return@launch
-            if (uploadDevicePerformanceSnapshot(report, instanceId)) {
-                prefs.edit().putLong(PERF_LAST_AUTO_UPLOAD_MS_KEY, System.currentTimeMillis()).apply()
+            val snapshots = collectTierPerformanceFiles()
+            if (snapshots.isNotEmpty()) {
+                uploadPendingTierSnapshots(snapshots)
             }
+        }
+    }
+
+    private data class TierPerfFile(
+        val instance: MinecraftInstance,
+        val tier: String,
+        val json: org.json.JSONObject
+    )
+
+    private fun collectTierPerformanceFiles(): List<TierPerfFile> {
+        val out = mutableListOf<TierPerfFile>()
+        val instances = _uiState.value.instances.ifEmpty { app.instanceManager.listInstances() }
+        for (inst in instances) {
+            val dir = app.instanceManager.instanceDir(inst.id)
+            val files = dir.listFiles { f ->
+                f.isFile && f.name.startsWith("telemetry_perf_") && f.name.endsWith(".json")
+            } ?: continue
+            for (f in files) {
+                runCatching {
+                    val obj = org.json.JSONObject(f.readText())
+                    val tier = obj.optString("tier", "DEFAULT").uppercase().ifBlank { "DEFAULT" }
+                    if (obj.optInt("peakFps", 0) > 0 || obj.optDouble("averageFps", 0.0) > 0.0) {
+                        out += TierPerfFile(inst, tier, obj)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun uploadPendingTierSnapshots(snapshots: List<TierPerfFile>) {
+        if (!performanceUploadInFlight.compareAndSet(false, true)) return
+        try {
+            val appVersion = runCatching {
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName
+            }.getOrNull() ?: "unknown"
+            val device = _uiState.value.deviceProfile
+            val editor = prefs.edit()
+            var anySent = false
+            for (entry in snapshots) {
+                val sentKey = "${PERF_SENT_PREFIX}${appVersion}_${entry.instance.id}_${entry.tier}"
+                if (prefs.getBoolean(sentKey, false)) continue
+
+                val inst = entry.instance
+                val instanceDir = app.instanceManager.instanceDir(inst.id)
+                val modCount = runCatching {
+                    File(instanceDir, "mods").listFiles()
+                        ?.count { it.isFile && it.extension.equals("jar", ignoreCase = true) } ?: 0
+                }.getOrDefault(0)
+                val shaderPack = ShaderMobileTuner.activeShaderPack(instanceDir) ?: ""
+                val gpu = device?.gpuGlRendererName?.takeIf { it.isNotBlank() } ?: (device?.gpuRendererName ?: "")
+
+                val enriched = org.json.JSONObject(entry.json.toString()).apply {
+                    put("appVersion", appVersion)
+                    put("loader", inst.modLoader.name)
+                    put("heapMb", inst.settings.maxMemoryMb)
+                    put("renderDistance", inst.settings.renderDistance)
+                    put("modCount", modCount)
+                    put("shaderPack", shaderPack)
+                    put("gpu", gpu)
+                    put("soc", device?.gpuRendererName ?: "")
+                }
+
+                val ok = com.kryon.launcher.core.telemetry.KryonTelemetryClient.sendPerformanceSnapshot(
+                    context = app,
+                    performance = enriched,
+                    minecraftVersion = inst.minecraftVersion,
+                    loader = inst.modLoader.name,
+                    renderer = enriched.optString("renderer", inst.settings.renderer.name)
+                )
+                if (ok) {
+                    editor.putBoolean(sentKey, true)
+                    anySent = true
+                }
+            }
+            if (anySent) editor.apply()
+        } finally {
+            performanceUploadInFlight.set(false)
         }
     }
 
