@@ -25,32 +25,34 @@ object RendererFallbackPolicy {
      * ever appear: a fallback must never ask more of the device than the backend
      * that just failed on it.
      */
-    fun chainFor(failed: RendererBackend): List<RendererBackend> = when (failed) {
-        RendererBackend.MOBILE_GLUES -> listOf(RendererBackend.GL4ES)
-        RendererBackend.ZINK -> listOf(RendererBackend.MOBILE_GLUES, RendererBackend.GL4ES)
-        RendererBackend.NG_GL4ES -> listOf(RendererBackend.GL4ES)
-        // Terminal: the compatibility wrapper is the floor of the whole engine
-        // pack. Anything "lighter" than GL4ES does not exist here.
-        RendererBackend.GL4ES -> emptyList()
-        RendererBackend.AUTO -> listOf(RendererBackend.GL4ES)
-    }
+    fun chainFor(failed: RendererBackend, requiresCoreGl: Boolean = false): List<RendererBackend> =
+        if (requiresCoreGl) {
+            when (failed) {
+                RendererBackend.MOBILE_GLUES -> listOf(RendererBackend.ZINK, RendererBackend.NG_GL4ES)
+                RendererBackend.ZINK -> listOf(RendererBackend.MOBILE_GLUES, RendererBackend.NG_GL4ES)
+                RendererBackend.NG_GL4ES -> listOf(RendererBackend.MOBILE_GLUES, RendererBackend.ZINK)
+                RendererBackend.GL4ES -> listOf(RendererBackend.MOBILE_GLUES, RendererBackend.ZINK, RendererBackend.NG_GL4ES)
+                RendererBackend.AUTO -> listOf(RendererBackend.MOBILE_GLUES, RendererBackend.ZINK, RendererBackend.NG_GL4ES)
+            }
+        } else {
+            when (failed) {
+                RendererBackend.MOBILE_GLUES -> listOf(RendererBackend.GL4ES)
+                RendererBackend.ZINK -> listOf(RendererBackend.MOBILE_GLUES, RendererBackend.GL4ES)
+                RendererBackend.NG_GL4ES -> listOf(RendererBackend.GL4ES)
+                // Terminal: the compatibility wrapper is the floor of the whole engine
+                // pack. Anything "lighter" than GL4ES does not exist here.
+                RendererBackend.GL4ES -> emptyList()
+                RendererBackend.AUTO -> listOf(RendererBackend.GL4ES)
+            }
+        }
 
-    /**
-     * The next backend to try, or null when the device has run out of options.
-     *
-     * @param failed the backend whose launch died before the first frame
-     * @param tried every backend already attempted for this instance (including
-     *   [failed]) — a backend is never retried, so two crashes can never bounce
-     *   between the same pair
-     * @param probeEsMajor `GpuProbe` ES major, 0 when the probe has not run
-     * @param probeEsMinor `GpuProbe` ES minor, 0 when the probe has not run
-     */
     fun nextAfter(
         failed: RendererBackend,
         tried: Set<RendererBackend>,
         probeEsMajor: Int,
-        probeEsMinor: Int
-    ): RendererBackend? = chainFor(failed).firstOrNull { candidate ->
+        probeEsMinor: Int,
+        requiresCoreGl: Boolean = false
+    ): RendererBackend? = chainFor(failed, requiresCoreGl).firstOrNull { candidate ->
         candidate !in tried && isSupportedByProbe(candidate, probeEsMajor, probeEsMinor)
     }
 

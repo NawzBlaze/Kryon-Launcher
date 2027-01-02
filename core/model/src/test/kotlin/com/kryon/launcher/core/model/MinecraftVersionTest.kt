@@ -89,6 +89,9 @@ class MinecraftVersionTest {
         val v113 = MinecraftVersion.parse("1.13")
         assertTrue(v113.isSupported)
         assertEquals("3.3.3", v113.lwjglComponentVersion)
+        // These FPS-sensitive launches must stay on the existing GLFW path.
+        assertEquals("3.3.3", MinecraftVersion.parse("1.20.1").lwjglComponentVersion)
+        assertEquals("3.3.3", MinecraftVersion.parse("1.21.1").lwjglComponentVersion)
 
         val v263 = MinecraftVersion.parse("26.3")
         assertTrue(v263.isSupported)

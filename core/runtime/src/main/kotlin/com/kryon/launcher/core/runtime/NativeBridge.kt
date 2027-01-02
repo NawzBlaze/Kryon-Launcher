@@ -2,10 +2,10 @@ package com.kryon.launcher.core.runtime
 
 /**
  * The launcher's one piece of native code: `libkryon_bridge.so` (see
- * `src/main/cpp/kryon_bridge.c`), which sets the CPU affinity of the thread that becomes
- * Minecraft's main thread.
+ * `src/main/cpp/kryon_bridge.c`). It pins the thread that becomes Minecraft's main thread
+ * and exposes the explicit SDL main-ready hand-off used by the ART-side SDL bridge.
  *
- * That is the whole surface, by design. Until 1.3.4 this object also declared external
+ * The rest of this object is intentionally small. Until 1.3.4 it also declared external
  * functions for a second JVM launcher, an EGL surface prober, RAM/CPU/bridge-version
  * getters, an env setter and a native log redirect — none of which had a caller, while the
  * C side implemented all of them (audit A18). Everything else the app needs comes from

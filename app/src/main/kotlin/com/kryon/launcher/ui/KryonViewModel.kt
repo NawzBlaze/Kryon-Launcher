@@ -3821,16 +3821,40 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
         // done launches the measured winner. Applied ONLY when a GL3 mod did
         // not force MobileGlues — Sodium/Iris hard-require it and a performance
         // pick must never break the shader stack.
+        val parsedMcForRenderer = MinecraftVersion.parseOrNull(instance.minecraftVersion)
+        val requiresCoreGl = parsedMcForRenderer != null &&
+            (parsedMcForRenderer.isYearBased || parsedMcForRenderer.major > 1 || parsedMcForRenderer.minor >= 17)
+        val isMc26Plus = parsedMcForRenderer != null &&
+            (parsedMcForRenderer.isYearBased || parsedMcForRenderer.major >= 26)
+        val zinkAvailable = gl3Hostable && app.rendererPackManager.findRendererLib(RendererBackend.ZINK) != null
+
+        val autoRecommended = when {
+            isMc26Plus && zinkAvailable -> RendererBackend.ZINK
+            requiresCoreGl && plan.recommendedRenderer == RendererBackend.GL4ES -> RendererBackend.MOBILE_GLUES
+            else -> plan.recommendedRenderer
+        }
+
         val requestedRenderer = when {
-            forceGl3Renderer -> RendererBackend.MOBILE_GLUES
-            else -> RendererAutoPick.effectiveRenderer(
-                dir,
-                if (instance.settings.renderer == RendererBackend.AUTO) {
-                    plan.recommendedRenderer
+            forceGl3Renderer -> if (isMc26Plus && zinkAvailable && instance.settings.renderer == RendererBackend.AUTO) {
+                RendererBackend.ZINK
+            } else {
+                RendererBackend.MOBILE_GLUES
+            }
+            else -> {
+                val picked = RendererAutoPick.effectiveRenderer(
+                    dir,
+                    if (instance.settings.renderer == RendererBackend.AUTO) {
+                        autoRecommended
+                    } else {
+                        instance.settings.renderer
+                    }
+                )
+                if (requiresCoreGl && picked == RendererBackend.GL4ES) {
+                    if (isMc26Plus && zinkAvailable) RendererBackend.ZINK else RendererBackend.MOBILE_GLUES
                 } else {
-                    instance.settings.renderer
+                    picked
                 }
-            )
+            }
         }
         // One-shot self-heal armed by checkLastGameCrash after a death BEFORE the first
         // frame: the previous backend likely cannot initialize on this device — the
@@ -3862,7 +3886,8 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
                 failed = requestedRenderer,
                 tried = tried,
                 probeEsMajor = flipProbe?.esMajor ?: 0,
-                probeEsMinor = flipProbe?.esMinor ?: 0
+                probeEsMinor = flipProbe?.esMinor ?: 0,
+                requiresCoreGl = requiresCoreGl
             )
             prefs.edit()
                 .remove("renderer_fallback_pending")
@@ -6288,7 +6313,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Checks after a game session or on launcher start whether we have 2-minute
      * stabilized performance metrics per profile. Asks the user once; once opted
-     * in, uploads each (appVersion, tier) once — never daily spam, only when
+     * in, uploads each (instance, appVersion, tier) once — never daily spam, only when
      * switching performance profiles or updating Kryon Launcher.
      */
     fun evaluatePerformanceTelemetry() {
@@ -6360,7 +6385,7 @@ class KryonViewModel(application: Application) : AndroidViewModel(application) {
             val editor = prefs.edit()
             var anySent = false
             for (entry in snapshots) {
-                val sentKey = "${PERF_SENT_PREFIX}${appVersion}_${entry.tier}"
+                val sentKey = "${PERF_SENT_PREFIX}${appVersion}_${entry.instance.id}_${entry.tier}"
                 if (prefs.getBoolean(sentKey, false)) continue
 
                 val inst = entry.instance

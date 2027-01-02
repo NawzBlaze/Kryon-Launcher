@@ -39,6 +39,23 @@ class PerformanceModelsCopyTest {
     }
 
     @Test
+    fun `High tier describes graphics instead of promising high FPS`() {
+        assertEquals("High graphics", PerformanceTier.HIGH.displayName)
+        assertTrue(
+            "High tier must explicitly avoid an FPS guarantee: ${PerformanceTier.HIGH.summary}",
+            PerformanceTier.HIGH.summary.contains("not an FPS guarantee")
+        )
+    }
+
+    @Test
+    fun `uncapped profile label does not claim high FPS`() {
+        val uncapped = performanceFpsCapLabel(260)
+        assertEquals("No FPS cap", uncapped)
+        assertFalse(uncapped.contains("High FPS"))
+        assertEquals("≤60 FPS", performanceFpsCapLabel(60))
+    }
+
+    @Test
     fun `all tier summaries are non-empty and professional`() {
         PerformanceTier.entries.forEach { tier ->
             assertTrue(

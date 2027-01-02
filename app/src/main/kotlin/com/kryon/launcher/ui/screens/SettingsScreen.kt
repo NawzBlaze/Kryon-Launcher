@@ -1504,7 +1504,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Performance profile metrics", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                "Shares 2-minute stabilized Peak FPS once per profile & app update.",
+                                "Shares 2-minute stabilized Peak FPS once per instance, profile & app update.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

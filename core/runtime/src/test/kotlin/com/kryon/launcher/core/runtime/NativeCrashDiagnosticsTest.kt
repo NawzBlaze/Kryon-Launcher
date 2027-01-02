@@ -15,20 +15,20 @@ class NativeCrashDiagnosticsTest {
     val tmp = TemporaryFolder()
 
     @Test
-    fun `SDL path prefers the LWJGL override and falls back to the engine pack`() {
+    fun `SDL path uses only the explicit LWJGL override`() {
         val explicit = File(tmp.root, "explicitSDL.so").absolutePath
         assertEquals(
             explicit,
             NativeCrashDiagnostics.resolveSdlLibraryPath(
-                listOf("${NativeCrashDiagnostics.SDL_LIBRARY_ARG}$explicit"),
-                tmp.root.absolutePath
+                listOf("${NativeCrashDiagnostics.SDL_LIBRARY_ARG}$explicit")
             )
         )
-        assertEquals(
-            File(tmp.root, "libSDL3.so").absolutePath,
-            NativeCrashDiagnostics.resolveSdlLibraryPath(emptyList(), tmp.root.absolutePath)
+        assertNull(
+            NativeCrashDiagnostics.resolveSdlLibraryPath(
+                emptyList()
+            )
         )
-        assertNull(NativeCrashDiagnostics.resolveSdlLibraryPath(emptyList(), ""))
+        assertNull(NativeCrashDiagnostics.resolveSdlLibraryPath(listOf("-Djava.library.path=x")))
     }
 
     @Test

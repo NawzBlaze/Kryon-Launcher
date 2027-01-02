@@ -75,6 +75,7 @@ import com.kryon.launcher.core.model.MinecraftVersion
 import com.kryon.launcher.core.model.ModLoader
 import com.kryon.launcher.core.model.PerformanceTier
 import com.kryon.launcher.core.model.ProfileNaming
+import com.kryon.launcher.core.model.performanceFpsCapLabel
 import com.kryon.launcher.core.model.SkinModel
 import com.kryon.launcher.core.performance.PotatoOptimizer
 import com.kryon.launcher.core.runtime.JavaRuntimeCompatibility
@@ -493,7 +494,7 @@ fun InstancesScreen(
                     )
                 }
                 Text(
-                    text = "Tunes memory, graphics and render distance for your phone. FPS is never capped.",
+                    text = "Tunes memory, graphics and render distance. Profiles do not guarantee FPS; your phone and game determine it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -511,7 +512,7 @@ fun InstancesScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .semantics {
                                     role = Role.RadioButton
-                                    contentDescription = "${tier.displayName} performance preset"
+                                    contentDescription = "${tier.displayName} profile; FPS depends on your device"
                                 }
                                 .clickable(enabled = !actionsLocked) { onApplyPreset(tier) }
                         ) {
@@ -520,16 +521,11 @@ fun InstancesScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = when (tier) {
-                                        PerformanceTier.POTATO -> "Potato*"
-                                        PerformanceTier.LOW -> "Low"
-                                        PerformanceTier.BALANCED -> "Balanced"
-                                        PerformanceTier.HIGH -> "High"
-                                    },
+                                    text = if (tier == PerformanceTier.POTATO) "Potato*" else tier.displayName,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -545,10 +541,10 @@ fun InstancesScreen(
                                 )
                                 Text(
                                     text = tierChipPlans[tier]?.let { t ->
-                                        if (t.targetFpsCap >= 260) "High FPS" else "≤${t.targetFpsCap} FPS"
+                                        performanceFpsCapLabel(t.targetFpsCap)
                                     } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
                                     } else {
@@ -560,11 +556,15 @@ fun InstancesScreen(
                     }
                 }
                 Text(
-                    text = if (plan?.tier == PerformanceTier.POTATO) {
-                        "Potato* is experimental and can cause significant quality loss. " +
-                            "Low or Balanced is recommended for this device; choose Potato only when maximum FPS matters more than looks."
-                    } else {
-                        "Potato* is experimental with significant quality loss. Low or Balanced is the safer quality/FPS choice for this device."
+                    text = when (plan?.tier) {
+                        PerformanceTier.HIGH ->
+                            "High graphics does not guarantee high FPS. On a budget phone, choose Low or Balanced for smoother play."
+                        PerformanceTier.POTATO ->
+                            "Potato* is experimental and can cause significant quality loss. " +
+                                "Low or Balanced is recommended for this device; choose Potato only when maximum FPS matters more than looks."
+                        else ->
+                            "High graphics is for flagships and does not guarantee higher FPS. " +
+                                "Low or Balanced is the safer quality/FPS choice for this device."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = KryonStatus.warning

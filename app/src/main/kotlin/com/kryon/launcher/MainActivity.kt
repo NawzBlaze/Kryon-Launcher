@@ -604,7 +604,7 @@ fun KryonRootApp(viewModel: KryonViewModel = viewModel()) {
                         "Share anonymous performance data (2-minute stabilized Peak FPS, render settings, " +
                             "device model and a random per-install ID) to help tune Kryon Launcher. " +
                             "No account, chat, world name, or crash log is included.\n\n" +
-                            "If you allow this, your device shares one snapshot per performance profile (Low, Balanced, High) " +
+                            "If you allow this, your device shares one snapshot per instance and performance profile " +
                             "and only re-updates when you update Kryon — no daily spam, and we won't ask again."
                     )
                 },

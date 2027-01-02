@@ -35,14 +35,15 @@ object NativeCrashDiagnostics {
             "unable to initialize sdl" in lower
     }
 
-    /** Resolve the same SDL path that [LaunchArgsBuilder] passes to LWJGL. */
-    fun resolveSdlLibraryPath(launchArgs: List<String>, nativeEngineDir: String): String? =
+    /**
+     * Resolve only the SDL path explicitly passed to LWJGL. There is no engine-directory
+     * fallback: an inferred SDL3 library would make a GLFW launch take the SDL hand-off path.
+     */
+    fun resolveSdlLibraryPath(launchArgs: List<String>): String? =
         launchArgs.firstOrNull { it.startsWith(SDL_LIBRARY_ARG) }
             ?.substringAfter(SDL_LIBRARY_ARG)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: nativeEngineDir.trim().takeIf { it.isNotEmpty() }
-                ?.let { File(it, "libSDL3.so").absolutePath }
 
     /**
      * Return a report section for the SDL3 library, or an empty string when no path is
@@ -58,7 +59,7 @@ object NativeCrashDiagnostics {
         pageSize: Int? = null
     ): String {
         val path = libraryPath?.trim()?.takeIf { it.isNotEmpty() }
-            ?: resolveSdlLibraryPath(launchArgs, nativeEngineDir)
+            ?: resolveSdlLibraryPath(launchArgs)
             ?: return ""
         return libraryReport(
             heading = "=== SDL3 native library ===",

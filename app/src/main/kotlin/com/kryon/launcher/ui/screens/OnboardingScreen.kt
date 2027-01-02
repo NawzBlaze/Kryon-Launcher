@@ -512,7 +512,7 @@ private fun TierStep(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Low and Balanced are the safer quality/FPS choices for most phones. Potato is experimental and can significantly reduce quality; High unlocks full graphics. You can switch profiles any time from the Performance profile row on the Play screen.",
+            text = "Low and Balanced are the safer quality/FPS choices for most phones. Potato is experimental and can significantly reduce quality. High graphics is for flagships and does not guarantee higher FPS. You can switch profiles any time from the Performance profile row on the Play screen.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

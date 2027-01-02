@@ -115,6 +115,20 @@ object ModHealthScanner {
             )
         }
 
+        // 2b) Fast Noise (zfastnoise) + Noisium both patch noise generation and crash Fabric.
+        val hasZfastnoise = active.any { name(it).contains("zfastnoise") }
+        val hasNoisium = active.any { name(it).contains("noisium") }
+        if (hasZfastnoise && hasNoisium) {
+            issues += Issue(
+                severity = Severity.BLOCKER,
+                title = "Fast Noise conflicts with Noisium",
+                detail = "zfastnoise and Noisium are incompatible in Fabric and crash on startup. " +
+                    "Disable zfastnoise to keep Noisium.",
+                disableFileNames = active.filter { name(it).contains("zfastnoise") }.map { it.fileName },
+                actionLabel = "Disable zfastnoise"
+            )
+        }
+
         // 3) Iris is a shader loader that runs *on top of* Sodium.
         if (hasIris && !hasSodium) {
             issues += Issue(

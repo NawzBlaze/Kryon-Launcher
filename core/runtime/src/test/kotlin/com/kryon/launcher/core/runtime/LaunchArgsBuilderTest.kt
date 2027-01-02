@@ -635,6 +635,31 @@ class LaunchArgsBuilderTest {
     }
 
     @Test
+    fun `SDL hand-off arguments stay off FPS-sensitive GLFW versions`() {
+        val account = Account("sdl-gate", "Player", "00000000-0000-0000-0000-000000000005", AuthType.OFFLINE)
+        for (version in listOf("1.20.1", "1.21.1")) {
+            val spec = LaunchArgsBuilder.build(
+                instance = MinecraftInstance(
+                    id = "sdl-gate-$version",
+                    name = version,
+                    minecraftVersion = version,
+                    modLoader = ModLoader.FABRIC
+                ),
+                instanceDir = File("/data/instances/sdl-gate-$version"),
+                account = account,
+                plan = basePlan(),
+                authlibInjectorJarPath = "",
+                nativeEngineDir = "/data/native_engine"
+            )
+            assertEquals("3.3.3", spec.lwjglVersion)
+            assertFalse(
+                "$version must retain the existing GLFW launch path",
+                spec.jvmArgs.any { it.startsWith("-Dorg.lwjgl.sdl.libname=") }
+            )
+        }
+    }
+
+    @Test
     fun `crash report redaction removes tokens that HotSpot writes into hs_err`() {
         // Real shape captured from a HotSpot hs_err log: the whole command line is recorded.
         val hsErr = """
