@@ -55,10 +55,19 @@ whether the game reaches its first frame/world without a crash.
 - [ ] 1.13.1
 - [ ] 1.13
 
+### Current field failure (not a passed row)
+
+- MC 26.4.1 was launched on a vivo V2031 (Android 13/API 33, arm64-v8a,
+  MobileGlues, Java 25) and exited before the first frame with
+  `IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui_default`.
+  The 26.4.1 row remains unchecked. The report contains `-XX:+ExitOnOutOfMemoryError`
+  only as a JVM flag, not an `OutOfMemoryError` exception. The underlying native cause
+  is not established without the complete MobileGlues and logcat diagnostics.
+
 ## Gates
 
 - [x] Full Android CI unit tests pass (PR #176 Android CI, successful run
-  `53306591736`).
+  `53314348485`).
 - [x] Debug APK build passes (same CI run).
 - [x] Release APK build passes as an unsigned CI check (same CI run; this is not a
   published or signed release artifact).
@@ -68,8 +77,10 @@ whether the game reaches its first frame/world without a crash.
 
 ## Completed host-side checks
 
-- Focused actual-source harness: 33/33 tests passed for the configuration,
-  classifier, version, and atomic-file sources.
+- Focused actual-source classifier harness: 26/26 tests passed, including the
+  MC 26.4.1 `gui_default` pipeline signature and JVM-flag/OOM regressions.
+- The earlier combined configuration/classifier/version/atomic-file harness passed
+  33/33 tests; the full Android CI unit-test gate above covers the final sources.
 - Fallback picker contains 53 unique official release IDs; the filtered matrix above
   contains 34. The actual `MinecraftVersion` parser accepted all 53 entries. The
   1.20.x/1.21.x entries remain in application support.
